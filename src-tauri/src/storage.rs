@@ -1,0 +1,376 @@
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::ffi::CString;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
+pub fn json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+    let file = regular_file(path)?;
+    if file.metadata()?.len() > 2 * 1024 * 1024 {
+        return Err(io::Error::other("JSON file exceeds the size limit"));
+    }
+    serde_json::from_reader(file).map_err(io::Error::other)
+}
+
+pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing parent"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    serde_json::to_writer_pretty(&mut tmp, value).map_err(io::Error::other)?;
+    tmp.write_all(b"\n")?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    File::open(parent)?.sync_all()
+}
+
+pub fn id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 100
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+pub fn regular_file(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("Expected a regular file"));
+    }
+    Ok(file)
+}
+
+pub fn private_dir(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
+        return Err(io::Error::other("Expected an owned app directory"));
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+}
+
+pub fn lock(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let m = file.metadata()?;
+    if !m.is_file() || m.uid() != unsafe { libc::geteuid() } {
+        return Err(io::Error::other("Unsafe lock file"));
+    }
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(file)
+}
+
+pub fn socket(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|m| m.file_type().is_socket())
+}
+
+pub fn checked_dir(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let mut cursor = root.to_path_buf();
+    if !fs::symlink_metadata(&cursor)?.is_dir() {
+        return Err(io::Error::other("Unsafe directory root"));
+    }
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err(io::Error::other("Invalid relative directory"));
+        };
+        cursor.push(name);
+        if !fs::symlink_metadata(&cursor)?.is_dir() {
+            return Err(io::Error::other(
+                "Directory is missing or is a symbolic link",
+            ));
+        }
+    }
+    Ok(cursor)
+}
+
+#[derive(Default, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Inventory {
+    pub files: u32,
+    pub bytes: u64,
+}
+
+fn walk(
+    source: &Path,
+    target: Option<&Path>,
+    inventory: &mut Inventory,
+    depth: u8,
+) -> io::Result<()> {
+    if depth > 24 || !fs::symlink_metadata(source)?.is_dir() {
+        return Err(io::Error::other("Unexpected save directory"));
+    }
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let destination = target.map(|dir| dir.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            if let Some(path) = &destination {
+                fs::create_dir(path)?;
+            }
+            walk(&entry.path(), destination.as_deref(), inventory, depth + 1)?;
+            if let Some(path) = &destination {
+                File::open(path)?.sync_all()?;
+            }
+        } else if kind.is_file() {
+            let file = regular_file(&entry.path())?;
+            let size = file.metadata()?.len();
+            inventory.files += 1;
+            inventory.bytes = inventory
+                .bytes
+                .checked_add(size)
+                .ok_or_else(|| io::Error::other("Backup overflow"))?;
+            if inventory.files > 20_000 || inventory.bytes > 2 * 1024 * 1024 * 1024 {
+                return Err(io::Error::other("Save tree exceeds backup limits"));
+            }
+            if let Some(path) = destination {
+                let mut out = OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(path)?;
+                let written = io::copy(&mut file.take(size.saturating_add(1)), &mut out)?;
+                if written != size {
+                    return Err(io::Error::other("Save file changed while copying"));
+                }
+                out.sync_all()?;
+            }
+        } else {
+            return Err(io::Error::other(
+                "Save trees must contain only regular files and directories",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn inventory(source: &Path) -> io::Result<Inventory> {
+    let mut stats = Inventory::default();
+    walk(source, None, &mut stats, 0)?;
+    Ok(stats)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Backup {
+    pub id: String,
+    pub profile: String,
+    pub created: u64,
+    pub reason: String,
+    pub inventory: Inventory,
+}
+
+pub fn backups(app: &Path) -> Vec<Backup> {
+    let Ok(items) = fs::read_dir(app.join("backups")) else {
+        return vec![];
+    };
+    let mut items: Vec<Backup> = items
+        .flatten()
+        .filter_map(|entry| {
+            if !entry.file_type().ok()?.is_dir() {
+                return None;
+            }
+            let backup: Backup = json(&entry.path().join("metadata.json")).ok()?;
+            (entry.file_name().to_str()? == backup.id && id(&backup.id)).then_some(backup)
+        })
+        .collect();
+    items.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
+    items
+}
+
+pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Result<Backup> {
+    let root = app.join("backups");
+    private_dir(&root)?;
+    let temp = tempfile::Builder::new()
+        .prefix(".stage-")
+        .tempdir_in(&root)?;
+    let data = temp.path().join("data");
+    fs::create_dir(&data)?;
+    let mut inventory = Inventory::default();
+    walk(source, Some(&data), &mut inventory, 0)?;
+    File::open(&data)?.sync_all()?;
+    let created = now();
+    let suffix = temp
+        .path()
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .trim_start_matches(".stage-");
+    let id = format!("{created}-{suffix}");
+    let metadata = Backup {
+        id,
+        profile: profile.into(),
+        created,
+        reason: reason.into(),
+        inventory,
+    };
+    write_json(&temp.path().join("metadata.json"), &metadata)?;
+    fs::rename(temp.path(), root.join(&metadata.id))?;
+    File::open(&root)?.sync_all()?;
+    Ok(metadata)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupFile {
+    pub name: String,
+    pub bytes: u64,
+}
+
+pub fn inspect_backup(app: &Path, key: &str) -> io::Result<Vec<BackupFile>> {
+    if !id(key) {
+        return Err(io::Error::other("Invalid backup ID"));
+    }
+    let base = checked_dir(app, &Path::new("backups").join(key))?;
+    let metadata: Backup = json(&base.join("metadata.json"))?;
+    if metadata.id != key {
+        return Err(io::Error::other(
+            "Backup metadata does not match the selected snapshot",
+        ));
+    }
+    let root = checked_dir(&base, Path::new("data"))?;
+    let mut pending = vec![root.clone()];
+    let mut files = vec![];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            let relative = path.strip_prefix(&root).map_err(io::Error::other)?;
+            if relative.components().count() > 25 {
+                return Err(io::Error::other("Backup directory exceeds the depth limit"));
+            }
+            if kind.is_dir() {
+                pending.push(path);
+            } else if kind.is_file() {
+                files.push(BackupFile {
+                    name: relative.to_string_lossy().into_owned(),
+                    bytes: regular_file(&path)?.metadata()?.len(),
+                });
+                if files.len() == 500 {
+                    break;
+                }
+            } else {
+                return Err(io::Error::other("Unexpected entry in backup"));
+            }
+        }
+        if files.len() == 500 {
+            break;
+        }
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(files)
+}
+
+pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Result<Backup> {
+    if !id(key) {
+        return Err(io::Error::other("Invalid backup ID"));
+    }
+    let source = checked_dir(app, &Path::new("backups").join(key))?;
+    let metadata: Backup = json(&source.join("metadata.json"))?;
+    if metadata.profile != profile || metadata.id != key {
+        return Err(io::Error::other("Backup belongs to a different profile"));
+    }
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::other("Invalid save root"))?;
+    let stage = tempfile::Builder::new()
+        .prefix(".vi-restore-")
+        .tempdir_in(parent)?;
+    let replacement = stage.path().join("data");
+    fs::create_dir(&replacement)?;
+    let mut copied = Inventory::default();
+    walk(&source.join("data"), Some(&replacement), &mut copied, 0)?;
+    if copied.files != metadata.inventory.files || copied.bytes != metadata.inventory.bytes {
+        return Err(io::Error::other(
+            "Backup contents differ from its inventory",
+        ));
+    }
+    File::open(&replacement)?.sync_all()?;
+    let previous = backup(app, target, profile, "Before restore")?;
+    let to_cstr = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
+    let from = to_cstr(&replacement)?;
+    let to = to_cstr(target)?;
+    if unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_EXCHANGE,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    File::open(parent)?.sync_all()?;
+    Ok(previous)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn backup_and_restore_keep_previous_and_reject_cross_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let saves = dir.path().join("saves");
+        fs::create_dir(&saves).unwrap();
+        fs::write(saves.join("slot"), b"original").unwrap();
+        let first = backup(&app, &saves, "primary", "Manual").unwrap();
+        fs::write(saves.join("slot"), b"current").unwrap();
+        assert!(restore(&app, &saves, "experimental", &first.id).is_err());
+        let previous = restore(&app, &saves, "primary", &first.id).unwrap();
+        assert_eq!(fs::read(saves.join("slot")).unwrap(), b"original");
+        assert_eq!(
+            fs::read(app.join("backups").join(previous.id).join("data/slot")).unwrap(),
+            b"current"
+        );
+        assert_eq!(backups(&app).len(), 2);
+        let files = inspect_backup(&app, &first.id).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "slot");
+        assert_eq!(files[0].bytes, 8);
+    }
+
+    #[test]
+    fn operation_locks_are_exclusive_and_reusable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("operations.lock");
+        let held = lock(&path).unwrap();
+        assert_eq!(lock(&path).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        drop(held);
+        assert!(lock(&path).is_ok());
+    }
+
+    #[test]
+    fn no_symlinks_or_traversal_in_save_operations() {
+        let dir = tempfile::tempdir().unwrap();
+        symlink("/etc/passwd", dir.path().join("slot")).unwrap();
+        assert!(inventory(dir.path()).is_err());
+        assert!(!id("../slot"));
+        assert!(checked_dir(dir.path(), Path::new("..")).is_err());
+    }
+}

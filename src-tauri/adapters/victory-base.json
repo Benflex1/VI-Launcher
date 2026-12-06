@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "id": "victory-base",
+  "family": "Victory",
+  "name": "VIctory-xmem · Pinned",
+  "revision": "97c995c",
+  "provenance": "lobomfz/VIctory-xmem · pinned release + bench patches",
+  "wrapper": "victory-xmem-runtime-97c995c/launch.sh",
+  "wrapperHash": "ba9362eaadc1a74a01404988a828e62948c22f74a494dac5900b09a79a3afab2",
+  "binary": "victory-xmem-runtime-97c995c/app/victory.exe",
+  "binaryHash": "ce0c82e51e19e95c93ce0178f6c6f692db6510fec7da9199da91c1c3211a487a",
+  "cacheRoot": "victory-xmem-runtime-97c995c/sets/t13/cache",
+  "cacheCompatibility": "t13 · translator 13",
+  "profile": "victory-base",
+  "savePath": "victory-xmem-runtime-97c995c/state/data",
+  "modes": [
+    {
+      "id": "play",
+      "output": "1920x1080",
+      "internal": "Runtime managed",
+      "upscaler": "Runtime default",
+      "quality": "Fixed",
+      "frameGeneration": "Off"
+    }
+  ],
+  "presets": {
+    "Quality": "play",
+    "Balanced": "play",
+    "Performance": "play"
+  },
+  "options": [],
+  "rayTracing": "Software path"
+}

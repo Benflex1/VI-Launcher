@@ -1,0 +1,124 @@
+import { invoke } from '@tauri-apps/api/core'
+
+export type Preset = 'Quality' | 'Balanced' | 'Performance' | 'Custom'
+export type Kind = 'Play' | 'Record' | 'Capture'
+export type Settings = { preset: Preset; mode: string; options: Record<string, string> }
+export type Mode = {
+  id: string
+  output: string
+  internal: string
+  upscaler: string
+  quality: string
+  frameGeneration: string
+}
+export type Option = {
+  id: string
+  label: string
+  description: string
+  default: string
+  values: Record<string, string>
+  advanced: boolean
+  requiresFrameGeneration: boolean
+}
+export type Runtime = {
+  id: string
+  family: 'Cnf' | 'Victory' | 'Mock'
+  name: string
+  revision: string
+  provenance: string
+  hash: string | null
+  expectedHash: string
+  cacheCompatibility: string
+  cache: string
+  launchIssue: string | null
+  experimental: boolean
+  rayTracing: string | null
+  profile: string
+  modes: Mode[]
+  presets: Record<Exclude<Preset, 'Custom'>, string>
+  options: Option[]
+  recordingModes: string[]
+  recordingUnsupportedOptions: string[]
+  capture: boolean
+}
+export type Setup = {
+  version: number
+  mock: boolean
+  prefs: { selected: string; previous: string | null; settings: Record<string, Settings> }
+  runtimes: Runtime[]
+  health: [string, boolean][]
+}
+export type Metrics = {
+  realFps: number | null
+  frameMs: number | null
+  generatedFps: number | null
+  ramBytes: number | null
+  vramBytes: number | null
+  gttBytes: number | null
+}
+export type Session = {
+  id: string
+  runtime: string
+  runtimeId: string
+  revision: string
+  graphicsMode: string
+  kind: Kind
+  started: number
+  seconds: number
+  outcome: string
+  exitCode: number | null
+  metrics: Metrics
+  synthetic: boolean
+}
+export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
+export type Inventory = { files: number; bytes: number }
+export type Profile = { id: string; runtime: string[]; isolated: boolean; available: boolean; inventory: Inventory | null }
+export type Backup = { id: string; profile: string; created: number; reason: string; inventory: Inventory }
+export type BackupFile = { name: string; bytes: number }
+export type Benchmark = {
+  id: string
+  variant: string
+  workload: string
+  backend: string
+  pacing: string
+  profile: string
+  valid: boolean
+  fps: number | null
+  onePercentLow: number | null
+  source: string
+  exeHash: string
+  cacheSet: string
+}
+export type Artifact = { name: string; kind: string; bytes: number; modified: number }
+export type Upstream = {
+  repo: string
+  changes: { sha: string; message: string; date: string }[]
+  releases: { tag: string; title: string; notes: string; date: string }[]
+  releaseError: string | null
+}
+export type Staged = { revision: string; sha256: string; location: string; workspace: string | null }
+export type Candidate = { revision: string; sha256: string; bytes: number }
+
+export const api = {
+  setup: () => invoke<Setup>('setup_data'),
+  rescan: () => invoke<void>('rescan_runtimes'),
+  status: () => invoke<Status>('session_status'),
+  select: (id: string) => invoke<void>('select_runtime', { id }),
+  rollback: () => invoke<void>('rollback_runtime'),
+  settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
+  launch: (kind: Kind) => invoke<void>('launch', { kind }),
+  stop: () => invoke<void>('stop'),
+  capture: () => invoke<void>('gpu_capture'),
+  saves: () => invoke<[Profile[], Backup[]]>('saves'),
+  inspect: (id: string) => invoke<BackupFile[]>('inspect_backup', { id }),
+  backup: (profile: string) => invoke<Backup>('create_backup', { profile }),
+  restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),
+  benchmarks: () => invoke<Benchmark[]>('saved_benchmarks'),
+  artifacts: () => invoke<Artifact[]>('saved_artifacts'),
+  export: (id: string) => invoke<string>('export_report', { id }),
+  check: (id: string) => invoke<Upstream>('check_updates', { id }),
+  download: (id: string, revision: string) => invoke<Staged>('download_source', { id, revision }),
+  staged: (id: string) => invoke<Staged[]>('staged_updates', { id }),
+  prepare: (id: string, revision: string) => invoke<Staged>('prepare_workspace', { id, revision }),
+  candidate: (id: string, revision: string) => invoke<Candidate>('inspect_candidate', { id, revision }),
+}

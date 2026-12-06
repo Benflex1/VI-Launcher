@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "id": "cnf-481",
+  "family": "Cnf",
+  "name": "CNF 481ccab",
+  "revision": "481ccab",
+  "provenance": "gamingwithhomie/larp · earlier pinned CNF build",
+  "wrapper": "cnf-eval/runtime/launch-cnf.sh",
+  "wrapperHash": "7861a658b12686859d165dc61aafbd6218fd004da61be07647187391a8e6e9eb",
+  "binary": "cnf-eval/runtime/app-cnf/larp.exe",
+  "binaryHash": "6a16188174f02574f4e8a69eba0ebe6b60a3d1724209aa13a9128fd02b209c95",
+  "cacheRoot": "cnf-eval/runtime/state/cache",
+  "cacheCompatibility": "CNF 481ccab",
+  "profile": "cnf",
+  "savePath": "cnf-eval/runtime/state/data",
+  "modes": [
+    {
+      "id": "1440p-fg-qual",
+      "output": "2560x1440",
+      "internal": "≈ 1707 × 960",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1440p-fsr-qual",
+      "output": "2560x1440",
+      "internal": "≈ 1707 × 960",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    },
+    {
+      "id": "1440p-fg-bal",
+      "output": "2560x1440",
+      "internal": "≈ 1506 × 847",
+      "upscaler": "AMD FSR",
+      "quality": "Balanced",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1080p-fg",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1080p-fsr",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    },
+    {
+      "id": "1440p-fg-perf",
+      "output": "2560x1440",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Performance",
+      "frameGeneration": "2×"
+    }
+  ],
+  "presets": {
+    "Quality": "1440p-fsr-qual",
+    "Balanced": "1440p-fg-bal",
+    "Performance": "1440p-fg-perf"
+  },
+  "options": [
+    {
+      "id": "fps",
+      "label": "FPS cap",
+      "description": "Sets the runtime frame-rate target at startup.",
+      "env": "CNF_FRAME_RATE",
+      "default": "240",
+      "values": {
+        "30": "30 FPS",
+        "40": "40 FPS",
+        "60": "60 FPS",
+        "120": "120 FPS",
+        "240": "240 FPS"
+      },
+      "advanced": false
+    },
+    {
+      "id": "display",
+      "label": "Display mode",
+      "description": "Selects how Wine presents the game window.",
+      "env": "CNF_DISPLAY_MODE",
+      "default": "borderless",
+      "values": {
+        "borderless": "Borderless",
+        "windowed": "Windowed",
+        "fullscreen": "Fullscreen"
+      },
+      "advanced": false
+    },
+    {
+      "id": "console",
+      "label": "Console profile",
+      "description": "Selects the guest console configuration.",
+      "env": "CNF_CONSOLE",
+      "default": "series-x",
+      "values": {
+        "series-x": "Series X",
+        "series-s": "Series S"
+      },
+      "advanced": true
+    }
+  ]
+}

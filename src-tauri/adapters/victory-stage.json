@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "id": "victory-stage",
+  "family": "Victory",
+  "name": "VIctory-xmem · Stage",
+  "revision": "97c995c + local patches",
+  "provenance": "lobomfz/VIctory-xmem · locally pinned stage build",
+  "wrapper": "victory-xmem-runtime-97c995c/launch-final-t14.sh",
+  "wrapperHash": "215846040dfa9bfc6a66ed0869680518d62fa99db8c64456fe03f5c737995411",
+  "binary": "victory-xmem-runtime-97c995c-fg/app-stage/victory-stage.exe",
+  "binaryHash": "1c4138520d3e2a3f9701893187e0ba118cc1fe6989ad61d17217697da6fc745f",
+  "cacheRoot": "victory-xmem-runtime-97c995c-fg/sets/t14/cache",
+  "cacheCompatibility": "t14 · translator 14",
+  "profile": "victory-fg",
+  "savePath": "victory-xmem-runtime-97c995c-fg/state/data",
+  "modes": [
+    {
+      "id": "1080p-fsr",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    },
+    {
+      "id": "1080p-fg",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1440p-fg-bal",
+      "output": "2560x1440",
+      "internal": "≈ 1506 × 847",
+      "upscaler": "AMD FSR",
+      "quality": "Balanced",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1440p-fg-perf",
+      "output": "2560x1440",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Performance",
+      "frameGeneration": "2×"
+    }
+  ],
+  "presets": {
+    "Quality": "1080p-fsr",
+    "Balanced": "1440p-fg-bal",
+    "Performance": "1440p-fg-perf"
+  },
+  "options": [
+    {
+      "id": "pages",
+      "label": "Adaptive pages",
+      "description": "Enables the experimental adaptive page path.",
+      "env": "VICTORY_EXP_PAGES",
+      "default": "0",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    },
+    {
+      "id": "panel",
+      "label": "In-game panel",
+      "description": "Controls the visibility of the runtime performance overlay.",
+      "env": "VICTORY_EXP_PANEL",
+      "default": "compact",
+      "values": {
+        "compact": "Compact",
+        "full": "Full",
+        "fps": "Fps",
+        "off": "Off"
+      },
+      "advanced": true
+    },
+    {
+      "id": "latency",
+      "label": "Frame queue",
+      "description": "Selects the swapchain latency for modes with frame generation.",
+      "env": "VICTORY_EXP_LATENCY",
+      "default": "4",
+      "values": {
+        "4": "4 frames",
+        "6": "6 frames"
+      },
+      "advanced": true,
+      "requiresFrameGeneration": true
+    }
+  ],
+  "fixedEnv": {
+    "VICTORY_EXP_BUILD": "stage"
+  },
+  "marker": {
+    "path": "victory-xmem-runtime-97c995c-fg/sets/t14/SET",
+    "line": "translator=14"
+  },
+  "rayTracing": "Software path",
+  "experimental": true,
+  "sharedSaveRisk": true,
+  "capture": false
+}

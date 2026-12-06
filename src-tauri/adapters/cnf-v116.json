@@ -1,0 +1,167 @@
+{
+  "version": 1,
+  "id": "cnf-v116",
+  "family": "Cnf",
+  "name": "CNF v1.1.6-fix",
+  "revision": "0436029 + local patches",
+  "provenance": "gamingwithhomie/larp · linux-test · local particle, exposure and memory fixes",
+  "wrapper": "cnf-eval/runtime/launch-cnf-v116.sh",
+  "wrapperHash": "6bbbdcd3df1c08a3c8b95359f7ed5bc491e0a88efca40b6a68f06c2e514978a5",
+  "binary": "cnf-eval/runtime/app-cnf-v116/larp-v116-fix.exe",
+  "binaryHash": "bb7a8584d61fe170e127e5fe18c9840c4e9a2645bbb048b19f783f067c5366ce",
+  "cacheRoot": "cnf-eval/runtime/state/cache-v116",
+  "cacheCompatibility": "CNF v1.1.6-fix",
+  "profile": "cnf",
+  "savePath": "cnf-eval/runtime/state/data",
+  "modes": [
+    {
+      "id": "1440p-fg-qual",
+      "output": "2560x1440",
+      "internal": "≈ 1707 × 960",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1440p-fsr-qual",
+      "output": "2560x1440",
+      "internal": "≈ 1707 × 960",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    },
+    {
+      "id": "1440p-fg-bal",
+      "output": "2560x1440",
+      "internal": "≈ 1506 × 847",
+      "upscaler": "AMD FSR",
+      "quality": "Balanced",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1080p-fg",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1080p-fsr",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    }
+  ],
+  "presets": {
+    "Quality": "1440p-fsr-qual",
+    "Balanced": "1440p-fg-bal",
+    "Performance": "1080p-fg"
+  },
+  "options": [
+    {
+      "id": "fps",
+      "label": "FPS cap",
+      "description": "Sets the runtime frame-rate target at startup.",
+      "env": "CNF_FRAME_RATE",
+      "default": "240",
+      "values": {
+        "30": "30 FPS",
+        "40": "40 FPS",
+        "60": "60 FPS",
+        "120": "120 FPS",
+        "240": "240 FPS"
+      },
+      "advanced": false
+    },
+    {
+      "id": "display",
+      "label": "Display mode",
+      "description": "Selects how Wine presents the game window.",
+      "env": "CNF_DISPLAY_MODE",
+      "default": "borderless",
+      "values": {
+        "borderless": "Borderless",
+        "windowed": "Windowed",
+        "fullscreen": "Fullscreen"
+      },
+      "advanced": false
+    },
+    {
+      "id": "console",
+      "label": "Console profile",
+      "description": "Selects the guest console configuration.",
+      "env": "CNF_CONSOLE",
+      "default": "series-x",
+      "values": {
+        "series-x": "Series X",
+        "series-s": "Series S"
+      },
+      "advanced": true
+    },
+    {
+      "id": "sparse",
+      "label": "Disable sparse buffers",
+      "description": "Enables the Wine sparse-buffer workaround. Leave off for native RADV sparse buffers.",
+      "env": "CNF_NO_SPARSE",
+      "default": "0",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    },
+    {
+      "id": "alias",
+      "label": "Share alias pools",
+      "description": "Allows the runtime to share aliased ray-tracing pools.",
+      "env": "CNF_ALIAS_SHARE",
+      "default": "1",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    },
+    {
+      "id": "mips",
+      "label": "Retained mip budget",
+      "description": "Caps stale streamed textures retained by the runtime.",
+      "env": "CNF_KEPT_MIPS_MB",
+      "default": "1024",
+      "values": {
+        "512": "512 MiB",
+        "1024": "1 GiB",
+        "2048": "2 GiB"
+      },
+      "advanced": true
+    },
+    {
+      "id": "exposure",
+      "label": "FSR dark-scene fix",
+      "description": "Disables FSR auto-exposure and uses the wrapper’s fixed pre-exposure.",
+      "env": "CNF_FSR_DARK_FIX",
+      "default": "0",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    }
+  ],
+  "recording": {
+    "wrapper": "cnf-eval/runtime/launch-cnf-record.sh",
+    "hash": "16de57c996e27d2a374766a2caeb5c2c5135496ccfdc1fc17c7576081002b900",
+    "modes": [
+      "1440p-fg-qual",
+      "1440p-fsr-qual",
+      "1080p-fg",
+      "1080p-fsr"
+    ],
+    "unsupportedOptions": [
+      "display"
+    ]
+  }
+}

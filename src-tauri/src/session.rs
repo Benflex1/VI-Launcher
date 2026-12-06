@@ -1,0 +1,748 @@
+use crate::{
+    adapters::{Adapter, Family, Settings, hash_file, reviewed_script},
+    storage,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::{
+    fs::{MetadataExt, OpenOptionsExt},
+    process::CommandExt,
+};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const MAX_LOGS: usize = 350;
+const MAX_LINE: u64 = 8192;
+const MEMORY_DEVICE: &str = "/sys/class/drm/renderD128/device";
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub enum LaunchKind {
+    Play,
+    Record,
+    Capture,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Metrics {
+    pub real_fps: Option<f64>,
+    pub frame_ms: Option<f64>,
+    pub generated_fps: Option<f64>,
+    pub ram_bytes: Option<u64>,
+    pub vram_bytes: Option<u64>,
+    pub gtt_bytes: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub id: String,
+    pub runtime: String,
+    pub runtime_id: String,
+    pub revision: String,
+    pub graphics_mode: String,
+    pub kind: LaunchKind,
+    pub started: u64,
+    pub seconds: u64,
+    pub outcome: String,
+    pub exit_code: Option<i32>,
+    pub metrics: Metrics,
+    pub synthetic: bool,
+}
+
+#[derive(Default)]
+struct Stream {
+    logs: VecDeque<String>,
+    presents: VecDeque<(u64, bool)>,
+    total_us: u64,
+    total_frames: u64,
+    total_generated: u64,
+    last_present: Option<Instant>,
+    metrics: Metrics,
+}
+
+impl Stream {
+    fn push(&mut self, line: String) {
+        let field = |key: &str| {
+            line.split_whitespace().find_map(|part| {
+                let (name, value) = part.split_once('=')?;
+                (name == key).then_some(value)
+            })
+        };
+        let interval = field("interval_us").and_then(|value| {
+            value
+                .strip_prefix("Some(")
+                .and_then(|value| value.strip_suffix(')'))
+                .unwrap_or(value)
+                .parse::<u64>()
+                .ok()
+        });
+        let kind = match field("kind") {
+            Some("\"real\"" | "real") => Some(true),
+            Some("\"gen\"" | "gen") => Some(false),
+            _ => None,
+        };
+        if line.contains("present timing")
+            && matches!(field("status"), Some("0" | "0x0"))
+            && let Some(interval) = interval.filter(|v| (100..=1_000_000).contains(v))
+            && let Some(real) = kind
+        {
+            // The interval is between presents. "generated" in VIctory logs is
+            // cumulative, so classify each present by its explicit kind.
+            self.presents.push_back((interval, real));
+            self.total_us += interval;
+            self.total_frames += u64::from(real);
+            self.total_generated += u64::from(!real);
+            self.last_present = Some(Instant::now());
+            if self.presents.len() > 90 {
+                self.presents.pop_front();
+            }
+            if self.presents.len() >= 5 {
+                let elapsed: u64 = self.presents.iter().map(|(us, _)| us).sum();
+                let real = self.presents.iter().filter(|(_, real)| *real).count();
+                let generated = self.presents.len() - real;
+                self.metrics.real_fps = Some(real as f64 * 1_000_000.0 / elapsed as f64);
+                self.metrics.frame_ms = (real > 0).then(|| elapsed as f64 / real as f64 / 1000.0);
+                self.metrics.generated_fps = Some(generated as f64 * 1_000_000.0 / elapsed as f64);
+            }
+        }
+        if self.logs.len() == MAX_LOGS {
+            self.logs.pop_front();
+        }
+        self.logs.push_back(line);
+    }
+
+    fn session_metrics(&self) -> Metrics {
+        let mut metrics = self.metrics.clone();
+        if self.total_frames >= 5 {
+            metrics.real_fps = Some(self.total_frames as f64 * 1_000_000.0 / self.total_us as f64);
+            metrics.frame_ms = Some(self.total_us as f64 / self.total_frames as f64 / 1000.0);
+            metrics.generated_fps =
+                Some(self.total_generated as f64 * 1_000_000.0 / self.total_us as f64);
+        }
+        metrics
+    }
+}
+
+fn clean_line(line: &[u8]) -> String {
+    let line = String::from_utf8_lossy(line);
+    let mut chars = line.chars().peekable();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+        } else if c == '\t' || !c.is_control() {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn read_output(
+    pipe: impl Read + Send + 'static,
+    stream: Arc<Mutex<Stream>>,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(pipe);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader.by_ref().take(MAX_LINE).read_until(b'\n', &mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let truncated = line.len() == MAX_LINE as usize && line.last() != Some(&b'\n');
+                    if truncated && reader.skip_until(b'\n').is_err() {
+                        break;
+                    }
+                    if let Ok(mut stream) = stream.lock() {
+                        stream.push(clean_line(&line));
+                    }
+                }
+            }
+        }
+    })
+}
+
+pub fn runtime_dir() -> PathBuf {
+    PathBuf::from(format!("/run/user/{}", unsafe { libc::geteuid() }))
+}
+
+fn wayland() -> Option<String> {
+    let display = std::env::var("WAYLAND_DISPLAY").ok()?;
+    (!display.is_empty()
+        && !display.contains('/')
+        && display != "."
+        && display != ".."
+        && storage::socket(&runtime_dir().join(&display)))
+    .then_some(display)
+}
+
+fn systemctl() -> Command {
+    let dir = runtime_dir();
+    let mut command = Command::new("/usr/bin/systemctl");
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("XDG_RUNTIME_DIR", &dir)
+        .env(
+            "DBUS_SESSION_BUS_ADDRESS",
+            format!("unix:path={}/bus", dir.display()),
+        )
+        .arg("--user")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
+pub fn host_checks() -> Vec<(&'static str, bool)> {
+    vec![
+        ("Wayland", wayland().is_some()),
+        (
+            "Audio",
+            storage::socket(&runtime_dir().join("pulse/native")),
+        ),
+        (
+            "systemd",
+            storage::socket(&runtime_dir().join("bus"))
+                && Path::new("/usr/bin/systemd-run").is_file(),
+        ),
+        (
+            "GPU / ntsync",
+            Path::new("/dev/dri/renderD128").exists() && Path::new("/dev/ntsync").exists(),
+        ),
+        ("Bubblewrap", Path::new("/usr/bin/bwrap").is_file()),
+        (
+            "Proton",
+            Path::new("/usr/share/steam/compatibilitytools.d/proton-cachyos-slr/files/bin/wine")
+                .is_file(),
+        ),
+    ]
+}
+
+pub fn external_conflict(mock: bool) -> Option<&'static str> {
+    if mock {
+        return None;
+    }
+    let entries = fs::read_dir("/proc").ok()?;
+    let uid = unsafe { libc::geteuid() };
+    for entry in entries.flatten() {
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            || !entry.metadata().is_ok_and(|m| m.uid() == uid)
+        {
+            continue;
+        }
+        let proc = entry.path();
+        let comm = fs::read_to_string(proc.join("comm")).unwrap_or_default();
+        if comm.trim() == "main" {
+            return Some("A game process is active");
+        }
+        let command = fs::read(proc.join("cmdline")).unwrap_or_default();
+        let conflict = command
+            .split(|b| *b == 0)
+            .filter_map(|arg| std::str::from_utf8(arg).ok())
+            .filter_map(|arg| arg.rsplit(['/', '\\']).next())
+            .any(|name| {
+                matches!(
+                    name,
+                    "vbench.py"
+                        | "replay-cnf.py"
+                        | "openworld-suite.py"
+                        | "smoke-test.py"
+                        | "stability-test.py"
+                        | "run-ab-suites.sh"
+                        | "replay-97c995c.py"
+                        | "compare-97c995c.py"
+                        | "capture-97c995c.py"
+                        | "fg-compare-97c995c.py"
+                        | "fg-stability-97c995c.py"
+                        | "fg-tuning-97c995c.py"
+                        | "native-stability-97c995c.sh"
+                        | "game_scarlett_master.exe"
+                ) || (name.ends_with(".exe")
+                    && (name.starts_with("victory") || name.starts_with("larp")))
+            });
+        if conflict {
+            return Some("A runtime or benchmark is active");
+        }
+    }
+    None
+}
+
+pub fn idle_locks(
+    app: &Path,
+    mock: bool,
+    wrapper_owns: Option<Family>,
+) -> Result<Vec<File>, String> {
+    let mut locks = vec![
+        storage::lock(&app.join("operations.lock"))
+            .map_err(|_| "Another launcher operation is active")?,
+    ];
+    if !mock {
+        for family in [Family::Cnf, Family::Victory] {
+            let lock = storage::lock(&runtime_dir().join(family.lock().unwrap()))
+                .map_err(|_| "A runtime lock is busy or unavailable")?;
+            if wrapper_owns != Some(family) {
+                locks.push(lock);
+            }
+        }
+        if let Some(error) = external_conflict(false) {
+            return Err(error.into());
+        }
+    }
+    Ok(locks)
+}
+
+fn cgroup_of(process: &str) -> Option<String> {
+    let content = fs::read_to_string(format!("/proc/{process}/cgroup")).ok()?;
+    content
+        .lines()
+        .find_map(|line| line.strip_prefix("0::/"))
+        .map(str::to_owned)
+}
+
+fn child_scope(pid: u32) -> Option<(String, PathBuf)> {
+    let cgroup = cgroup_of(&pid.to_string())?;
+    if cgroup_of("self")? == cgroup {
+        return None;
+    }
+    let unit = cgroup.rsplit('/').next()?;
+    let instance = unit.strip_prefix("run-")?.strip_suffix(".scope")?;
+    if instance.is_empty()
+        || !instance
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return None;
+    }
+    let path = Path::new("/sys/fs/cgroup").join(&cgroup);
+    let members = fs::read_to_string(path.join("cgroup.procs")).ok()?;
+    if !members.lines().any(|line| line.parse::<u32>() == Ok(pid)) {
+        return None;
+    }
+    Some((unit.into(), path))
+}
+
+fn scope_populated(path: &Path) -> bool {
+    fs::read_to_string(path.join("cgroup.events"))
+        .is_ok_and(|events| events.lines().any(|line| line == "populated 1"))
+}
+
+fn stop_scope(unit: &str) -> io::Result<()> {
+    let status = systemctl().args(["--no-block", "stop", unit]).status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("systemd rejected the stop request"))
+    }
+}
+
+fn memory_used(path: &Path) -> Option<u64> {
+    fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+pub struct Active {
+    child: Child,
+    readers: Vec<thread::JoinHandle<()>>,
+    stream: Arc<Mutex<Stream>>,
+    pub summary: Summary,
+    started: Instant,
+    stopping: Option<Instant>,
+    exited: Option<Instant>,
+    scope_stop_sent: bool,
+    scope: Option<(String, PathBuf)>,
+    _wrapper: Option<tempfile::NamedTempFile>,
+    _locks: Vec<File>,
+}
+
+impl Active {
+    pub fn spawn(
+        adapter: &Adapter,
+        settings: &Settings,
+        kind: LaunchKind,
+        games: &Path,
+        home: &Path,
+        app: &Path,
+    ) -> Result<Self, String> {
+        let mode = adapter.validate(settings)?;
+        let mock = adapter.family == Family::Mock;
+        let mut wrapper = None;
+        let locks = idle_locks(app, mock, Some(adapter.family))?;
+        let started = storage::now();
+        let session_id = format!(
+            "{started}-{}",
+            tempfile::Builder::new()
+                .prefix("session-")
+                .tempfile_in(app)
+                .map_err(|e| e.to_string())?
+                .path()
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("session")
+        );
+        let mut command = if mock {
+            if kind != LaunchKind::Play {
+                return Err("The synthetic runtime supports Play only".into());
+            }
+            let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+            command
+                .arg("--mock-worker")
+                .arg(if mode.frame_generation == "Off" {
+                    "0"
+                } else {
+                    "1"
+                });
+            command
+        } else {
+            if let Some(error) = adapter.view(games).launch_issue {
+                return Err(error);
+            }
+            let missing: Vec<_> = host_checks()
+                .into_iter()
+                .filter_map(|(name, ok)| (!ok).then_some(name))
+                .collect();
+            if !missing.is_empty() {
+                return Err(format!("Missing host requirements: {}", missing.join(", ")));
+            }
+            if !games.join("GTA6-Build/game_scarlett_master.exe").is_file()
+                || !games.join("GTA6-Build/shaders.rpf").is_file()
+            {
+                return Err("The audited game mount is incomplete".into());
+            }
+            let mut command = Command::new("/usr/bin/bash");
+            let (script, hash) = match kind {
+                LaunchKind::Record => {
+                    let rec = adapter
+                        .recording
+                        .as_ref()
+                        .ok_or("Input recording is unavailable for this runtime")?;
+                    if !rec.modes.contains(&mode.id)
+                        || adapter.options.iter().any(|o| {
+                            rec.unsupported_options.contains(&o.id)
+                                && settings
+                                    .options
+                                    .get(&o.id)
+                                    .is_some_and(|value| value != &o.default)
+                        })
+                    {
+                        return Err(
+                            "Recording wrapper does not support this graphics configuration".into(),
+                        );
+                    }
+                    storage::checked_dir(games, Path::new(&adapter.save_path))
+                        .map_err(|_| "Recording requires an initialized save profile")?;
+                    (&rec.wrapper, &rec.hash)
+                }
+                LaunchKind::Capture => {
+                    if !adapter.capture
+                        || !games
+                            .join("victory-xmem-build-97c995c/deps/mesa-inst-sqtt")
+                            .is_dir()
+                    {
+                        return Err("The audited GPU capture driver is unavailable".into());
+                    }
+                    (&adapter.wrapper, &adapter.wrapper_hash)
+                }
+                LaunchKind::Play => (&adapter.wrapper, &adapter.wrapper_hash),
+            };
+            let code = reviewed_script(&games.join(script), hash)?;
+            let mut file = tempfile::Builder::new()
+                .prefix("audited-")
+                .tempfile_in(app)
+                .map_err(|e| e.to_string())?;
+            file.write_all(&code).map_err(|e| e.to_string())?;
+            command.arg(file.path());
+            wrapper = Some(file);
+
+            if kind == LaunchKind::Record {
+                command.arg(&session_id);
+            }
+            command.arg(&mode.id);
+            let dir = runtime_dir();
+            command
+                .env_clear()
+                .env("PATH", "/usr/bin")
+                .env("LC_ALL", "C.UTF-8")
+                .env("HOME", home)
+                .env("XDG_RUNTIME_DIR", &dir)
+                .env(
+                    "DBUS_SESSION_BUS_ADDRESS",
+                    format!("unix:path={}/bus", dir.display()),
+                )
+                .env(
+                    "WAYLAND_DISPLAY",
+                    wayland().ok_or("Wayland socket is unavailable")?,
+                )
+                .envs(&adapter.fixed_env);
+            for option in &adapter.options {
+                let inactive = option.requires_frame_generation && mode.frame_generation == "Off";
+                let unforwarded = kind == LaunchKind::Record
+                    && adapter
+                        .recording
+                        .as_ref()
+                        .is_some_and(|r| r.unsupported_options.contains(&option.id));
+                if !inactive && !unforwarded {
+                    command.env(
+                        &option.env,
+                        settings.options.get(&option.id).unwrap_or(&option.default),
+                    );
+                }
+            }
+            if kind == LaunchKind::Capture {
+                command.env("VICTORY_EXP_CAPTURE", "1");
+            }
+            if hash_file(&games.join(&adapter.binary)).ok().as_deref() != Some(&adapter.binary_hash)
+            {
+                return Err("Runtime executable changed during preflight".into());
+            }
+            command
+        };
+        let mut child = command
+            .current_dir(app)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let stream = Arc::new(Mutex::new(Stream::default()));
+        let readers = vec![
+            read_output(child.stdout.take().unwrap(), stream.clone()),
+            read_output(child.stderr.take().unwrap(), stream.clone()),
+        ];
+        Ok(Self {
+            child,
+            readers,
+            stream,
+            started: Instant::now(),
+            stopping: None,
+            exited: None,
+            scope_stop_sent: false,
+            scope: None,
+            _wrapper: wrapper,
+            _locks: locks,
+            summary: Summary {
+                id: session_id,
+                runtime: adapter.name.clone(),
+                runtime_id: adapter.id.clone(),
+                revision: adapter.revision.clone(),
+                graphics_mode: settings.mode.clone(),
+                kind,
+                started,
+                seconds: 0,
+                outcome: "Starting".into(),
+                exit_code: None,
+                metrics: Metrics::default(),
+                synthetic: mock,
+            },
+        })
+    }
+
+    pub fn poll(&mut self) -> io::Result<bool> {
+        if let Some(status) = self.child.try_wait()? {
+            let elapsed = self.exited.get_or_insert_with(Instant::now).elapsed();
+            // The scope can outlive its leader briefly. Keep the locks until its
+            // processes exit and give the log readers time to drain.
+            if let Some((unit, path)) = &self.scope
+                && scope_populated(path)
+            {
+                if elapsed >= Duration::from_secs(3) && !self.scope_stop_sent {
+                    stop_scope(unit)?;
+                    self.scope_stop_sent = true;
+                }
+                return Ok(false);
+            }
+            if elapsed < Duration::from_secs(3) && self.readers.iter().any(|r| !r.is_finished()) {
+                return Ok(false);
+            }
+            self.summary.outcome = if self.stopping.is_some() {
+                "Stopped"
+            } else if status.success() {
+                "Completed"
+            } else {
+                "Failed"
+            }
+            .into();
+            self.summary.exit_code = status.code();
+            self.summary.seconds = self.started.elapsed().as_secs();
+            self.summary.metrics = self.stream.lock().unwrap().session_metrics();
+            return Ok(true);
+        }
+        let pid = self.child.id();
+        if self.scope.is_none() && !self.summary.synthetic {
+            self.scope = child_scope(pid);
+        }
+        if let Some(stopping) = self.stopping {
+            self.summary.outcome = "Stopping".into();
+            if let Some((unit, _)) = &self.scope {
+                if !self.scope_stop_sent {
+                    stop_scope(unit)?;
+                    self.scope_stop_sent = true;
+                }
+            } else if stopping.elapsed().as_secs() >= 6 {
+                self.child.kill()?;
+            }
+        } else if self.summary.synthetic || self.scope.is_some() {
+            self.summary.outcome = "Running".into();
+        }
+        self.summary.seconds = self.started.elapsed().as_secs();
+        if let Some((_, cgroup)) = &self.scope {
+            let mut stream = self.stream.lock().unwrap();
+            stream.metrics.ram_bytes = memory_used(&cgroup.join("memory.current"));
+            stream.metrics.vram_bytes =
+                memory_used(&Path::new(MEMORY_DEVICE).join("mem_info_vram_used"));
+            stream.metrics.gtt_bytes =
+                memory_used(&Path::new(MEMORY_DEVICE).join("mem_info_gtt_used"));
+        }
+        if self.summary.synthetic {
+            let variation = self.summary.seconds % 11 * 12 * 1024 * 1024;
+            let mut stream = self.stream.lock().unwrap();
+            stream.metrics.ram_bytes = Some(8 * 1024 * 1024 * 1024 + variation);
+            stream.metrics.vram_bytes = Some(6 * 1024 * 1024 * 1024 + variation);
+            stream.metrics.gtt_bytes = Some(480 * 1024 * 1024 + variation);
+        }
+        let stream = self.stream.lock().unwrap();
+        self.summary.metrics = stream.metrics.clone();
+        if stream
+            .last_present
+            .is_none_or(|last| last.elapsed().as_secs() > 3)
+        {
+            self.summary.metrics.real_fps = None;
+            self.summary.metrics.generated_fps = None;
+            self.summary.metrics.frame_ms = None;
+        }
+        Ok(false)
+    }
+
+    pub fn game_pid(&self) -> Option<u32> {
+        if self.summary.synthetic && self.summary.outcome == "Running" {
+            return Some(self.child.id());
+        }
+        let (_, path) = self.scope.as_ref()?;
+        let pids = fs::read_to_string(path.join("cgroup.procs")).ok()?;
+        pids.lines()
+            .filter_map(|line| line.parse::<u32>().ok())
+            .find(|pid| {
+                fs::read_to_string(format!("/proc/{pid}/comm"))
+                    .is_ok_and(|comm| comm.trim() == "main")
+            })
+    }
+
+    pub fn logs(&self) -> Vec<String> {
+        self.stream.lock().unwrap().logs.iter().cloned().collect()
+    }
+
+    pub fn stop(&mut self) -> Result<(), String> {
+        if self.stopping.is_some() {
+            return Ok(());
+        }
+        let exited = self.child.try_wait().map_err(|e| e.to_string())?.is_some();
+        let pid = self.child.id();
+        if self.scope.is_none() && !exited {
+            self.scope = child_scope(pid);
+        }
+        if let Some((unit, scope)) = &self.scope {
+            if !exited || scope_populated(scope) {
+                stop_scope(unit).map_err(|e| e.to_string())?;
+                self.scope_stop_sent = true;
+            }
+        } else if !exited {
+            // Before the scope is created, only this owned process group is signaled.
+            if unsafe { libc::kill(-(pid as i32), libc::SIGTERM) } != 0 {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::ESRCH) {
+                    return Err(error.to_string());
+                }
+            }
+        }
+        self.stopping = Some(Instant::now());
+        self.summary.outcome = "Stopping".into();
+        Ok(())
+    }
+
+    pub fn trigger_capture(&self, games: &Path) -> Result<(), String> {
+        if self.summary.kind != LaunchKind::Capture
+            || self.summary.outcome != "Running"
+            || self.scope.is_none()
+        {
+            return Err("An armed GPU capture session must be running".into());
+        }
+        let captures =
+            storage::checked_dir(games, Path::new("victory-xmem-runtime-97c995c-fg/captures"))
+                .map_err(|e| e.to_string())?;
+        let current = fs::canonicalize(captures.join("current")).map_err(|e| e.to_string())?;
+        if current.parent() != Some(&fs::canonicalize(captures).map_err(|e| e.to_string())?)
+            || fs::metadata(&current).map_err(|e| e.to_string())?.mtime()
+                < self.summary.started as i64
+        {
+            return Err("The capture directory does not belong to this session".into());
+        }
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(current.join("trigger"))
+            .map_err(|e| format!("Cannot create capture trigger: {e}"))?;
+        Ok(())
+    }
+}
+
+pub fn mock_worker(generated: bool) {
+    println!("Synthetic runtime started. No game files or GPU are in use.");
+    for frame in 1..=2400 {
+        let regular_interval = 13_800 + (frame * 419 % 2400);
+        let interval = if generated {
+            regular_interval / 2
+        } else {
+            regular_interval
+        };
+        let kind = if generated && frame % 2 == 0 {
+            "gen"
+        } else {
+            "real"
+        };
+        println!(
+            "present timing frame={frame} rendered={frame} status=0 interval_us=Some({interval}) kind={kind}"
+        );
+        if frame % 240 == 0 {
+            println!("Synthetic checkpoint {frame}");
+        }
+        thread::sleep(Duration::from_micros(interval));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn metrics_keep_generated_rate_separate_and_require_evidence() {
+        let mut stream = Stream::default();
+        for _ in 0..5 {
+            stream.push("present timing rendered=1 status=0 interval_us=16000".into());
+        }
+        assert!(stream.metrics.real_fps.is_none());
+        for count in 0..5 {
+            stream.push(clean_line(b"\x1b[3mpresent timing\x1b[0m rendered=1 status=0 interval_us=Some(8000) generated=100 kind=real"));
+            stream.push(format!(
+                "present timing rendered=1 status=0 interval_us=Some(8000) generated={} kind=gen",
+                101 + count
+            ));
+        }
+        assert_eq!(stream.metrics.real_fps, Some(62.5));
+        assert_eq!(stream.metrics.generated_fps, Some(62.5));
+        assert_eq!(stream.metrics.frame_ms, Some(16.0));
+    }
+}

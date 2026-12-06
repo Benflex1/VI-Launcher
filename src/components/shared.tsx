@@ -1,0 +1,67 @@
+import { ChevronDown, CircleAlert, LoaderCircle } from 'lucide-react'
+import type { ComponentProps, ReactNode } from 'react'
+import { Button } from './ui/button'
+import { cn } from '@/lib/utils'
+import type { Preset, Settings, Runtime } from '@/lib/api'
+
+export type Run = (action: () => Promise<void>, label?: string) => Promise<void>
+
+export const presets: Preset[] = ['Quality', 'Balanced', 'Performance', 'Custom']
+
+export const formatBytes = (bytes: number | null | undefined) => {
+  if (bytes == null) return '—'
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`
+  if (bytes < 1024 ** 3) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`
+  return `${(bytes / 1024 ** 3).toFixed(2)} GiB`
+}
+
+export const formatDate = (seconds: number) => new Date(seconds * 1000).toLocaleString(undefined, {
+  dateStyle: 'medium', timeStyle: 'short',
+})
+
+export const duration = (seconds: number) => seconds >= 60
+  ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`
+
+export const metric = (value: number | null | undefined, unit = '') => value == null
+  ? '—' : `${value.toFixed(1)}${unit && ` ${unit}`}`
+
+export function resolvePreset(runtime: Runtime, current: Settings, preset: Preset): Settings {
+  if (preset === 'Custom') return { ...current, preset }
+  return {
+    preset,
+    mode: runtime.presets[preset],
+    options: Object.fromEntries(runtime.options.map(option => [option.id, option.default])),
+  }
+}
+
+export function Header({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
+  return <header className="page-header">
+    <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
+    {actions && <div className="actions">{actions}</div>}
+  </header>
+}
+
+export function Select({ className, children, ...props }: ComponentProps<'select'>) {
+  return <span className={cn('select-wrap', className)}>
+    <select {...props}>{children}</select><ChevronDown size={15} aria-hidden />
+  </span>
+}
+
+export function Row({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return <div className="setting-row"><div><strong>{title}</strong>{description && <p>{description}</p>}</div>{children}</div>
+}
+
+export function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
+  return <div className={cn('notice', error && 'notice-error')} role={error ? 'alert' : 'status'}>
+    <CircleAlert size={16} aria-hidden /><span>{children}</span>
+  </div>
+}
+
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="empty"><strong>{title}</strong>{children && <p>{children}</p>}</div>
+}
+
+export function BusyButton({ busy, children, ...props }: ComponentProps<typeof Button> & { busy?: boolean }) {
+  return <Button {...props} disabled={props.disabled || busy}>{busy && <LoaderCircle className="animate-spin" />}{children}</Button>
+}

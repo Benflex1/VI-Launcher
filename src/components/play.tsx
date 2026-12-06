@@ -1,0 +1,86 @@
+import { Activity, ArrowUpRight, AudioLines, Blocks, Check, ChevronRight, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, WifiOff } from 'lucide-react'
+import type { Runtime, Setup, Status, Settings } from '@/lib/api'
+import { Button } from './ui/button'
+import { duration, Empty, Header, metric, Notice, presets, Select } from './shared'
+import type { Preset } from '@/lib/api'
+
+interface Props {
+  setup: Setup
+  runtime: Runtime | undefined
+  settings: Settings | undefined
+  status: Status
+  pending: boolean
+  onRuntime: (id: string) => void
+  onPreset: (preset: Preset) => void
+  onPlay: () => void
+  onStop: () => void
+  onDiagnostics: () => void
+}
+
+export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onStop, onDiagnostics }: Props) {
+  const last = status.history.find(session => session.runtimeId === runtime?.id)
+  const active = status.active
+  const healthy = setup.health.every(([, ok]) => ok)
+  const currentMode = runtime?.modes.find(mode => mode.id === settings?.mode)
+  const issue = runtime?.launchIssue || status.external || (!setup.mock && !healthy && 'Host requirements need attention. See System below.')
+  const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
+
+  return <>
+    <Header title="Play" actions={<div className="session-state"><i className={active ? 'live' : ''} />{sessionState}</div>} />
+    <section className="hero" aria-label="Session controls">
+      <div className="hero-content">
+        <p className="eyebrow"><Gamepad2 size={16} /> Xbox Series compatibility</p>
+        <h2>Game session</h2>
+        <p className="hero-description">{active ? `${active.runtime} · ${status.gamePid ? 'Process active' : 'Waiting for game process'} · ${duration(active.seconds)} elapsed` : 'Choose a runtime and graphics preset to get started.'}</p>
+        <div className="actions hero-actions">
+          <Button size="lg" className="play-button" onClick={onPlay} disabled={pending || Boolean(active || issue) || !runtime}>
+            <Play fill="currentColor" /> Play
+          </Button>
+          <Button size="lg" variant="outline" className="stop-button" onClick={onStop} disabled={pending || !active || active.outcome === 'Stopping'}>
+            <Square size={14} /> Stop
+          </Button>
+        </div>
+      </div>
+    </section>
+    {issue && <Notice error>{issue}</Notice>}
+    {runtime && settings ? <section className="launch-bar" aria-label="Launch configuration">
+      <label><span><Blocks size={15} /> Runtime</span>
+        <Select value={runtime.id} onChange={event => onRuntime(event.target.value)} disabled={pending || Boolean(active)}>
+          {setup.runtimes.map(build => <option value={build.id} key={build.id}>{build.name}</option>)}
+        </Select>
+      </label>
+      <label><span><Cpu size={15} /> Graphics preset</span>
+        <Select value={settings.preset} onChange={event => onPreset(event.target.value as Preset)} disabled={pending || Boolean(active)}>
+          {presets.map(preset => <option key={preset}>{preset}</option>)}
+        </Select>
+      </label>
+      <div className="launch-cache"><span><HardDrive size={15} /> Shader cache</span><strong>
+        <i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}
+      </strong></div>
+    </section> : <Empty title="No compatible runtime found">Install an audited CNF or VIctory-xmem build to enable Play.</Empty>}
+    <div className="play-bottom">
+      <section className="panel last-session">
+        <div className="section-title"><h2><Activity size={18} /> Last session</h2>
+          <Button variant="ghost" size="sm" onClick={onDiagnostics}>Diagnostics <ArrowUpRight size={14} /></Button>
+        </div>
+        <div className="stat-strip">
+          <div><span>Real FPS</span><strong>{metric(last?.metrics.realFps)}</strong></div>
+          <div><span>Frame time</span><strong>{metric(last?.metrics.frameMs, 'ms')}</strong></div>
+          <div><span>Duration</span><strong>{last ? duration(last.seconds) : '—'}</strong></div>
+        </div>
+        <p className="panel-note"><Clock3 size={14} />{last ? `${last.outcome} · ${last.kind}` : 'No sessions recorded for this build.'}</p>
+      </section>
+      <section className="panel system-panel" aria-label="System">
+        <div className="section-title"><h2><ShieldCheck size={18} /> System</h2><span className={healthy ? 'good' : 'attention'}>{healthy ? 'Ready' : 'Check required'}</span></div>
+        {setup.mock ? <p className="panel-note"><Cpu size={15} /> Synthetic runtime and telemetry</p> : <>
+          <p className="panel-note"><WifiOff size={15} /> Network isolated · read-only game mount</p>
+          <p className="panel-note"><AudioLines size={15} /> 22 GiB memory cap · swap disabled</p>
+        </>}
+        <details className="health"><summary>Host checks <ChevronRight size={14} /></summary>
+          {setup.health.map(([name, ok]) => <p key={name}>{ok ? <Check size={14} /> : <Square size={12} />}{name}<span>{ok ? 'Available' : 'Missing'}</span></p>)}
+        </details>
+      </section>
+    </div>
+    {currentMode && <p className="current-mode">{currentMode.output.replace('x', ' × ')} · {currentMode.upscaler}{currentMode.quality !== 'Fixed' && ` ${currentMode.quality}`} · Frame generation {currentMode.frameGeneration}</p>}
+  </>
+}

@@ -1,0 +1,315 @@
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read};
+use std::path::Path;
+
+pub const CONTRACT_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+pub enum Family {
+    Cnf,
+    Victory,
+    Mock,
+}
+
+impl Family {
+    pub fn lock(self) -> Option<&'static str> {
+        match self {
+            Self::Cnf => Some("cnf-larp.lock"),
+            Self::Victory => Some("victory-97c995c.lock"),
+            Self::Mock => None,
+        }
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mode {
+    pub id: String,
+    pub output: String,
+    pub internal: String,
+    pub upscaler: String,
+    pub quality: String,
+    pub frame_generation: String,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OptionSpec {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    #[serde(skip_serializing)]
+    pub env: String,
+    pub default: String,
+    pub values: BTreeMap<String, String>,
+    pub advanced: bool,
+    #[serde(default)]
+    pub requires_frame_generation: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub enum Preset {
+    Quality,
+    #[default]
+    Balanced,
+    Performance,
+    Custom,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Settings {
+    pub preset: Preset,
+    pub mode: String,
+    pub options: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Marker {
+    pub path: String,
+    pub line: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Recording {
+    pub wrapper: String,
+    pub hash: String,
+    pub modes: Vec<String>,
+    pub unsupported_options: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Adapter {
+    pub version: u32,
+    pub id: String,
+    pub family: Family,
+    pub name: String,
+    pub revision: String,
+    pub provenance: String,
+    pub wrapper: String,
+    pub wrapper_hash: String,
+    pub binary: String,
+    pub binary_hash: String,
+    pub cache_root: String,
+    pub cache_compatibility: String,
+    pub profile: String,
+    pub save_path: String,
+    pub modes: Vec<Mode>,
+    pub presets: BTreeMap<String, String>,
+    pub options: Vec<OptionSpec>,
+    #[serde(default)]
+    pub fixed_env: BTreeMap<String, String>,
+    pub marker: Option<Marker>,
+    pub ray_tracing: Option<String>,
+    #[serde(default)]
+    pub experimental: bool,
+    #[serde(default)]
+    pub shared_save_risk: bool,
+    pub recording: Option<Recording>,
+    #[serde(default)]
+    pub capture: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeView<'a> {
+    pub id: &'a str,
+    pub family: Family,
+    pub name: &'a str,
+    pub revision: &'a str,
+    pub provenance: &'a str,
+    pub hash: Option<String>,
+    pub expected_hash: &'a str,
+    pub cache_compatibility: &'a str,
+    pub cache: &'static str,
+    pub launch_issue: Option<String>,
+    pub experimental: bool,
+    pub ray_tracing: Option<&'a str>,
+    pub profile: &'a str,
+    pub modes: &'a [Mode],
+    pub presets: &'a BTreeMap<String, String>,
+    pub options: &'a [OptionSpec],
+    pub recording_modes: &'a [String],
+    pub recording_unsupported_options: &'a [String],
+    pub capture: bool,
+}
+
+pub fn hash_file(path: &Path) -> io::Result<String> {
+    let mut sha = Sha256::new();
+    let mut file = crate::storage::regular_file(path)?;
+    io::copy(&mut file, &mut sha)?;
+    Ok(format!("{:x}", sha.finalize()))
+}
+
+pub fn reviewed_script(path: &Path, expected: &str) -> Result<Vec<u8>, String> {
+    let mut script = Vec::new();
+    crate::storage::regular_file(path)
+        .and_then(|file| file.take(128 * 1024).read_to_end(&mut script))
+        .map_err(|e| format!("Cannot read audited wrapper: {e}"))?;
+    if format!("{:x}", Sha256::digest(&script)) != expected {
+        return Err(
+            "Wrapper changed since review. Launch is disabled until the adapter is reviewed."
+                .into(),
+        );
+    }
+    Ok(script)
+}
+
+impl Adapter {
+    pub fn defaults(&self) -> Settings {
+        Settings {
+            preset: Preset::Balanced,
+            mode: self.presets["Balanced"].clone(),
+            options: self
+                .options
+                .iter()
+                .map(|o| (o.id.clone(), o.default.clone()))
+                .collect(),
+        }
+    }
+
+    pub fn validate<'a>(&'a self, settings: &Settings) -> Result<&'a Mode, String> {
+        let mode = self
+            .modes
+            .iter()
+            .find(|mode| mode.id == settings.mode)
+            .ok_or("Unsupported graphics combination")?;
+        for (id, value) in &settings.options {
+            if !self
+                .options
+                .iter()
+                .any(|o| &o.id == id && o.values.contains_key(value))
+            {
+                return Err(format!("Unsupported value for {id}"));
+            }
+        }
+        let preset = match settings.preset {
+            Preset::Quality => "Quality",
+            Preset::Balanced => "Balanced",
+            Preset::Performance => "Performance",
+            Preset::Custom => return Ok(mode),
+        };
+        let defaults = self.defaults();
+        if self.presets[preset] != settings.mode || settings.options != defaults.options {
+            return Err(
+                "The named preset does not match these settings. Select Custom for overrides."
+                    .into(),
+            );
+        }
+        Ok(mode)
+    }
+
+    pub fn cache_status(&self, games: &Path) -> &'static str {
+        if self.family == Family::Mock {
+            return "Synthetic";
+        }
+        if let Some(marker) = &self.marker {
+            let compatible = fs::read_to_string(games.join(&marker.path))
+                .is_ok_and(|value| value.lines().any(|line| line == marker.line));
+            if !compatible {
+                return "Incompatible";
+            }
+        }
+        let populated = |part| {
+            fs::read_dir(games.join(&self.cache_root).join(part))
+                .is_ok_and(|mut entries| entries.any(|entry| entry.is_ok()))
+        };
+        if populated("shaders") && populated("pipelines") {
+            "Present"
+        } else {
+            "Incomplete"
+        }
+    }
+
+    pub fn view(&self, games: &Path) -> RuntimeView<'_> {
+        let real = self.family != Family::Mock;
+        let hash = real
+            .then(|| hash_file(&games.join(&self.binary)).ok())
+            .flatten();
+        let cache = self.cache_status(games);
+        let launch_issue = if !real {
+            None
+        } else if hash.as_deref() != Some(&self.binary_hash) {
+            Some(if hash.is_none() {
+                "Runtime executable is missing".into()
+            } else {
+                "Runtime executable hash differs from the reviewed build".into()
+            })
+        } else if self.shared_save_risk {
+            Some("This experimental wrapper shares Final saves. Launch is disabled until it has an isolated save profile.".into())
+        } else if cache == "Incompatible" {
+            Some("The expected cache compatibility marker is missing".into())
+        } else {
+            reviewed_script(&games.join(&self.wrapper), &self.wrapper_hash).err()
+        };
+        let recording = self.recording.as_ref().filter(|recording| {
+            real && reviewed_script(&games.join(&recording.wrapper), &recording.hash).is_ok()
+        });
+        RuntimeView {
+            id: &self.id,
+            family: self.family,
+            name: &self.name,
+            revision: &self.revision,
+            provenance: &self.provenance,
+            hash,
+            expected_hash: &self.binary_hash,
+            cache_compatibility: &self.cache_compatibility,
+            cache,
+            launch_issue,
+            experimental: self.experimental,
+            ray_tracing: self.ray_tracing.as_deref(),
+            profile: &self.profile,
+            modes: &self.modes,
+            presets: &self.presets,
+            options: &self.options,
+            recording_modes: recording.map_or(&[], |rec| &rec.modes),
+            recording_unsupported_options: recording.map_or(&[], |rec| &rec.unsupported_options),
+            capture: self.capture
+                && real
+                && games
+                    .join("victory-xmem-build-97c995c/deps/mesa-inst-sqtt")
+                    .is_dir(),
+        }
+    }
+}
+
+pub fn roster(mock: bool) -> Vec<Adapter> {
+    let manifests = [
+        include_str!("../adapters/cnf-v116.json"),
+        include_str!("../adapters/cnf-481.json"),
+        include_str!("../adapters/victory-final.json"),
+        include_str!("../adapters/victory-base.json"),
+        include_str!("../adapters/victory-hwrt.json"),
+        include_str!("../adapters/victory-stage.json"),
+    ];
+    let mut roster: Vec<Adapter> = manifests
+        .iter()
+        .map(|manifest| {
+            let adapter: Adapter = serde_json::from_str(manifest).expect("bundled adapter schema");
+            assert_eq!(adapter.version, CONTRACT_VERSION);
+            adapter
+        })
+        .collect();
+    if mock {
+        // Keep the entire dev session on synthetic data, even when real installs exist.
+        let mut sample = roster.remove(0);
+        sample.id = "mock".into();
+        sample.family = Family::Mock;
+        sample.name = "CNF · Mock runtime".into();
+        sample.revision = "Synthetic dataset".into();
+        sample.provenance = "VI Launcher development fixture".into();
+        sample.cache_compatibility = "Mock adapter v1".into();
+        sample.profile = "mock".into();
+        sample.save_path = "mock-saves".into();
+        sample.binary_hash.clear();
+        sample.recording = None;
+        return vec![sample];
+    }
+    roster
+}

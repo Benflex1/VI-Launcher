@@ -1,0 +1,559 @@
+use crate::{
+    adapters::{Family, hash_file},
+    storage,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Benchmark {
+    id: String,
+    variant: String,
+    workload: String,
+    backend: String,
+    pacing: String,
+    profile: String,
+    valid: bool,
+    fps: Option<f64>,
+    one_percent_low: Option<f64>,
+    source: String,
+    exe_hash: String,
+    cache_set: String,
+}
+
+fn field(value: &Value, pointer: &str) -> String {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .chars()
+        .take(500)
+        .collect()
+}
+
+pub fn benchmarks(games: &Path) -> Vec<Benchmark> {
+    let dir = games.join("victory-bench/runs");
+    let Ok(items) = fs::read_dir(dir) else {
+        return vec![];
+    };
+    let mut items: Vec<_> = items
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .collect();
+    items.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
+    items
+        .into_iter()
+        .filter_map(|entry| {
+            let id = entry.file_name().to_str()?.to_owned();
+            if !storage::id(&id) {
+                return None;
+            }
+            let value: Value = storage::json(&entry.path().join("result.json")).ok()?;
+            let coherent = value
+                .pointer("/measurement/coherence/coherent")
+                .and_then(Value::as_bool)
+                != Some(false);
+            Some(Benchmark {
+                id,
+                variant: field(&value, "/variant"),
+                workload: field(&value, "/workload"),
+                backend: field(&value, "/request/backend"),
+                pacing: field(&value, "/request/pacing"),
+                profile: field(&value, "/request/profile"),
+                valid: value["valid"].as_bool().unwrap_or(false),
+                fps: value
+                    .pointer("/measurement/reported_fps")
+                    .and_then(Value::as_f64)
+                    .or_else(|| {
+                        coherent
+                            .then(|| {
+                                value
+                                    .pointer("/measurement/frame_times/average_fps")
+                                    .and_then(Value::as_f64)
+                            })
+                            .flatten()
+                    }),
+                one_percent_low: if coherent {
+                    value
+                        .pointer("/measurement/frame_times/one_percent_low_fps")
+                        .and_then(Value::as_f64)
+                } else {
+                    None
+                },
+                source: field(&value, "/measurement/fps_source"),
+                exe_hash: field(&value, "/request/exe_sha256"),
+                cache_set: field(&value, "/request/cache_set"),
+            })
+        })
+        .take(80)
+        .collect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Artifact {
+    name: String,
+    kind: &'static str,
+    bytes: u64,
+    modified: u64,
+}
+
+pub fn artifacts(games: &Path) -> Vec<Artifact> {
+    let groups = [
+        ("cnf-eval/recordings", Some("input.jsonl"), "CNF input"),
+        (
+            "victory-bench/recordings",
+            Some("input.jsonl"),
+            "VIctory input",
+        ),
+        (
+            "victory-xmem-runtime-97c995c-fg/captures",
+            None,
+            "GPU capture",
+        ),
+    ];
+    let mut result = vec![];
+    for (relative, filename, kind) in groups {
+        let Ok(dir) = storage::checked_dir(games, Path::new(relative)) else {
+            continue;
+        };
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries
+            .flatten()
+            .take(200)
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        {
+            let path = entry.path();
+            let files: Vec<_> = if let Some(name) = filename {
+                vec![path.join(name)]
+            } else {
+                let Ok(files) = fs::read_dir(&path) else {
+                    continue;
+                };
+                files
+                    .flatten()
+                    .take(80)
+                    .map(|file| file.path())
+                    .filter(|file| file.extension().is_some_and(|ext| ext == "rgp"))
+                    .collect()
+            };
+            for file in files {
+                let Ok(metadata) = fs::symlink_metadata(&file) else {
+                    continue;
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let modified = metadata
+                    .modified()
+                    .ok()
+                    .and_then(|date| date.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |time| time.as_secs());
+                let name = if filename.is_some() {
+                    entry.file_name().to_string_lossy().into_owned()
+                } else {
+                    format!(
+                        "{}/{}",
+                        entry.file_name().to_string_lossy(),
+                        file.file_name().unwrap_or_default().to_string_lossy()
+                    )
+                };
+                result.push(Artifact {
+                    name,
+                    kind,
+                    bytes: metadata.len(),
+                    modified,
+                });
+            }
+        }
+    }
+    result.sort_by_key(|artifact| std::cmp::Reverse(artifact.modified));
+    result.truncate(100);
+    result
+}
+
+fn upstream(family: Family) -> Result<(&'static str, &'static str), String> {
+    match family {
+        Family::Cnf => Ok(("gamingwithhomie/larp", "&sha=linux-test")),
+        Family::Victory => Ok(("lobomfz/VIctory-xmem", "")),
+        Family::Mock => Err("Synthetic mode does not contact upstream services".into()),
+    }
+}
+
+fn curl(url: &str, max_bytes: u64, destination: Option<&Path>) -> Result<Vec<u8>, String> {
+    let mut command = Command::new("/usr/bin/curl");
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .stdin(Stdio::null())
+        .args([
+            "--disable",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--connect-timeout",
+            "6",
+            "--max-time",
+            "35",
+            "--max-filesize",
+            &max_bytes.to_string(),
+            "--user-agent",
+            "VI-Launcher/0.1",
+            "--request",
+            "GET",
+        ]);
+    if let Some(path) = destination {
+        command.arg("--output").arg(path);
+    }
+    let output = command
+        .arg(url)
+        .output()
+        .map_err(|e| format!("HTTPS client unavailable: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "Upstream request failed ({})",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(output.stdout)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    sha: String,
+    message: String,
+    date: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Release {
+    tag: String,
+    title: String,
+    notes: String,
+    date: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Upstream {
+    pub repo: &'static str,
+    changes: Vec<Change>,
+    releases: Vec<Release>,
+    release_error: Option<String>,
+}
+
+fn api_list(repo: &str, path: &str) -> Result<Vec<Value>, String> {
+    serde_json::from_slice(&curl(
+        &format!("https://api.github.com/repos/{repo}/{path}"),
+        1024 * 1024,
+        None,
+    )?)
+    .map_err(|e| format!("Invalid upstream response: {e}"))
+}
+
+pub fn check(family: Family) -> Result<Upstream, String> {
+    let (repo, branch) = upstream(family)?;
+    let changes = api_list(repo, &format!("commits?per_page=8{branch}"))?
+        .iter()
+        .map(|value| Change {
+            sha: field(value, "/sha"),
+            message: field(value, "/commit/message"),
+            date: field(value, "/commit/committer/date"),
+        })
+        .filter(|change| is_sha(&change.sha))
+        .collect();
+    let mut release_error = None;
+    let releases = match api_list(repo, "releases?per_page=5") {
+        Ok(releases) => releases
+            .iter()
+            .map(|value| Release {
+                tag: field(value, "/tag_name"),
+                title: field(value, "/name"),
+                notes: value["body"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .chars()
+                    .take(3000)
+                    .collect(),
+                date: field(value, "/published_at"),
+            })
+            .collect(),
+        Err(error) => {
+            release_error = Some(error);
+            vec![]
+        }
+    };
+    Ok(Upstream {
+        repo,
+        changes,
+        releases,
+        release_error,
+    })
+}
+
+fn is_sha(revision: &str) -> bool {
+    revision.len() == 40
+        && revision
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Staged {
+    revision: String,
+    sha256: String,
+    location: String,
+    workspace: Option<String>,
+}
+
+fn update_group(family: Family, app: &Path) -> Result<(&'static str, PathBuf), String> {
+    let (repo, _) = upstream(family)?;
+    Ok((repo, app.join("updates").join(repo.replace('/', "_"))))
+}
+
+fn checked_revision(revision: &str) -> Result<(), String> {
+    if !is_sha(revision) {
+        return Err("A full lowercase commit SHA is required".into());
+    }
+    Ok(())
+}
+
+pub fn staged(family: Family, app: &Path) -> Result<Vec<Staged>, String> {
+    if family == Family::Mock {
+        return Ok(vec![]);
+    }
+    let (_, group) = update_group(family, app)?;
+    let entries = match fs::read_dir(group) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(error) => return Err(error.to_string()),
+    };
+    let mut entries: Vec<_> = entries
+        .flatten()
+        .filter(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_file())
+                && entry
+                    .path()
+                    .file_stem()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(is_sha)
+                && entry.path().extension().is_some_and(|ext| ext == "json")
+        })
+        .collect();
+    entries.sort_by_key(|entry| {
+        std::cmp::Reverse(entry.metadata().ok().and_then(|m| m.modified().ok()))
+    });
+    Ok(entries
+        .into_iter()
+        .take(30)
+        .filter_map(|entry| storage::json(&entry.path()).ok())
+        .collect())
+}
+
+pub fn stage(family: Family, revision: &str, app: &Path) -> Result<Staged, String> {
+    let (repo, group) = update_group(family, app)?;
+    checked_revision(revision)?;
+    storage::private_dir(&app.join("updates")).map_err(|e| e.to_string())?;
+    storage::private_dir(&group).map_err(|e| e.to_string())?;
+    let _lock = storage::lock(&group.join("updates.lock"))
+        .map_err(|_| "Another update operation is active")?;
+    let dest = group.join(format!("{revision}.tar.gz"));
+    let tmp = tempfile::NamedTempFile::new_in(&group).map_err(|e| e.to_string())?;
+    curl(
+        &format!("https://codeload.github.com/{repo}/tar.gz/{revision}"),
+        128 * 1024 * 1024,
+        Some(tmp.path()),
+    )?;
+    tmp.as_file().sync_all().map_err(|e| e.to_string())?;
+    let sha256 = hash_file(tmp.path()).map_err(|e| e.to_string())?;
+    match tmp.persist_noclobber(&dest) {
+        Ok(_) => {}
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            if hash_file(&dest).map_err(|e| e.to_string())? != sha256 {
+                return Err("A different archive already exists for this commit".into());
+            }
+        }
+        Err(e) => return Err(e.to_string()),
+    }
+    let workspace = group.join(revision);
+    let meta = Staged {
+        revision: revision.into(),
+        sha256,
+        location: dest.display().to_string(),
+        workspace: workspace.is_dir().then(|| workspace.display().to_string()),
+    };
+    storage::write_json(&group.join(format!("{revision}.json")), &meta)
+        .map_err(|e| e.to_string())?;
+    Ok(meta)
+}
+
+fn verified_archive(group: &Path, revision: &str) -> Result<(Staged, PathBuf), String> {
+    checked_revision(revision)?;
+    let archive = group.join(format!("{revision}.tar.gz"));
+    let meta: Staged =
+        storage::json(&group.join(format!("{revision}.json"))).map_err(|e| e.to_string())?;
+    if meta.revision != revision || hash_file(&archive).map_err(|e| e.to_string())? != meta.sha256 {
+        return Err("The archive does not match the recorded download".into());
+    }
+    Ok((meta, archive))
+}
+
+pub fn prepare(family: Family, revision: &str, app: &Path) -> Result<Staged, String> {
+    let (repo, group) = update_group(family, app)?;
+    checked_revision(revision)?;
+    let _lock = storage::lock(&group.join("updates.lock"))
+        .map_err(|_| "The update directory is unavailable or busy")?;
+    let (mut meta, archive) = verified_archive(&group, revision)?;
+    let workspace = group.join(revision);
+    if !workspace.exists() {
+        let temp = tempfile::tempdir_in(&group).map_err(|e| e.to_string())?;
+        for dir in ["reviewed-source", "target", "output"] {
+            storage::private_dir(&temp.path().join(dir)).map_err(|e| e.to_string())?;
+        }
+        let instructions = format!(
+            "VI Launcher build workspace
+
+Repository: {repo}
+Revision: {revision}
+Archive: {}
+Archive SHA-256: {}
+
+Inspect the staged archive before unpacking it into reviewed-source.
+Use a separately reviewed, sandboxed build recipe and direct build products to target.
+Place the x64 Windows runtime at output/runtime.exe for static inspection.
+Only a separately reviewed adapter can activate an installation.
+",
+            archive.display(),
+            meta.sha256
+        );
+        fs::write(temp.path().join("BUILD.txt"), instructions).map_err(|e| e.to_string())?;
+        fs::rename(temp.path(), &workspace).map_err(|e| e.to_string())?;
+    }
+    let checked = storage::checked_dir(&group, Path::new(revision)).map_err(|e| e.to_string())?;
+    meta.workspace = Some(checked.display().to_string());
+    storage::write_json(&group.join(format!("{revision}.json")), &meta)
+        .map_err(|e| e.to_string())?;
+    Ok(meta)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    revision: String,
+    sha256: String,
+    bytes: u64,
+}
+
+fn inspect_executable(path: &Path, revision: &str) -> Result<Candidate, String> {
+    let mut file = storage::regular_file(path).map_err(|e| e.to_string())?;
+    let bytes = file.metadata().map_err(|e| e.to_string())?.len();
+    if !(64..=512 * 1024 * 1024).contains(&bytes) {
+        return Err("Candidate executable size is outside the inspection limits".into());
+    }
+    let mut dos = [0; 64];
+    file.read_exact(&mut dos).map_err(|e| e.to_string())?;
+    let offset = u32::from_le_bytes(dos[60..64].try_into().unwrap()) as u64;
+    if &dos[..2] != b"MZ" || offset < 64 || offset + 26 > bytes {
+        return Err("Candidate does not contain a valid PE header".into());
+    }
+    let mut pe = [0; 26];
+    file.seek(SeekFrom::Start(offset))
+        .and_then(|_| file.read_exact(&mut pe))
+        .map_err(|e| e.to_string())?;
+    let characteristics = u16::from_le_bytes(pe[22..24].try_into().unwrap());
+    if &pe[..4] != b"PE\0\0"
+        || pe[4..6] != [0x64, 0x86]
+        || pe[24..26] != [0x0b, 0x02]
+        || characteristics & 0x0002 == 0
+        || characteristics & 0x2000 != 0
+    {
+        return Err("Candidate must be an x64 PE32+ executable".into());
+    }
+    file.rewind().map_err(|e| e.to_string())?;
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    if std::io::copy(&mut file.take(bytes + 1), &mut hasher).map_err(|e| e.to_string())? != bytes {
+        return Err("Candidate executable changed during inspection".into());
+    }
+    Ok(Candidate {
+        revision: revision.into(),
+        sha256: format!("{:x}", hasher.finalize()),
+        bytes,
+    })
+}
+
+pub fn validate_candidate(family: Family, revision: &str, app: &Path) -> Result<Candidate, String> {
+    let (_, group) = update_group(family, app)?;
+    checked_revision(revision)?;
+    let _lock = storage::lock(&group.join("updates.lock"))
+        .map_err(|_| "The update directory is unavailable or busy")?;
+    verified_archive(&group, revision)?;
+    let output = storage::checked_dir(&group, &Path::new(revision).join("output"))
+        .map_err(|e| e.to_string())?;
+    inspect_executable(&output.join("runtime.exe"), revision)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn creates_an_isolated_workspace_and_only_inspects_candidate_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let revision = "0436029000000000000000000000000000000000";
+        let (_, group) = update_group(Family::Cnf, dir.path()).unwrap();
+        storage::private_dir(&group).unwrap();
+        let archive = group.join(format!("{revision}.tar.gz"));
+        fs::write(&archive, b"inert fixture").unwrap();
+        let manifest = Staged {
+            revision: revision.into(),
+            sha256: hash_file(&archive).unwrap(),
+            location: archive.display().to_string(),
+            workspace: None,
+        };
+        storage::write_json(&group.join(format!("{revision}.json")), &manifest).unwrap();
+        let workspace = prepare(Family::Cnf, revision, dir.path())
+            .unwrap()
+            .workspace
+            .unwrap();
+        assert_eq!(staged(Family::Cnf, dir.path()).unwrap().len(), 1);
+        let executable = Path::new(&workspace).join("output/runtime.exe");
+        fs::write(&executable, b"#!/usr/bin/bash").unwrap();
+        assert!(validate_candidate(Family::Cnf, revision, dir.path()).is_err());
+        let mut pe = [0u8; 128];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[60] = 64;
+        pe[64..68].copy_from_slice(b"PE\0\0");
+        pe[68..70].copy_from_slice(&[0x64, 0x86]);
+        pe[86] = 2;
+        pe[88..90].copy_from_slice(&[0x0b, 0x02]);
+        fs::write(&executable, pe).unwrap();
+        assert_eq!(
+            validate_candidate(Family::Cnf, revision, dir.path())
+                .unwrap()
+                .bytes,
+            128
+        );
+        fs::write(&archive, b"modified input").unwrap();
+        assert!(validate_candidate(Family::Cnf, revision, dir.path()).is_err());
+    }
+
+    #[test]
+    fn only_fixed_sources_and_full_lowercase_commits() {
+        assert!(is_sha("0436029000000000000000000000000000000000"));
+        assert!(!is_sha("../shell"));
+        assert!(!is_sha(&"A".repeat(40)));
+        assert!(upstream(Family::Mock).is_err());
+    }
+}
