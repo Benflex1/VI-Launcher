@@ -192,6 +192,7 @@ export const api = {
   cnfSnapshot: (id: string) => invoke<CnfSnapshot>('cnf_telemetry_snapshot', { id }),
   importCnf: (id: string) => invoke<Session[]>('import_cnf_telemetry', { id }),
   minimize: () => invoke<boolean>('minimize_launcher'),
+  window: (action: 'drag' | 'minimize' | 'maximize' | 'close') => invoke<void>('window_control', { action }),
   select: (id: string) => invoke<void>('select_runtime', { id }),
   rollback: () => invoke<void>('rollback_runtime'),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),

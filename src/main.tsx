@@ -1,4 +1,4 @@
-import { Activity, Boxes, Download, Gamepad2, HardDrive, ShieldCheck, SlidersHorizontal, X, PanelTopClose } from 'lucide-react'
+import { Activity, Boxes, Download, Gamepad2, HardDrive, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, type Kind, type Preset, type Settings, type Setup, type Status } from './lib/api'
@@ -23,6 +23,9 @@ const pages = [
 ] as const
 type Page = typeof pages[number]['title']
 
+const isControl = (target: EventTarget) => target instanceof Element && Boolean(target.closest('button, a, input, select, summary'))
+const windowAction = (action: Parameters<typeof api.window>[0]) => void api.window(action).catch(() => undefined)
+
 const initialStatus: Status = { gamePid: null, active: null, history: [], logs: [], external: null, notice: null }
 
 function App() {
@@ -36,6 +39,13 @@ function App() {
   const busy = useRef(false)
   const scroll = useRef<HTMLElement>(null)
   const wasPreparing = useRef(false)
+  const [maximized, setMaximized] = useState(false)
+  useEffect(() => {
+    const check = () => setMaximized(window.innerWidth >= screen.availWidth && window.innerHeight >= screen.availHeight)
+    check()
+    window.addEventListener('resize', check)
+    return () => window.removeEventListener('resize', check)
+  }, [])
   const refreshSetup = useCallback(async () => {
     const data = await api.setup()
     if (data.version !== 1) throw new Error('Unsupported runtime adapter contract.')
@@ -135,9 +145,10 @@ function App() {
   const dirty = Boolean(draft && settings && (draft.preset !== settings.preset || draft.mode !== settings.mode ||
     runtime?.options.some(option => draft.options[option.id] !== settings.options[option.id])))
 
-  return <div className="shell" data-page={page.toLowerCase()}>
+  return <div className="shell" data-page={page.toLowerCase()} data-maximized={maximized || undefined}>
     <div className="backdrop" aria-hidden><div className="backdrop-art" /></div>
-    <header className="topbar">
+    <header className="topbar" onDoubleClick={event => { if (!isControl(event.target)) windowAction('maximize') }}
+      onMouseDown={event => { if (event.button === 0 && event.detail === 1 && !isControl(event.target)) windowAction('drag') }}>
       <div className="brand">
         <div className="brand-mark" aria-hidden>VI</div>
         <div><strong>Launcher</strong><span>Xbox Series runtimes</span></div>
@@ -159,6 +170,11 @@ function App() {
         </div>
         <Button className="tray-button" variant="ghost" size="icon" onClick={() => void run(async () => { await api.minimize() })}
           aria-label="Minimize launcher" title="Minimize launcher"><PanelTopClose /></Button>
+        <div className="window-controls">
+          <Button variant="ghost" size="icon" onClick={() => windowAction('minimize')} aria-label="Minimize window" title="Minimize"><Minus /></Button>
+          <Button variant="ghost" size="icon" onClick={() => windowAction('maximize')} aria-label="Maximize window" title="Maximize"><Square className="maximize-icon" /></Button>
+          <Button variant="ghost" size="icon" className="window-close" onClick={() => windowAction('close')} aria-label="Close window" title="Close"><X /></Button>
+        </div>
       </div>
     </header>
     <main ref={scroll}><div className="content" key={page}>

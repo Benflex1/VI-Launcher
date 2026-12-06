@@ -1044,6 +1044,7 @@ fn main() -> Result<()> {
         .invoke_handler(tauri::generate_handler![
             setup_data,
             tray::minimize_launcher,
+            tray::window_control,
             rescan_runtimes,
             session_status,
             session_trace,

@@ -20,7 +20,7 @@
 :root {
   color-scheme: dark;
   color: var(--color-foreground);
-  background: var(--color-background);
+  background: transparent;
   font-family: "Inter Variable", "Inter", "Segoe UI", system-ui, sans-serif;
   font-synthesis: none;
   font-size: 15px;
@@ -67,7 +67,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; min-width: 650px; background: var(--bg); }
+body { margin: 0; min-width: 650px; background: transparent; }
 button, select, summary { cursor: pointer; }
 button:disabled, select:disabled { cursor: default; }
 button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, pre:focus-visible {
@@ -93,7 +93,12 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   grid-template-rows: 68px minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
+  background: var(--bg);
+  border: 1px solid #ffffff1f;
+  border-radius: var(--window-radius);
 }
+.shell[data-maximized] { --window-radius: 0px; border: 0; }
+:root { --window-radius: 14px; }
 .backdrop { position: absolute; inset: 0; z-index: -1; overflow: hidden; background: var(--bg); }
 .backdrop-art {
   position: absolute;
@@ -235,6 +240,10 @@ nav button[aria-current]::after { opacity: 1; transform: none; }
 .host-chip strong { display: block; color: #f1e4f3; font-size: 11.5px; font-weight: 650; white-space: nowrap; }
 .host-chip span { display: block; margin-top: 1px; color: var(--soft-text); font-size: 10.5px; white-space: nowrap; }
 .tray-button { color: var(--color-muted); }
+.window-controls { display: flex; align-items: center; gap: 2px; margin-right: -6px; padding-left: 8px; border-left: 1px solid var(--line); }
+.window-controls button { width: 32px; height: 32px; color: var(--color-muted); }
+.window-controls .maximize-icon { width: 13px; height: 13px; }
+.window-controls .window-close:hover { color: #fff; background: #e8335a; }
 
 /* ───────── Content ───────── */
 
@@ -663,7 +672,7 @@ main { position: relative; overflow: auto; }
 }
 .confirm-dialog[open] { animation: toast-in .4s var(--ease) both; }
 .confirm-dialog::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--vice-x); }
-.confirm-dialog::backdrop { background: #0b0012cc; backdrop-filter: blur(8px); }
+.confirm-dialog::backdrop { background: #0b0012cc; backdrop-filter: blur(8px); border-radius: 14px; }
 .confirm-dialog h2 { font-size: 22px; font-weight: 850; line-height: 1.15; letter-spacing: -.01em; }
 .confirm-dialog p { margin: 10px 0 20px; color: var(--color-muted); font-size: 14px; }
 .confirm-dialog .actions { justify-content: end; }

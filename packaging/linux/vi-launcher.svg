@@ -12,11 +12,11 @@
       <stop offset="1" stop-color="#ffae47"/>
     </linearGradient>
     <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
-      <feDropShadow dx="0" dy="11" stdDeviation="27" flood-color="#c9349b" flood-opacity=".35"/>
+      <feDropShadow dx="0" dy="0" stdDeviation="27" flood-color="#c9349b" flood-opacity=".35"/>
     </filter>
   </defs>
   <rect x="4" y="4" width="248" height="248" rx="57" fill="#12001d"/>
-  <g transform="translate(41.4 184.8) scale(.165 -.165)" fill="url(#brand)" filter="url(#glow)">
+  <g transform="translate(36.4 185.8) scale(.165 -.165)" fill="url(#brand)" filter="url(#glow)">
     <path d="M261 0 17 688H253L348 370Q352 357 359.0 332.0Q366 307 374.5 279.0Q383 251 389 228H397Q403 249 411.0 276.0Q419 303 426.5 328.5Q434 354 438 370L534 688H760L517 0Z"/>
     <path transform="translate(738 0)" d="M74 0V688H295V0Z"/>
   </g>

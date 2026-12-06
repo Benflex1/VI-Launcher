@@ -72,3 +72,24 @@ pub fn minimize_launcher(app: AppHandle) -> Result<bool, String> {
     .map_err(|error| error.to_string())?;
     Ok(has_tray)
 }
+
+#[tauri::command]
+pub fn window_control(app: AppHandle, action: &str) -> Result<(), String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or("Launcher window is unavailable")?;
+    match action {
+        "drag" => window.start_dragging(),
+        "minimize" => window.minimize(),
+        "maximize" => {
+            if window.is_maximized().map_err(|error| error.to_string())? {
+                window.unmaximize()
+            } else {
+                window.maximize()
+            }
+        }
+        "close" => window.close(),
+        _ => return Err(format!("Unknown window action: {action}")),
+    }
+    .map_err(|error| error.to_string())
+}
