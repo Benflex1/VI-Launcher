@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 const MAX_LOGS: usize = 350;
 const MAX_LINE: u64 = 8192;
-const MEMORY_DEVICE: &str = "/sys/class/drm/renderD128/device";
+pub const MEMORY_DEVICE: &str = "/sys/class/drm/renderD128/device";
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub enum LaunchKind {

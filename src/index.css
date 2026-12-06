@@ -843,3 +843,18 @@ kbd {
 .usage-bar { display: block; height: 3px; margin-top: 8px; border-radius: 99px; background: #ffffff12; overflow: hidden; }
 .usage-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--vice-x); }
 .row-value small { margin-left: 2px; color: var(--color-muted); }
+
+/* Before you play */
+.preflight { padding: 20px 24px; }
+.preflight ul { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.preflight li { display: flex; gap: 10px; min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: #ffffff06; }
+.preflight li svg { flex: none; margin-top: 1px; }
+.preflight li strong { display: block; font-size: 13px; font-weight: 650; }
+.preflight li p { margin-top: 3px; color: var(--soft-text); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.preflight-ok svg { color: var(--teal); }
+.preflight-warn { border-color: #ffb45840 !important; }
+.preflight-warn svg { color: var(--gold); }
+.preflight-fail { border-color: #ff668066 !important; background: #33081f80 !important; }
+.preflight-fail svg { color: var(--danger); }
+@media (max-width: 1100px) { .preflight ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .preflight ul { grid-template-columns: 1fr; } }

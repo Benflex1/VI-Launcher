@@ -1,7 +1,8 @@
-import { Activity, ArrowUpRight, AudioLines, Blocks, Check, ChevronRight, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, WifiOff } from 'lucide-react'
-import type { Runtime, Setup, Status, Settings } from '@/lib/api'
+import { Activity, ArrowUpRight, AudioLines, Blocks, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert, WifiOff } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { api, type Preflight, type Runtime, type Setup, type Status, type Settings } from '@/lib/api'
 import { Button } from './ui/button'
-import { availablePresets, duration, Empty, metric, Notice, Select } from './shared'
+import { availablePresets, duration, Empty, formatBytes, formatDate, metric, Notice, Select } from './shared'
 import type { Preset } from '@/lib/api'
 
 interface Props {
@@ -35,7 +36,9 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     currentMode.quality === 'Fixed' ? currentMode.upscaler : `${currentMode.upscaler} ${currentMode.quality}`,
     currentMode.frameGeneration === 'Off' ? 'Frame generation off' : `${currentMode.frameGeneration} ${optionLabel('fg-generator') ?? 'frame generation'}`,
   ].filter((part): part is string => Boolean(part))
-  const issue = runtime?.launchIssue || status.external || (!setup.mock && !healthy && 'Host requirements need attention. See System below.')
+  const preflight = usePreflight(runtime?.id, Boolean(active))
+  const blocking = preflight?.checks.find(check => check.state === 'Fail')
+  const issue = runtime?.launchIssue || status.external || (!setup.mock && !healthy && 'Host requirements need attention. See System below.') || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
 
   return <>
@@ -102,9 +105,12 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
         <strong className="field-value"><i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}</strong>
         {runtime.shaderPreparation
           ? <button type="button" className="field-hint field-action" disabled={pending || Boolean(active || issue)} onClick={onPrepare}>Prepare shaders</button>
-          : <p className="field-hint">{runtime.cacheCompatibility}</p>}
+          : <p className="field-hint" title={runtime.cacheCompatibility}>{preflight?.cache?.files
+            ? `${formatBytes(preflight.cache.bytes)}${preflight.cache.updated ? ` · updated ${formatDate(preflight.cache.updated)}` : ''}`
+            : runtime.cacheCompatibility}</p>}
       </div>
     </section> : <Empty title="No compatible runtime found">Install an audited CNF or VIctory-xmem build to enable Play.</Empty>}
+    {runtime && !active && preflight && <PreflightPanel preflight={preflight} />}
     <div className="play-bottom">
       <section className="panel last-session">
         <div className="section-title"><h2><Activity size={18} /> Last session</h2>
@@ -129,4 +135,51 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
       </section>
     </div>
   </>
+}
+
+const PREFLIGHT_INTERVAL = 15_000
+
+/** Polls the pre-launch checks while the page is visible and no session runs. */
+function usePreflight(runtime: string | undefined, active: boolean) {
+  const [preflight, setPreflight] = useState<Preflight | null>(null)
+  useEffect(() => {
+    if (!runtime || active) return
+    let canceled = false
+    let timer: ReturnType<typeof setTimeout>
+    const poll = async () => {
+      try {
+        if (document.visibilityState === 'visible') {
+          const next = await api.preflight()
+          if (!canceled) setPreflight(next)
+        }
+      } catch {
+        // Keep the last result. A failed probe never blocks Play on its own.
+      } finally {
+        if (!canceled) timer = setTimeout(poll, PREFLIGHT_INTERVAL)
+      }
+    }
+    void poll()
+    return () => { canceled = true; clearTimeout(timer) }
+  }, [runtime, active])
+  return preflight?.runtime === runtime ? preflight : null
+}
+
+const stateIcon = { Ok: CircleCheck, Warn: TriangleAlert, Fail: CircleX }
+
+function PreflightPanel({ preflight }: { preflight: Preflight }) {
+  const attention = preflight.checks.filter(check => check.state !== 'Ok').length
+  return <section className="panel preflight" aria-label="Before you play">
+    <div className="section-title"><h2>Before you play</h2>
+      <span className={attention ? 'attention' : 'good'}>{attention ? `${attention} to check` : 'All clear'}</span>
+    </div>
+    <ul>
+      {preflight.checks.map(check => {
+        const Icon = stateIcon[check.state]
+        return <li key={check.id} className={`preflight-${check.state.toLowerCase()}`}>
+          <Icon size={17} aria-label={check.state === 'Ok' ? 'Ready' : check.state === 'Warn' ? 'Warning' : 'Blocking'} />
+          <div><strong>{check.label}</strong><p>{check.detail}</p></div>
+        </li>
+      })}
+    </ul>
+  </section>
 }

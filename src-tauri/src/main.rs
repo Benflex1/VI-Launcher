@@ -1,6 +1,7 @@
 mod adapters;
 mod builder;
 mod coordination;
+mod preflight;
 mod research;
 mod session;
 mod sidecar;
@@ -92,6 +93,8 @@ struct Engine {
     active: Option<Active>,
     external_at: Instant,
     operation: Arc<AtomicBool>,
+    /// Shader cache walks by adapter ID, dropped whenever a session ends.
+    cache_details: BTreeMap<String, (Instant, Option<preflight::CacheDetails>)>,
     _instance: storage::Lock,
 }
 
@@ -155,6 +158,7 @@ impl Engine {
             active: None,
             external_at: Instant::now(),
             operation: Arc::new(AtomicBool::new(false)),
+            cache_details: BTreeMap::new(),
             _instance: instance,
             status: Status {
                 game_pid: None,
@@ -229,6 +233,7 @@ impl Engine {
             self.status.game_pid = active.game_pid();
             self.status.logs = active.logs();
             if finished {
+                self.cache_details.clear();
                 let active = self.active.take().unwrap();
                 self.status.active = None;
                 self.status.game_pid = None;
@@ -726,6 +731,62 @@ async fn restore_backup(
     tauri::async_runtime::spawn_blocking(run)
         .await
         .map_err(err)?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Preflight {
+    runtime: String,
+    checks: Vec<preflight::Check>,
+    cache: Option<preflight::CacheDetails>,
+}
+
+const CACHE_DETAILS_TTL: Duration = Duration::from_secs(300);
+
+#[tauri::command]
+async fn preflight(app: State<'_, App>) -> Result<Preflight> {
+    let (adapter, games, mock, memo) = {
+        let state = engine(app.inner())?;
+        let adapter = state.adapter(&state.prefs.selected)?.clone();
+        let memo = state
+            .cache_details
+            .get(&adapter.id)
+            .filter(|(at, _)| at.elapsed() < CACHE_DETAILS_TTL)
+            .map(|(_, details)| details.clone());
+        (adapter, state.games.clone(), state.mock, memo)
+    };
+    let id = adapter.id.clone();
+    let (checks, cache, fresh) = tauri::async_runtime::spawn_blocking(move || {
+        let fresh = memo.is_none();
+        let cache = memo.unwrap_or_else(|| {
+            (!mock)
+                .then(|| preflight::cache_details(&games.join(&adapter.cache_root)))
+                .flatten()
+        });
+        let status = adapter.cache_status(&games);
+        let devices = fs::read_to_string("/proc/bus/input/devices").ok();
+        let meminfo = fs::read_to_string("/proc/meminfo").ok();
+        let checks = vec![
+            preflight::game_files(&games, mock),
+            preflight::controller(devices.as_deref()),
+            preflight::memory(meminfo.as_deref()),
+            preflight::video_memory(Path::new(session::MEMORY_DEVICE)),
+            preflight::shader_cache(&adapter, status, cache.as_ref()),
+        ];
+        (checks, cache, fresh)
+    })
+    .await
+    .map_err(err)?;
+    if fresh {
+        engine(app.inner())?
+            .cache_details
+            .insert(id.clone(), (Instant::now(), cache.clone()));
+    }
+    Ok(Preflight {
+        runtime: id,
+        checks,
+        cache,
+    })
 }
 
 #[tauri::command]
@@ -1317,6 +1378,7 @@ fn main() -> Result<()> {
             inspect_backup,
             restore_backup,
             delete_backup,
+            preflight,
             set_snapshot_limit,
             disk_usage,
             delete_staged_update,
