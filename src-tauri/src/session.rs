@@ -63,6 +63,16 @@ pub struct Metrics {
     pub host_psi_full: Option<f64>,
     #[serde(default)]
     pub frame_stats: telemetry::FrameStats,
+    #[serde(default)]
+    pub peaks: telemetry::Peaks,
+    #[serde(default)]
+    pub cpu_prep_ms: Option<f64>,
+    #[serde(default)]
+    pub runtime_memory: Option<telemetry::RuntimeMemory>,
+    #[serde(default)]
+    pub periodic_fps: bool,
+    #[serde(default)]
+    pub total_hitches: Option<u64>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -117,12 +127,16 @@ pub struct Summary {
     pub progress: Option<Progress>,
     #[serde(default)]
     pub pre_session_backup: bool,
+    #[serde(default)]
+    pub has_trace: bool,
 }
 
 #[derive(Default)]
 struct Stream {
     logs: VecDeque<String>,
     presents: VecDeque<(u64, bool)>,
+    window_us: u64,
+    window_real: usize,
     real_frames: VecDeque<u64>,
     since_real: Option<u64>,
     generated_evidence: bool,
@@ -131,6 +145,13 @@ struct Stream {
     total_frames: u64,
     total_generated: u64,
     last_present: Option<Instant>,
+    report: Option<(Instant, telemetry::PerfReport)>,
+    reported_fps_sum: f64,
+    reported_fps_count: u64,
+    time_origin: Option<Instant>,
+    trace: telemetry::Trace,
+    swap_in_window: Option<u64>,
+    swap_out_window: Option<u64>,
     metrics: Metrics,
 }
 
@@ -139,29 +160,43 @@ impl Stream {
         if let Some(progress) = Progress::parse(&line) {
             self.progress = Some(progress);
         }
-        let field = |key: &str| {
-            line.split_whitespace().find_map(|part| {
-                let (name, value) = part.split_once('=')?;
-                (name == key).then_some(value)
-            })
+        let at_ms = || {
+            self.time_origin
+                .map_or(0, |time| elapsed_ms(time.elapsed()))
         };
-        let interval = field("interval_us").and_then(|value| {
-            value
-                .strip_prefix("Some(")
-                .and_then(|value| value.strip_suffix(')'))
-                .unwrap_or(value)
-                .parse::<u64>()
-                .ok()
-        });
+        if let Some(report) = telemetry::perf_report(&line) {
+            if let Some(fps) = report.real_fps
+                && report.draws.is_none_or(|draws| draws >= 500)
+            {
+                self.reported_fps_sum += fps;
+                self.reported_fps_count += 1;
+            }
+            self.report = Some((Instant::now(), report));
+        }
+        if let Some(memory) = telemetry::runtime_memory(&line, at_ms()) {
+            self.metrics.runtime_memory = Some(memory);
+        }
         let cnf_present = line.contains("larp_bench::present") && line.contains("present_timing");
-        let kind = match field("kind") {
+        let field = |key| telemetry::field(&line, key);
+        let other_present = line.contains("present timing");
+        let interval = (cnf_present || other_present)
+            .then(|| field("interval_us"))
+            .flatten()
+            .and_then(|value| {
+                value
+                    .strip_prefix("Some(")
+                    .and_then(|value| value.strip_suffix(')'))
+                    .unwrap_or(value)
+                    .parse::<u64>()
+                    .ok()
+            });
+        let kind = match interval.and_then(|_| field("kind")) {
             Some("\"real\"" | "real") => Some(true),
             Some("\"gen\"" | "gen") => Some(false),
             _ if cnf_present => Some(true),
             _ => None,
         };
-        if (cnf_present
-            || (line.contains("present timing") && matches!(field("status"), Some("0" | "0x0"))))
+        if (cnf_present || (other_present && matches!(field("status"), Some("0" | "0x0"))))
             && let Some(interval) = interval.filter(|v| (100..=5_000_000).contains(v))
             && let Some(real) = kind
         {
@@ -171,6 +206,11 @@ impl Stream {
                 *time += interval;
                 if real {
                     self.real_frames.push_back(*time);
+                    let total = self.metrics.total_hitches.get_or_insert(0);
+                    if *time >= 50_000 {
+                        *total += 1;
+                        self.trace.record_hitch(at_ms(), *time);
+                    }
                     if self.real_frames.len() > 2048 {
                         self.real_frames.pop_front();
                     }
@@ -179,18 +219,23 @@ impl Stream {
             if real {
                 self.since_real = Some(0);
             }
-            self.generated_evidence |= !cnf_present;
+            self.generated_evidence |= !cnf_present || !real;
             self.presents.push_back((interval, real));
+            self.window_us += interval;
+            self.window_real += usize::from(real);
             self.total_us += interval;
             self.total_frames += u64::from(real);
             self.total_generated += u64::from(!real);
             self.last_present = Some(Instant::now());
-            if self.presents.len() > 90 {
-                self.presents.pop_front();
+            if self.presents.len() > 90
+                && let Some((old_interval, old_real)) = self.presents.pop_front()
+            {
+                self.window_us -= old_interval;
+                self.window_real -= usize::from(old_real);
             }
             if self.presents.len() >= 5 {
-                let elapsed: u64 = self.presents.iter().map(|(us, _)| us).sum();
-                let real = self.presents.iter().filter(|(_, real)| *real).count();
+                let elapsed = self.window_us;
+                let real = self.window_real;
                 let generated = self.presents.len() - real;
                 self.metrics.real_fps = Some(real as f64 * 1_000_000.0 / elapsed as f64);
                 self.metrics.frame_ms = (real > 0).then(|| elapsed as f64 / real as f64 / 1000.0);
@@ -214,9 +259,69 @@ impl Stream {
             metrics.generated_fps = self
                 .generated_evidence
                 .then(|| self.total_generated as f64 * 1_000_000.0 / self.total_us as f64);
+        } else if self.reported_fps_count != 0 {
+            metrics.real_fps = Some(self.reported_fps_sum / self.reported_fps_count as f64);
+            metrics.frame_ms = None;
+            metrics.periodic_fps = true;
+        }
+        metrics.cpu_prep_ms = self.report.and_then(|(_, report)| report.cpu_prep_ms);
+        metrics
+    }
+
+    fn live_metrics(&self) -> Metrics {
+        let mut metrics = self.metrics.clone();
+        let report = self
+            .report
+            .filter(|(at, _)| at.elapsed() < Duration::from_secs(12));
+        metrics.cpu_prep_ms = report.and_then(|(_, value)| value.cpu_prep_ms);
+        if self
+            .last_present
+            .is_none_or(|last| last.elapsed() > Duration::from_secs(3))
+        {
+            metrics.real_fps = report.and_then(|(_, value)| value.real_fps);
+            metrics.frame_ms = report.and_then(|(_, value)| value.frame_ms);
+            metrics.periodic_fps = metrics.real_fps.is_some();
+            metrics.generated_fps = None;
         }
         metrics
     }
+
+    fn record_sample(&mut self, at_ms: u64, metrics: &Metrics) {
+        if self
+            .trace
+            .samples
+            .back()
+            .is_some_and(|sample| at_ms.saturating_sub(sample.at_ms) < telemetry::SAMPLE_PERIOD_MS)
+        {
+            return;
+        }
+        if metrics.ram_bytes.is_none()
+            && metrics.real_fps.is_none()
+            && metrics.cpu_prep_ms.is_none()
+        {
+            return;
+        }
+        self.trace.record_sample(telemetry::Sample {
+            at_ms,
+            real_fps: metrics.real_fps,
+            generated_fps: metrics.generated_fps,
+            frame_ms: metrics.frame_ms,
+            cpu_prep_ms: metrics.cpu_prep_ms,
+            ram_bytes: metrics.ram_bytes,
+            vram_bytes: metrics.vram_bytes,
+            gtt_bytes: metrics.gtt_bytes,
+            host_available: metrics.host_available,
+            host_psi_full: metrics.host_psi_full,
+            host_psi_some: metrics.host_psi_some,
+            swap_in_pages: self.swap_in_window.take(),
+            swap_out_pages: self.swap_out_window.take(),
+            runtime_memory: metrics.runtime_memory.clone(),
+        });
+    }
+}
+
+fn elapsed_ms(duration: Duration) -> u64 {
+    duration.as_millis().min(u128::from(u64::MAX)) as u64
 }
 
 fn clean_line(line: &[u8]) -> String {
@@ -911,7 +1016,11 @@ impl Active {
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| e.to_string())?;
-        let stream = Arc::new(Mutex::new(Stream::default()));
+        let time_origin = Instant::now();
+        let stream = Arc::new(Mutex::new(Stream {
+            time_origin: Some(time_origin),
+            ..Stream::default()
+        }));
         let readers = vec![
             read_output(child.stdout.take().unwrap(), stream.clone()),
             read_output(child.stderr.take().unwrap(), stream.clone()),
@@ -920,7 +1029,7 @@ impl Active {
             child,
             readers,
             stream,
-            started: Instant::now(),
+            started: time_origin,
             stopping: None,
             exited: None,
             scope_stop_sent: false,
@@ -953,6 +1062,7 @@ impl Active {
                 synthetic: mock,
                 progress: None,
                 pre_session_backup,
+                has_trace: false,
             },
         })
     }
@@ -999,7 +1109,15 @@ impl Active {
                 ));
             }
             self.summary.seconds = self.started.elapsed().as_secs();
-            let stream = self.stream.lock().unwrap();
+            let mut stream = self.stream.lock().unwrap();
+            if let Some((_, cgroup)) = &self.scope {
+                stream
+                    .metrics
+                    .peaks
+                    .record(memory_used(&cgroup.join("memory.peak")), None, None);
+            }
+            let final_metrics = stream.live_metrics();
+            stream.record_sample(elapsed_ms(self.started.elapsed()), &final_metrics);
             self.summary.metrics = stream.session_metrics();
             self.summary.progress = stream.progress.clone();
             return Ok(true);
@@ -1050,6 +1168,11 @@ impl Active {
             metrics.gtt_bytes = memory_used(&device.join("mem_info_gtt_used"));
             metrics.vram_total = memory_used(&device.join("mem_info_vram_total"));
             metrics.gtt_total = memory_used(&device.join("mem_info_gtt_total"));
+            metrics.peaks.record(
+                memory_used(&cgroup.join("memory.peak")).max(metrics.ram_bytes),
+                metrics.vram_bytes,
+                metrics.gtt_bytes,
+            );
             let events = fs::read_to_string(cgroup.join("memory.events")).unwrap_or_default();
             self.oom_seen |= event_count(&events, "oom_kill") > 0;
             let psi = fs::read_to_string(cgroup.join("memory.pressure")).unwrap_or_default();
@@ -1079,21 +1202,29 @@ impl Active {
             metrics.host_available = Some(13 * 1024 * 1024 * 1024 - variation);
             metrics.host_psi_some = Some(0.38);
             metrics.host_psi_full = Some(0.06);
+            metrics.host_swap_in_pages = Some(variation / (24 * 1024 * 1024));
+            metrics.host_swap_out_pages = Some(0);
+            metrics
+                .peaks
+                .record(metrics.ram_bytes, metrics.vram_bytes, metrics.gtt_bytes);
         }
         let mut stream = self.stream.lock().unwrap();
         if due {
             stream.metrics.frame_stats = telemetry::frame_stats(stream.real_frames.iter().copied());
+            if let Some(pages) = stream.metrics.host_swap_in_pages {
+                let window = stream.swap_in_window.get_or_insert(0);
+                *window = window.saturating_add(pages);
+            }
+            if let Some(pages) = stream.metrics.host_swap_out_pages {
+                let window = stream.swap_out_window.get_or_insert(0);
+                *window = window.saturating_add(pages);
+            }
             self.sampled_at = Some(Instant::now());
         }
         self.summary.progress = stream.progress.clone();
-        self.summary.metrics = stream.metrics.clone();
-        if stream
-            .last_present
-            .is_none_or(|last| last.elapsed().as_secs() > 3)
-        {
-            self.summary.metrics.real_fps = None;
-            self.summary.metrics.generated_fps = None;
-            self.summary.metrics.frame_ms = None;
+        self.summary.metrics = stream.live_metrics();
+        if due {
+            stream.record_sample(elapsed_ms(self.started.elapsed()), &self.summary.metrics);
         }
         drop(stream);
         if due
@@ -1129,6 +1260,10 @@ impl Active {
 
     pub fn logs(&self) -> Vec<String> {
         self.stream.lock().unwrap().logs.iter().cloned().collect()
+    }
+
+    pub fn take_trace(&self) -> telemetry::Trace {
+        std::mem::take(&mut self.stream.lock().unwrap().trace)
     }
 
     pub fn stop(&mut self) -> Result<(), String> {
@@ -1237,7 +1372,8 @@ pub fn mock_worker(generated: bool) {
             println!("Synthetic runtime flushed its session and shut down.");
             return;
         }
-        let regular_interval = 13_800 + (frame * 419 % 2400);
+        let regular_interval =
+            13_800 + (frame * 419 % 2400) + if frame % 127 == 0 { 90_000 } else { 0 };
         let interval = if generated {
             regular_interval / 2
         } else {
@@ -1251,6 +1387,16 @@ pub fn mock_worker(generated: bool) {
         println!(
             "present timing frame={frame} rendered={frame} status=0 interval_us=Some({interval}) kind={kind}"
         );
+        if frame % 120 == 1 {
+            println!(
+                "INFO larp_gpu::host: 60.0 fps, 16.7 ms/frame ({} ms preparing: copies 0.1 ms 1.0 MB; 2.0 ms on the GPU), 603 draws/frame; dropped per frame: 0",
+                1.4 + (frame % 23) as f64 / 10.0
+            );
+            println!(
+                "INFO larp_gpu::shadow: mem_detail: texheap_heaps_mb=6144 texheap_taken_mb=4900 mips_kept_mb=0 views_shapes={} views_index=40000 views_ownerless=1 views_free=730",
+                41000 + frame
+            );
+        }
         if frame % 240 == 0 {
             println!("Synthetic checkpoint {frame}");
         }
@@ -1327,6 +1473,7 @@ mod tests {
                 synthetic: true,
                 progress: None,
                 pre_session_backup: false,
+                has_trace: false,
             },
             started: Instant::now(),
             stopping: None,
@@ -1434,6 +1581,28 @@ mod tests {
         assert_eq!(stream.metrics.real_fps, Some(62.5));
         assert_eq!(stream.metrics.generated_fps, None);
         assert!(Progress::parse("VI_PROGRESS 8 4 broken").is_none());
+    }
+
+    #[test]
+    fn periodic_fps_fills_missing_present_rate_without_inventing_hitches() {
+        let mut stream = Stream::default();
+        stream.push("INFO larp_gpu::host: 42.0 fps, 23.8 ms/frame (3.4 ms preparing: copies 0.1 ms 0.2 MB; 0.5 ms on the GPU)".into());
+        let metrics = stream.live_metrics();
+        assert_eq!(metrics.real_fps, Some(42.0));
+        assert_eq!(metrics.cpu_prep_ms, Some(3.4));
+        assert!(metrics.periodic_fps);
+        assert!(metrics.generated_fps.is_none());
+        assert!(metrics.total_hitches.is_none());
+        for n in 0..8 {
+            let interval = if n == 4 { 65_000 } else { 16_000 };
+            stream.push(format!(
+                "INFO larp_bench::present: present_timing frame={n} interval_us={interval}"
+            ));
+        }
+        let metrics = stream.live_metrics();
+        assert!(!metrics.periodic_fps);
+        assert_eq!(metrics.total_hitches, Some(1));
+        assert_eq!(stream.trace.hitches[0].frame_us, 65_000);
     }
 
     #[test]

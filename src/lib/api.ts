@@ -71,7 +71,37 @@ export type Metrics = {
   hostPsiSome: number | null
   hostPsiFull: number | null
   frameStats: { lowOne: number | null; lowTenth: number | null; hitches: number | null; samples: number }
+  peaks: MemoryPeaks
+  cpuPrepMs: number | null
+  runtimeMemory: RuntimeMemory | null
+  periodicFps: boolean
+  totalHitches: number | null
 }
+export type MemoryPeaks = { ramBytes: number | null; vramBytes: number | null; gttBytes: number | null }
+export type RuntimeMemory = {
+  atMs: number
+  heapMib: number | null
+  heapTakenMib: number | null
+  retainedMipMib: number | null
+  viewsShapes: number | null
+  viewsIndex: number | null
+  viewsOwnerless: number | null
+  viewsFree: number | null
+}
+export type TelemetrySample = MemoryPeaks & {
+  atMs: number
+  realFps: number | null
+  generatedFps: number | null
+  frameMs: number | null
+  cpuPrepMs: number | null
+  hostAvailable: number | null
+  hostPsiFull: number | null
+  hostPsiSome: number | null
+  swapInPages: number | null
+  swapOutPages: number | null
+  runtimeMemory: RuntimeMemory | null
+}
+export type SessionTrace = { samples: TelemetrySample[]; hitches: {atMs: number; frameUs: number}[] }
 export type Session = {
   id: string
   runtime: string
@@ -88,6 +118,7 @@ export type Session = {
   synthetic: boolean
   progress: { phase: string; completed: number; total: number } | null
   preSessionBackup: boolean
+  hasTrace: boolean
 }
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
@@ -126,6 +157,7 @@ export const api = {
   setup: () => invoke<Setup>('setup_data'),
   rescan: () => invoke<void>('rescan_runtimes'),
   status: (includeLogs = false) => invoke<Status>('session_status', { includeLogs }),
+  trace: (id: string) => invoke<SessionTrace | null>('session_trace', { id }),
   minimize: () => invoke<boolean>('minimize_launcher'),
   select: (id: string) => invoke<void>('select_runtime', { id }),
   rollback: () => invoke<void>('rollback_runtime'),

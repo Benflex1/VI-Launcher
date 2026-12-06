@@ -117,9 +117,13 @@ impl Engine {
             .as_ref()
             .is_ok_and(|prefs| prefs.version < PREFERENCES_VERSION);
         let mut prefs = stored.unwrap_or_default();
-        let mut history: Vec<Summary> =
-            storage::json(&data.join("sessions.json")).unwrap_or_default();
+        let stored_history = storage::json::<Vec<Summary>>(&data.join("sessions.json"));
+        let can_prune = stored_history.is_ok();
+        let mut history = stored_history.unwrap_or_default();
         history.truncate(50);
+        if can_prune {
+            prune_session_traces(&data, &history);
+        }
         let adapters = Self::detect(&games, mock, &mut prefs);
         if needs_migration {
             storage::write_json(&preferences_path, &prefs)
@@ -208,7 +212,7 @@ impl Engine {
             self.status.game_pid = active.game_pid();
             self.status.logs = active.logs();
             if finished {
-                let active = self.active.take().unwrap();
+                let mut active = self.active.take().unwrap();
                 self.status.active = None;
                 self.status.game_pid = None;
                 if active.summary.synthetic
@@ -225,12 +229,25 @@ impl Engine {
                         ));
                     }
                 }
+                let trace = active.take_trace();
+                if !trace.is_empty() {
+                    let path = self.data.join(format!("trace-{}.json", active.summary.id));
+                    match storage::write_json(&path, &trace) {
+                        Ok(()) => active.summary.has_trace = true,
+                        Err(error) => {
+                            self.status.notice =
+                                Some(format!("Cannot persist session telemetry: {error}"));
+                        }
+                    }
+                }
                 self.status.history.insert(0, active.summary);
                 self.status.history.truncate(50);
                 if let Err(error) =
                     storage::write_json(&self.data.join("sessions.json"), &self.status.history)
                 {
                     self.status.notice = Some(format!("Cannot persist session history: {error}"));
+                } else {
+                    prune_session_traces(&self.data, &self.status.history);
                 }
             }
         } else if self.external_at.elapsed() >= Duration::from_secs(5) {
@@ -321,6 +338,46 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+fn prune_session_traces(data: &Path, history: &[Summary]) {
+    let keep: BTreeSet<_> = history
+        .iter()
+        .filter(|session| session.has_trace)
+        .map(|session| session.id.as_str())
+        .collect();
+    if let Ok(entries) = fs::read_dir(data) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if let Some(id) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix("trace-"))
+                .and_then(|name| name.strip_suffix(".json"))
+                && storage::id(id)
+                && !keep.contains(id)
+                && entry.file_type().is_ok_and(|kind| kind.is_file())
+            {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn session_trace(app: State<'_, App>, id: String) -> Result<Option<telemetry::Trace>> {
+    let state = engine(&app)?;
+    let summary = state
+        .status
+        .history
+        .iter()
+        .find(|summary| summary.id == id && storage::id(&id))
+        .ok_or("Unknown completed session")?;
+    if !summary.has_trace {
+        return Ok(None);
+    }
+    storage::json(&state.data.join(format!("trace-{id}.json")))
+        .map(Some)
+        .map_err(err)
 }
 
 fn record_mock_benchmark(result: &Path, session: &Summary) -> Result<()> {
@@ -846,6 +903,20 @@ fn run_mock_smoke() -> Result<()> {
     if restored.status.history.len() != 3 {
         return Err("History did not persist".into());
     }
+    let play = restored
+        .status
+        .history
+        .iter()
+        .find(|job| job.kind == LaunchKind::Play)
+        .ok_or("Missing synthetic play history")?;
+    if !play.has_trace || play.metrics.peaks.ram_bytes.is_none() {
+        return Err("Synthetic monitoring peaks or time series did not persist".into());
+    }
+    let trace: telemetry::Trace =
+        storage::json(&restored.data.join(format!("trace-{}.json", play.id))).map_err(err)?;
+    if trace.samples.is_empty() {
+        return Err("Synthetic monitoring time series is empty".into());
+    }
     println!(
         "Synthetic play, backup, exclusive leases, telemetry, benchmarks, shader progress, cancellation and history passed."
     );
@@ -909,6 +980,7 @@ fn main() -> Result<()> {
             tray::minimize_launcher,
             rescan_runtimes,
             session_status,
+            session_trace,
             select_runtime,
             rollback_runtime,
             save_settings,

@@ -1,4 +1,152 @@
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+const SAMPLE_LIMIT: usize = 1_440;
+const HITCH_LIMIT: usize = 240;
+pub const SAMPLE_PERIOD_MS: u64 = 5_000;
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Peaks {
+    pub ram_bytes: Option<u64>,
+    pub vram_bytes: Option<u64>,
+    pub gtt_bytes: Option<u64>,
+}
+
+impl Peaks {
+    pub fn record(&mut self, ram: Option<u64>, vram: Option<u64>, gtt: Option<u64>) {
+        self.ram_bytes = self.ram_bytes.max(ram);
+        self.vram_bytes = self.vram_bytes.max(vram);
+        self.gtt_bytes = self.gtt_bytes.max(gtt);
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeMemory {
+    pub at_ms: u64,
+    pub heap_mib: Option<u64>,
+    pub heap_taken_mib: Option<u64>,
+    pub retained_mip_mib: Option<u64>,
+    pub views_shapes: Option<u64>,
+    pub views_index: Option<u64>,
+    pub views_ownerless: Option<u64>,
+    pub views_free: Option<u64>,
+}
+
+pub fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    line.split_whitespace().find_map(|part| {
+        let (name, value) = part.split_once('=')?;
+        (name == key).then_some(value)
+    })
+}
+
+pub fn runtime_memory(line: &str, at_ms: u64) -> Option<RuntimeMemory> {
+    let (_, payload) = line.split_once("larp_gpu::shadow:")?;
+    let (_, fields) = payload.split_once("mem_detail:")?;
+    let number = |name| field(fields, name)?.parse().ok();
+    let sample = RuntimeMemory {
+        at_ms,
+        heap_mib: number("texheap_heaps_mb"),
+        heap_taken_mib: number("texheap_taken_mb"),
+        retained_mip_mib: number("mips_kept_mb"),
+        views_shapes: number("views_shapes"),
+        views_index: number("views_index"),
+        views_ownerless: number("views_ownerless"),
+        views_free: number("views_free"),
+    };
+    (sample.heap_mib.is_some()
+        || sample.heap_taken_mib.is_some()
+        || sample.retained_mip_mib.is_some()
+        || sample.views_shapes.is_some()
+        || sample.views_index.is_some()
+        || sample.views_ownerless.is_some()
+        || sample.views_free.is_some())
+    .then_some(sample)
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct PerfReport {
+    pub real_fps: Option<f64>,
+    pub frame_ms: Option<f64>,
+    pub cpu_prep_ms: Option<f64>,
+    pub draws: Option<u64>,
+}
+
+pub fn perf_report(line: &str) -> Option<PerfReport> {
+    let (_, fields) = line.split_once("larp_gpu::host:")?;
+    let (fps, fields) = fields.trim_start().split_once(" fps, ")?;
+    let (frame, fields) = fields.split_once(" ms/frame (")?;
+    let (cpu, fields) = fields.split_once(" ms preparing:")?;
+    let number = |value: &str| {
+        value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|value| value.is_finite() && *value >= 0.0)
+    };
+    Some(PerfReport {
+        real_fps: number(fps),
+        frame_ms: number(frame),
+        cpu_prep_ms: number(cpu),
+        draws: fields
+            .split_once("), ")
+            .and_then(|(_, tail)| tail.split_once(" draws/frame")?.0.parse().ok()),
+    })
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sample {
+    pub at_ms: u64,
+    pub real_fps: Option<f64>,
+    pub generated_fps: Option<f64>,
+    pub frame_ms: Option<f64>,
+    pub cpu_prep_ms: Option<f64>,
+    pub ram_bytes: Option<u64>,
+    pub vram_bytes: Option<u64>,
+    pub gtt_bytes: Option<u64>,
+    pub host_available: Option<u64>,
+    pub host_psi_full: Option<f64>,
+    pub host_psi_some: Option<f64>,
+    pub swap_in_pages: Option<u64>,
+    pub swap_out_pages: Option<u64>,
+    pub runtime_memory: Option<RuntimeMemory>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hitch {
+    pub at_ms: u64,
+    pub frame_us: u64,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Trace {
+    pub samples: VecDeque<Sample>,
+    pub hitches: VecDeque<Hitch>,
+}
+
+impl Trace {
+    pub fn record_sample(&mut self, sample: Sample) {
+        if self.samples.len() == SAMPLE_LIMIT {
+            self.samples.pop_front();
+        }
+        self.samples.push_back(sample);
+    }
+
+    pub fn record_hitch(&mut self, at_ms: u64, frame_us: u64) {
+        if self.hitches.len() == HITCH_LIMIT {
+            self.hitches.pop_front();
+        }
+        self.hitches.push_back(Hitch { at_ms, frame_us });
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty() && self.hitches.is_empty()
+    }
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -58,6 +206,62 @@ pub fn psi_average(text: &str, level: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cnf_runtime_memory_retains_units_and_missing_fields() {
+        let sample = runtime_memory("INFO larp_gpu::shadow: mem_detail: texheap_heaps_mb=6432 texheap_taken_mb=6190 mips_kept_mb=0 views_shapes=145497 views_index=89211 views_ownerless=1 views_free=2", 900).unwrap();
+        assert_eq!(sample.at_ms, 900);
+        assert_eq!(sample.heap_mib, Some(6432));
+        assert_eq!(sample.retained_mip_mib, Some(0));
+        assert_eq!(sample.views_shapes, Some(145497));
+        assert_eq!(sample.views_ownerless, Some(1));
+        let partial = runtime_memory(
+            "INFO larp_gpu::shadow: mem_detail: views_free=nope views_index=44",
+            1000,
+        )
+        .unwrap();
+        assert_eq!(partial.views_index, Some(44));
+        assert_eq!(partial.views_free, None);
+        assert_eq!(partial.retained_mip_mib, None);
+        assert!(runtime_memory("INFO larp_gpu::host: mem_detail: views_index=44", 1000).is_none());
+    }
+
+    #[test]
+    fn trace_keeps_a_rolling_window_below_the_disk_read_limit() {
+        let mut trace = Trace::default();
+        for n in 0..1_500 {
+            trace.record_sample(Sample {
+                at_ms: n * SAMPLE_PERIOD_MS,
+                ram_bytes: Some(12 * 1024 * 1024 * 1024),
+                vram_bytes: Some(11 * 1024 * 1024 * 1024),
+                gtt_bytes: Some(10 * 1024 * 1024 * 1024),
+                cpu_prep_ms: Some(15.1),
+                runtime_memory: runtime_memory("larp_gpu::shadow: mem_detail: texheap_heaps_mb=6432 texheap_taken_mb=6190 mips_kept_mb=0 views_shapes=145497 views_index=89211 views_ownerless=1 views_free=2", n),
+                ..Sample::default()
+            });
+            trace.record_hitch(n * SAMPLE_PERIOD_MS, 76_001);
+        }
+        assert_eq!(trace.samples.len(), SAMPLE_LIMIT);
+        assert_eq!(trace.samples[0].at_ms, 60 * SAMPLE_PERIOD_MS);
+        assert_eq!(trace.hitches.len(), HITCH_LIMIT);
+        let data = serde_json::to_string_pretty(&trace).unwrap();
+        assert!(data.len() < 2 * 1024 * 1024, "{}", data.len());
+        let restored: Trace = serde_json::from_str(&data).unwrap();
+        assert_eq!(restored.samples.len(), SAMPLE_LIMIT);
+        assert_eq!(restored.hitches.back().unwrap().frame_us, 76_001);
+    }
+
+    #[test]
+    fn peak_memory_survives_drops_and_missing_teardown_counters() {
+        let mut peaks = Peaks::default();
+        peaks.record(Some(12), Some(3), Some(2));
+        peaks.record(Some(4), Some(11), Some(4));
+        peaks.record(None, Some(1), None);
+        assert_eq!(
+            (peaks.ram_bytes, peaks.vram_bytes, peaks.gtt_bytes),
+            (Some(12), Some(11), Some(4))
+        );
+    }
 
     #[test]
     fn slow_tail_and_hitches_require_real_frame_samples() {
