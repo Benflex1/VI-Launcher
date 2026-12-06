@@ -80,6 +80,9 @@ struct Engine {
 
 impl Engine {
     fn new(home: PathBuf, data: PathBuf, mock: bool) -> Result<Self> {
+        if mock {
+            storage::check_mock_root(&data, &home.join("Games")).map_err(err)?;
+        }
         storage::private_dir(&data).map_err(err)?;
         let instance = storage::lock(&data.join("instance.lock"))
             .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
@@ -138,9 +141,11 @@ impl Engine {
         let adapters: Vec<_> = adapters::roster(mock)
             .into_iter()
             .filter(|adapter| {
-                (mock && (adapter.id != "mock-candidate" || prefs.approved.contains(&adapter.id)))
-                    || games.join(&adapter.wrapper).is_file()
-                    || games.join(&adapter.binary).is_file()
+                if mock {
+                    adapter.id != "mock-candidate" || prefs.approved.contains(&adapter.id)
+                } else {
+                    games.join(&adapter.wrapper).is_file() || games.join(&adapter.binary).is_file()
+                }
             })
             .collect();
         for adapter in &adapters {
@@ -949,6 +954,36 @@ mod tests {
     }
 
     #[test]
+    fn mock_seeding_refuses_a_nested_link_into_runtime_data() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("mock");
+        let runtime = root.path().join("Games/cnf-eval");
+        fs::create_dir_all(&runtime).unwrap();
+        let fixture = data.join("fixture");
+        fs::create_dir_all(&fixture).unwrap();
+        symlink(&runtime, fixture.join("cnf-eval")).unwrap();
+
+        let result = Engine::new(root.path().to_owned(), data, true);
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(runtime).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn mock_data_root_cannot_be_created_under_games_through_an_alias() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let games = root.path().join("Games");
+        fs::create_dir(&games).unwrap();
+        let alias = root.path().join("alias");
+        symlink(&games, &alias).unwrap();
+
+        let result = Engine::new(root.path().to_owned(), alias.join("mock"), true);
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(games).unwrap().count(), 0);
+    }
+
+    #[test]
     fn mock_preferences_are_persisted_without_runtime_files() {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
@@ -959,6 +994,9 @@ mod tests {
             state.profile("mock").unwrap(),
             app.join("fixture/mock-saves")
         );
+        assert!(Engine::new(root.path().to_owned(), app.clone(), true).is_err());
+        drop(state);
+        assert!(Engine::new(root.path().to_owned(), app, true).is_ok());
     }
 
     #[test]

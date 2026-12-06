@@ -349,6 +349,10 @@ fn external_process(mock: bool) -> Option<&'static str> {
                 matches!(
                     name,
                     "vbench.py"
+                        | "mem-investigate.py"
+                        | "launch-cnf-v117.sh"
+                        | "launch-cnf-v116.sh"
+                        | "launch-cnf-record.sh"
                         | "replay-cnf.py"
                         | "openworld-suite.py"
                         | "smoke-test.py"
@@ -1242,6 +1246,91 @@ pub fn mock_worker(generated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn synthetic_session(app: &Path, script: &str) -> Active {
+        let adapter = crate::adapters::roster(true).remove(0);
+        Active {
+            child: Command::new("/usr/bin/bash")
+                .args(["-c", script])
+                .current_dir(app)
+                .process_group(0)
+                .spawn()
+                .unwrap(),
+            readers: Vec::new(),
+            stream: Arc::new(Mutex::new(Stream::default())),
+            summary: Summary {
+                id: "fixture".into(),
+                runtime: adapter.name,
+                runtime_id: adapter.id,
+                revision: adapter.revision,
+                graphics_mode: "fixture".into(),
+                kind: LaunchKind::Play,
+                started: storage::now(),
+                seconds: 0,
+                outcome: "Starting".into(),
+                exit_code: None,
+                explanation: None,
+                metrics: Metrics::default(),
+                synthetic: true,
+                progress: None,
+                pre_session_backup: false,
+            },
+            started: Instant::now(),
+            stopping: None,
+            exited: None,
+            scope_stop_sent: false,
+            scope_term_sent: false,
+            watchdog: None,
+            stop_grace: Duration::from_secs(10),
+            oom_seen: false,
+            sampled_at: None,
+            host_swap_sample: None,
+            scope: None,
+            _wrapper: None,
+            _locks: idle_locks(app, true).unwrap(),
+        }
+    }
+
+    #[test]
+    fn child_crash_records_the_signal_and_releases_the_lease_on_cleanup() {
+        let root = tempfile::tempdir().unwrap();
+        let mut active = synthetic_session(root.path(), "kill -KILL $$");
+        active.child.wait().unwrap();
+        assert!(active.poll().unwrap());
+        assert_eq!(active.summary.outcome, "Failed");
+        assert!(
+            active
+                .summary
+                .explanation
+                .as_deref()
+                .unwrap()
+                .contains("signal")
+        );
+        assert!(idle_locks(root.path(), true).is_err());
+        drop(active);
+        assert!(idle_locks(root.path(), true).is_ok());
+    }
+
+    #[test]
+    fn stubborn_child_is_signaled_gracefully_before_escalation() {
+        let root = tempfile::tempdir().unwrap();
+        let mut active = synthetic_session(root.path(), "trap '' TERM; touch ready; exec sleep 5");
+        for _ in 0..100 {
+            if root.path().join("ready").is_file() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(root.path().join("ready").is_file());
+        active.stop().unwrap();
+        assert!(!active.poll().unwrap());
+        assert!(active.child.try_wait().unwrap().is_none());
+        active.stopping = Some(Instant::now() - active.stop_grace);
+        active.poll().unwrap();
+        assert_eq!(active.child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(active.poll().unwrap());
+        assert_eq!(active.summary.outcome, "Stopped");
+    }
+
     #[test]
     fn cnf_watchdog_uses_two_spaced_critical_samples_and_resets() {
         let start = Instant::now();

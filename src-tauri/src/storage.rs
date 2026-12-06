@@ -63,6 +63,68 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
+// Resolve existing ancestors before any part of the mock root is created.
+fn projected_path(path: &Path) -> io::Result<PathBuf> {
+    for ancestor in path.ancestors() {
+        match fs::canonicalize(ancestor) {
+            Ok(base) => {
+                let suffix = path.strip_prefix(ancestor).map_err(io::Error::other)?;
+                if base.is_absolute()
+                    && suffix
+                        .components()
+                        .all(|c| matches!(c, Component::Normal(_)))
+                {
+                    return Ok(base.join(suffix));
+                }
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("Cannot resolve the mock data location"))
+}
+
+pub fn check_mock_root(path: &Path, games: &Path) -> io::Result<()> {
+    let resolved = projected_path(path)?;
+    let games = projected_path(games)?;
+    let overlaps = |other: &Path| resolved.starts_with(other) || other.starts_with(&resolved);
+    if overlaps(&games)
+        || (path
+            .file_name()
+            .is_some_and(|name| name == "vi-launcher-mock")
+            && overlaps(&projected_path(&path.with_file_name("vi-launcher"))?))
+    {
+        return Err(io::Error::other(
+            "Mock data must be separate from real launcher and runtime data",
+        ));
+    }
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => check_mock_entries(path, 0),
+        Ok(_) => Err(io::Error::other("Expected a real mock data directory")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn check_mock_entries(path: &Path, depth: u8) -> io::Result<()> {
+    if depth > 64 {
+        return Err(io::Error::other("Mock data is nested too deeply"));
+    }
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let metadata = entry.metadata()?;
+        if metadata.is_dir() {
+            check_mock_entries(&entry.path(), depth + 1)?;
+        } else if !metadata.is_file() || metadata.nlink() != 1 {
+            return Err(io::Error::other(
+                "Mock data contains a link or a special file",
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub struct Lock(File);
 
@@ -415,7 +477,14 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
     {
         return Err(io::Error::last_os_error());
     }
-    parent_fd.sync_all()?;
+    let parent_sync = parent_fd.sync_all();
+    let stage_sync = stage_fd.sync_all();
+    parent_sync.and(stage_sync).map_err(|error| {
+        io::Error::other(format!(
+            "The save profile was exchanged, but disk synchronization failed: {error}. The pre-restore backup is {}.",
+            previous.id
+        ))
+    })?;
     Ok(previous)
 }
 

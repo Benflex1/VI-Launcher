@@ -1,6 +1,8 @@
 # Real-runtime integration checklist
 
-v0.3.1 was verified with synthetic workloads only. Run the following checks after GPU access is available and the runtime agent has released the test window.
+v0.3.1 was verified with synthetic workloads only. Run the following checks after GPU access is available and the runtime agent has released the test window. Use disposable save profiles and isolated caches for fault injection.
+
+The current CNF Play wrapper, Record wrapper and executable differ from the hashes in the released adapter. The launcher blocks those operations for mismatched files. Review the current artifacts and their dependencies with the runtime agent before approving a new adapter pin, or use a separately retained copy of the exact reviewed artifacts. A matching checksum identifies reviewed bytes. Trust also depends on the review of those bytes, their provenance and their execution environment.
 
 ## Locking and watchdog handoff
 
@@ -14,12 +16,18 @@ For a new audited benchmark or shader recipe, use a foreground wrapper that hold
 
 - [x] Confirm the shared flock path, lock ordering and watchdog ownership with the runtime agent.
 - [ ] Reserve the GPU test window before validation.
+- [ ] Before launching from the installed package, verify each candidate's wrapper and executable against the reviewed adapter. Confirm a mismatch blocks both Play and Record. Verify sandbox isolation with the approved probe, including network isolation, read-only game mounts, writable mount boundaries, device exposure, cgroup memory limits and swap limits.
 - [ ] Review larp-amd or any other fork’s exact source provenance, build inputs, build recipe and wrapper. Verify offline game networking, read-only game mounts, device exposure, cgroup limits and isolated writable state. Register only after review.
 - [ ] For an update, record an exact source commit and independent audit report in the bundled adapter, pin the wrapper and executable, and check matching cache provenance. Verify a structurally valid but unmatched artifact stays staged.
 - [ ] Verify CNF and VIctory Play with the expected preset, actual render/output dimensions, preserved shader caches and the pre-session save snapshot. Confirm the snapshot is reused only while its bytes match.
 - [ ] Exercise simultaneous GUI and external commands in both directions. Check gameplay, cache preparation, benchmark, update and save operations all contend on the shared lease. Test legacy lock contention and two runtime families.
+- [ ] Kill a lease owner and verify acquisition works on the same lock file once all owners exit. Terminate the launcher during startup and during an active run, then reopen it. If work survives, verify the family lock or process scan blocks new work and save restoration until cleanup completes. Verify the reopened launcher leaves surviving work under its existing owner. Audit scope cleanup and the loss of GUI watchdog coverage after a forced launcher exit.
 - [ ] Validate graceful normal Stop, Stop while a runtime is starting and escalation on an owned stubborn process. Verify an unrelated game or shell stays untouched and the shared lease releases after cleanup.
+- [ ] Test a runtime crash both before and after scope discovery, including leaders that exit before descendants. Verify the exit explanation, retained logs, cleanup and subsequent launch eligibility. Confirm the pre-session backup remains readable after a crash.
 - [ ] Compare host RAM, PSI, cgroup memory, VRAM and GTT with their kernel counters. Trigger the watchdog’s own supported dry-run harness with an isolated target before testing real automatic termination. Audit that only one component owns stop escalation.
+- [ ] Test Play and Record separately for watchdog ownership. Confirm a single critical reading or a missing measurement cannot trigger escalation, recovery resets the count, and two consecutive critical samples trigger a graceful stop with a full ten-second escalation window.
+- [ ] Verify CNF F8 recording and F9 performance overlay behavior, recording inventory and the isolated recording save profile. Verify VIctory capture and recording controls when using their approved adapters.
+- [ ] Verify save restore on the actual profile filesystem. Check active-runtime blocking, cross-profile and tampered backup rejection, preservation after a staging failure, atomic exchange, durability after a controlled interruption and recovery using the pre-restore backup.
 - [ ] Verify the pinned VIctory t13 shader-preparation recipe using an isolated test cache and record expected log/progress behavior. Compare cache fingerprints before and after the intended write.
 - [ ] Register a real benchmark recipe only after its complete dependency chain, save isolation, executable, fixed workload, cancellation behavior and report schema are reviewed. Verify terminal contention, chart comparability and no partially cancelled result presented as valid.
 - [ ] On the target Linux desktop, verify the tray host can reopen the launcher. Inspect idle, minimized and monitoring resource figures under hardware-accelerated WebKit with representative real logs.

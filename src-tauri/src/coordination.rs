@@ -9,7 +9,7 @@ pub fn acquire(runtime: &Path) -> io::Result<crate::storage::Lock> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{process::Command, thread, time::Duration};
+    use std::{fs, os::unix::fs::MetadataExt, process::Command, thread, time::Duration};
 
     #[test]
     fn terminal_lock_and_launcher_lock_contend_on_the_same_inode() {
@@ -50,5 +50,30 @@ mod tests {
         );
         assert!(holder.wait().unwrap().success());
         assert!(acquire(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn a_crashed_owner_leaves_a_reusable_lock_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock = dir.path().join(LOCK_NAME);
+        let mut holder = Command::new("/usr/bin/flock")
+            .args(["-F", "-n"])
+            .arg(&lock)
+            .args(["/usr/bin/sleep", "5"])
+            .spawn()
+            .unwrap();
+        let contended = (0..100).any(|_| {
+            if acquire(dir.path()).is_err_and(|error| error.kind() == io::ErrorKind::WouldBlock) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(10));
+            false
+        });
+        let before = fs::metadata(&lock).unwrap().ino();
+        holder.kill().unwrap();
+        holder.wait().unwrap();
+        assert!(contended);
+        let _lease = acquire(dir.path()).unwrap();
+        assert_eq!(before, fs::metadata(&lock).unwrap().ino());
     }
 }

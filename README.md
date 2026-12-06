@@ -14,6 +14,13 @@ BUILDDIR="$HOME/.cache/vi-launcher-build" makepkg -si
 VI_LAUNCHER_MOCK=1 vi-launcher
 ```
 
+To install the built x86_64 package from the repository directory:
+
+```bash
+sudo pacman -U ./vi-launcher-0.3.1-1-x86_64.pkg.tar.zst
+VI_LAUNCHER_MOCK=1 vi-launcher
+```
+
 The desktop menu also offers **VI Launcher** and a **Launch synthetic runtime** desktop action. Once real workloads are permitted, `vi-launcher` opens the installed-runtime view. Opening the launcher is separate from selecting Play.
 
 For other distributions, install the WebKitGTK 4.1 and GTK 3 development packages, C/C++ build tools, `pkg-config`, Rustup, Node.js (22.12 or newer) and npm. On Debian or Ubuntu use `build-essential`, `pkg-config`, `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` and `libssl-dev`.
@@ -41,7 +48,7 @@ cargo clippy --locked --manifest-path src-tauri/Cargo.toml -- -D warnings
 cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke
 ```
 
-Mock mode uses separate data, synthetic presents and memory readings, a private fixture save tree, a sample recording and a synthetic upstream. The smoke test exercises child startup, telemetry, concurrent launch rejection, conflicting save/update rejection, Stop and persistent history.
+Mock mode uses `$XDG_DATA_HOME/vi-launcher-mock` (default `~/.local/share/vi-launcher-mock`), synthetic presents and memory readings, a private fixture save tree, a sample recording and a synthetic upstream. It rejects linked fixture entries and a data root that resolves into the known real runtime or launcher data. The smoke test exercises child startup, telemetry, concurrent launch rejection, conflicting save/update rejection, Stop and persistent history.
 
 ## Coordinate terminal operations
 
