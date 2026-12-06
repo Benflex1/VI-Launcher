@@ -8,7 +8,7 @@ The pinned adapter uses the frozen v1.1.7-amd + PR #595 executable, reviewed wra
 
 ## v0.3 additions
 
-Runtime discovery lists regular fork and staging directories under the known CNF roots, including larp-amd, independently of the bundled trusted registry. A discovered item cannot supply arguments, executable or trust. Reviewed optional task recipes carry a wrapper, exact hash, fixed arguments and an audit reference. The synthetic runtime exercises benchmark and shader jobs. The pinned VIctory t13 adapter exposes its existing warm entry point. Real benchmark recipes remain disabled pending runtime integration.
+Runtime discovery lists regular fork and staging directories under the known CNF roots, including larp-amd, independently of the trusted registry. A discovered item cannot supply arguments, executable or trust. Reviewed optional task recipes carry a wrapper, exact hash, fixed arguments and an audit reference. The synthetic runtime exercises benchmark and shader jobs. The two retained real adapters expose no benchmark or shader-preparation recipes.
 
 An activation now requires an exact source commit and independent review reference in the bundled adapter in addition to its prior executable, wrapper and cache checks. A PE header and hash remain inspection facts. See [the real-runtime checklist](RUNTIME-INTEGRATION.md) for shared lock ordering and watchdog ownership.
 
@@ -16,7 +16,7 @@ An activation now requires an exact source commit and independent review referen
 
 Reviewed descriptors are under `src-tauri/adapters/` and registered in `adapters::roster`. Each adapter supplies a stable ID, provenance, reviewed launcher and executable SHA-256 pins, fixed save/cache paths, approved wrapper arguments, settings allowlists, and optional recording and capture capabilities. To qualify a new port, review the wrapper and its mounts, pin the wrapper and executable, and register the descriptor. The frontend consumes the same contract. An update workspace cannot register a new trusted adapter.
 
-The CNF v1.1.6 adapter forwards only parameters the pinned sandbox wrapper copies into the game sandbox. It includes the documented display and frame-rate options, Series X/S profiles, FSR quality combinations, FSR or experimental MVFG in 2× modes, the optional streaming limit, sparse buffers, alias pools and the dark-scene fix. Engine-only settings such as HDR, input prompts and alternate upscalers are absent from the host controls until an audited wrapper forwards them. CNF’s F10 menu remains available in runtime. Recording uses the dedicated CNF or VIctory wrapper and its own save copy. Archive flags only change the app’s library index. Stage remains detected and disabled because its wrapper shares Final saves.
+The CNF v1.1.7-amd adapter forwards only parameters the pinned wrapper copies into the game sandbox. It includes display and frame-rate options, Series X/S profiles, FSR quality combinations, FSR or experimental MVFG in 2× modes, the optional streaming limit, sparse buffers, alias pools and the dark-scene fix. Engine-only settings such as HDR, input prompts and alternate upscalers are absent from the host controls until an audited wrapper forwards them. CNF’s F10 menu remains available in runtime. Recording uses the dedicated CNF wrapper and its own save copy. Archive flags only change the app’s library index. The Hardware RT adapter selects the consolidated VIctory build through the shared wrapper and uses its isolated save profile. Historical descriptors are unregistered.
 
 ## Coordination and processes
 

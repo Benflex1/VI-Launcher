@@ -423,12 +423,7 @@ impl Adapter {
 pub fn roster(mock: bool) -> Vec<Adapter> {
     let manifests = [
         include_str!("../adapters/cnf-v117-amd.json"),
-        include_str!("../adapters/cnf-v116.json"),
-        include_str!("../adapters/cnf-481.json"),
-        include_str!("../adapters/victory-final.json"),
-        include_str!("../adapters/victory-base.json"),
         include_str!("../adapters/victory-hwrt.json"),
-        include_str!("../adapters/victory-stage.json"),
     ];
     let mut roster: Vec<Adapter> = manifests
         .iter()
@@ -469,6 +464,21 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_retained_builds_are_registered_for_real_launches() {
+        let roster = roster(false);
+        assert_eq!(
+            roster.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["cnf-v117-amd", "victory-hwrt"]
+        );
+        assert!(
+            roster
+                .iter()
+                .all(|a| a.shader_preparation.is_none() && !a.capture)
+        );
+    }
+
     #[test]
     fn v117_uses_its_own_pins_and_no_cnf_profile_enables_aggressive_mip_eviction() {
         let roster = roster(false);

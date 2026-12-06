@@ -4,10 +4,10 @@ v0.3.2 integrates the 2026-12-06 CNF v1.1.7-amd + PR #595 freeze. The binary, Pl
 
 The installed runtime was discovered with an eligible Play wrapper, an F8 Record entry and a populated shader cache. The sandbox probe ran against the real read-only game and dependency mounts with temporary writable state. It reported loopback-only networking, a read-only game mount, the PulseAudio socket and 86 shader replacements in each heap variant. No readable controller was attached during the probe. The GUI-owned watchdog settings and F8/F9 behavior were reviewed statically. Actual hotkeys and watchdog shutdown remain manual tests.
 
-Repeat the read-only discovery check from the launcher repository with the frozen CNF install under `~/Games`:
+After cleanup, the launcher registry contains CNF v1.1.7-amd + PR #595 and VIctory-xmem Hardware RT (`hwrt-auto-consolidated`, translator 21). Shared runtime files remain dependencies of these entries. Repeat the read-only discovery, cache and save inventory check from the launcher repository with both retained installs under `~/Games`:
 
 ```bash
-cargo test --locked --manifest-path src-tauri/Cargo.toml frozen_cnf_read_only_discovery -- --ignored --nocapture
+cargo test --locked --manifest-path src-tauri/Cargo.toml retained_runtimes_read_only_discovery -- --ignored --nocapture
 ```
 
 ## Locking and watchdog handoff
@@ -34,9 +34,8 @@ For a new audited benchmark or shader recipe, use a foreground wrapper that hold
 - [ ] Test a runtime crash both before and after scope discovery, including leaders that exit before descendants. Verify the exit explanation, retained logs, cleanup and subsequent launch eligibility. Confirm the pre-session backup remains readable after a crash.
 - [ ] Compare host RAM, PSI, cgroup memory, VRAM and GTT with their kernel counters. Trigger the watchdog’s own supported dry-run harness with an isolated target before testing real automatic termination. Audit that only one component owns stop escalation.
 - [ ] Test Play and Record separately for watchdog ownership. Confirm a single critical reading or a missing measurement cannot trigger escalation, recovery resets the count, and two consecutive critical samples trigger a graceful stop with a full ten-second escalation window.
-- [ ] Verify CNF F8 recording and F9 performance overlay behavior, recording inventory and the isolated recording save profile. Verify VIctory capture and recording controls when using their approved adapters.
+- [ ] Verify CNF F8 recording and F9 performance overlay behavior, recording inventory and the isolated recording save profile.
 - [ ] Verify save restore on the actual profile filesystem. Check active-runtime blocking, cross-profile and tampered backup rejection, preservation after a staging failure, atomic exchange, durability after a controlled interruption and recovery using the pre-restore backup.
-- [ ] Verify the pinned VIctory t13 shader-preparation recipe using an isolated test cache and record expected log/progress behavior. Compare cache fingerprints before and after the intended write.
 - [ ] Register a real benchmark recipe only after its complete dependency chain, save isolation, executable, fixed workload, cancellation behavior and report schema are reviewed. Verify terminal contention, chart comparability and no partially cancelled result presented as valid.
 - [ ] On the target Linux desktop, verify the tray host can reopen the launcher. Inspect idle, minimized and monitoring resource figures under hardware-accelerated WebKit with representative real logs.
 

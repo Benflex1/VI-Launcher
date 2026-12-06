@@ -938,25 +938,47 @@ mod tests {
     use adapters::Preset;
 
     #[test]
-    #[ignore = "requires the local frozen CNF installation; reads metadata only"]
-    fn frozen_cnf_read_only_discovery() {
+    #[ignore = "requires the two retained local runtimes; reads files without launching them"]
+    fn retained_runtimes_read_only_discovery() {
         let games = PathBuf::from(std::env::var_os("HOME").unwrap()).join("Games");
-        let detected = Engine::detect(&games, false, &mut Preferences::default());
-        let adapter = detected.iter().find(|a| a.id == "cnf-v117-amd").unwrap();
-        let view = adapter.view(&games);
-        assert_eq!(view.hash.as_deref(), Some(view.expected_hash));
-        assert_eq!(view.launch_issue, None);
-        assert_eq!(view.cache, "Present");
-        assert_eq!(view.recording_hotkey, Some("F8"));
-        assert!(
-            view.recording_modes
-                .iter()
-                .any(|mode| mode == "1440p-fg-qual")
+        let mut prefs = Preferences {
+            selected: "victory-final".into(),
+            ..Preferences::default()
+        };
+        let detected = Engine::detect(&games, false, &mut prefs);
+        assert_eq!(
+            detected.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ["cnf-v117-amd", "victory-hwrt"]
         );
-        println!(
-            "{} discovered with its verified executable, Play and Record wrappers, recording SDK and populated cache",
-            view.name
-        );
+        assert_eq!(prefs.selected, "cnf-v117-amd");
+        for adapter in &detected {
+            let view = adapter.view(&games);
+            assert_eq!(view.hash.as_deref(), Some(view.expected_hash));
+            assert_eq!(view.launch_issue, None);
+            assert_eq!(view.cache, "Present");
+            assert!(!view.shader_preparation && !view.capture && !view.benchmark);
+            let save = storage::checked_dir(&games, Path::new(&adapter.save_path)).unwrap();
+            let inventory = storage::inventory(&save).unwrap();
+            assert!(inventory.files > 0);
+            println!(
+                "{}: verified wrapper and binary, populated shader cache, {} save files",
+                view.name, inventory.files,
+            );
+            if adapter.family == adapters::Family::Cnf {
+                assert_eq!(view.recording_hotkey, Some("F8"));
+                assert!(
+                    view.recording_modes
+                        .iter()
+                        .any(|mode| mode == "1440p-fg-qual")
+                );
+            } else {
+                assert!(view.recording_modes.is_empty());
+                assert_eq!(
+                    adapter.fixed_env["VICTORY_EXP_BUILD"],
+                    "hwrt-auto-consolidated"
+                );
+            }
+        }
     }
 
     #[test]

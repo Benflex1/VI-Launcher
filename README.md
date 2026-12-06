@@ -4,6 +4,8 @@ VI Launcher is a Linux desktop app for the audited CNF and VIctory-xmem wrappers
 
 v0.3.2 pins the frozen CNF v1.1.7-amd + PR #595 Play and Record artifacts. The default uses 1440p borderless, Series X, FSR Quality with 2× FSR frame generation, and the dark-scene exposure fix. Live gameplay validation remains on the runtime integration checklist.
 
+Arch package revision 2 registers the two installations retained after cleanup, CNF v1.1.7-amd + PR #595 and VIctory-xmem Hardware RT. Legacy Play, shader preparation, capture, and recording actions for the removed installations are absent from this package.
+
 ## Install on CachyOS or Arch
 
 Run from the launcher repository. Makepkg installs missing declared dependencies through pacman when requested.
@@ -17,7 +19,7 @@ VI_LAUNCHER_MOCK=1 vi-launcher
 To install the built x86_64 package from the repository directory:
 
 ```bash
-sudo pacman -U ./vi-launcher-0.3.2-1-x86_64.pkg.tar.zst
+sudo pacman -U ./vi-launcher-0.3.2-2-x86_64.pkg.tar.zst
 VI_LAUNCHER_MOCK=1 vi-launcher
 ```
 
