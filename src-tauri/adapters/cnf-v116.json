@@ -6,7 +6,7 @@
   "revision": "0436029 + local patches",
   "provenance": "gamingwithhomie/larp · linux-test · local particle, exposure and memory fixes",
   "wrapper": "cnf-eval/runtime/launch-cnf-v116.sh",
-  "wrapperHash": "6bbbdcd3df1c08a3c8b95359f7ed5bc491e0a88efca40b6a68f06c2e514978a5",
+  "wrapperHash": "6f794d7047d7c9f09674b49af55fb72232cfd44d448629237a107226f88d3611",
   "binary": "cnf-eval/runtime/app-cnf-v116/larp-v116-fix.exe",
   "binaryHash": "bb7a8584d61fe170e127e5fe18c9840c4e9a2645bbb048b19f783f067c5366ce",
   "cacheRoot": "cnf-eval/runtime/state/cache-v116",
@@ -130,11 +130,12 @@
       "label": "Retained mip budget",
       "description": "Caps stale streamed textures retained by the runtime.",
       "env": "CNF_KEPT_MIPS_MB",
-      "default": "1024",
+      "default": "0",
       "values": {
         "512": "512 MiB",
         "1024": "1 GiB",
-        "2048": "2 GiB"
+        "2048": "2 GiB",
+        "0": "Unbounded"
       },
       "advanced": true
     },
@@ -153,7 +154,7 @@
   ],
   "recording": {
     "wrapper": "cnf-eval/runtime/launch-cnf-record.sh",
-    "hash": "16de57c996e27d2a374766a2caeb5c2c5135496ccfdc1fc17c7576081002b900",
+    "hash": "6b00b684ad6944863b7c102441e3386b89f2ab9ef6ba500837ef0e6d8735a744",
     "modes": [
       "1440p-fg-qual",
       "1440p-fsr-qual",
