@@ -4,6 +4,8 @@ mod coordination;
 mod research;
 mod session;
 mod storage;
+mod telemetry;
+mod tray;
 
 use adapters::{Adapter, Settings};
 use serde::{Deserialize, Serialize};
@@ -37,6 +39,7 @@ struct Setup<'a> {
     mock: bool,
     prefs: &'a Preferences,
     runtimes: Vec<adapters::RuntimeView<'a>>,
+    discovered: Vec<adapters::Discovered>,
     health: Vec<(&'static str, bool)>,
 }
 
@@ -97,6 +100,7 @@ impl Engine {
                 storage::private_dir(&recording).map_err(err)?;
                 fs::write(recording.join("input.jsonl"), "{\"synthetic\":true}\n").map_err(err)?;
             }
+            fs::create_dir_all(fixture.join("cnf-eval/src/larp-amd")).map_err(err)?;
             write_mock_benchmarks(&fixture)?;
             fixture
         } else {
@@ -197,6 +201,20 @@ impl Engine {
                 let active = self.active.take().unwrap();
                 self.status.active = None;
                 self.status.game_pid = None;
+                if active.summary.synthetic
+                    && active.summary.kind == LaunchKind::Benchmark
+                    && active.summary.outcome == "Completed"
+                {
+                    let result = self
+                        .games
+                        .join("victory-bench/runs")
+                        .join(format!("{}-mock-measured", active.summary.id));
+                    if let Err(error) = record_mock_benchmark(&result, &active.summary) {
+                        self.status.notice = Some(format!(
+                            "Could not save synthetic benchmark result: {error}"
+                        ));
+                    }
+                }
                 self.status.history.insert(0, active.summary);
                 self.status.history.truncate(50);
                 if let Err(error) =
@@ -205,7 +223,7 @@ impl Engine {
                     self.status.notice = Some(format!("Cannot persist session history: {error}"));
                 }
             }
-        } else if self.external_at.elapsed() >= Duration::from_secs(2) {
+        } else if self.external_at.elapsed() >= Duration::from_secs(5) {
             self.status.external = session::external_conflict(self.mock).map(str::to_owned);
             self.external_at = Instant::now();
         }
@@ -235,7 +253,7 @@ impl Engine {
         if self.active.is_some() {
             return Err("Stop the active session before a runtime operation".into());
         }
-        let locks = session::idle_locks(&self.data, self.mock, None)?;
+        let locks = session::idle_locks(&self.data, self.mock)?;
         self.operation.store(true, Ordering::Release);
         Ok(OperationLease {
             flag: self.operation.clone(),
@@ -255,7 +273,7 @@ impl Engine {
             return Err("Approval must match the validated executable SHA-256".into());
         }
         let matched = adapters::roster(self.mock).into_iter().find(|adapter| {
-            adapter.family == family && adapter.binary_hash == candidate.sha256 &&
+            adapter.family == family && adapter.accepts_update(revision, &candidate.sha256) &&
                 (self.mock || adapter.view(&self.games).launch_issue.is_none())
         }).ok_or("No installed audited adapter matches this executable. Review and register an adapter before activation.")?;
         let prior = self.prefs.clone();
@@ -295,6 +313,19 @@ impl Engine {
     }
 }
 
+fn record_mock_benchmark(result: &Path, session: &Summary) -> Result<()> {
+    storage::private_dir(result).map_err(err)?;
+    storage::write_json(&result.join("result.json"), &serde_json::json!({
+        "valid": true, "variant": "Synthetic measured", "workload": "synthetic",
+        "request": { "backend": "offscreen", "pacing": "title", "profile": "mock",
+            "exe_sha256": "synthetic-build", "cache_set": "mock", "measure_s": session.seconds },
+        "measurement": { "reported_fps": session.metrics.real_fps, "fps_source": "synthetic",
+            "frame_times": { "one_percent_low_fps": session.metrics.frame_stats.low_one,
+                "point_one_percent_low_fps": session.metrics.frame_stats.low_tenth },
+            "hitches": { "ge50_ms": session.metrics.frame_stats.hitches } }
+    })).map_err(err)
+}
+
 fn write_mock_benchmarks(fixture: &Path) -> Result<()> {
     for (name, variant, fps) in [
         ("20261206-120000-mock-quality", "Synthetic quality", 61.8),
@@ -310,19 +341,27 @@ fn write_mock_benchmarks(fixture: &Path) -> Result<()> {
             &serde_json::json!({
                 "valid": true, "variant": variant, "workload": "synthetic",
                 "request": { "backend": "offscreen", "pacing": "title", "profile": "mock",
-                    "exe_sha256": "synthetic-build", "cache_set": "mock" },
+                    "exe_sha256": "synthetic-build", "cache_set": "mock", "measure_s": 12 },
                 "measurement": { "reported_fps": fps, "fps_source": "synthetic",
                     "frame_times": { "one_percent_low_fps": fps * 0.84 } }
             }),
         )
         .map_err(err)?;
     }
+    let cnf = fixture.join("cnf-eval/bench/runs/20261206-120200-mock-cnf");
+    if !cnf.exists() {
+        storage::private_dir(&cnf).map_err(err)?;
+        storage::write_json(&cnf.join("summary.json"), &serde_json::json!({
+            "preset": "Synthetic CNF", "segment_done": true, "errors": 0,
+            "metrics": { "real_fps": 50.8, "low1_real_fps": 37.2, "ge50_ms": 4, "duration_s": 12 }
+        })).map_err(err)?;
+    }
     Ok(())
 }
 
 struct OperationLease {
     flag: Arc<AtomicBool>,
-    _locks: Vec<storage::Lock>,
+    _locks: session::RuntimeLease,
 }
 
 impl Drop for OperationLease {
@@ -351,6 +390,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             .iter()
             .map(|a| a.view(&state.games))
             .collect(),
+        discovered: adapters::discover(&state.games),
         health: if state.mock {
             vec![("Synthetic adapter", true)]
         } else {
@@ -378,9 +418,14 @@ fn rescan_runtimes(app: State<'_, App>) -> Result<()> {
 }
 
 #[tauri::command]
-fn session_status(app: State<'_, App>) -> Result<serde_json::Value> {
-    let state = engine(&app)?;
-    serde_json::to_value(&state.status).map_err(err)
+fn session_status(app: State<'_, App>, include_logs: Option<bool>) -> Result<serde_json::Value> {
+    let state = app.try_lock().map_err(|_| "Launcher work in progress")?;
+    let status = &state.status;
+    Ok(serde_json::json!({
+        "gamePid": status.game_pid, "active": status.active, "history": status.history,
+        "logs": if include_logs.unwrap_or(false) { status.logs.as_slice() } else { &[] },
+        "external": status.external, "notice": status.notice,
+    }))
 }
 
 #[tauri::command]
@@ -418,8 +463,11 @@ fn save_settings(app: State<'_, App>, id: String, settings: Settings) -> Result<
 }
 
 #[tauri::command]
-fn launch(app: State<'_, App>, kind: LaunchKind) -> Result<()> {
-    engine(&app)?.launch(kind)
+async fn launch(app: State<'_, App>, kind: LaunchKind) -> Result<()> {
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || engine(&app)?.launch(kind))
+        .await
+        .map_err(err)?
 }
 
 #[tauri::command]
@@ -644,10 +692,17 @@ async fn inspect_candidate(
     id: String,
     revision: String,
 ) -> Result<research::Candidate> {
-    let (family, data, _, lease) = update_context(app.inner(), &id)?;
+    let (family, data, games, lease) = update_context(app.inner(), &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
-        research::validate_candidate(family, &revision, &data)
+        let mut candidate = research::validate_candidate(family, &revision, &data)?;
+        let mock = family == adapters::Family::Mock;
+        candidate.eligible = adapters::roster(mock).into_iter().any(|adapter| {
+            adapter.family == family
+                && adapter.accepts_update(&revision, &candidate.sha256)
+                && (mock || adapter.view(&games).launch_issue.is_none())
+        });
+        Ok(candidate)
     })
     .await
     .map_err(err)?
@@ -740,18 +795,60 @@ fn run_mock_smoke() -> Result<()> {
     if last.outcome != "Stopped" || !last.synthetic || last.exit_code != Some(0) {
         return Err("Synthetic session did not stop".into());
     }
+    if !last.pre_session_backup {
+        return Err("Missing synthetic pre-session backup".into());
+    }
+    for kind in [LaunchKind::Benchmark, LaunchKind::PrepareShaders] {
+        state.launch(kind)?;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            state.tick();
+            if state
+                .status
+                .active
+                .as_ref()
+                .is_some_and(|job| job.progress.is_some())
+            {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("Synthetic job did not publish progress".into());
+            }
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        state.active.as_mut().unwrap().stop()?;
+        while state.active.is_some() && Instant::now() < deadline {
+            state.tick();
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        if state.active.is_some()
+            || !state
+                .status
+                .history
+                .first()
+                .is_some_and(|job| job.kind == kind && job.outcome == "Stopped")
+        {
+            return Err("Synthetic job failed to cancel".into());
+        }
+    }
     drop(state);
     let restored = Engine::new(root.path().to_owned(), root.path().join("mock"), true)?;
-    if restored.status.history.len() != 1 {
+    if restored.status.history.len() != 3 {
         return Err("History did not persist".into());
     }
-    println!("Synthetic launch, duplicate rejection, logs, telemetry, stop and history passed.");
+    println!(
+        "Synthetic play, backup, exclusive leases, telemetry, benchmarks, shader progress, cancellation and history passed."
+    );
     Ok(())
 }
 
 fn main() -> Result<()> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
+        Some("--mock-task") => {
+            session::mock_task(args.next().as_deref() == Some("benchmark"));
+            return Ok(());
+        }
         Some("--mock-worker") => {
             session::mock_worker(args.next().as_deref() == Some("1"));
             return Ok(());
@@ -775,14 +872,16 @@ fn main() -> Result<()> {
             let monitor = Arc::downgrade(&app_state);
             std::thread::spawn(move || {
                 while let Some(app_state) = monitor.upgrade() {
-                    if let Ok(mut state) = app_state.lock() {
+                    let delay = if let Ok(mut state) = app_state.lock() {
                         state.tick();
-                    }
+                        if state.active.is_some() { 250 } else { 1000 }
+                    } else { 1000 };
                     drop(app_state);
-                    std::thread::sleep(Duration::from_millis(300));
+                    std::thread::sleep(Duration::from_millis(delay));
                 }
             });
             app.manage(app_state);
+            tray::setup(app);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -797,6 +896,7 @@ fn main() -> Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             setup_data,
+            tray::minimize_launcher,
             rescan_runtimes,
             session_status,
             select_runtime,
@@ -856,6 +956,30 @@ mod tests {
             state.profile("mock").unwrap(),
             app.join("fixture/mock-saves")
         );
+    }
+
+    #[test]
+    fn discovered_source_and_same_hash_from_unreviewed_commit_do_not_grant_trust() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("app");
+        let mut state = Engine::new(root.path().to_owned(), data.clone(), true).unwrap();
+        assert!(
+            adapters::discover(&state.games)
+                .iter()
+                .any(|item| item.name == "larp-amd")
+        );
+        assert!(state.select("larp-amd".into()).is_err());
+        let wrong_revision = "0436029000000000000000000000000000000002";
+        let family = adapters::Family::Mock;
+        research::stage(family, wrong_revision, &data).unwrap();
+        research::prepare(family, wrong_revision, &data).unwrap();
+        let candidate = builder::build(family, wrong_revision, &data, &state.games).unwrap();
+        assert!(
+            state
+                .approve(family, wrong_revision, &candidate.sha256)
+                .is_err()
+        );
+        assert_eq!(state.prefs.selected, "mock");
     }
 
     #[test]

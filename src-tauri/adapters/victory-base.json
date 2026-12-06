@@ -29,5 +29,13 @@
     "Performance": "play"
   },
   "options": [],
-  "rayTracing": "Software path"
+  "rayTracing": "Software path",
+  "shaderPreparation": {
+    "wrapper": "victory-xmem-runtime-97c995c/launch.sh",
+    "hash": "ba9362eaadc1a74a01404988a828e62948c22f74a494dac5900b09a79a3afab2",
+    "args": [
+      "warm"
+    ],
+    "review": "Pinned launch.sh warm: existing offline systemd/Bubblewrap entry point, t13 cache, native family lock"
+  }
 }

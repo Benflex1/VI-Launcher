@@ -14,11 +14,12 @@ interface Props {
   onPreset: (preset: Preset) => void
   onPlay: () => void
   onStop: () => void
+  onPrepare: () => void
   onDiagnostics: () => void
 }
 
-export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onStop, onDiagnostics }: Props) {
-  const last = status.history.find(session => session.runtimeId === runtime?.id)
+export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onStop, onPrepare, onDiagnostics }: Props) {
+  const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const healthy = setup.health.every(([, ok]) => ok)
   const currentMode = runtime?.modes.find(mode => mode.id === settings?.mode)
@@ -30,8 +31,13 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     <section className="hero" aria-label="Session controls">
       <div className="hero-content">
         <p className="eyebrow"><Gamepad2 size={16} /> {runtime?.name ?? 'Xbox Series'}</p>
-        <h2>{active ? 'Session active' : status.external ? 'Runtime busy' : issue || !runtime ? 'Runtime unavailable' : 'Ready to play'}</h2>
-        <p className="hero-description">{active ? `${active.runtime} · ${status.gamePid ? 'Process active' : 'Waiting for game process'} · ${duration(active.seconds)} elapsed` : 'Xbox Series compatibility on Linux.'}</p>
+        <h2>{active?.kind === 'PrepareShaders' ? 'Preparing shaders' : active?.kind === 'Benchmark' ? 'Benchmark running' : active ? 'Session active' : status.external ? 'Runtime busy' : issue || !runtime ? 'Runtime unavailable' : 'Ready to play'}</h2>
+        <p className="hero-description">{active
+          ? `${active.runtime} · ${active.progress?.phase ?? (status.gamePid ? 'Game process active' : active.outcome)} · ${duration(active.seconds)} elapsed`
+          : runtime ? `${runtime.revision} · ${currentMode?.output.replace('x', ' × ') ?? 'Default output'}` : 'Choose an audited Xbox Series runtime.'}</p>
+        {active && (active.kind === 'PrepareShaders' || active.kind === 'Benchmark') &&
+          <progress className="task-progress" aria-label="Task progress" max={active.progress?.total}
+            value={active.progress?.completed} />}
         <div className="actions hero-actions">
           <Button size="lg" className="play-button" onClick={onPlay} disabled={pending || Boolean(active || issue) || !runtime}>
             <Play fill="currentColor" /> Play
@@ -58,7 +64,8 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
       </label>
       <div className="launch-cache"><span><HardDrive size={15} /> Shader cache</span><strong>
         <i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}
-      </strong></div>
+      </strong>{runtime.shaderPreparation && <Button variant="ghost" size="sm" className="shader-button"
+          disabled={pending || Boolean(active || issue)} onClick={onPrepare}>Prepare shaders</Button>}</div>
     </section> : <Empty title="No compatible runtime found">Install an audited CNF or VIctory-xmem build to enable Play.</Empty>}
     <div className="play-bottom">
       <section className="panel last-session">

@@ -2,7 +2,7 @@ import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, Refres
 import { useEffect, useRef, useState } from 'react'
 import { api, type Backup, type BackupFile, type Candidate, type Profile, type Setup, type Runtime, type Staged, type Upstream } from '@/lib/api'
 import { Button } from './ui/button'
-import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, type Run } from './shared'
+import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, Row, Select, type Run } from './shared'
 
 export function RuntimesPage({ setup, pending, active, select, rollback, refresh }: {
   setup: Setup; pending: boolean; active: boolean
@@ -13,6 +13,14 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
       <Button variant="outline" disabled={pending || active || !setup.prefs.previous} onClick={rollback}><RotateCcw /> Roll back selection</Button>
       <BusyButton variant="outline" busy={pending} onClick={refresh}><RefreshCw /> Rescan</BusyButton>
     </>} />
+    {setup.discovered.length > 0 && <details className="panel advanced">
+      <summary>Discovered forks <span>{setup.discovered.length}</span></summary>
+      <div className="setting-list">
+        {setup.discovered.map(fork => <Row key={fork.path} title={fork.name} description={fork.path}>
+          <span className="row-value">{fork.kind} · Review required</span>
+        </Row>)}
+      </div>
+    </details>}
     {!setup.runtimes.length && <Empty title="No installed builds" />}
     <div className="runtime-list">
       {setup.runtimes.map(runtime => {
@@ -127,6 +135,7 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
   const [problem, setProblem] = useState('')
   const [log, setLog] = useState('')
   const [approval, setApproval] = useState<Candidate | null>(null)
+  const [revision, setRevision] = useState('')
   const approveDialog = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     if (approval && !approveDialog.current?.open) approveDialog.current?.showModal()
@@ -140,59 +149,65 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
     return () => { current = false }
   }, [id, mock])
 
+  const selected = staged.find(item => item.revision === revision) ?? staged[0]
+  const candidate = selected && candidates[selected.revision]
+  const step = candidate ? 3 : selected?.built ? 2 : selected ? 1 : 0
+  const actions = [
+    { label: 'Check upstream', run: async () => { if (id) setUpstream(await api.check(id)) } },
+    { label: 'Build offline', run: async () => {
+      if (!id || !selected) return
+      if (!selected.workspace) await api.prepare(id, selected.revision)
+      await api.build(id, selected.revision)
+      setStaged(await api.staged(id))
+    } },
+    { label: 'Validate build', run: async () => {
+      if (!id || !selected) return
+      const result = await api.candidate(id, selected.revision)
+      setCandidates(items => ({ ...items, [selected.revision]: result }))
+    } },
+    { label: 'Review activation', run: async () => { if (candidate) setApproval(candidate) } },
+  ]
+  const primary = actions[step]
+
   return <>
-    <Header title="Updates" description={runtime?.name} actions={<BusyButton busy={pending} disabled={!runtime} onClick={() => void run(async () => {
-      if (runtime) setUpstream(await api.check(runtime.id))
-    })}><RefreshCw /> Check upstream</BusyButton>} />
-    {mock && <Notice>Update actions use an isolated synthetic source and executable.</Notice>}
+    <Header title="Updates" description={runtime?.name} />
     {problem && <Notice error>{problem}</Notice>}
     <section className="panel padded">
-      <div className="section-title"><h2>Update workflow</h2></div>
-      <div className="update-workflow">
-        <div><strong>Download</strong><span>Stage an upstream source archive and record its SHA-256.</span></div>
-        <div><strong>Build</strong><span>Compile in a network-isolated workspace using the offline SDK and dependency cache.</span></div>
-        <div><strong>Validate</strong><span>Check the candidate format and SHA-256 without executing it.</span></div>
-        <div><strong>Activate</strong><span>Approve a matching audited adapter explicitly. Rollback restores the previous selection.</span></div>
-      </div>
-    </section>
-    {staged.length > 0 && <section className="panel padded">
-      <div className="section-title"><h2>Staged source</h2></div>
-      {staged.map(item => <article key={item.revision} className="staged">
-        <div className="flat-row">
-          <div><strong>{item.revision.slice(0, 12)}</strong><p className="mono">{item.location}</p>
-            <p className="mono">Archive SHA-256 {item.sha256}</p>
-          </div>
-          <div className="actions update-actions">
-            {item.workspace ? <>
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => {
-                if (!id) return
-                await api.build(id, item.revision)
-                setCandidates(items => Object.fromEntries(Object.entries(items).filter(([key]) => key !== item.revision)))
-              }, 'Build output is ready for validation')}>Build offline</Button>
-              <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => {
-                if (!id) return
-                const candidate = await api.candidate(id, item.revision)
-                setCandidates(items => ({ ...items, [item.revision]: candidate }))
-              })}>Validate</Button>
-              <Button size="sm" variant="ghost" disabled={pending} onClick={() => void run(async () => {
-                if (id) setLog(await api.buildLog(id, item.revision))
-              })}>Build log</Button>
-            </> : <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => {
-              if (!id) return
-              const prepared = await api.prepare(id, item.revision)
-              setStaged(items => items.map(old => old.revision === item.revision ? prepared : old))
-            })}>Prepare workspace</Button>}
-          </div>
+      <div className="section-title"><h2>Runtime update</h2>{mock && <span>Synthetic source</span>}</div>
+      <ol className="update-steps">
+        {['Choose source', 'Build offline', 'Validate', 'Approve activation'].map((name, index) =>
+          <li key={name} aria-current={index === step ? 'step' : undefined}>
+            <span>{index < step ? <Check size={14} /> : index + 1}</span>{name}
+          </li>)}
+      </ol>
+      <div className="flat-row">
+        <div><strong>{['Find an upstream revision', 'Compile in an isolated workspace', 'Check the candidate executable', 'Approve a matching audited adapter'][step]}</strong>
+          <p>{[
+            'Download a commit from the upstream results below.',
+            'The build uses the installed offline SDK and dependency cache.',
+            'Review the executable format and hash before activation.',
+            candidate?.eligible
+              ? 'Rollback restores your previous selection.'
+              : 'Static validation passed. Activation needs independently reviewed source and a matching installed adapter.',
+          ][step]}</p>
         </div>
-        {item.workspace && <p>Workspace <span className="mono">{item.workspace}</span></p>}
-        {candidates[item.revision] && <div className="flat-row">
-          <div><strong>Candidate validated · {formatBytes(candidates[item.revision].bytes)}</strong>
-            <p className="mono">SHA-256 {candidates[item.revision].sha256}</p>
-          </div>
-          <Button size="sm" disabled={pending} onClick={() => setApproval(candidates[item.revision])}>Review activation</Button>
-        </div>}
-      </article>)}
-    </section>}
+        <BusyButton busy={pending} disabled={!runtime || (step === 3 && !candidate?.eligible)} onClick={() => void run(primary.run)}>{primary.label}</BusyButton>
+      </div>
+      {staged.length > 1 && <Select aria-label="Staged revision" value={selected.revision} onChange={event => setRevision(event.target.value)}>
+        {staged.map(item => <option key={item.revision}>{item.revision}</option>)}
+      </Select>}
+      {selected && <details className="build-details">
+        <summary>Build details</summary>
+        <p className="mono">Revision {selected.revision}</p>
+        <p className="mono">Archive {selected.location}</p>
+        <p className="mono">Archive SHA-256 {selected.sha256}</p>
+        {selected.workspace && <p className="mono">Workspace {selected.workspace}</p>}
+        {candidate && <p className="mono">Executable SHA-256 {candidate.sha256}</p>}
+        {selected.workspace && <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => {
+          if (id) setLog(await api.buildLog(id, selected.revision))
+        })}>Build log</Button>}
+      </details>}
+    </section>
     <section className="panel padded">
       <div className="section-title"><h2>Upstream commits</h2>{upstream && <span>{upstream.repo}</span>}</div>
       {!upstream && <Empty title="No upstream check yet" />}
@@ -207,6 +222,7 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
             if (!id) return
             const downloaded = await api.download(id, change.sha)
             setStaged(items => [downloaded, ...items.filter(item => item.revision !== downloaded.revision)])
+            setRevision(downloaded.revision)
           })}><Download /> Download source</Button>
         </div>
       })}

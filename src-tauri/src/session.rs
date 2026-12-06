@@ -1,6 +1,6 @@
 use crate::{
     adapters::{Adapter, Family, Settings, hash_file, reviewed_script},
-    storage,
+    storage, telemetry,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -26,6 +26,8 @@ pub enum LaunchKind {
     Play,
     Record,
     Capture,
+    Benchmark,
+    PrepareShaders,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -45,6 +47,45 @@ pub struct Metrics {
     pub gtt_total: Option<u64>,
     #[serde(default)]
     pub pressure: Option<String>,
+    #[serde(default)]
+    pub host_available: Option<u64>,
+    #[serde(default)]
+    pub host_psi_some: Option<f64>,
+    #[serde(default)]
+    pub host_psi_full: Option<f64>,
+    #[serde(default)]
+    pub frame_stats: telemetry::FrameStats,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    phase: String,
+    completed: u32,
+    total: u32,
+}
+
+impl Progress {
+    fn parse(line: &str) -> Option<Self> {
+        let fields = line.strip_prefix("VI_PROGRESS ")?;
+        let mut fields = fields.splitn(3, ' ');
+        let completed = fields.next()?.parse().ok()?;
+        let total = fields.next()?.parse().ok()?;
+        let phase = fields.next()?.trim();
+        if total == 0
+            || total > 1_000_000
+            || completed > total
+            || phase.is_empty()
+            || phase.len() > 80
+        {
+            return None;
+        }
+        Some(Self {
+            phase: phase.into(),
+            completed,
+            total,
+        })
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -64,12 +105,20 @@ pub struct Summary {
     pub explanation: Option<String>,
     pub metrics: Metrics,
     pub synthetic: bool,
+    #[serde(default)]
+    pub progress: Option<Progress>,
+    #[serde(default)]
+    pub pre_session_backup: bool,
 }
 
 #[derive(Default)]
 struct Stream {
     logs: VecDeque<String>,
     presents: VecDeque<(u64, bool)>,
+    real_frames: VecDeque<u64>,
+    since_real: Option<u64>,
+    generated_evidence: bool,
+    progress: Option<Progress>,
     total_us: u64,
     total_frames: u64,
     total_generated: u64,
@@ -79,6 +128,9 @@ struct Stream {
 
 impl Stream {
     fn push(&mut self, line: String) {
+        if let Some(progress) = Progress::parse(&line) {
+            self.progress = Some(progress);
+        }
         let field = |key: &str| {
             line.split_whitespace().find_map(|part| {
                 let (name, value) = part.split_once('=')?;
@@ -93,18 +145,33 @@ impl Stream {
                 .parse::<u64>()
                 .ok()
         });
+        let cnf_present = line.contains("larp_bench::present") && line.contains("present_timing");
         let kind = match field("kind") {
             Some("\"real\"" | "real") => Some(true),
             Some("\"gen\"" | "gen") => Some(false),
+            _ if cnf_present => Some(true),
             _ => None,
         };
-        if line.contains("present timing")
-            && matches!(field("status"), Some("0" | "0x0"))
-            && let Some(interval) = interval.filter(|v| (100..=1_000_000).contains(v))
+        if (cnf_present
+            || (line.contains("present timing") && matches!(field("status"), Some("0" | "0x0"))))
+            && let Some(interval) = interval.filter(|v| (100..=5_000_000).contains(v))
             && let Some(real) = kind
         {
             // The interval is between presents. "generated" in VIctory logs is
             // cumulative, so classify each present by its explicit kind.
+            if let Some(time) = &mut self.since_real {
+                *time += interval;
+                if real {
+                    self.real_frames.push_back(*time);
+                    if self.real_frames.len() > 2048 {
+                        self.real_frames.pop_front();
+                    }
+                }
+            }
+            if real {
+                self.since_real = Some(0);
+            }
+            self.generated_evidence |= !cnf_present;
             self.presents.push_back((interval, real));
             self.total_us += interval;
             self.total_frames += u64::from(real);
@@ -119,7 +186,9 @@ impl Stream {
                 let generated = self.presents.len() - real;
                 self.metrics.real_fps = Some(real as f64 * 1_000_000.0 / elapsed as f64);
                 self.metrics.frame_ms = (real > 0).then(|| elapsed as f64 / real as f64 / 1000.0);
-                self.metrics.generated_fps = Some(generated as f64 * 1_000_000.0 / elapsed as f64);
+                self.metrics.generated_fps = self
+                    .generated_evidence
+                    .then(|| generated as f64 * 1_000_000.0 / elapsed as f64);
             }
         }
         if self.logs.len() == MAX_LOGS {
@@ -130,11 +199,13 @@ impl Stream {
 
     fn session_metrics(&self) -> Metrics {
         let mut metrics = self.metrics.clone();
+        metrics.frame_stats = telemetry::frame_stats(self.real_frames.iter().copied());
         if self.total_frames >= 5 {
             metrics.real_fps = Some(self.total_frames as f64 * 1_000_000.0 / self.total_us as f64);
             metrics.frame_ms = Some(self.total_us as f64 / self.total_frames as f64 / 1000.0);
-            metrics.generated_fps =
-                Some(self.total_generated as f64 * 1_000_000.0 / self.total_us as f64);
+            metrics.generated_fps = self
+                .generated_evidence
+                .then(|| self.total_generated as f64 * 1_000_000.0 / self.total_us as f64);
         }
         metrics
     }
@@ -300,33 +371,34 @@ pub fn external_conflict(mock: bool) -> Option<&'static str> {
     external_process(mock)
 }
 
-pub fn idle_locks(
-    app: &Path,
-    mock: bool,
-    wrapper_owns: Option<Family>,
-) -> Result<Vec<storage::Lock>, String> {
+pub struct RuntimeLease {
+    _shared: storage::Lock,
+    legacy: Vec<(Family, storage::Lock)>,
+}
+
+pub fn idle_locks(app: &Path, mock: bool) -> Result<RuntimeLease, String> {
     let lock_root = if mock {
         app.to_path_buf()
     } else {
         runtime_dir()
     };
-    let mut locks = vec![
-        crate::coordination::acquire(&lock_root)
-            .map_err(|error| format!("Runtime coordination lock unavailable: {error}"))?,
-    ];
+    let shared = crate::coordination::acquire(&lock_root)
+        .map_err(|error| format!("Runtime coordination lock unavailable: {error}"))?;
+    let mut legacy = vec![];
     if !mock {
         for family in [Family::Cnf, Family::Victory] {
-            let lock = storage::lock(&runtime_dir().join(family.lock().unwrap()))
+            let lock = storage::lock(&lock_root.join(family.lock().unwrap()))
                 .map_err(|_| "A runtime lock is busy or unavailable")?;
-            if wrapper_owns != Some(family) {
-                locks.push(lock);
-            }
+            legacy.push((family, lock));
         }
         if let Some(error) = external_process(false) {
             return Err(error.into());
         }
     }
-    Ok(locks)
+    Ok(RuntimeLease {
+        _shared: shared,
+        legacy,
+    })
 }
 
 fn cgroup_of(process: &str) -> Option<String> {
@@ -435,7 +507,12 @@ fn memory_pressure(metrics: &Metrics, psi: &str) -> Option<String> {
         })
         .and_then(|value| value.parse::<f64>().ok())
         .is_some_and(|average| average >= 1.0);
-    if stalled || near_limit(metrics.ram_bytes, metrics.ram_limit) {
+    if metrics
+        .host_available
+        .is_some_and(|available| available < 4 * 1024 * 1024 * 1024)
+    {
+        Some("Host available RAM is below 4 GiB".into())
+    } else if stalled || near_limit(metrics.ram_bytes, metrics.ram_limit) {
         Some("Runtime memory pressure is high".into())
     } else if near_limit(metrics.vram_bytes, metrics.vram_total) {
         Some("GPU memory is nearing its device limit".into())
@@ -499,9 +576,10 @@ pub struct Active {
     scope_stop_sent: bool,
     scope_term_sent: bool,
     oom_seen: bool,
+    sampled_at: Option<Instant>,
     scope: Option<(String, PathBuf)>,
     _wrapper: Option<tempfile::NamedTempFile>,
-    _locks: Vec<storage::Lock>,
+    _locks: RuntimeLease,
 }
 
 impl Active {
@@ -516,7 +594,7 @@ impl Active {
         let mode = adapter.validate(settings)?;
         let mock = adapter.family == Family::Mock;
         let mut wrapper = None;
-        let locks = idle_locks(app, mock, Some(adapter.family))?;
+        let mut locks = idle_locks(app, mock)?;
         let started = storage::now();
         let session_id = format!(
             "{started}-{}",
@@ -530,17 +608,30 @@ impl Active {
                 .unwrap_or("session")
         );
         let mut command = if mock {
-            if kind != LaunchKind::Play {
-                return Err("The synthetic runtime supports Play only".into());
+            if !matches!(
+                kind,
+                LaunchKind::Play | LaunchKind::Benchmark | LaunchKind::PrepareShaders
+            ) {
+                return Err("This operation is unavailable on the synthetic runtime".into());
             }
             let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-            command
-                .arg("--mock-worker")
-                .arg(if mode.frame_generation == "Off" {
-                    "0"
-                } else {
-                    "1"
-                });
+            if matches!(kind, LaunchKind::Benchmark | LaunchKind::PrepareShaders) {
+                command
+                    .arg("--mock-task")
+                    .arg(if kind == LaunchKind::Benchmark {
+                        "benchmark"
+                    } else {
+                        "shaders"
+                    });
+            } else {
+                command
+                    .arg("--mock-worker")
+                    .arg(if mode.frame_generation == "Off" {
+                        "0"
+                    } else {
+                        "1"
+                    });
+            }
             command
         } else {
             if let Some(error) = adapter.view(games).launch_issue {
@@ -560,6 +651,7 @@ impl Active {
             }
             let mut command = Command::new("/usr/bin/bash");
             let mut victory_record = false;
+            let task = adapter.task(kind);
             let (script, hash) = match kind {
                 LaunchKind::Record => {
                     let rec = adapter
@@ -601,6 +693,10 @@ impl Active {
                     (&adapter.wrapper, &adapter.wrapper_hash)
                 }
                 LaunchKind::Play => (&adapter.wrapper, &adapter.wrapper_hash),
+                LaunchKind::Benchmark | LaunchKind::PrepareShaders => {
+                    let task = task.ok_or("This runtime has no audited task entry point")?;
+                    (&task.wrapper, &task.hash)
+                }
             };
             let code = reviewed_script(&games.join(script), hash)?;
             let mut file = tempfile::Builder::new()
@@ -614,7 +710,9 @@ impl Active {
             if kind == LaunchKind::Record {
                 command.arg(&session_id);
             }
-            if !victory_record {
+            if let Some(task) = task {
+                command.args(&task.args);
+            } else if !victory_record {
                 command.arg(&mode.id);
             }
             let dir = runtime_dir();
@@ -647,7 +745,7 @@ impl Active {
                         },
                     );
             }
-            for option in &adapter.options {
+            for option in adapter.options.iter().filter(|_| task.is_none()) {
                 let inactive = option.requires_frame_generation && mode.frame_generation == "Off";
                 let unforwarded = kind == LaunchKind::Record
                     && adapter
@@ -670,6 +768,24 @@ impl Active {
             }
             command
         };
+        let mut pre_session_backup = false;
+        if matches!(
+            kind,
+            LaunchKind::Play | LaunchKind::Record | LaunchKind::Capture
+        ) {
+            let relative = Path::new(&adapter.save_path);
+            match storage::checked_dir(games, relative) {
+                Ok(profile) => {
+                    storage::ensure_session_backup(app, &profile, &adapter.profile)
+                        .map_err(|error| format!("Pre-session save backup failed: {error}"))?;
+                    pre_session_backup = true;
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(format!("Save profile could not be verified: {error}")),
+            }
+        }
+        // The global lease stays held. The audited wrapper acquires its own legacy lock.
+        locks.legacy.retain(|(owner, _)| *owner != adapter.family);
         let mut child = command
             .current_dir(app)
             .process_group(0)
@@ -693,6 +809,7 @@ impl Active {
             scope_stop_sent: false,
             scope_term_sent: false,
             oom_seen: false,
+            sampled_at: None,
             scope: None,
             _wrapper: wrapper,
             _locks: locks,
@@ -710,6 +827,8 @@ impl Active {
                 explanation: None,
                 metrics: Metrics::default(),
                 synthetic: mock,
+                progress: None,
+                pre_session_backup,
             },
         })
     }
@@ -756,7 +875,9 @@ impl Active {
                 ));
             }
             self.summary.seconds = self.started.elapsed().as_secs();
-            self.summary.metrics = self.stream.lock().unwrap().session_metrics();
+            let stream = self.stream.lock().unwrap();
+            self.summary.metrics = stream.session_metrics();
+            self.summary.progress = stream.progress.clone();
             return Ok(true);
         }
         let pid = self.child.id();
@@ -781,7 +902,10 @@ impl Active {
             self.summary.outcome = "Running".into();
         }
         self.summary.seconds = self.started.elapsed().as_secs();
-        if let Some((_, cgroup)) = &self.scope {
+        let due = self
+            .sampled_at
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(1));
+        if due && let Some((_, cgroup)) = &self.scope {
             let mut stream = self.stream.lock().unwrap();
             let metrics = &mut stream.metrics;
             metrics.ram_bytes = memory_used(&cgroup.join("memory.current"));
@@ -794,9 +918,14 @@ impl Active {
             let events = fs::read_to_string(cgroup.join("memory.events")).unwrap_or_default();
             self.oom_seen |= event_count(&events, "oom_kill") > 0;
             let psi = fs::read_to_string(cgroup.join("memory.pressure")).unwrap_or_default();
+            let meminfo = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+            let host_psi = fs::read_to_string("/proc/pressure/memory").unwrap_or_default();
+            metrics.host_available = telemetry::available_memory(&meminfo);
+            metrics.host_psi_full = telemetry::psi_average(&host_psi, "full");
+            metrics.host_psi_some = telemetry::psi_average(&host_psi, "some");
             metrics.pressure = memory_pressure(metrics, &psi);
         }
-        if self.summary.synthetic {
+        if due && self.summary.synthetic {
             let variation =
                 (self.started.elapsed().as_millis() / 300 % 30) as u64 * 24 * 1024 * 1024;
             let mut stream = self.stream.lock().unwrap();
@@ -807,8 +936,16 @@ impl Active {
             metrics.ram_limit = Some(22 * 1024 * 1024 * 1024);
             metrics.vram_total = Some(16 * 1024 * 1024 * 1024);
             metrics.gtt_total = Some(24 * 1024 * 1024 * 1024);
+            metrics.host_available = Some(13 * 1024 * 1024 * 1024 - variation);
+            metrics.host_psi_some = Some(0.38);
+            metrics.host_psi_full = Some(0.06);
         }
-        let stream = self.stream.lock().unwrap();
+        let mut stream = self.stream.lock().unwrap();
+        if due {
+            stream.metrics.frame_stats = telemetry::frame_stats(stream.real_frames.iter().copied());
+            self.sampled_at = Some(Instant::now());
+        }
+        self.summary.progress = stream.progress.clone();
         self.summary.metrics = stream.metrics.clone();
         if stream
             .last_present
@@ -822,7 +959,10 @@ impl Active {
     }
 
     pub fn game_pid(&self) -> Option<u32> {
-        if self.summary.synthetic && self.summary.outcome == "Running" {
+        if self.summary.synthetic
+            && self.summary.kind == LaunchKind::Play
+            && self.summary.outcome == "Running"
+        {
             return Some(self.child.id());
         }
         let (_, path) = self.scope.as_ref()?;
@@ -899,6 +1039,42 @@ extern "C" fn mock_term(_: libc::c_int) {
     MOCK_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+pub fn mock_task(benchmark: bool) {
+    unsafe {
+        libc::signal(libc::SIGTERM, mock_term as *const () as libc::sighandler_t);
+    }
+    for value in 0..=60 {
+        if MOCK_STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            println!("Synthetic operation cancelled.");
+            return;
+        }
+        let phase = if benchmark {
+            if value < 10 {
+                "Preparing mock workload"
+            } else {
+                "Measuring synthetic frames"
+            }
+        } else {
+            "Preparing synthetic shader cache"
+        };
+        println!("VI_PROGRESS {value} 60 {phase}");
+        if benchmark {
+            for index in 0..12 {
+                let frame = value * 12 + index;
+                let interval = if frame % 57 == 0 {
+                    53_000
+                } else {
+                    14_500 + (frame * 419 % 4000)
+                };
+                println!("present timing frame={frame} status=0 interval_us={interval} kind=real");
+                thread::sleep(Duration::from_micros(interval));
+            }
+        } else {
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
 pub fn mock_worker(generated: bool) {
     unsafe {
         libc::signal(libc::SIGTERM, mock_term as *const () as libc::sighandler_t);
@@ -933,6 +1109,19 @@ pub fn mock_worker(generated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cnf_presents_do_not_imply_generated_fps() {
+        let mut stream = Stream::default();
+        for n in 0..6 {
+            stream.push(format!(
+                "INFO larp_bench::present: present_timing frame={n} interval_us=16000 draws=8"
+            ));
+        }
+        assert_eq!(stream.metrics.real_fps, Some(62.5));
+        assert_eq!(stream.metrics.generated_fps, None);
+        assert!(Progress::parse("VI_PROGRESS 8 4 broken").is_none());
+    }
+
     #[test]
     fn graceful_signal_only_stops_the_owned_group() {
         let dir = tempfile::tempdir().unwrap();

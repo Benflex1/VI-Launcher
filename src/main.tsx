@@ -1,4 +1,4 @@
-import { Activity, Boxes, Download, Gamepad2, HardDrive, ShieldCheck, SlidersHorizontal, X } from 'lucide-react'
+import { Activity, Boxes, Download, Gamepad2, HardDrive, ShieldCheck, SlidersHorizontal, X, PanelTopClose } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, type Kind, type Preset, type Settings, type Setup, type Status } from './lib/api'
@@ -32,28 +32,49 @@ function App() {
   const [loadError, setLoadError] = useState('')
   const busy = useRef(false)
   const scroll = useRef<HTMLElement>(null)
+  const wasPreparing = useRef(false)
   const refreshSetup = useCallback(async () => {
     const data = await api.setup()
     if (data.version !== 1) throw new Error('Unsupported runtime adapter contract.')
     setSetup(data)
   }, [])
+  useEffect(() => { void refreshSetup().catch(error => setLoadError(String(error))) }, [refreshSetup])
   useEffect(() => {
-    void refreshSetup().catch(error => setLoadError(String(error)))
     let canceled = false
     let timer: ReturnType<typeof setTimeout>
+    let inFlight = false
     const poll = async () => {
+      if (inFlight) return
+      inFlight = true
+      let delay = 4000
       try {
-        const next = await api.status()
-        if (!canceled) setStatus(next)
+        if (document.visibilityState === 'visible') {
+          const next = await api.status(page === 'Diagnostics')
+          if (!canceled) setStatus(next)
+          delay = next.active ? 750 : 2500
+        }
       } catch {
-        // Keep the last confirmed state while the desktop bridge reconnects.
+        // Keep the last confirmed state while the desktop bridge is busy.
       } finally {
-        if (!canceled) timer = setTimeout(poll, 750)
+        inFlight = false
+        if (!canceled) timer = setTimeout(poll, delay)
       }
     }
+    const resume = () => {
+      clearTimeout(timer)
+      if (document.visibilityState === 'visible') void poll()
+    }
     void poll()
-    return () => { canceled = true; clearTimeout(timer) }
-  }, [refreshSetup])
+    document.addEventListener('visibilitychange', resume)
+    return () => { canceled = true; clearTimeout(timer); document.removeEventListener('visibilitychange', resume) }
+  }, [page])
+  useEffect(() => {
+    const preparing = status.active?.kind === 'PrepareShaders'
+    if (wasPreparing.current && !preparing && status.history[0]?.outcome === 'Completed') {
+      void refreshSetup().catch(error => setMessage({ text: String(error), error: true }))
+    }
+    wasPreparing.current = preparing
+  }, [status.active?.kind, status.history, refreshSetup])
   useEffect(() => { scroll.current?.scrollTo(0, 0) }, [page])
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
@@ -105,9 +126,9 @@ function App() {
   }, 'Graphics preset saved')
   const launch = (kind: Kind) => void run(async () => {
     await api.launch(kind)
-    setStatus(await api.status())
+    setStatus(await api.status(page === 'Diagnostics'))
   })
-  const stop = () => void run(async () => { await api.stop(); setStatus(await api.status()) })
+  const stop = () => void run(async () => { await api.stop(); setStatus(await api.status(page === 'Diagnostics')) })
   const dirty = Boolean(draft && settings && JSON.stringify(draft) !== JSON.stringify(settings))
 
   return <div className="shell">
@@ -117,6 +138,8 @@ function App() {
         {pages.map(({ title, icon: Icon }, index) => <button key={title} type="button" onClick={() => setPage(title)}
           title={`${title} · Alt+${index + 1}`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={page === title ? 'page' : undefined}><Icon size={18} strokeWidth={1.8} /><span>{title}</span></button>)}
       </nav>
+      <Button className="tray-button" variant="ghost" size="sm" onClick={() => void run(async () => { await api.minimize() })}
+        aria-label="Minimize launcher" title="Minimize launcher"><PanelTopClose /> <span>Minimize</span></Button>
       <div className="sidebar-footer">
         <ShieldCheck size={17} /><div><strong>{setup?.mock ? 'Development mode' : 'Linux desktop'}</strong>
           <span>{setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}</span></div>
@@ -126,9 +149,9 @@ function App() {
       {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <>
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
           onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={() => launch('Play')}
-          onStop={stop}
+          onStop={stop} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')} />}
-        {page === 'Graphics' && <GraphicsPage runtime={runtime} draft={draft} change={setDraft} dirty={dirty} pending={pending}
+        {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={setDraft} dirty={dirty} pending={pending}
           save={() => void run(async () => {
             if (!runtime || !draft) return
             await api.settings(runtime.id, draft)

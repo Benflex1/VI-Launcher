@@ -102,6 +102,63 @@ impl Recording {
 
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TaskSpec {
+    pub wrapper: String,
+    pub hash: String,
+    pub args: Vec<String>,
+    pub review: String,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpdateReview {
+    pub commit: String,
+    pub report: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Discovered {
+    pub name: String,
+    pub kind: &'static str,
+    pub path: String,
+}
+
+pub fn discover(games: &Path) -> Vec<Discovered> {
+    let folders = [
+        ("cnf-eval/src", "larp-", "Source checkout"),
+        ("cnf-eval/runtime", "app-cnf-v", "Staged runtime"),
+    ];
+    let mut result = vec![];
+    for (relative, prefix, kind) in folders {
+        let Ok(dir) = crate::storage::checked_dir(games, Path::new(relative)) else {
+            continue;
+        };
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten().take(100) {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.starts_with(prefix)
+                || !crate::storage::id(&name)
+                || !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                || matches!(name.as_str(), "larp-v116-fix" | "app-cnf-v116")
+            {
+                continue;
+            }
+            result.push(Discovered {
+                path: format!("{relative}/{name}"),
+                name,
+                kind,
+            });
+        }
+    }
+    result.sort_by(|a, b| a.path.cmp(&b.path));
+    result
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Adapter {
     pub version: u32,
     pub id: String,
@@ -131,6 +188,9 @@ pub struct Adapter {
     pub recording: Option<Recording>,
     #[serde(default)]
     pub capture: bool,
+    pub benchmark: Option<TaskSpec>,
+    pub shader_preparation: Option<TaskSpec>,
+    pub update_review: Option<UpdateReview>,
 }
 
 #[derive(Serialize)]
@@ -155,6 +215,8 @@ pub struct RuntimeView<'a> {
     pub recording_modes: &'a [String],
     pub recording_unsupported_options: &'a [String],
     pub capture: bool,
+    pub benchmark: bool,
+    pub shader_preparation: bool,
 }
 
 pub fn hash_file(path: &Path) -> io::Result<String> {
@@ -179,6 +241,24 @@ pub fn reviewed_script(path: &Path, expected: &str) -> Result<Vec<u8>, String> {
 }
 
 impl Adapter {
+    pub fn task(&self, kind: crate::session::LaunchKind) -> Option<&TaskSpec> {
+        use crate::session::LaunchKind;
+        match kind {
+            LaunchKind::Benchmark => self.benchmark.as_ref(),
+            LaunchKind::PrepareShaders => self.shader_preparation.as_ref(),
+            _ => None,
+        }
+        .filter(|recipe| !recipe.review.trim().is_empty())
+    }
+
+    pub fn accepts_update(&self, revision: &str, sha: &str) -> bool {
+        self.binary_hash == sha
+            && self
+                .update_review
+                .as_ref()
+                .is_some_and(|review| review.commit == revision && !review.report.trim().is_empty())
+    }
+
     pub fn defaults(&self) -> Settings {
         Settings {
             preset: Preset::Balanced,
@@ -293,6 +373,18 @@ impl Adapter {
                 && games
                     .join("victory-xmem-build-97c995c/deps/mesa-inst-sqtt")
                     .is_dir(),
+            benchmark: !real
+                || self
+                    .task(crate::session::LaunchKind::Benchmark)
+                    .is_some_and(|task| {
+                        reviewed_script(&games.join(&task.wrapper), &task.hash).is_ok()
+                    }),
+            shader_preparation: !real
+                || self
+                    .task(crate::session::LaunchKind::PrepareShaders)
+                    .is_some_and(|task| {
+                        reviewed_script(&games.join(&task.wrapper), &task.hash).is_ok()
+                    }),
         }
     }
 }
@@ -332,6 +424,10 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
         candidate.name = "CNF · Mock candidate".into();
         candidate.revision = crate::research::MOCK_REVISION.into();
         candidate.binary_hash = format!("{:x}", Sha256::digest(crate::research::mock_executable()));
+        candidate.update_review = Some(UpdateReview {
+            commit: crate::research::MOCK_REVISION.into(),
+            report: "Synthetic-only approved fixture".into(),
+        });
         return vec![sample, candidate];
     }
     roster

@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 
 export type Preset = 'Quality' | 'Balanced' | 'Performance' | 'Custom'
-export type Kind = 'Play' | 'Record' | 'Capture'
+export type Kind = 'Play' | 'Record' | 'Capture' | 'Benchmark' | 'PrepareShaders'
 export type Settings = { preset: Preset; mode: string; options: Record<string, string> }
 export type Mode = {
   id: string
@@ -40,12 +40,15 @@ export type Runtime = {
   recordingModes: string[]
   recordingUnsupportedOptions: string[]
   capture: boolean
+  benchmark: boolean
+  shaderPreparation: boolean
 }
 export type Setup = {
   version: number
   mock: boolean
   prefs: { selected: string; previous: string | null; settings: Record<string, Settings> }
   runtimes: Runtime[]
+  discovered: { name: string; kind: string; path: string }[]
   health: [string, boolean][]
 }
 export type Metrics = {
@@ -59,6 +62,10 @@ export type Metrics = {
   vramTotal: number | null
   gttTotal: number | null
   pressure: string | null
+  hostAvailable: number | null
+  hostPsiSome: number | null
+  hostPsiFull: number | null
+  frameStats: { lowOne: number | null; lowTenth: number | null; hitches: number | null; samples: number }
 }
 export type Session = {
   id: string
@@ -74,6 +81,8 @@ export type Session = {
   explanation: string | null
   metrics: Metrics
   synthetic: boolean
+  progress: { phase: string; completed: number; total: number } | null
+  preSessionBackup: boolean
 }
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
@@ -82,6 +91,7 @@ export type Backup = { id: string; profile: string; created: number; reason: str
 export type BackupFile = { name: string; bytes: number }
 export type Benchmark = {
   id: string
+  suite: 'Victory' | 'CNF'
   variant: string
   workload: string
   backend: string
@@ -90,6 +100,9 @@ export type Benchmark = {
   valid: boolean
   fps: number | null
   onePercentLow: number | null
+  tenthPercentLow: number | null
+  hitches: number | null
+  window: number | null
   source: string
   exeHash: string
   cacheSet: string
@@ -101,13 +114,14 @@ export type Upstream = {
   releases: { tag: string; title: string; notes: string; date: string }[]
   releaseError: string | null
 }
-export type Staged = { revision: string; sha256: string; location: string; workspace: string | null }
-export type Candidate = { revision: string; sha256: string; bytes: number }
+export type Staged = { revision: string; sha256: string; location: string; workspace: string | null; built: boolean }
+export type Candidate = { revision: string; sha256: string; bytes: number; eligible: boolean }
 
 export const api = {
   setup: () => invoke<Setup>('setup_data'),
   rescan: () => invoke<void>('rescan_runtimes'),
-  status: () => invoke<Status>('session_status'),
+  status: (includeLogs = false) => invoke<Status>('session_status', { includeLogs }),
+  minimize: () => invoke<boolean>('minimize_launcher'),
   select: (id: string) => invoke<void>('select_runtime', { id }),
   rollback: () => invoke<void>('rollback_runtime'),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),

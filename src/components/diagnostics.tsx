@@ -19,17 +19,17 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
   const latestMetrics = useRef<Metrics | undefined>(undefined)
   const active = status.active
   const metrics = active?.metrics
-  const logs = status.logs.filter(line => line.toLowerCase().includes(filter.toLowerCase()))
+  const logs = status.logs.filter(line => line.toLowerCase().includes(filter.toLowerCase())).slice(-120)
   useEffect(() => { latestMetrics.current = metrics }, [metrics])
   useEffect(() => {
     setPoints([])
-    if (!active?.id) return
+    if (!active?.id || tab !== 'Live') return
     const handle = window.setInterval(() => {
       const sample = latestMetrics.current
-      if (sample) setPoints(prev => [...prev.slice(-39), sample])
+      if (sample && document.visibilityState === 'visible') setPoints(prev => [...prev.slice(-39), sample])
     }, 750)
     return () => window.clearInterval(handle)
-  }, [active?.id])
+  }, [active?.id, tab])
   useEffect(() => {
     if (follow && logsRef.current) logsRef.current.scrollTop = logsRef.current.scrollHeight
   }, [status.logs, follow, tab])
@@ -52,21 +52,26 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
           {[
             ['Real FPS', metric(metrics?.realFps)],
             ['Generated FPS', metric(metrics?.generatedFps)],
+            ['1% low', metric(metrics?.frameStats?.lowOne, 'FPS')],
+            ['0.1% low', metric(metrics?.frameStats?.lowTenth, 'FPS')],
+            ['Hitches ≥50 ms', metrics?.frameStats?.hitches ?? '—'],
             ['Frame time', metric(metrics?.frameMs, 'ms')],
             ['Scope RAM', formatBytes(metrics?.ramBytes)],
+            ['Available RAM', formatBytes(metrics?.hostAvailable)],
+            ['Host PSI full · 10s', metrics?.hostPsiFull == null ? '—' : `${metrics.hostPsiFull.toFixed(2)}%`],
             ['Device VRAM', formatBytes(metrics?.vramBytes)],
             ['Device GTT', formatBytes(metrics?.gttBytes)],
           ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
         </div>
         {metrics?.pressure && <Notice error>{metrics.pressure}</Notice>}
         <div className="telemetry-charts">
-          <MetricChart title="Frame time" points={points.map(point => point.frameMs)} value={metric(metrics?.frameMs, 'ms')} />
-          <MetricChart title="VRAM" points={points.map(point => point.vramBytes)} total={metrics?.vramTotal}
+          <MetricChart title="Frame time" points={points.map(point => point.frameMs)} unit="ms" value={metric(metrics?.frameMs, 'ms')} />
+          <MetricChart title="VRAM" points={points.map(point => point.vramBytes)} total={metrics?.vramTotal} unit="GiB"
             value={formatBytes(metrics?.vramBytes)} />
-          <MetricChart title="GTT" points={points.map(point => point.gttBytes)} total={metrics?.gttTotal}
+          <MetricChart title="GTT" points={points.map(point => point.gttBytes)} total={metrics?.gttTotal} unit="GiB"
             value={formatBytes(metrics?.gttBytes)} />
         </div>
-        <p className="panel-note">FPS comes from timed presents. VRAM and GTT are device-wide.</p>
+        <p className="panel-note">Lows and hitches use the last 2,048 real-frame intervals. VRAM and GTT are device-wide.</p>
       </section>
       <section className="panel log-panel">
         <div className="section-title"><h2><Terminal size={18} /> Live log</h2>
@@ -79,22 +84,39 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
       </section>
     </>}
     {tab === 'Sessions' && <Sessions history={status.history} pending={pending} run={run} />}
-    {tab === 'Benchmarks' && <Benchmarks pending={pending} run={run} />}
+    {tab === 'Benchmarks' && <Benchmarks pending={pending} run={run} runtime={runtime} active={active} launchIssue={launchIssue} onLaunch={onLaunch} onStop={onStop} />}
     {tab === 'Recordings' && <Recordings pending={pending} run={run} active={active} launchIssue={launchIssue}
       capture={Boolean(runtime?.capture)} recordable={recordable} runtime={runtime} onLaunch={onLaunch} />}
   </>
 }
 
-function MetricChart({ title, points, total, value }: {
-  title: string; points: (number | null)[]; total?: number | null; value: string
+function MetricChart({ title, points, total, value, unit }: {
+  title: string; points: (number | null)[]; total?: number | null; value: string; unit: 'ms' | 'GiB'
 }) {
   const values = points.filter((sample): sample is number => sample != null)
-  const max = Math.max(total ?? 0, ...values, 1)
+  const scale = unit === 'GiB' ? 1024 ** 3 : 1
+  const headroom = Math.max(total ?? 0, ...values, scale)
+  const ceiling = total || Math.ceil(headroom / (unit === 'ms' ? 10 : scale)) * (unit === 'ms' ? 10 : scale)
+  const axis = (value: number) => Number((value / scale).toFixed(1))
+  let previousMissing = true
+  const trace = points.map((point, index) => {
+    if (point == null) { previousMissing = true; return '' }
+    const start = previousMissing
+    previousMissing = false
+    return `${start ? 'M' : 'L'} ${240 - (points.length - 1 - index) * 240 / 39} ${60 - Math.min(point / ceiling, 1) * 58}`
+  }).join(' ')
   return <section className="metric-chart" aria-label={`${title} history`}>
     <div><strong>{title}</strong><span>{total ? `${value} / ${formatBytes(total)}` : value}</span></div>
-    {values.length ? <div className="frame-chart" role="img" aria-label={`${title}, latest ${value}`}>
-      {values.map((sample, index) => <i key={index} style={{ height: `${Math.max(3, sample / max * 100)}%` }} />)}
-    </div> : <div className="metric-chart-empty">Waiting for samples</div>}
+    <div className="plot-area">
+      <div className="plot-axis"><span>{axis(ceiling)} {unit}</span><span>{axis(ceiling / 2)}</span><span>0</span></div>
+      <div className="plot-body">
+        <svg viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label={`${title} over 30 seconds. Latest ${value}`}>
+          <path className="plot-grid" d="M0 1H240 M0 30H240 M0 59H240 M120 0V60" />
+          <path className="plot-line" d={trace} />
+        </svg>
+        <div className="plot-times"><span>−30 s</span><span>−15 s</span><span>Now</span></div>
+      </div>
+    </div>
   </section>
 }
 
@@ -129,37 +151,93 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
   </section>
 }
 
-function Benchmarks({ pending, run }: { pending: boolean; run: Run }) {
+function comparisonIssue(a: Benchmark, b: Benchmark) {
+  if (a.id === b.id) return 'Choose two different runs.'
+  if (a.suite !== b.suite) return 'CNF and Victory report frames differently. Compare runs within the same suite.'
+  if (!a.valid || !b.valid || !a.fps || !b.fps) return 'Both runs need valid measurements.'
+  const conditions = [
+    ['workload', a.workload, b.workload], ['backend', a.backend, b.backend],
+    ['pacing', a.pacing, b.pacing], ['profile', a.profile, b.profile],
+    ['FPS source', a.source, b.source], ['executable', a.exeHash, b.exeHash],
+    ['cache', a.cacheSet, b.cacheSet],
+  ]
+  const missing = conditions.filter(([, left, right]) => !left || !right).map(([label]) => label)
+  if (missing.length) return `Run conditions are incomplete: ${missing.join(', ')}.`
+  const changed = conditions.filter(([, left, right]) => left !== right).map(([label]) => label)
+  if (!a.window || !b.window) return 'The measurement window is missing.'
+  if (Math.abs(a.window - b.window) > 1) changed.push('measurement window')
+  return changed.length ? `Run conditions differ: ${changed.join(', ')}.` : null
+}
+
+function Benchmarks({ pending, run, runtime, active, launchIssue, onLaunch, onStop }: {
+  pending: boolean; run: Run; runtime?: Runtime; active: Session | null; launchIssue: boolean
+  onLaunch: (kind: Kind) => void; onStop: () => void
+}) {
   const [items, setItems] = useState<Benchmark[]>([])
   const [left, setLeft] = useState('')
   const [right, setRight] = useState('')
+  const [suite, setSuite] = useState('All suites')
   const [error, setError] = useState('')
   const refresh = async () => setItems(await api.benchmarks())
-  useEffect(() => { void refresh().catch(error => setError(String(error))) }, [])
+  const executing = active?.kind === 'Benchmark'
+  useEffect(() => { void refresh().catch(error => setError(String(error))) }, [executing])
+  const visible = items.filter(item => suite === 'All suites' || item.suite === suite)
   const a = items.find(item => item.id === left)
   const b = items.find(item => item.id === right)
-  const comparable = a && b && a.id !== b.id && a.valid && b.valid && a.workload === b.workload &&
-    a.backend === b.backend && a.pacing === b.pacing && a.profile === b.profile && a.source === b.source &&
-    a.exeHash.length > 0 && a.exeHash === b.exeHash && a.cacheSet === b.cacheSet
-  return <section className="panel padded">
-    <div className="section-title"><h2>Victory Bench results</h2>
-      <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(refresh)}><RefreshCw /> Refresh</Button>
-    </div>
-    <p className="panel-note">Imports existing result files from victory-bench. Benchmark execution is manual.</p>
-    {error && <Notice error>{error}</Notice>}
-    {items.length > 0 && <div className="compare-fields">{([[left, setLeft], [right, setRight]] as const).map(([value, set], index) =>
-      <label key={index}><span>Run {index + 1}</span><Select value={value} onChange={event => set(event.target.value)}>
-        <option value="">Choose run</option>{items.map(item => <option value={item.id} key={item.id}>{item.id}</option>)}
-      </Select></label>
-    )}</div>}
-    {a && b && <Notice>{comparable ? `${a.variant} ${metric(a.fps, 'FPS')} · ${b.variant} ${metric(b.fps, 'FPS')} · ${a.workload}`
-      : 'The selected results have different run conditions or a failed validation.'}</Notice>}
-    {items.map(item => <div className="flat-row" key={item.id}>
-      <div><strong>{item.variant || item.id}</strong><p>{item.id} · {item.backend} · {item.pacing}{item.source && ` · ${item.source}`}</p></div>
-      <div className="text-right"><strong>{metric(item.fps, 'FPS')}</strong><p>{item.valid ? `1% low ${metric(item.onePercentLow)}` : 'Invalid run'}</p></div>
-    </div>)}
-    {!items.length && <Empty title="No saved benchmark results" />}
-  </section>
+  const warning = a && b ? comparisonIssue(a, b) : null
+  return <>
+    <section className="panel padded">
+      <div className="section-title"><h2>Benchmark session</h2>
+        {executing ? <Button size="sm" variant="outline" disabled={pending || active?.outcome === 'Stopping'} onClick={onStop}>Cancel benchmark</Button>
+          : <Button size="sm" disabled={pending || launchIssue || Boolean(active) || !runtime?.benchmark} onClick={() => onLaunch('Benchmark')}>Run benchmark</Button>}
+      </div>
+      {executing ? <>
+        <p className="panel-note">{active?.progress?.phase ?? 'Starting benchmark'}</p>
+        <progress className="task-progress" aria-label="Benchmark progress" max={active?.progress?.total} value={active?.progress?.completed} />
+      </> : <p className="panel-note">{runtime?.benchmark ? 'Uses the selected runtime’s reviewed benchmark entry point.' : 'Benchmark execution needs an audited recipe for the selected runtime.'}</p>}
+    </section>
+    <section className="panel padded">
+      <div className="section-title"><h2>Saved benchmarks</h2>
+        <div className="actions"><Select aria-label="Benchmark suite" value={suite} onChange={event => {
+          setSuite(event.target.value); setLeft(''); setRight('')
+        }}>
+          {['All suites', 'Victory', 'CNF'].map(name => <option key={name}>{name}</option>)}
+        </Select><Button size="sm" variant="outline" disabled={pending} onClick={() => void run(refresh)}><RefreshCw /> Refresh</Button></div>
+      </div>
+      {error && <Notice error>{error}</Notice>}
+      {visible.length > 0 && <div className="compare-fields">{([[left, setLeft], [right, setRight]] as const).map(([value, set], index) =>
+        <label key={index}><span>Run {index + 1}</span><Select value={value} onChange={event => set(event.target.value)}>
+          <option value="">Choose run</option>{visible.map(item => <option value={item.id} key={item.id}>{item.id}</option>)}
+        </Select></label>
+      )}</div>}
+      {warning && <Notice>{warning}</Notice>}
+      {a && b && !warning && <BenchmarkChart a={a} b={b} />}
+      {visible.map(item => <div className="flat-row" key={item.id}>
+        <div><strong>{item.variant || item.id}</strong><p>{[item.suite, item.id, item.backend, item.pacing, item.source].filter(Boolean).join(' · ')}</p></div>
+        <div className="text-right"><strong>{metric(item.fps, 'FPS')}</strong><p>{item.valid ? `1% low ${metric(item.onePercentLow)}` : 'Partial or invalid run'}</p></div>
+      </div>)}
+      {!visible.length && <Empty title="No saved benchmark results" />}
+    </section>
+  </>
+}
+
+function BenchmarkChart({ a, b }: { a: Benchmark; b: Benchmark }) {
+  const metrics = [['Average', a.fps, b.fps], ['1% low', a.onePercentLow, b.onePercentLow],
+    ['0.1% low', a.tenthPercentLow, b.tenthPercentLow]] as const
+  const ceiling = Math.ceil(Math.max(a.fps ?? 0, b.fps ?? 0, a.onePercentLow ?? 0, b.onePercentLow ?? 0,
+    a.tenthPercentLow ?? 0, b.tenthPercentLow ?? 0, 10) / 10) * 10
+  return <figure className="comparison-chart">
+    <figcaption>{a.workload} · {a.window?.toFixed(0)} s · FPS</figcaption>
+    <div className="comparison-key"><span>{a.variant}</span><span>{b.variant}</span></div>
+    {metrics.map(([label, first, second]) => first != null || second != null ? <div className="comparison-group" key={label}>
+      <strong>{label}</strong>
+      {[first, second].map((value, i) => <div key={i} className="comparison-track">
+        <i style={{ width: `${(value ?? 0) * 100 / ceiling}%` }} /><span>{metric(value)}</span>
+      </div>)}
+    </div> : null)}
+    <div className="plot-times"><span>0</span><span>{ceiling / 2}</span><span>{ceiling}</span></div>
+    {(a.hitches != null || b.hitches != null) && <p className="panel-note">Hitches ≥50 ms · {a.hitches ?? '—'} / {b.hitches ?? '—'}</p>}
+  </figure>
 }
 
 function Recordings({ pending, run, active, launchIssue, capture, recordable, runtime, onLaunch }: {

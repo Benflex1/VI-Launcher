@@ -247,6 +247,22 @@ fn tree_digest(path: &Path) -> io::Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 
+pub fn ensure_session_backup(app: &Path, source: &Path, profile: &str) -> io::Result<()> {
+    let last = backups(app)
+        .into_iter()
+        .find(|snapshot| snapshot.profile == profile && snapshot.reason == "Before session");
+    if let Some(snapshot) = last
+        && let Some(digest) = snapshot.digest
+    {
+        // Reuse only an intact, byte-identical snapshot.
+        let data = app.join("backups").join(snapshot.id).join("data");
+        if tree_digest(source)? == digest && tree_digest(&data).is_ok_and(|hash| hash == digest) {
+            return Ok(());
+        }
+    }
+    backup(app, source, profile, "Before session").map(|_| ())
+}
+
 pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Result<Backup> {
     let root = app.join("backups");
     private_dir(&root)?;
@@ -407,6 +423,28 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn unchanged_pre_session_snapshot_is_reused_and_corruption_triggers_recovery() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("app");
+        let saves = root.path().join("saves");
+        fs::create_dir(&saves).unwrap();
+        fs::write(saves.join("slot"), "before").unwrap();
+        ensure_session_backup(&data, &saves, "fixture").unwrap();
+        ensure_session_backup(&data, &saves, "fixture").unwrap();
+        let snapshots = backups(&data);
+        assert_eq!(snapshots.len(), 1);
+        fs::write(
+            data.join("backups")
+                .join(&snapshots[0].id)
+                .join("data/slot"),
+            "change",
+        )
+        .unwrap();
+        ensure_session_backup(&data, &saves, "fixture").unwrap();
+        assert_eq!(backups(&data).len(), 2);
+    }
 
     #[test]
     fn backup_and_restore_keep_previous_and_reject_cross_profile() {

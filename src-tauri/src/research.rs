@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 #[serde(rename_all = "camelCase")]
 pub struct Benchmark {
     id: String,
+    suite: &'static str,
     variant: String,
     workload: String,
     backend: String,
@@ -21,9 +22,12 @@ pub struct Benchmark {
     valid: bool,
     fps: Option<f64>,
     one_percent_low: Option<f64>,
+    tenth_percent_low: Option<f64>,
+    hitches: Option<u64>,
     source: String,
     exe_hash: String,
     cache_set: String,
+    window: Option<f64>,
 }
 
 fn field(value: &Value, pointer: &str) -> String {
@@ -36,62 +40,112 @@ fn field(value: &Value, pointer: &str) -> String {
         .collect()
 }
 
-pub fn benchmarks(games: &Path) -> Vec<Benchmark> {
-    let dir = games.join("victory-bench/runs");
-    let Ok(items) = fs::read_dir(dir) else {
-        return vec![];
+fn positive(value: Option<&Value>) -> Option<f64> {
+    value?.as_f64().filter(|n| n.is_finite() && *n > 0.0)
+}
+
+fn parse_victory(id: String, value: &Value) -> Benchmark {
+    let coherent = value
+        .pointer("/measurement/coherence/coherent")
+        .and_then(Value::as_bool)
+        != Some(false);
+    let sample = |path| {
+        if coherent {
+            positive(value.pointer(path))
+        } else {
+            None
+        }
     };
-    let mut items: Vec<_> = items
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .collect();
-    items.sort_by_key(|e| std::cmp::Reverse(e.file_name()));
-    items
-        .into_iter()
-        .filter_map(|entry| {
-            let id = entry.file_name().to_str()?.to_owned();
+    Benchmark {
+        id,
+        suite: "Victory",
+        variant: field(value, "/variant"),
+        workload: field(value, "/workload"),
+        backend: field(value, "/request/backend"),
+        pacing: field(value, "/request/pacing"),
+        profile: field(value, "/request/profile"),
+        valid: coherent && value["valid"].as_bool().unwrap_or(false),
+        fps: sample("/measurement/reported_fps")
+            .or_else(|| sample("/measurement/frame_times/average_fps")),
+        one_percent_low: sample("/measurement/frame_times/one_percent_low_fps"),
+        tenth_percent_low: sample("/measurement/frame_times/point_one_percent_low_fps"),
+        hitches: value
+            .pointer("/measurement/hitches/ge50_ms")
+            .and_then(Value::as_u64),
+        source: field(value, "/measurement/fps_source"),
+        exe_hash: field(value, "/request/exe_sha256"),
+        cache_set: field(value, "/request/cache_set"),
+        window: positive(value.pointer("/request/measure_s")),
+    }
+}
+
+fn parse_cnf(id: String, value: &Value) -> Benchmark {
+    let fps = positive(value.pointer("/metrics/real_fps"))
+        .or_else(|| positive(value.pointer("/metrics/fps")));
+    Benchmark {
+        id,
+        suite: "CNF",
+        variant: field(value, "/preset"),
+        workload: field(value, "/workload"),
+        backend: field(value, "/backend"),
+        pacing: field(value, "/pacing"),
+        profile: field(value, "/console"),
+        valid: (value["segment_done"] == true || value["valid"] == true)
+            && value["errors"].as_u64() == Some(0)
+            && fps.is_some(),
+        fps,
+        one_percent_low: positive(value.pointer("/metrics/low1_real_fps"))
+            .or_else(|| positive(value.pointer("/metrics/low1_fps"))),
+        tenth_percent_low: positive(value.pointer("/metrics/low01_fps")),
+        hitches: value.pointer("/metrics/ge50_ms").and_then(Value::as_u64),
+        source: "Real presents".into(),
+        exe_hash: field(value, "/exe_sha256"),
+        cache_set: field(value, "/cache_set"),
+        window: positive(value.pointer("/metrics/duration_s")),
+    }
+}
+
+pub fn benchmarks(games: &Path) -> Vec<Benchmark> {
+    let mut result = vec![];
+    for (relative, file, cnf) in [
+        ("victory-bench/runs", "result.json", false),
+        ("cnf-eval/bench/runs", "summary.json", true),
+        ("cnf-eval/bench/openworld", "summary.json", true),
+        ("cnf-eval/bench/mem-investigate", "summary.json", true),
+    ] {
+        let Ok(dir) = storage::checked_dir(games, Path::new(relative)) else {
+            continue;
+        };
+        let Ok(items) = fs::read_dir(dir) else {
+            continue;
+        };
+        let mut items: Vec<_> = items
+            .flatten()
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .collect();
+        items.sort_by_key(|entry| std::cmp::Reverse(entry.file_name()));
+        for entry in items.into_iter().take(60) {
+            let id = entry.file_name().to_string_lossy().into_owned();
             if !storage::id(&id) {
-                return None;
+                continue;
             }
-            let value: Value = storage::json(&entry.path().join("result.json")).ok()?;
-            let coherent = value
-                .pointer("/measurement/coherence/coherent")
-                .and_then(Value::as_bool)
-                != Some(false);
-            Some(Benchmark {
-                id,
-                variant: field(&value, "/variant"),
-                workload: field(&value, "/workload"),
-                backend: field(&value, "/request/backend"),
-                pacing: field(&value, "/request/pacing"),
-                profile: field(&value, "/request/profile"),
-                valid: value["valid"].as_bool().unwrap_or(false),
-                fps: value
-                    .pointer("/measurement/reported_fps")
-                    .and_then(Value::as_f64)
-                    .or_else(|| {
-                        coherent
-                            .then(|| {
-                                value
-                                    .pointer("/measurement/frame_times/average_fps")
-                                    .and_then(Value::as_f64)
-                            })
-                            .flatten()
-                    }),
-                one_percent_low: if coherent {
-                    value
-                        .pointer("/measurement/frame_times/one_percent_low_fps")
-                        .and_then(Value::as_f64)
-                } else {
-                    None
-                },
-                source: field(&value, "/measurement/fps_source"),
-                exe_hash: field(&value, "/request/exe_sha256"),
-                cache_set: field(&value, "/request/cache_set"),
-            })
-        })
-        .take(80)
-        .collect()
+            let Ok(value) = storage::json::<Value>(&entry.path().join(file)) else {
+                continue;
+            };
+            let id = if cnf { format!("CNF/{id}") } else { id };
+            result.push(if cnf {
+                parse_cnf(id, &value)
+            } else {
+                parse_victory(id, &value)
+            });
+        }
+    }
+    result.sort_by(|a, b| {
+        b.id.split('/')
+            .next_back()
+            .cmp(&a.id.split('/').next_back())
+    });
+    result
 }
 
 #[derive(Serialize)]
@@ -349,6 +403,8 @@ pub struct Staged {
     sha256: String,
     location: String,
     workspace: Option<String>,
+    #[serde(default)]
+    built: bool,
 }
 
 pub(crate) fn update_group(family: Family, app: &Path) -> Result<(&'static str, PathBuf), String> {
@@ -392,7 +448,19 @@ pub fn staged(family: Family, app: &Path) -> Result<Vec<Staged>, String> {
     Ok(entries
         .into_iter()
         .take(30)
-        .filter_map(|entry| storage::json(&entry.path()).ok())
+        .filter_map(|entry| {
+            let mut item: Staged = storage::json(&entry.path()).ok()?;
+            if !is_sha(&item.revision) || entry.path().file_stem()?.to_str()? != item.revision {
+                return None;
+            }
+            item.built = storage::checked_dir(
+                entry.path().parent()?,
+                &Path::new(&item.revision).join("output"),
+            )
+            .ok()
+            .is_some_and(|path| storage::regular_file(&path.join("runtime.exe")).is_ok());
+            Some(item)
+        })
         .collect())
 }
 
@@ -434,6 +502,7 @@ pub fn stage(family: Family, revision: &str, app: &Path) -> Result<Staged, Strin
         sha256,
         location: dest.display().to_string(),
         workspace: workspace.is_dir().then(|| workspace.display().to_string()),
+        built: false,
     };
     storage::write_json(&group.join(format!("{revision}.json")), &meta)
         .map_err(|e| e.to_string())?;
@@ -494,6 +563,7 @@ Only a separately reviewed adapter can activate an installation.
 pub struct Candidate {
     revision: String,
     pub sha256: String,
+    pub eligible: bool,
     bytes: u64,
 }
 
@@ -531,6 +601,7 @@ pub(crate) fn inspect_executable(path: &Path, revision: &str) -> Result<Candidat
     Ok(Candidate {
         revision: revision.into(),
         sha256: format!("{:x}", hasher.finalize()),
+        eligible: false,
         bytes,
     })
 }
@@ -550,6 +621,18 @@ pub fn validate_candidate(family: Family, revision: &str, app: &Path) -> Result<
 mod tests {
     use super::*;
     #[test]
+    fn cnf_import_prefers_real_fps_and_retains_missing_conditions() {
+        let fixture = serde_json::json!({"segment_done": true, "errors": 0, "preset": "1080p-fg",
+            "metrics":{"real_fps":42.0,"est_disp_fps":84.0,"low1_real_fps":31.0,"ge50_ms":3}});
+        let row = parse_cnf("fixture".into(), &fixture);
+        assert!(row.valid);
+        assert_eq!(row.fps, Some(42.0));
+        assert_eq!(row.one_percent_low, Some(31.0));
+        assert_eq!(row.hitches, Some(3));
+        assert!(row.workload.is_empty() && row.exe_hash.is_empty());
+    }
+
+    #[test]
     fn creates_an_isolated_workspace_and_only_inspects_candidate_bytes() {
         let dir = tempfile::tempdir().unwrap();
         let revision = "0436029000000000000000000000000000000000";
@@ -562,6 +645,7 @@ mod tests {
             sha256: hash_file(&archive).unwrap(),
             location: archive.display().to_string(),
             workspace: None,
+            built: false,
         };
         storage::write_json(&group.join(format!("{revision}.json")), &manifest).unwrap();
         let workspace = prepare(Family::Cnf, revision, dir.path())

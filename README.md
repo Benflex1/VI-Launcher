@@ -1,6 +1,6 @@
 # VI Launcher
 
-VI Launcher is a Linux desktop app for the audited CNF and VIctory-xmem wrappers under `~/Games`. It includes runtime-specific graphics settings, session supervision, save recovery, recording management and a reviewed update workflow.
+VI Launcher is a Linux desktop app for the audited CNF and VIctory-xmem wrappers under `~/Games`. It includes runtime-specific graphics settings, session supervision, save recovery, recording management and a guided update workflow. The Play page uses original Miami-inspired artwork. Its Minimize action uses the system tray if a StatusNotifier watcher is available.
 
 ## Install on CachyOS or Arch
 
@@ -51,6 +51,6 @@ flock -n "/run/user/$(id -u)/vi-runtime.lock" your-existing-audited-command its-
 
 Keep using the existing wrappers so their own checks and sandbox stay in effect. The GUI also honors the installed wrapper locks and scans for known legacy workloads. An external tool that ignores every lock can start after a process scan, so terminal automation must take the shared lock for a race-free guarantee.
 
-[Architecture and current integration limits](docs/ARCHITECTURE.md)
+[Architecture](docs/ARCHITECTURE.md) · [Real-runtime integration checklist](docs/RUNTIME-INTEGRATION.md)
 
-[Packaged mock screenshots and verification](docs/screenshots/README.md)
+[v0.3 screenshots, verification and resource measurements](docs/screenshots/v0.3/README.md)
