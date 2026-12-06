@@ -24,7 +24,7 @@ impl Peaks {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeMemory {
-    pub at_ms: u64,
+    pub at_ms: Option<u64>,
     pub heap_mib: Option<u64>,
     pub heap_taken_mib: Option<u64>,
     pub retained_mip_mib: Option<u64>,
@@ -32,6 +32,55 @@ pub struct RuntimeMemory {
     pub views_index: Option<u64>,
     pub views_ownerless: Option<u64>,
     pub views_free: Option<u64>,
+    #[serde(default)]
+    pub mips_hit: Option<u64>,
+    #[serde(default)]
+    pub mips_miss: Option<u64>,
+    #[serde(default)]
+    pub mips_drop: Option<u64>,
+    #[serde(default)]
+    pub mips_drop_mib: Option<u64>,
+    #[serde(default)]
+    pub mips_load_mib: Option<u64>,
+    #[serde(default)]
+    pub mips_quarantine: Option<u64>,
+}
+
+impl RuntimeMemory {
+    pub fn from_fields(at_ms: Option<u64>, number: impl Fn(&str) -> Option<u64>) -> Option<Self> {
+        let fields = [
+            "texheap_heaps_mb",
+            "texheap_taken_mb",
+            "mips_kept_mb",
+            "views_shapes",
+            "views_index",
+            "views_ownerless",
+            "views_free",
+            "mips_hit",
+            "mips_miss",
+            "mips_drop",
+            "mips_drop_mb",
+            "mips_load_mb",
+            "mips_quar",
+        ]
+        .map(number);
+        fields.iter().any(Option::is_some).then_some(Self {
+            at_ms,
+            heap_mib: fields[0],
+            heap_taken_mib: fields[1],
+            retained_mip_mib: fields[2],
+            views_shapes: fields[3],
+            views_index: fields[4],
+            views_ownerless: fields[5],
+            views_free: fields[6],
+            mips_hit: fields[7],
+            mips_miss: fields[8],
+            mips_drop: fields[9],
+            mips_drop_mib: fields[10],
+            mips_load_mib: fields[11],
+            mips_quarantine: fields[12],
+        })
+    }
 }
 
 pub fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
@@ -44,25 +93,24 @@ pub fn field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 pub fn runtime_memory(line: &str, at_ms: u64) -> Option<RuntimeMemory> {
     let (_, payload) = line.split_once("larp_gpu::shadow:")?;
     let (_, fields) = payload.split_once("mem_detail:")?;
-    let number = |name| field(fields, name)?.parse().ok();
-    let sample = RuntimeMemory {
-        at_ms,
-        heap_mib: number("texheap_heaps_mb"),
-        heap_taken_mib: number("texheap_taken_mb"),
-        retained_mip_mib: number("mips_kept_mb"),
-        views_shapes: number("views_shapes"),
-        views_index: number("views_index"),
-        views_ownerless: number("views_ownerless"),
-        views_free: number("views_free"),
-    };
-    (sample.heap_mib.is_some()
-        || sample.heap_taken_mib.is_some()
-        || sample.retained_mip_mib.is_some()
-        || sample.views_shapes.is_some()
-        || sample.views_index.is_some()
-        || sample.views_ownerless.is_some()
-        || sample.views_free.is_some())
-    .then_some(sample)
+    RuntimeMemory::from_fields(Some(at_ms), |name| field(fields, name)?.parse().ok())
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SidecarTotals {
+    pub peak_runtime_memory: Option<RuntimeMemory>,
+    pub min_available_bytes: Option<u64>,
+    pub swap_in_pages: Option<u64>,
+    pub swap_out_pages: Option<u64>,
+    pub min_meter_fps: Option<f64>,
+    pub max_prep_ms: Option<f64>,
+    pub max_gpu_ms: Option<f64>,
+    pub p50_ms: Option<f64>,
+    pub p95_ms: Option<f64>,
+    pub p99_ms: Option<f64>,
+    pub p999_ms: Option<f64>,
+    pub hitches_100_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -104,6 +152,14 @@ pub struct Sample {
     pub frame_ms: Option<f64>,
     pub cpu_prep_ms: Option<f64>,
     pub ram_bytes: Option<u64>,
+    #[serde(default)]
+    pub scope_anon_bytes: Option<u64>,
+    #[serde(default)]
+    pub scope_file_bytes: Option<u64>,
+    #[serde(default)]
+    pub pss_bytes: Option<u64>,
+    #[serde(default)]
+    pub private_dirty_bytes: Option<u64>,
     pub vram_bytes: Option<u64>,
     pub gtt_bytes: Option<u64>,
     pub host_available: Option<u64>,
@@ -210,7 +266,7 @@ mod tests {
     #[test]
     fn cnf_runtime_memory_retains_units_and_missing_fields() {
         let sample = runtime_memory("INFO larp_gpu::shadow: mem_detail: texheap_heaps_mb=6432 texheap_taken_mb=6190 mips_kept_mb=0 views_shapes=145497 views_index=89211 views_ownerless=1 views_free=2", 900).unwrap();
-        assert_eq!(sample.at_ms, 900);
+        assert_eq!(sample.at_ms, Some(900));
         assert_eq!(sample.heap_mib, Some(6432));
         assert_eq!(sample.retained_mip_mib, Some(0));
         assert_eq!(sample.views_shapes, Some(145497));

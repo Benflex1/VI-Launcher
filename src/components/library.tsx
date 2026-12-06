@@ -34,7 +34,7 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
           <dl className="facts">
             <div><dt>Revision</dt><dd>{runtime.revision}</dd></div>
             <div><dt>Cache compatibility</dt><dd>{runtime.cacheCompatibility} · {runtime.cache}</dd></div>
-            <div><dt>Save profile</dt><dd>{runtime.profile}{runtime.experimental && ' · Experimental build'}</dd></div>
+            <div><dt>Save profile</dt><dd>{runtime.profile}{runtime.experimental ? ' · Experimental build' : runtime.family === 'Cnf' ? ' · Stable fallback' : ''}</dd></div>
             {runtime.hash && <div className="fact-full"><dt>Executable SHA-256</dt><dd className="mono">{runtime.hash}</dd></div>}
             {runtime.expectedHash && runtime.expectedHash !== runtime.hash && <div className="fact-full"><dt>Expected SHA-256</dt><dd className="mono">{runtime.expectedHash}</dd></div>}
           </dl>

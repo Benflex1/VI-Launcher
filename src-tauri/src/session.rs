@@ -24,6 +24,7 @@ const MEMORY_DEVICE: &str = "/sys/class/drm/renderD128/device";
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub enum LaunchKind {
     Play,
+    DiagnosticPlay,
     Record,
     Capture,
     Benchmark,
@@ -73,6 +74,8 @@ pub struct Metrics {
     pub periodic_fps: bool,
     #[serde(default)]
     pub total_hitches: Option<u64>,
+    #[serde(default)]
+    pub sidecar: Option<telemetry::SidecarTotals>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -190,11 +193,14 @@ impl Stream {
                     .parse::<u64>()
                     .ok()
             });
-        let kind = match interval.and_then(|_| field("kind")) {
-            Some("\"real\"" | "real") => Some(true),
-            Some("\"gen\"" | "gen") => Some(false),
-            _ if cnf_present => Some(true),
-            _ => None,
+        let kind = if cnf_present {
+            Some(true)
+        } else {
+            match interval.and_then(|_| field("kind")) {
+                Some("\"real\"" | "real") => Some(true),
+                Some("\"gen\"" | "gen") => Some(false),
+                _ => None,
+            }
         };
         if (cnf_present || (other_present && matches!(field("status"), Some("0" | "0x0"))))
             && let Some(interval) = interval.filter(|v| (100..=5_000_000).contains(v))
@@ -308,6 +314,8 @@ impl Stream {
             frame_ms: metrics.frame_ms,
             cpu_prep_ms: metrics.cpu_prep_ms,
             ram_bytes: metrics.ram_bytes,
+            scope_anon_bytes: metrics.scope_anon_bytes,
+            scope_file_bytes: metrics.scope_file_bytes,
             vram_bytes: metrics.vram_bytes,
             gtt_bytes: metrics.gtt_bytes,
             host_available: metrics.host_available,
@@ -316,6 +324,7 @@ impl Stream {
             swap_in_pages: self.swap_in_window.take(),
             swap_out_pages: self.swap_out_window.take(),
             runtime_memory: metrics.runtime_memory.clone(),
+            ..telemetry::Sample::default()
         });
     }
 }
@@ -456,6 +465,7 @@ fn external_process(mock: bool) -> Option<&'static str> {
                     "vbench.py"
                         | "mem-investigate.py"
                         | "launch-cnf-v117.sh"
+                        | "launch-cnf-v118-stream.sh"
                         | "launch-cnf-v116.sh"
                         | "launch-cnf-record.sh"
                         | "replay-cnf.py"
@@ -797,6 +807,9 @@ fn apply_launch_settings(
             );
         }
     }
+    if kind == LaunchKind::DiagnosticPlay && adapter.detailed_timing {
+        command.env("CNF_PRESENT_TIMING", "1");
+    }
 }
 
 pub struct Active {
@@ -829,6 +842,9 @@ impl Active {
         app: &Path,
     ) -> Result<Self, String> {
         let mode = adapter.validate(settings)?;
+        if kind == LaunchKind::DiagnosticPlay && !adapter.detailed_timing {
+            return Err("This runtime does not support diagnostic gameplay".into());
+        }
         let mock = adapter.family == Family::Mock;
         let mut wrapper = None;
         let mut locks = idle_locks(app, mock)?;
@@ -933,7 +949,9 @@ impl Active {
                     }
                     (&adapter.wrapper, &adapter.wrapper_hash)
                 }
-                LaunchKind::Play => (&adapter.wrapper, &adapter.wrapper_hash),
+                LaunchKind::Play | LaunchKind::DiagnosticPlay => {
+                    (&adapter.wrapper, &adapter.wrapper_hash)
+                }
                 LaunchKind::Benchmark | LaunchKind::PrepareShaders => {
                     let task = task.ok_or("This runtime has no audited task entry point")?;
                     (&task.wrapper, &task.hash)
@@ -993,7 +1011,10 @@ impl Active {
         let mut pre_session_backup = false;
         if matches!(
             kind,
-            LaunchKind::Play | LaunchKind::Record | LaunchKind::Capture
+            LaunchKind::Play
+                | LaunchKind::DiagnosticPlay
+                | LaunchKind::Record
+                | LaunchKind::Capture
         ) {
             let relative = Path::new(&adapter.save_path);
             match storage::checked_dir(games, relative) {
@@ -1002,7 +1023,7 @@ impl Active {
                         .map_err(|error| format!("Pre-session save backup failed: {error}"))?;
                     pre_session_backup = true;
                 }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound && !adapter.opt_in => {}
                 Err(error) => return Err(format!("Save profile could not be verified: {error}")),
             }
         }
@@ -1445,6 +1466,58 @@ mod tests {
         apply_launch_settings(&mut off, &adapter, &custom, mode, LaunchKind::Play);
         assert_eq!(off.get_args().collect::<Vec<_>>(), ["1440p-fsr-qual"]);
         assert!(!off.get_envs().any(|(key, _)| key == "CNF_FG_GEN"));
+    }
+
+    #[test]
+    fn stream_recommendation_and_diagnostic_override_stay_on_the_candidate() {
+        let roster = crate::adapters::roster(false);
+        let stream = roster.iter().find(|a| a.id == "cnf-v118-stream").unwrap();
+        let mut settings = stream.defaults();
+        let mut recommended = Command::new("/usr/bin/bash");
+        apply_launch_settings(
+            &mut recommended,
+            stream,
+            &settings,
+            stream.validate(&settings).unwrap(),
+            LaunchKind::Play,
+        );
+        assert_eq!(
+            recommended.get_args().collect::<Vec<_>>(),
+            ["1440p-fg-qual"]
+        );
+        let env: std::collections::BTreeMap<_, _> = recommended
+            .get_envs()
+            .map(|(key, value)| (key.to_str().unwrap(), value.unwrap().to_str().unwrap()))
+            .collect();
+        for (key, value) in [
+            ("CNF_KEPT_MIPS_MB", "1024"),
+            ("CNF_HOST_RAM_FLOOR_MB", "768"),
+            ("CNF_PRESENT_TIMING", "1"),
+            ("CNF_TELEMETRY", "0"),
+            ("CNF_WATCHDOG", "0"),
+            ("CNF_FSR_DARK_FIX", "1"),
+            ("CNF_DISPLAY_MODE", "borderless"),
+            ("CNF_CONSOLE", "series-x"),
+            ("CNF_FG_GEN", "fsr"),
+        ] {
+            assert_eq!(env[key], value, "{key}");
+        }
+        settings.preset = crate::adapters::Preset::Custom;
+        settings.options.insert("present-timing".into(), "0".into());
+        let mut diagnostic = Command::new("/usr/bin/bash");
+        apply_launch_settings(
+            &mut diagnostic,
+            stream,
+            &settings,
+            stream.validate(&settings).unwrap(),
+            LaunchKind::DiagnosticPlay,
+        );
+        assert!(
+            diagnostic
+                .get_envs()
+                .any(|(key, value)| key == "CNF_PRESENT_TIMING" && value.is_some_and(|v| v == "1"))
+        );
+        assert_eq!(settings.options["present-timing"], "0");
     }
     fn synthetic_session(app: &Path, script: &str) -> Active {
         let adapter = crate::adapters::roster(true).remove(0);

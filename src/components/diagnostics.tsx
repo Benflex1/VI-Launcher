@@ -1,15 +1,16 @@
 import { Activity, Camera, CircleDot, Download, FileText, Radio, RefreshCw, Square, Terminal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type Artifact, type Benchmark, type Kind, type Metrics, type Runtime, type RuntimeMemory, type SessionTrace, type Settings, type Status, type Session } from '@/lib/api'
+import { api, type Artifact, type Benchmark, type CnfSnapshot, type CnfSource, type Kind, type Metrics, type Runtime, type RuntimeMemory, type SessionTrace, type Settings, type Status, type Session } from '@/lib/api'
 import { Button } from './ui/button'
 import { duration, Empty, formatBytes, formatDate, Header, metric, Notice, Select, type Run } from './shared'
 
 const tabs = ['Live', 'Sessions', 'Benchmarks', 'Recordings'] as const
 type Tab = typeof tabs[number]
 
-export function DiagnosticsPage({ status, runtime, settings, pending, launchIssue, onLaunch, onStop, run }: {
+export function DiagnosticsPage({ status, runtime, settings, pending, launchIssue, onLaunch, onStop, onImported, run }: {
   status: Status; runtime?: Runtime; settings?: Settings; pending: boolean
   launchIssue: boolean; onLaunch: (kind: Kind) => void; onStop: () => void; run: Run
+  onImported: (history: Session[]) => void
 }) {
   const [tab, setTab] = useState<Tab>('Live')
   const [filter, setFilter] = useState('')
@@ -49,6 +50,7 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
       {tabs.map(name => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
     </div>
     {tab === 'Live' && <>
+      {!active && <CnfSidecarPanel pending={pending} onImported={onImported} run={run} />}
       <section className="panel padded telemetry">
         <div className="section-title"><h2><Activity size={18} /> Session telemetry</h2>{active?.synthetic && <span className="attention">Synthetic</span>}</div>
         <div className="metrics-grid">
@@ -159,10 +161,10 @@ function MetricChart({ title, points, total, value, unit, timeline }: {
   </section>
 }
 
-function RuntimeMemoryDetails({ memory }: { memory: RuntimeMemory }) {
+function RuntimeMemoryDetails({ memory, title = 'CNF texture and descriptor memory' }: { memory: RuntimeMemory; title?: string }) {
   const mib = (value: number | null) => value == null ? '—' : `${value.toLocaleString()} MiB`
   return <details className="build-details">
-    <summary>CNF texture and descriptor memory · {timelineTime(memory.atMs)}</summary>
+    <summary>{title}{memory.atMs != null && ` · ${timelineTime(memory.atMs)}`}</summary>
     <div className="metrics-grid">
       {[
         ['Texture heap mapped', mib(memory.heapMib)],
@@ -172,12 +174,20 @@ function RuntimeMemoryDetails({ memory }: { memory: RuntimeMemory }) {
         ['View index entries', memory.viewsIndex?.toLocaleString()],
         ['Ownerless views', memory.viewsOwnerless?.toLocaleString()],
         ['Free view slots', memory.viewsFree?.toLocaleString()],
+        ...([
+          ['Mip cache hits', memory.mipsHit],
+          ['Mip cache misses', memory.mipsMiss],
+          ['Mip drops', memory.mipsDrop],
+          ['MiB dropped', memory.mipsDropMib],
+          ['MiB loaded', memory.mipsLoadMib],
+          ['Mip quarantine count', memory.mipsQuarantine],
+        ] as const).filter(([, value]) => value != null).map(([label, value]) => [label, value?.toLocaleString()]),
       ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value ?? '—'}</strong></div>)}
     </div>
   </details>
 }
 
-function SessionTimeline({ session, trace }: { session: Session; trace: SessionTrace }) {
+function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Metrics; trace: SessionTrace; liveSidecar?: boolean }) {
   const [picked, setPicked] = useState('')
   const hitch = picked === '' ? undefined : trace.hitches[Number(picked)]
   const samples = trace.samples
@@ -189,7 +199,9 @@ function SessionTimeline({ session, trace }: { session: Session; trace: SessionT
     : visible.at(-1)
   const nearby = closest && (!hitch || Math.abs(closest.atMs - hitch.atMs) <= 5_000) ? closest : undefined
   const timeline = { times: visible.map(sample => sample.atMs), start, end, marker: hitch?.atMs }
-  const peaks = session.metrics.peaks
+  const peaks = metrics.peaks
+  const totals = metrics.sidecar
+  const memory = nearby?.runtimeMemory ?? (!hitch ? metrics.runtimeMemory : null)
   return <div className="session-timeline">
     <div className="section-title"><h2>Session timeline</h2>
       {trace.hitches.length > 0 && <Select aria-label="Inspect a stutter" value={picked} onChange={event => setPicked(event.target.value)}>
@@ -201,7 +213,7 @@ function SessionTimeline({ session, trace }: { session: Session; trace: SessionT
     </div>
     <p className="panel-note">
       {hitch ? nearby ? `Nearest sample at ${timelineTime(nearby.atMs)} (${(Math.abs(nearby.atMs - hitch.atMs) / 1000).toFixed(1)} s from the hitch).` : 'No resource sample within five seconds of this hitch.'
-        : trace.hitches.length ? 'Select an observed hitch to inspect the surrounding 30 seconds.' : 'No individual hitches were recorded. Periodic FPS reports cannot locate individual stutters.'}
+        : trace.hitches.length ? 'Select an observed hitch to inspect the surrounding 30 seconds.' : liveSidecar || totals ? 'Sidecar summaries report hitch totals. Launcher sessions with per-frame timing can also show individual hitch timestamps.' : 'No individual hitches were recorded.'}
     </p>
     <div className="metrics-grid">
       {[
@@ -210,6 +222,10 @@ function SessionTimeline({ session, trace }: { session: Session; trace: SessionT
         ['Real FPS at sample', metric(nearby?.realFps)], ['Measured generated FPS', metric(nearby?.generatedFps)],
         ['Swap in / out since prior sample', swapPages(nearby?.swapInPages, nearby?.swapOutPages) == null ? '—' : `${nearby?.swapInPages} / ${nearby?.swapOutPages} pages`],
         ['Host PSI some · 10s', metric(nearby?.hostPsiSome, '%')],
+        ...(nearby?.pssBytes == null ? [] : [['Process PSS', formatBytes(nearby.pssBytes)]]),
+        ...(nearby?.privateDirtyBytes == null ? [] : [['Process private dirty', formatBytes(nearby.privateDirtyBytes)]]),
+        ...(nearby?.scopeAnonBytes == null ? [] : [['Scope anonymous', formatBytes(nearby.scopeAnonBytes)]]),
+        ...(nearby?.scopeFileBytes == null ? [] : [['Scope file-backed', formatBytes(nearby.scopeFileBytes)]]),
       ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
     </div>
     <div className="telemetry-charts">
@@ -222,8 +238,77 @@ function SessionTimeline({ session, trace }: { session: Session; trace: SessionT
       <MetricChart title="Host swap · in + out" points={visible.map(p => swapPages(p.swapInPages, p.swapOutPages))} unit="pages"
         timeline={timeline} value={metric(swapPages(nearby?.swapInPages, nearby?.swapOutPages), 'pages')} />
     </div>
-    {nearby?.runtimeMemory && <RuntimeMemoryDetails memory={nearby.runtimeMemory} />}
+    {totals && <details className="build-details">
+      <summary>CNF sidecar report</summary>
+      <div className="metrics-grid">
+        {[
+          [metrics.periodicFps ? 'Median real FPS · meter' : 'Real FPS · frame intervals', metric(metrics.realFps)],
+          ['1% low', metric(metrics.frameStats.lowOne, 'FPS')], ['0.1% low', metric(metrics.frameStats.lowTenth, 'FPS')],
+          ['Hitches ≥50 ms', metrics.totalHitches ?? '—'],
+          ['Hitches ≥100 ms', totals.hitches100Ms ?? '—'],
+          ...(['p50Ms', 'p95Ms', 'p99Ms', 'p999Ms'] as const).map((key, index) =>
+            [(['P50', 'P95', 'P99', 'P99.9'] as const)[index] + ' frame time', metric(totals[key], 'ms')]),
+          ['Minimum meter FPS', metric(totals.minMeterFps)],
+          ['Peak CPU preparation', metric(totals.maxPrepMs, 'ms')], ['Peak reported GPU wait', metric(totals.maxGpuMs, 'ms')],
+          ['Minimum available RAM', formatBytes(totals.minAvailableBytes)],
+          ['Total swap in / out', swapPages(totals.swapInPages, totals.swapOutPages) == null ? '—' : `${totals.swapInPages} / ${totals.swapOutPages} pages`],
+        ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
+      </div>
+    </details>}
+    {memory && <RuntimeMemoryDetails memory={memory} />}
+    {totals?.peakRuntimeMemory && <RuntimeMemoryDetails memory={totals.peakRuntimeMemory} title="Peak texture and descriptor counters" />}
   </div>
+}
+
+function CnfSidecarPanel({ pending, onImported, run }: {pending: boolean; onImported: (history: Session[]) => void; run: Run}) {
+  const [sources, setSources] = useState<CnfSource[] | null>(null)
+  const [id, setId] = useState('')
+  const [snapshot, setSnapshot] = useState<CnfSnapshot>()
+  const [problem, setProblem] = useState('')
+  const complete = snapshot?.complete ?? false
+  useEffect(() => {
+    if (!id || complete) return
+    let active = true
+    let loading = false
+    const poll = async () => {
+      if (loading || document.visibilityState !== 'visible') return
+      loading = true
+      try {
+        const next = await api.cnfSnapshot(id)
+        if (active) { setSnapshot(next); setProblem('') }
+      } catch (error) {
+        if (active) setProblem(String(error))
+      } finally {
+        loading = false
+      }
+    }
+    void poll()
+    const timer = window.setInterval(poll, 5000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [id, complete])
+  return <section className="panel padded">
+    <div className="section-title"><h2><Radio size={18} /> Standalone CNF telemetry</h2>
+      <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => setSources(await api.cnfSources()))}>
+        <RefreshCw /> {sources === null ? 'Find sidecar sessions' : 'Refresh'}
+      </Button>
+    </div>
+    {sources?.length === 0 && <p className="panel-note">No v1.1.8-stream sidecar files found.</p>}
+    {!!sources?.length && <div className="flat-row">
+      <Select aria-label="CNF sidecar session" value={id} onChange={event => {
+        setSnapshot(undefined); setProblem(''); setId(event.target.value)
+      }}>
+        <option value="">Choose a session</option>
+        {sources.map(source => <option key={source.id} value={source.id}>{source.mode} · {source.id.slice(-15)}{source.completed ? ' · Report available' : ''}</option>)}
+      </Select>
+      {snapshot?.complete && <Button size="sm" variant="outline" disabled={pending || !snapshot.trace.samples.length}
+        onClick={() => void run(async () => onImported(await api.importCnf(id)), 'CNF sidecar saved to session history')}>Add to history</Button>}
+    </div>}
+    {problem && <Notice error>{problem}</Notice>}
+    {snapshot && <>
+      <p className="panel-note">{snapshot.complete ? 'Completed sidecar report' : 'Live CSV preview · refreshes every five seconds'}</p>
+      <SessionTimeline key={id} metrics={snapshot.metrics} trace={snapshot.trace} liveSidecar={!snapshot.complete} />
+    </>}
+  </section>
 }
 
 function Sessions({ history, pending, run }: { history: Session[]; pending: boolean; run: Run }) {
@@ -248,7 +333,7 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
       <label className="check"><input type="checkbox" aria-label={`Compare ${session.runtime} ${formatDate(session.started)}`}
         checked={comparison.includes(session.id)} onChange={event => setComparison(prev => event.target.checked
           ? [...prev.slice(-1), session.id] : prev.filter(id => id !== session.id))} /></label>
-      <div className="flex-1"><strong>{session.runtime}</strong><p>{formatDate(session.started)} · {duration(session.seconds)} · {session.kind} · {session.graphicsMode}</p></div>
+      <div className="flex-1"><strong>{session.runtime}</strong><p>{formatDate(session.started)} · {duration(session.seconds)} · {session.kind === 'DiagnosticPlay' ? 'Diagnostic Play' : session.kind} · {session.graphicsMode}</p></div>
       <div><strong className={session.outcome === 'Failed' ? 'text-danger' : ''}>{session.outcome}</strong>
         <p>{session.explanation ?? (session.outcome === 'Failed' ? `Exit ${session.exitCode ?? 'signal'}` : metric(session.metrics.realFps, 'FPS'))}</p>
       </div>
@@ -261,7 +346,7 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
           })
         }}><Activity /> Timeline</Button>}
       <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => setExported(await api.export(session.id)))}><Download /> Export report</Button>
-    </div>{timeline?.id === session.id && <SessionTimeline session={session} trace={timeline.trace} />}</div>)}
+    </div>{timeline?.id === session.id && <SessionTimeline key={session.id} metrics={session.metrics} trace={timeline.trace} />}</div>)}
     {!history.length && <Empty title="No completed sessions" />}
   </section>
 }

@@ -2,13 +2,15 @@
 
 VI Launcher is a Linux desktop app for the audited CNF and VIctory-xmem wrappers under `~/Games`. It includes runtime-specific graphics settings, session supervision, save recovery, recording management and a guided update workflow. The Play page uses original Miami-inspired artwork. Its Minimize action uses the system tray if a StatusNotifier watcher is available.
 
-v0.3.4 adds persistent session telemetry, peak memory and hitch inspection. Open **Diagnostics → Sessions → Timeline** and choose a hitch to see nearby CPU preparation, memory pressure, swap activity and resource use.
+v0.3.5 adds the opt-in **CNF v1.1.8-stream** candidate. Select it under **Runtimes** to use **Diagnostic Play** with detailed frame timing. Frozen CNF v1.1.7-amd + PR #595 remains the default and stable fallback. The streaming candidate uses its own saves and caches.
+
+Open **Diagnostics → Sessions → Timeline** and choose a hitch to inspect nearby resource use. Under **Diagnostics → Live**, **Find sidecar sessions** opens v1.1.8-stream CSV telemetry and completed JSON reports. **Add to history** keeps a local copy of a completed report.
 
 **Recommended** is the fresh-install default for frozen CNF v1.1.7-amd + PR #595. It selects 1440p borderless, Series X full RT, FSR 4.1.2 Quality with 2× FSR frame generation, and the dark-scene exposure fix. To apply it to an existing setup, select **Use Recommended** on Play, or choose **Reset to recommended** and **Save settings** on Graphics.
 
 On upgrade, settings that exactly match a recognized old Balanced default move to Recommended. Other supported choices retain their effective values. An older named preset whose stored values differ from its current definition appears as Custom.
 
-The real runtime registry contains frozen CNF and VIctory-xmem Hardware RT. Live gameplay validation remains on the runtime integration checklist.
+The registry also retains VIctory-xmem Hardware RT. Live candidate validation remains on the runtime integration checklist.
 
 ## Install on CachyOS or Arch
 
@@ -23,7 +25,7 @@ VI_LAUNCHER_MOCK=1 vi-launcher
 To install the built x86_64 package from the repository directory:
 
 ```bash
-sudo pacman -U ./vi-launcher-0.3.4-1-x86_64.pkg.tar.zst
+sudo pacman -U ./vi-launcher-0.3.5-1-x86_64.pkg.tar.zst
 VI_LAUNCHER_MOCK=1 vi-launcher
 ```
 

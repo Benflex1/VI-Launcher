@@ -4,13 +4,25 @@ v0.3.2 integrates the 2026-12-06 CNF v1.1.7-amd + PR #595 freeze. The binary, Pl
 
 The installed runtime was discovered with an eligible Play wrapper, an F8 Record entry and a populated shader cache. The sandbox probe ran against the real read-only game and dependency mounts with temporary writable state. It reported loopback-only networking, a read-only game mount, the PulseAudio socket and 86 shader replacements in each heap variant. No readable controller was attached during the probe. The GUI-owned watchdog settings and F8/F9 behavior were reviewed statically. Actual hotkeys and watchdog shutdown remain manual tests.
 
-After cleanup, the launcher registry contains CNF v1.1.7-amd + PR #595 and VIctory-xmem Hardware RT (`hwrt-auto-consolidated`, translator 21). Shared runtime files remain dependencies of these entries. Repeat the read-only discovery, cache and save inventory check from the launcher repository with both retained installs under `~/Games`:
+The stable CNF v1.1.7-amd + PR #595 and VIctory-xmem Hardware RT (`hwrt-auto-consolidated`, translator 21) remain registered alongside the opt-in streaming candidate. Shared runtime files remain dependencies. Repeat the read-only discovery, cache and save inventory check from the launcher repository with these installations under `~/Games`:
 
 ```bash
 cargo test --locked --manifest-path src-tauri/Cargo.toml retained_runtimes_read_only_discovery -- --ignored --nocapture
 ```
 
 v0.3.3 sends Recommended to the verified wrapper as `1440p-fg-qual`, with borderless output, Series X, FSR frame generation, native sparse buffers, shared alias pools, orphan retirement and the dark-scene fix. The wrapper keeps its 240 FPS default cap. The frozen executable supplies the AMD BVH, pipeline blob and RADV transfer defaults. The launcher leaves the retained-mip override unset. The command construction test inspects the actual argument and environment builder without starting a process.
+
+## CNF streaming candidate
+
+v0.3.5 registers `v1.1.8-stream` as an explicit selection. The reviewed binary hash is `9522361eef4f6497e1497783630c0588b39e34472f0d1bb4a917eb2fd53d9199` and the wrapper hash is `2ff38b020452612bc0003641dff70b87a04cf71fa7765fe2850a97f9e5a09902`. The updated runtime interface documents the bounded mip cache with its eight-second quarantine and PR #595, the host RAM floor, and the CPU preparation changes. A previously selected build stays selected. The launcher skips the candidate when choosing a default.
+
+Candidate Recommended uses `1440p-fg-qual`, the dark-scene fix and detailed frame timing. The launcher fixes `CNF_KEPT_MIPS_MB=1024` and `CNF_HOST_RAM_FLOOR_MB=768` for this reviewed adapter. **Diagnostic Play** forces timing for that session and preserves any saved custom timing choice. GUI Play sets `CNF_WATCHDOG=0` and `CNF_TELEMETRY=0` so the wrapper enters the foreground scope and the launcher owns monitoring and the watchdog.
+
+The candidate needs an initialized `state/data-v118-stream` so each GUI launch can first back up the isolated profile. Its wrapper supports one-time seeding and mounts an empty filesystem over the stable save path inside the sandbox. The read-only discovery check and a probe with temporary writable state verified the pins, effective memory flags, loopback-only networking, read-only game mount, and stable-save mask.
+
+- [ ] During a reserved test window, drive a repeatable urban route on v1.1.8-stream. Check texture integrity, stability, CPU preparation, frame lows, and mip hit/miss/drop/quarantine counters against the stable build.
+- [ ] Verify timing, save backups, scoped Stop and watchdog escalation through real Diagnostic Play. Check that the stable profile remains intact and that the stable wrapper never forwards a retained-mip budget.
+- [ ] Verify a real standalone CSV and JSON pair in Diagnostics, then import it into history and reopen the saved timeline. Imported reports provide totals and sampled resources. Timestamped hitches come from the launcher's per-frame stream.
 
 ## Locking and watchdog handoff
 

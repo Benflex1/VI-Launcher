@@ -170,7 +170,11 @@ pub fn discover(games: &Path) -> Vec<Discovered> {
                 || !entry.file_type().is_ok_and(|kind| kind.is_dir())
                 || matches!(
                     name.as_str(),
-                    "larp-v116-fix" | "app-cnf-v116" | "app-cnf-v117-amd"
+                    "larp-v116-fix"
+                        | "app-cnf-v116"
+                        | "app-cnf-v117-amd"
+                        | "larp-v118-stream"
+                        | "app-cnf-v118-stream"
                 )
             {
                 continue;
@@ -213,6 +217,10 @@ pub struct Adapter {
     #[serde(default)]
     pub experimental: bool,
     #[serde(default)]
+    pub opt_in: bool,
+    #[serde(default)]
+    pub detailed_timing: bool,
+    #[serde(default)]
     pub shared_save_risk: bool,
     pub recording: Option<Recording>,
     #[serde(default)]
@@ -238,6 +246,9 @@ pub struct RuntimeView<'a> {
     pub cache: &'static str,
     pub launch_issue: Option<String>,
     pub experimental: bool,
+    pub opt_in: bool,
+    pub detailed_timing: bool,
+    pub retained_mips_mib: Option<u32>,
     pub ray_tracing: Option<&'a str>,
     pub profile: &'a str,
     pub modes: &'a [Mode],
@@ -409,6 +420,10 @@ impl Adapter {
             Some("This experimental wrapper shares Final saves. Launch is disabled until it has an isolated save profile.".into())
         } else if cache == "Incompatible" {
             Some("The expected cache compatibility marker is missing".into())
+        } else if self.opt_in
+            && crate::storage::checked_dir(games, Path::new(&self.save_path)).is_err()
+        {
+            Some("The experimental build needs its initialized, isolated save directory.".into())
         } else {
             reviewed_script(&games.join(&self.wrapper), &self.wrapper_hash).err()
         };
@@ -428,6 +443,12 @@ impl Adapter {
             cache,
             launch_issue,
             experimental: self.experimental,
+            opt_in: self.opt_in,
+            detailed_timing: self.detailed_timing,
+            retained_mips_mib: self
+                .fixed_env
+                .get("CNF_KEPT_MIPS_MB")
+                .and_then(|value| value.parse().ok()),
             ray_tracing: self.ray_tracing.as_deref(),
             profile: &self.profile,
             modes: &self.modes,
@@ -465,12 +486,25 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
     let manifests = [
         include_str!("../adapters/cnf-v117-amd.json"),
         include_str!("../adapters/victory-hwrt.json"),
+        include_str!("../adapters/cnf-v118-stream.json"),
     ];
     let mut roster: Vec<Adapter> = manifests
         .iter()
         .map(|manifest| {
             let adapter: Adapter = serde_json::from_str(manifest).expect("bundled adapter schema");
             assert_eq!(adapter.version, CONTRACT_VERSION);
+            assert!(
+                adapter
+                    .options
+                    .iter()
+                    .all(|option| !option.env.contains("KEPT_MIPS"))
+            );
+            assert!(adapter.fixed_env.iter().all(|(name, value)| {
+                !name.contains("KEPT_MIPS")
+                    || (adapter.id == "cnf-v118-stream"
+                        && name == "CNF_KEPT_MIPS_MB"
+                        && value == "1024")
+            }));
             adapter
         })
         .collect();
@@ -511,7 +545,7 @@ mod tests {
         let roster = roster(false);
         assert_eq!(
             roster.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-            ["cnf-v117-amd", "victory-hwrt"]
+            ["cnf-v117-amd", "victory-hwrt", "cnf-v118-stream"]
         );
         assert!(
             roster

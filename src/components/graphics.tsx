@@ -64,7 +64,7 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
           className={preset === 'Recommended' ? 'recommended-preset' : undefined} aria-pressed={draft.preset === preset}
           onClick={() => change(resolvePreset(runtime, draft, preset))}>{preset === 'Recommended' && <Star size={14} />}{preset}</button>)}
       </div>
-      <p className="panel-note">{running ? 'Restart the game session to apply saved changes.' : draft.preset === 'Recommended' ? 'Frozen CNF configuration for the RX 7900 XTX. Saved changes apply on the next launch.' : 'Save to apply these settings on the next launch. Available choices depend on the current combination.'}</p>
+      <p className="panel-note">{running ? 'Restart the game session to apply saved changes.' : draft.preset === 'Recommended' ? (runtime.optIn ? 'Experimental streaming profile with detailed frame timing.' : 'Frozen CNF configuration for the RX 7900 XTX. Saved changes apply on the next launch.') : 'Save to apply these settings on the next launch. Available choices depend on the current combination.'}</p>
     </section>
     <section className="panel setting-list" aria-label="Display">
       <h2 className="setting-heading">Display and timing</h2>
@@ -85,7 +85,9 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
     </section>
     {compatibilityOptions.length > 0 && <details className="panel advanced">
       <summary>Memory and compatibility <ChevronDown size={16} /></summary>
-      <div className="setting-list">{compatibilityOptions.map(renderOption)}</div>
+      <div className="setting-list">{runtime.retainedMipsMib != null && <Row title="Retained mip budget" description="Fixed for the reviewed streaming candidate.">
+        <span className="row-value">{runtime.retainedMipsMib.toLocaleString()} MiB</span>
+      </Row>}{compatibilityOptions.map(renderOption)}</div>
     </details>}
   </>
 }

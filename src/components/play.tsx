@@ -13,13 +13,14 @@ interface Props {
   onRuntime: (id: string) => void
   onPreset: (preset: Preset) => void
   onPlay: () => void
+  onDiagnosticPlay: () => void
   onStop: () => void
   onPrepare: () => void
   onDiagnostics: () => void
 }
 
-export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onStop, onPrepare, onDiagnostics }: Props) {
-  const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'Record', 'Capture'].includes(session.kind))
+export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics }: Props) {
+  const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const healthy = setup.health.every(([, ok]) => ok)
   const currentMode = runtime?.modes.find(mode => mode.id === settings?.mode)
@@ -41,7 +42,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     <Header title="Play" actions={<div className="session-state"><i className={active ? 'live' : ''} />{sessionState}</div>} />
     <section className="hero" aria-label="Session controls">
       <div className="hero-content">
-        <p className="eyebrow"><Gamepad2 size={16} /> {runtime?.name ?? 'Xbox Series'}</p>
+        <p className="eyebrow"><Gamepad2 size={16} /> {runtime?.name ?? 'Xbox Series'}{runtime?.family === 'Cnf' && (runtime.optIn ? ' · Experimental' : ' · Stable')}</p>
         <h2>{active?.kind === 'PrepareShaders' ? 'Preparing shaders' : active?.kind === 'Benchmark' ? 'Benchmark running' : active ? 'Session active' : status.external ? 'Runtime busy' : issue || !runtime ? 'Runtime unavailable' : 'Ready to play'}</h2>
         <p className="hero-description">{active
           ? `${active.runtime} · ${active.progress?.phase ?? (status.gamePid ? 'Game process active' : active.outcome)} · ${duration(active.seconds)} elapsed`
@@ -56,6 +57,8 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
           <Button size="lg" variant="outline" className="stop-button" onClick={onStop} disabled={pending || !active || active.outcome === 'Stopping'}>
             <Square size={14} /> Stop
           </Button>
+          {runtime?.detailedTiming && <Button size="lg" variant="outline" onClick={onDiagnosticPlay}
+            disabled={pending || Boolean(active || issue)}><Activity /> Diagnostic Play</Button>}
         </div>
       </div>
     </section>
@@ -66,7 +69,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     {runtime && settings ? <section className="launch-bar" aria-label="Launch configuration">
       <label><span><Blocks size={15} /> Runtime</span>
         <Select value={runtime.id} onChange={event => onRuntime(event.target.value)} disabled={pending || Boolean(active)}>
-          {setup.runtimes.map(build => <option value={build.id} key={build.id}>{build.name}</option>)}
+          {setup.runtimes.map(build => <option value={build.id} key={build.id}>{build.name}{build.family === 'Cnf' && (build.optIn ? ' · Experimental' : ' · Stable')}</option>)}
         </Select>
       </label>
       <div>
@@ -94,7 +97,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
           <div><span>Frame time</span><strong>{metric(last?.metrics.frameMs, 'ms')}</strong></div>
           <div><span>Duration</span><strong>{last ? duration(last.seconds) : '—'}</strong></div>
         </div>
-        <p className="panel-note"><Clock3 size={14} />{last ? `${last.outcome} · ${last.kind}` : 'No sessions recorded for this build.'}</p>
+        <p className="panel-note"><Clock3 size={14} />{last ? `${last.outcome} · ${last.kind === 'DiagnosticPlay' ? 'Diagnostic Play' : last.kind}` : 'No sessions recorded for this build.'}</p>
       </section>
       <section className="panel system-panel" aria-label="System">
         <div className="section-title"><h2><ShieldCheck size={18} /> System</h2><span className={healthy ? 'good' : 'attention'}>{healthy ? 'Ready' : 'Check required'}</span></div>

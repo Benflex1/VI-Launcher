@@ -3,6 +3,7 @@ mod builder;
 mod coordination;
 mod research;
 mod session;
+mod sidecar;
 mod storage;
 mod telemetry;
 mod tray;
@@ -177,7 +178,8 @@ impl Engine {
         }
         if !adapters.iter().any(|adapter| adapter.id == prefs.selected) {
             prefs.selected = adapters
-                .first()
+                .iter()
+                .find(|adapter| !adapter.opt_in)
                 .map_or_else(String::new, |adapter| adapter.id.clone());
         }
         adapters
@@ -212,7 +214,7 @@ impl Engine {
             self.status.game_pid = active.game_pid();
             self.status.logs = active.logs();
             if finished {
-                let mut active = self.active.take().unwrap();
+                let active = self.active.take().unwrap();
                 self.status.active = None;
                 self.status.game_pid = None;
                 if active.summary.synthetic
@@ -230,30 +232,35 @@ impl Engine {
                     }
                 }
                 let trace = active.take_trace();
-                if !trace.is_empty() {
-                    let path = self.data.join(format!("trace-{}.json", active.summary.id));
-                    match storage::write_json(&path, &trace) {
-                        Ok(()) => active.summary.has_trace = true,
-                        Err(error) => {
-                            self.status.notice =
-                                Some(format!("Cannot persist session telemetry: {error}"));
-                        }
-                    }
-                }
-                self.status.history.insert(0, active.summary);
-                self.status.history.truncate(50);
-                if let Err(error) =
-                    storage::write_json(&self.data.join("sessions.json"), &self.status.history)
-                {
-                    self.status.notice = Some(format!("Cannot persist session history: {error}"));
-                } else {
-                    prune_session_traces(&self.data, &self.status.history);
+                if let Err(error) = self.remember_session(active.summary, trace) {
+                    self.status.notice = Some(error);
                 }
             }
         } else if self.external_at.elapsed() >= Duration::from_secs(5) {
             self.status.external = session::external_conflict(self.mock).map(str::to_owned);
             self.external_at = Instant::now();
         }
+    }
+
+    fn remember_session(&mut self, mut summary: Summary, trace: telemetry::Trace) -> Result<()> {
+        let trace_error = if trace.is_empty() {
+            None
+        } else {
+            let path = self.data.join(format!("trace-{}.json", summary.id));
+            match storage::write_json(&path, &trace) {
+                Ok(()) => {
+                    summary.has_trace = true;
+                    None
+                }
+                Err(error) => Some(format!("Cannot persist session telemetry: {error}")),
+            }
+        };
+        self.status.history.insert(0, summary);
+        self.status.history.truncate(50);
+        storage::write_json(&self.data.join("sessions.json"), &self.status.history)
+            .map_err(|error| format!("Cannot persist session history: {error}"))?;
+        prune_session_traces(&self.data, &self.status.history);
+        trace_error.map_or(Ok(()), Err)
     }
 
     fn launch(&mut self, kind: LaunchKind) -> Result<()> {
@@ -378,6 +385,65 @@ fn session_trace(app: State<'_, App>, id: String) -> Result<Option<telemetry::Tr
     storage::json(&state.data.join(format!("trace-{id}.json")))
         .map(Some)
         .map_err(err)
+}
+
+#[tauri::command]
+async fn cnf_telemetry_sources(app: State<'_, App>) -> Result<Vec<sidecar::Source>> {
+    let games = engine(&app)?.games.clone();
+    tauri::async_runtime::spawn_blocking(move || sidecar::sources(&games))
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidecar::Snapshot> {
+    let games = engine(&app)?.games.clone();
+    tauri::async_runtime::spawn_blocking(move || sidecar::read(&games, &id).map_err(err))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Summary>> {
+    let state = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let games = engine(&state)?.games.clone();
+        let snapshot = sidecar::read(&games, &id).map_err(err)?;
+        if !snapshot.complete || snapshot.trace.samples.is_empty() {
+            return Err("The sidecar session needs a completed JSON report and CSV samples".into());
+        }
+        let mut state = engine(&state)?;
+        let id = format!("sidecar-{id}");
+        if state.status.history.iter().any(|entry| entry.id == id) {
+            return Ok(state.status.history.clone());
+        }
+        let summary = Summary {
+            id,
+            runtime: "CNF v1.1.8-stream · sidecar".into(),
+            runtime_id: sidecar::RUNTIME_ID.into(),
+            revision: "Standalone sidecar · executable unverified".into(),
+            graphics_mode: snapshot.mode,
+            kind: if snapshot.metrics.frame_stats.samples > 0 {
+                LaunchKind::DiagnosticPlay
+            } else {
+                LaunchKind::Play
+            },
+            started: snapshot.started,
+            seconds: snapshot.seconds,
+            outcome: "Imported".into(),
+            exit_code: None,
+            explanation: None,
+            metrics: snapshot.metrics,
+            synthetic: state.mock,
+            progress: None,
+            pre_session_backup: false,
+            has_trace: false,
+        };
+        state.remember_session(summary, snapshot.trace)?;
+        Ok(state.status.history.clone())
+    })
+    .await
+    .map_err(err)?
 }
 
 fn record_mock_benchmark(result: &Path, session: &Summary) -> Result<()> {
@@ -575,7 +641,7 @@ fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<storage::Backup>)> {
                     .filter(|build| build.profile == a.profile)
                     .map(|build| build.name.clone())
                     .collect(),
-                isolated: a.profile == "victory-hwrt" || state.mock,
+                isolated: a.profile == "victory-hwrt" || a.opt_in || state.mock,
                 available: path.is_some(),
                 inventory: path.and_then(|path| storage::inventory(&path).ok()),
             }
@@ -981,6 +1047,9 @@ fn main() -> Result<()> {
             rescan_runtimes,
             session_status,
             session_trace,
+            cnf_telemetry_sources,
+            cnf_telemetry_snapshot,
+            import_cnf_telemetry,
             select_runtime,
             rollback_runtime,
             save_settings,
@@ -1024,7 +1093,7 @@ mod tests {
         let detected = Engine::detect(&games, false, &mut prefs);
         assert_eq!(
             detected.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-            ["cnf-v117-amd", "victory-hwrt"]
+            ["cnf-v117-amd", "victory-hwrt", "cnf-v118-stream"]
         );
         assert_eq!(prefs.selected, "cnf-v117-amd");
         for adapter in &detected {
@@ -1040,21 +1109,61 @@ mod tests {
                 "{}: verified wrapper and binary, populated shader cache, {} save files",
                 view.name, inventory.files,
             );
-            if adapter.family == adapters::Family::Cnf {
+            if adapter.id == "cnf-v117-amd" {
                 assert_eq!(view.recording_hotkey, Some("F8"));
                 assert!(
                     view.recording_modes
                         .iter()
                         .any(|mode| mode == "1440p-fg-qual")
                 );
-            } else {
+            } else if adapter.family == adapters::Family::Victory {
                 assert!(view.recording_modes.is_empty());
                 assert_eq!(
                     adapter.fixed_env["VICTORY_EXP_BUILD"],
                     "hwrt-auto-consolidated"
                 );
+            } else {
+                assert!(view.recording_modes.is_empty());
+                assert!(view.opt_in && view.detailed_timing);
+                assert_eq!(view.retained_mips_mib, Some(1024));
+                assert!(save.ends_with("data-v118-stream"));
             }
         }
+    }
+
+    #[test]
+    fn candidate_is_opt_in_and_persists_independently_of_stable() {
+        let home = tempfile::tempdir().unwrap();
+        let games = home.path().join("Games");
+        let app = home.path().join("launcher");
+        let candidate = adapters::roster(false)
+            .into_iter()
+            .find(|a| a.opt_in)
+            .unwrap();
+        let wrapper = games.join(&candidate.wrapper);
+        fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+        fs::write(wrapper, b"fixture").unwrap();
+        let mut state = Engine::new(home.path().to_owned(), app.clone(), false).unwrap();
+        assert!(state.prefs.selected.is_empty());
+        drop(state);
+        fs::write(
+            games.join("cnf-eval/runtime/launch-cnf-v117.sh"),
+            b"fixture",
+        )
+        .unwrap();
+        state = Engine::new(home.path().to_owned(), app.clone(), false).unwrap();
+        assert_eq!(state.prefs.selected, "cnf-v117-amd");
+        state.select(candidate.id.clone()).unwrap();
+        drop(state);
+        state = Engine::new(home.path().to_owned(), app, false).unwrap();
+        assert_eq!(state.prefs.selected, candidate.id);
+        assert_eq!(state.prefs.previous.as_deref(), Some("cnf-v117-amd"));
+        assert_eq!(state.prefs.settings[&candidate.id], candidate.defaults());
+        assert!(
+            !state.prefs.settings["cnf-v117-amd"]
+                .options
+                .contains_key("present-timing")
+        );
     }
 
     #[test]

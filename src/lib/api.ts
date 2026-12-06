@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 
 export type Preset = 'Recommended' | 'Quality' | 'Balanced' | 'Performance' | 'Custom'
-export type Kind = 'Play' | 'Record' | 'Capture' | 'Benchmark' | 'PrepareShaders'
+export type Kind = 'Play' | 'DiagnosticPlay' | 'Record' | 'Capture' | 'Benchmark' | 'PrepareShaders'
 export type Settings = { preset: Preset; mode: string; options: Record<string, string> }
 export type Mode = {
   id: string
@@ -32,6 +32,9 @@ export type Runtime = {
   cache: string
   launchIssue: string | null
   experimental: boolean
+  optIn: boolean
+  detailedTiming: boolean
+  retainedMipsMib: number | null
   rayTracing: string | null
   profile: string
   modes: Mode[]
@@ -76,10 +79,11 @@ export type Metrics = {
   runtimeMemory: RuntimeMemory | null
   periodicFps: boolean
   totalHitches: number | null
+  sidecar: SidecarTotals | null
 }
 export type MemoryPeaks = { ramBytes: number | null; vramBytes: number | null; gttBytes: number | null }
 export type RuntimeMemory = {
-  atMs: number
+  atMs: number | null
   heapMib: number | null
   heapTakenMib: number | null
   retainedMipMib: number | null
@@ -87,6 +91,12 @@ export type RuntimeMemory = {
   viewsIndex: number | null
   viewsOwnerless: number | null
   viewsFree: number | null
+  mipsHit: number | null
+  mipsMiss: number | null
+  mipsDrop: number | null
+  mipsDropMib: number | null
+  mipsLoadMib: number | null
+  mipsQuarantine: number | null
 }
 export type TelemetrySample = MemoryPeaks & {
   atMs: number
@@ -94,6 +104,10 @@ export type TelemetrySample = MemoryPeaks & {
   generatedFps: number | null
   frameMs: number | null
   cpuPrepMs: number | null
+  scopeAnonBytes: number | null
+  scopeFileBytes: number | null
+  pssBytes: number | null
+  privateDirtyBytes: number | null
   hostAvailable: number | null
   hostPsiFull: number | null
   hostPsiSome: number | null
@@ -102,6 +116,22 @@ export type TelemetrySample = MemoryPeaks & {
   runtimeMemory: RuntimeMemory | null
 }
 export type SessionTrace = { samples: TelemetrySample[]; hitches: {atMs: number; frameUs: number}[] }
+export type SidecarTotals = {
+  peakRuntimeMemory: RuntimeMemory | null
+  minAvailableBytes: number | null
+  swapInPages: number | null
+  swapOutPages: number | null
+  minMeterFps: number | null
+  maxPrepMs: number | null
+  maxGpuMs: number | null
+  p50Ms: number | null
+  p95Ms: number | null
+  p99Ms: number | null
+  p999Ms: number | null
+  hitches100Ms: number | null
+}
+export type CnfSource = {id: string; mode: string; completed: boolean}
+export type CnfSnapshot = {mode: string; started: number; seconds: number; complete: boolean; metrics: Metrics; trace: SessionTrace}
 export type Session = {
   id: string
   runtime: string
@@ -158,6 +188,9 @@ export const api = {
   rescan: () => invoke<void>('rescan_runtimes'),
   status: (includeLogs = false) => invoke<Status>('session_status', { includeLogs }),
   trace: (id: string) => invoke<SessionTrace | null>('session_trace', { id }),
+  cnfSources: () => invoke<CnfSource[]>('cnf_telemetry_sources'),
+  cnfSnapshot: (id: string) => invoke<CnfSnapshot>('cnf_telemetry_snapshot', { id }),
+  importCnf: (id: string) => invoke<Session[]>('import_cnf_telemetry', { id }),
   minimize: () => invoke<boolean>('minimize_launcher'),
   select: (id: string) => invoke<void>('select_runtime', { id }),
   rollback: () => invoke<void>('rollback_runtime'),

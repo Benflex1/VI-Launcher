@@ -149,7 +149,7 @@ function App() {
     <main ref={scroll}><div className="content">
       {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <>
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
-          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={() => launch('Play')}
+          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={() => launch('Play')} onDiagnosticPlay={() => launch('DiagnosticPlay')}
           onStop={stop} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')} />}
         {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={setDraft} dirty={dirty} pending={pending}
@@ -164,6 +164,7 @@ function App() {
         {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} pending={pending} run={run} onActivate={refreshSetup} />}
         {page === 'Saves' && <SavesPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
+          onImported={history => setStatus(current => ({ ...current, history }))}
           launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(([, ok]) => !ok))} onLaunch={launch} onStop={stop} run={run} />}
       </>}
     </div></main>
