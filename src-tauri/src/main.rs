@@ -95,6 +95,8 @@ struct Engine {
     operation: Arc<AtomicBool>,
     /// Shader cache walks by adapter ID, dropped whenever a session ends.
     cache_details: BTreeMap<String, (Instant, Option<preflight::CacheDetails>)>,
+    /// Desktop notifications waiting for the monitor thread, as (title, body).
+    notifications: Vec<(String, String)>,
     _instance: storage::Lock,
 }
 
@@ -159,6 +161,7 @@ impl Engine {
             external_at: Instant::now(),
             operation: Arc::new(AtomicBool::new(false)),
             cache_details: BTreeMap::new(),
+            notifications: vec![],
             _instance: instance,
             status: Status {
                 game_pid: None,
@@ -252,7 +255,10 @@ impl Engine {
                     }
                 }
                 let trace = active.take_trace();
-                if let Err(error) = self.remember_session(active.summary, trace) {
+                let logs = active.events();
+                self.notifications
+                    .extend(session_notification(&active.summary));
+                if let Err(error) = self.remember_session_with_log(active.summary, trace, &logs) {
                     self.status.notice = Some(error);
                 }
             }
@@ -260,6 +266,23 @@ impl Engine {
             self.status.external = session::external_conflict(self.mock).map(str::to_owned);
             self.external_at = Instant::now();
         }
+    }
+
+    fn remember_session_with_log(
+        &mut self,
+        mut summary: Summary,
+        trace: telemetry::Trace,
+        logs: &[String],
+    ) -> Result<()> {
+        if !logs.is_empty() {
+            let mut text = logs.join("\n");
+            text.push('\n');
+            // A missing log never hides the session, so a write failure only drops the log.
+            summary.has_log =
+                storage::write_text(&self.data.join(format!("log-{}.txt", summary.id)), &text)
+                    .is_ok();
+        }
+        self.remember_session(summary, trace)
     }
 
     fn remember_session(&mut self, mut summary: Summary, trace: telemetry::Trace) -> Result<()> {
@@ -374,27 +397,87 @@ impl Engine {
     }
 }
 
+/// Removes per-session trace and log files whose session left the history.
 fn prune_session_traces(data: &Path, history: &[Summary]) {
-    let keep: BTreeSet<_> = history
+    let traces: BTreeSet<_> = history
         .iter()
         .filter(|session| session.has_trace)
+        .map(|session| session.id.as_str())
+        .collect();
+    let logs: BTreeSet<_> = history
+        .iter()
+        .filter(|session| session.has_log)
         .map(|session| session.id.as_str())
         .collect();
     if let Ok(entries) = fs::read_dir(data) {
         for entry in entries.flatten() {
             let name = entry.file_name();
-            if let Some(id) = name
-                .to_str()
-                .and_then(|name| name.strip_prefix("trace-"))
-                .and_then(|name| name.strip_suffix(".json"))
-                && storage::id(id)
-                && !keep.contains(id)
-                && entry.file_type().is_ok_and(|kind| kind.is_file())
-            {
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let stale = [("trace-", ".json", &traces), ("log-", ".txt", &logs)]
+                .into_iter()
+                .any(|(prefix, suffix, keep)| {
+                    name.strip_prefix(prefix)
+                        .and_then(|name| name.strip_suffix(suffix))
+                        .is_some_and(|id| storage::id(id) && !keep.contains(id))
+                });
+            if stale && entry.file_type().is_ok_and(|kind| kind.is_file()) {
                 let _ = fs::remove_file(entry.path());
             }
         }
     }
+}
+
+/// Which finished sessions deserve a desktop notification. A Stop the player chose and a
+/// game the player quit normally need none.
+fn session_notification(summary: &Summary) -> Option<(String, String)> {
+    match (summary.outcome.as_str(), summary.kind) {
+        ("Failed", _) => Some((
+            format!("{} session ended unexpectedly", summary.runtime),
+            summary.explanation.clone().unwrap_or_else(|| {
+                format!(
+                    "Exit code {}",
+                    summary
+                        .exit_code
+                        .map_or_else(|| "unknown".into(), |code| code.to_string())
+                )
+            }),
+        )),
+        ("Completed", LaunchKind::PrepareShaders) => Some((
+            "Shaders prepared".into(),
+            format!("{} is ready to play.", summary.runtime),
+        )),
+        ("Completed", LaunchKind::Benchmark) => Some((
+            "Benchmark finished".into(),
+            summary.metrics.real_fps.map_or_else(
+                || summary.runtime.clone(),
+                |fps| format!("{} · {fps:.1} FPS", summary.runtime),
+            ),
+        )),
+        _ => None,
+    }
+}
+
+const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
+
+#[tauri::command]
+fn session_log(app: State<'_, App>, id: String) -> Result<Vec<String>> {
+    let state = engine(&app)?;
+    let summary = state
+        .status
+        .history
+        .iter()
+        .find(|summary| summary.id == id && storage::id(&id))
+        .ok_or("Unknown completed session")?;
+    if !summary.has_log {
+        return Err("No log was saved for this session".into());
+    }
+    let file = storage::regular_file(&state.data.join(format!("log-{id}.txt"))).map_err(err)?;
+    let mut text = String::new();
+    std::io::Read::read_to_string(&mut std::io::Read::take(file, MAX_LOG_BYTES), &mut text)
+        .map_err(err)?;
+    Ok(text.lines().map(str::to_owned).collect())
 }
 
 #[tauri::command]
@@ -465,6 +548,7 @@ async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Sum
             progress: None,
             pre_session_backup: false,
             has_trace: false,
+            has_log: false,
         };
         state.remember_session(summary, snapshot.trace)?;
         Ok(state.status.history.clone())
@@ -1164,12 +1248,22 @@ async fn build_candidate(
     revision: String,
 ) -> Result<research::Candidate> {
     let (family, data, games, lease) = update_context(app.inner(), &id)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let short = revision.chars().take(9).collect::<String>();
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
         builder::build(family, &revision, &data, &games)
     })
     .await
-    .map_err(err)?
+    .map_err(err)?;
+    let notice = match &result {
+        Ok(_) => (
+            "Offline build finished".into(),
+            format!("Revision {short} is ready to validate."),
+        ),
+        Err(error) => (format!("Offline build of {short} failed"), error.clone()),
+    };
+    engine(app.inner())?.notifications.push(notice);
+    result
 }
 
 #[tauri::command]
@@ -1333,13 +1427,25 @@ fn main() -> Result<()> {
                 Engine::new(home, data, mock).map_err(std::io::Error::other)?,
             ));
             let monitor = Arc::downgrade(&app_state);
+            let handle = app.handle().clone();
             std::thread::spawn(move || {
                 while let Some(app_state) = monitor.upgrade() {
-                    let delay = if let Ok(mut state) = app_state.lock() {
+                    let (delay, notifications) = if let Ok(mut state) = app_state.lock() {
                         state.tick();
-                        if state.active.is_some() { 250 } else { 1000 }
-                    } else { 1000 };
+                        let delay = if state.active.is_some() { 250 } else { 1000 };
+                        (delay, std::mem::take(&mut state.notifications))
+                    } else { (1000, vec![]) };
                     drop(app_state);
+                    // The in-app message already covers a launcher the player is looking at.
+                    let focused = handle
+                        .get_webview_window("main")
+                        .and_then(|window| window.is_focused().ok())
+                        .unwrap_or(false);
+                    if !focused {
+                        for (title, body) in notifications {
+                            tray::notify(&title, &body);
+                        }
+                    }
                     std::thread::sleep(Duration::from_millis(delay));
                 }
             });
@@ -1364,6 +1470,7 @@ fn main() -> Result<()> {
             rescan_runtimes,
             session_status,
             session_trace,
+            session_log,
             cnf_telemetry_sources,
             cnf_telemetry_snapshot,
             import_cnf_telemetry,
@@ -1417,6 +1524,70 @@ mod tests {
         assert_eq!(found, ["GTA6-Build", "victory-amd", "victory-bench"]);
         assert_eq!(top_folder("cnf-eval/runtime/x.sh"), Some("cnf-eval"));
         assert_eq!(top_folder("/etc/passwd"), None);
+    }
+
+    fn summary(id: &str, kind: LaunchKind, outcome: &str) -> Summary {
+        Summary {
+            id: id.into(),
+            runtime: "CNF".into(),
+            runtime_id: "cnf".into(),
+            revision: "r".into(),
+            graphics_mode: "m".into(),
+            kind,
+            started: 1,
+            seconds: 60,
+            outcome: outcome.into(),
+            exit_code: Some(3),
+            explanation: None,
+            metrics: Default::default(),
+            synthetic: true,
+            progress: None,
+            pre_session_backup: false,
+            has_trace: false,
+            has_log: false,
+        }
+    }
+
+    #[test]
+    fn notifications_cover_failures_and_finished_tasks_only() {
+        let failed = session_notification(&summary("a", LaunchKind::Play, "Failed")).unwrap();
+        assert!(failed.0.contains("ended unexpectedly") && failed.1 == "Exit code 3");
+        assert!(
+            session_notification(&summary("a", LaunchKind::PrepareShaders, "Completed")).is_some()
+        );
+        assert!(session_notification(&summary("a", LaunchKind::Play, "Completed")).is_none());
+        assert!(session_notification(&summary("a", LaunchKind::Play, "Stopped")).is_none());
+    }
+
+    #[test]
+    fn session_logs_persist_and_are_pruned_with_history() {
+        let root = tempfile::tempdir().unwrap();
+        let mut engine =
+            Engine::new(root.path().to_owned(), root.path().join("mock"), true).unwrap();
+        let logs = vec!["first".to_owned(), "second".to_owned()];
+        engine
+            .remember_session_with_log(
+                summary("s0", LaunchKind::Play, "Failed"),
+                Default::default(),
+                &logs,
+            )
+            .unwrap();
+        assert!(engine.status.history[0].has_log);
+        assert_eq!(
+            fs::read_to_string(engine.data.join("log-s0.txt")).unwrap(),
+            "first\nsecond\n"
+        );
+        for index in 1..=50 {
+            engine
+                .remember_session_with_log(
+                    summary(&format!("s{index}"), LaunchKind::Play, "Stopped"),
+                    Default::default(),
+                    &logs,
+                )
+                .unwrap();
+        }
+        assert!(!engine.data.join("log-s0.txt").exists());
+        assert!(engine.data.join("log-s50.txt").exists());
     }
 
     #[test]

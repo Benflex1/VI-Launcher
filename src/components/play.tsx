@@ -2,7 +2,7 @@ import { Activity, ArrowUpRight, AudioLines, Blocks, Check, ChevronRight, Circle
 import { useEffect, useState } from 'react'
 import { api, type Preflight, type Runtime, type Setup, type Status, type Settings } from '@/lib/api'
 import { Button } from './ui/button'
-import { availablePresets, duration, Empty, formatBytes, formatDate, metric, Notice, Select } from './shared'
+import { availablePresets, duration, Empty, formatBytes, formatDate, metric, Notice, Select, SessionLogDialog } from './shared'
 import type { Preset } from '@/lib/api'
 
 interface Props {
@@ -37,6 +37,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     currentMode.frameGeneration === 'Off' ? 'Frame generation off' : `${currentMode.frameGeneration} ${optionLabel('fg-generator') ?? 'frame generation'}`,
   ].filter((part): part is string => Boolean(part))
   const preflight = usePreflight(runtime?.id, Boolean(active))
+  const [logOpen, setLogOpen] = useState(false)
   const blocking = preflight?.checks.find(check => check.state === 'Fail')
   const issue = runtime?.launchIssue || status.external || (!setup.mock && !healthy && 'Host requirements need attention. See System below.') || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
@@ -121,7 +122,9 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
           <div><span>Frame time</span><strong>{metric(last?.metrics.frameMs, 'ms')}</strong></div>
           <div><span>Duration</span><strong>{last ? duration(last.seconds) : '—'}</strong></div>
         </div>
-        <p className="panel-note"><Clock3 size={14} />{last ? `${last.outcome} · ${last.kind === 'DiagnosticPlay' ? 'Diagnostic Play' : last.kind}` : 'No sessions recorded for this build.'}</p>
+        <p className="panel-note"><Clock3 size={14} />{last ? `${last.outcome} · ${last.kind === 'DiagnosticPlay' ? 'Diagnostic Play' : last.kind}` : 'No sessions recorded for this build.'}
+          {last?.hasLog && <button type="button" className="field-action inline-action" onClick={() => setLogOpen(true)}>View log</button>}</p>
+        {logOpen && last && <SessionLogDialog session={last} onClose={() => setLogOpen(false)} />}
       </section>
       <section className="panel system-panel" aria-label="System">
         <div className="section-title"><h2><ShieldCheck size={18} /> System</h2><span className={healthy ? 'good' : 'attention'}>{healthy ? 'Ready' : 'Check required'}</span></div>

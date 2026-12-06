@@ -151,6 +151,7 @@ export type Session = {
   progress: { phase: string; completed: number; total: number } | null
   preSessionBackup: boolean
   hasTrace: boolean
+  hasLog: boolean
 }
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
@@ -202,6 +203,7 @@ export const api = {
   setup: () => invoke<Setup>('setup_data'),
   rescan: () => invoke<void>('rescan_runtimes'),
   status: (includeLogs = false) => invoke<Status>('session_status', { includeLogs }),
+  sessionLog: (id: string) => invoke<string[]>('session_log', { id }),
   trace: (id: string) => invoke<SessionTrace | null>('session_trace', { id }),
   cnfSources: () => invoke<CnfSource[]>('cnf_telemetry_sources'),
   cnfSnapshot: (id: string) => invoke<CnfSnapshot>('cnf_telemetry_snapshot', { id }),

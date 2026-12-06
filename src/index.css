@@ -858,3 +858,21 @@ kbd {
 .preflight-fail svg { color: var(--danger); }
 @media (max-width: 1100px) { .preflight ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) { .preflight ul { grid-template-columns: 1fr; } }
+
+/* Session comparison */
+.session-compare { margin: 14px 0 6px; overflow-x: auto; }
+.session-compare table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.session-compare th, .session-compare td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.session-compare thead th { color: var(--label); font-size: 10.5px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.session-compare thead small { display: block; margin-top: 3px; color: var(--soft-text); font-size: 11px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.session-compare tbody th { color: var(--soft-text); font-weight: 550; }
+.session-compare td.better { color: var(--teal); }
+.session-compare td.worse { color: var(--danger); }
+.inline-action { margin-left: auto; font-size: 12px; }
+
+/* Session log dialog */
+.log-dialog { width: min(920px, calc(100vw - 32px)); }
+.log-dialog .section-title { display: flex; align-items: center; justify-content: space-between; }
+.log-dialog p { margin: 6px 0 12px; }
+.log-dialog .text-input { width: 100%; margin: 10px 0; }
+.log-dialog pre { height: min(55vh, 520px); padding: 12px 14px; overflow: auto; color: #ebd9ec; white-space: pre-wrap; overflow-wrap: anywhere; background: #0b0012c7; border: 1px solid var(--line); border-radius: var(--r-sm); font: 11.5px/1.6 ui-monospace, monospace; }

@@ -35,6 +35,18 @@ pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     File::open(parent)?.sync_all()
 }
 
+/// Atomically writes private text, like `write_json`.
+pub fn write_text(path: &Path, text: &str) -> io::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing parent"))?;
+    let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+    tmp.write_all(text.as_bytes())?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    File::open(parent)?.sync_all()
+}
+
 pub fn id(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 100

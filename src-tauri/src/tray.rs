@@ -93,3 +93,35 @@ pub fn window_control(app: AppHandle, action: &str) -> Result<(), String> {
     }
     .map_err(|error| error.to_string())
 }
+
+/// Sends a desktop notification through the freedesktop notification service.
+/// Arguments go straight to busctl without a shell, and failures are ignored.
+pub fn notify(title: &str, body: &str) {
+    let _ = Command::new("/usr/bin/busctl")
+        .args([
+            "--user",
+            "--timeout=2s",
+            "call",
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            "org.freedesktop.Notifications",
+            "Notify",
+            "susssasa{sv}i",
+            "VI Launcher",
+            "0",
+            "vi-launcher",
+            title,
+            body,
+            "0",
+            "1",
+            "desktop-entry",
+            "s",
+            "vi-launcher",
+            // Milliseconds on screen. busctl would read -1 (server default) as an option.
+            "8000",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}

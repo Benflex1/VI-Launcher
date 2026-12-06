@@ -2,7 +2,7 @@ import { Activity, Camera, CircleDot, Download, FileText, Radio, RefreshCw, Squa
 import { useEffect, useRef, useState } from 'react'
 import { api, type Artifact, type Benchmark, type CnfSnapshot, type CnfSource, type Kind, type Metrics, type Runtime, type RuntimeMemory, type SessionTrace, type Settings, type Status, type Session } from '@/lib/api'
 import { Button } from './ui/button'
-import { duration, Empty, formatBytes, formatDate, Header, metric, Notice, Select, type Run } from './shared'
+import { duration, Empty, formatBytes, formatDate, Header, metric, Notice, Select, SessionLogDialog, type Run } from './shared'
 
 const tabs = ['Live', 'Sessions', 'Benchmarks', 'Recordings'] as const
 type Tab = typeof tabs[number]
@@ -311,23 +311,83 @@ function CnfSidecarPanel({ pending, onImported, run }: {pending: boolean; onImpo
   </section>
 }
 
+type Direction = 'higher' | 'lower'
+type CompareRow = { label: string; a: number | null | undefined; b: number | null | undefined; better: Direction; format: (value: number) => string }
+
+const fps = (value: number) => `${value.toFixed(1)} FPS`
+const ms = (value: number) => `${value.toFixed(1)} ms`
+const count = (value: number) => value.toFixed(0)
+
+function compareRows(a: Session, b: Session): CompareRow[] {
+  const hitches = (session: Session) => session.metrics.totalHitches ?? session.metrics.frameStats.hitches
+  return [
+    { label: 'Real FPS', a: a.metrics.realFps, b: b.metrics.realFps, better: 'higher', format: fps },
+    { label: 'Frame time', a: a.metrics.frameMs, b: b.metrics.frameMs, better: 'lower', format: ms },
+    { label: '1% low', a: a.metrics.frameStats.lowOne, b: b.metrics.frameStats.lowOne, better: 'higher', format: fps },
+    { label: '0.1% low', a: a.metrics.frameStats.lowTenth, b: b.metrics.frameStats.lowTenth, better: 'higher', format: fps },
+    { label: 'Hitches ≥ 50 ms', a: hitches(a), b: hitches(b), better: 'lower', format: count },
+    { label: 'CPU preparation', a: a.metrics.cpuPrepMs, b: b.metrics.cpuPrepMs, better: 'lower', format: ms },
+    { label: 'Peak RAM', a: a.metrics.peaks.ramBytes, b: b.metrics.peaks.ramBytes, better: 'lower', format: formatBytes },
+    { label: 'Peak VRAM', a: a.metrics.peaks.vramBytes, b: b.metrics.peaks.vramBytes, better: 'lower', format: formatBytes },
+    { label: 'Peak GTT', a: a.metrics.peaks.gttBytes, b: b.metrics.peaks.gttBytes, better: 'lower', format: formatBytes },
+  ]
+}
+
+function comparisonCaveats(a: Session, b: Session) {
+  const notes: string[] = []
+  if (a.runtimeId !== b.runtimeId || a.revision !== b.revision) notes.push('Different runtime builds')
+  if (a.kind !== b.kind) notes.push('Different session types')
+  if (a.synthetic !== b.synthetic) notes.push('One session is synthetic')
+  if ([a, b].some(session => session.outcome === 'Failed')) notes.push('A failed session can end before its numbers settle')
+  if ([a, b].some(session => session.seconds < 120)) notes.push('Sessions shorter than two minutes are noisy')
+  return notes
+}
+
+/** "+3 (+18%)". Values that round to zero carry no sign. */
+function signedChange(row: CompareRow, delta: number, share: number | null) {
+  const amount = row.format(Math.abs(delta))
+  const zero = !/[1-9]/.test(amount)
+  const value = `${zero ? '' : delta > 0 ? '+' : '−'}${amount}`
+  if (share == null || !Number.isFinite(share)) return value
+  const percent = Math.round(Math.abs(share) * 100)
+  return `${value} (${percent === 0 ? '' : share > 0 ? '+' : '−'}${percent}%)`
+}
+
+function SessionComparison({ a, b }: { a: Session; b: Session }) {
+  const rows = compareRows(a, b).filter(row => row.a != null || row.b != null)
+  const caveats = comparisonCaveats(a, b)
+  const label = (session: Session) => `${formatDate(session.started)} · ${duration(session.seconds)}`
+  return <div className="session-compare">
+    <table>
+      <thead><tr><th scope="col">Compared</th><th scope="col">A <small>{label(a)}</small></th><th scope="col">B <small>{label(b)}</small></th><th scope="col">Change</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Runtime</th><td>{a.runtime}</td><td>{b.runtime}</td><td>{a.runtimeId === b.runtimeId && a.revision === b.revision ? 'Same' : 'Differs'}</td></tr>
+        <tr><th scope="row">Graphics</th><td>{a.graphicsMode}</td><td>{b.graphicsMode}</td><td>{a.graphicsMode === b.graphicsMode ? 'Same' : 'Differs'}</td></tr>
+        {rows.map(row => {
+          const delta = row.a != null && row.b != null ? row.b - row.a : null
+          const share = delta != null && row.a ? delta / Math.abs(row.a) : null
+          const tone = delta == null || Math.abs(share ?? 0) < 0.02 ? '' : (delta > 0) === (row.better === 'higher') ? 'better' : 'worse'
+          return <tr key={row.label}><th scope="row">{row.label}</th>
+            <td>{row.a == null ? '—' : row.format(row.a)}</td>
+            <td>{row.b == null ? '—' : row.format(row.b)}</td>
+            <td className={tone}>{delta == null ? '—' : signedChange(row, delta, share)}</td>
+          </tr>
+        })}
+      </tbody>
+    </table>
+    <p className="panel-note">{[...caveats, 'Gameplay conditions vary between sessions'].join(' · ')}</p>
+  </div>
+}
+
 function Sessions({ history, pending, run }: { history: Session[]; pending: boolean; run: Run }) {
   const [comparison, setComparison] = useState<string[]>([])
   const [exported, setExported] = useState('')
   const [timeline, setTimeline] = useState<{id: string; trace: SessionTrace}>()
-  const selected = history.filter(session => comparison.includes(session.id))
-  const comparable = selected.length === 2 && selected.every(session =>
-    session.synthetic === selected[0].synthetic && session.runtimeId === selected[0].runtimeId &&
-    session.revision === selected[0].revision && session.kind === selected[0].kind &&
-    session.outcome !== 'Failed' && session.metrics.realFps != null
-  )
+  const [log, setLog] = useState<Session | null>(null)
+  const selected = history.filter(session => comparison.includes(session.id)).sort((x, y) => x.started - y.started)
   return <section className="panel padded">
     <div className="section-title"><h2><FileText size={18} /> Session history</h2><span>Select two sessions to compare</span></div>
-    {selected.length === 2 && <Notice>
-      {comparable
-        ? `${selected[0].graphicsMode} · ${metric(selected[0].metrics.realFps, 'FPS')} / ${selected[1].graphicsMode} · ${metric(selected[1].metrics.realFps, 'FPS')}. Gameplay conditions can vary.`
-        : 'Comparison requires two sessions from the same build and session type with valid FPS samples.'}
-    </Notice>}
+    {selected.length === 2 && <SessionComparison a={selected[0]} b={selected[1]} />}
     {exported && <Notice>Report saved to {exported}</Notice>}
     {history.map(session => <div key={session.id} className="session-history-entry"><div className="flat-row session-row">
       <label className="check"><input type="checkbox" aria-label={`Compare ${session.runtime} ${formatDate(session.started)}`}
@@ -337,6 +397,7 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
       <div><strong className={session.outcome === 'Failed' ? 'text-danger' : ''}>{session.outcome}</strong>
         <p>{session.explanation ?? (session.outcome === 'Failed' ? `Exit ${session.exitCode ?? 'signal'}` : metric(session.metrics.realFps, 'FPS'))}</p>
       </div>
+      {session.hasLog && <Button size="sm" variant="outline" onClick={() => setLog(session)}><Terminal /> Log</Button>}
       {session.hasTrace && <Button size="sm" variant="outline" aria-expanded={timeline?.id === session.id} disabled={pending}
         onClick={() => {
           if (timeline?.id === session.id) { setTimeline(undefined); return }
@@ -348,6 +409,7 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
       <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => setExported(await api.export(session.id)))}><Download /> Export report</Button>
     </div>{timeline?.id === session.id && <SessionTimeline key={session.id} metrics={session.metrics} trace={timeline.trace} />}</div>)}
     {!history.length && <Empty title="No completed sessions" />}
+    {log && <SessionLogDialog session={log} onClose={() => setLog(null)} />}
   </section>
 }
 

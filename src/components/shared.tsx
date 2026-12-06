@@ -1,8 +1,8 @@
-import { ChevronDown, CircleAlert, LoaderCircle } from 'lucide-react'
-import type { ComponentProps, ReactNode } from 'react'
+import { ChevronDown, CircleAlert, LoaderCircle, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
-import type { Preset, Settings, Runtime } from '@/lib/api'
+import { api, type Preset, type Settings, type Runtime, type Session } from '@/lib/api'
 
 export type Run = (action: () => Promise<void>, label?: string) => Promise<void>
 
@@ -69,4 +69,31 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 
 export function BusyButton({ busy, children, ...props }: ComponentProps<typeof Button> & { busy?: boolean }) {
   return <Button {...props} disabled={props.disabled || busy}>{busy && <LoaderCircle className="animate-spin" />}{children}</Button>
+}
+
+/** Shows the saved log of a finished session in a modal dialog. */
+export function SessionLogDialog({ session, onClose }: { session: Session; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [lines, setLines] = useState<string[] | null>(null)
+  const [problem, setProblem] = useState('')
+  const [filter, setFilter] = useState('')
+  useEffect(() => {
+    dialog.current?.showModal()
+    let current = true
+    api.sessionLog(session.id).then(result => { if (current) setLines(result) })
+      .catch(error => { if (current) setProblem(String(error)) })
+    return () => { current = false }
+  }, [session.id])
+  const shown = lines?.filter(line => line.toLowerCase().includes(filter.toLowerCase())) ?? []
+  return <dialog ref={dialog} className="confirm-dialog log-dialog" onClose={onClose} aria-label="Session log">
+    <div className="section-title"><h2>Session log</h2>
+      <Button variant="ghost" size="icon" aria-label="Close log" onClick={() => dialog.current?.close()}><X /></Button>
+    </div>
+    <p>{session.runtime} · {formatDate(session.started)} · {session.outcome}{lines ? ` · last ${lines.length} lines` : ''}</p>
+    {session.explanation && <Notice error>{session.explanation}</Notice>}
+    {problem ? <Notice error>{problem}</Notice> : <>
+      <input aria-label="Filter log" className="text-input" placeholder="Filter log" value={filter} onChange={event => setFilter(event.target.value)} />
+      <pre tabIndex={0}>{lines === null ? 'Reading log…' : shown.length ? shown.join('\n') : filter ? 'No matching log lines.' : 'The log is empty.'}</pre>
+    </>}
+  </dialog>
 }

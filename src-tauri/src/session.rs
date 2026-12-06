@@ -132,11 +132,15 @@ pub struct Summary {
     pub pre_session_backup: bool,
     #[serde(default)]
     pub has_trace: bool,
+    #[serde(default)]
+    pub has_log: bool,
 }
 
 #[derive(Default)]
 struct Stream {
     logs: VecDeque<String>,
+    /// Log lines without per-frame present timing, so runtime messages survive a long session.
+    events: VecDeque<String>,
     presents: VecDeque<(u64, bool)>,
     window_us: u64,
     window_real: usize,
@@ -202,6 +206,7 @@ impl Stream {
                 _ => None,
             }
         };
+        let timing = cnf_present || other_present;
         if (cnf_present || (other_present && matches!(field("status"), Some("0" | "0x0"))))
             && let Some(interval) = interval.filter(|v| (100..=5_000_000).contains(v))
             && let Some(real) = kind
@@ -249,6 +254,12 @@ impl Stream {
                     .generated_evidence
                     .then(|| generated as f64 * 1_000_000.0 / elapsed as f64);
             }
+        }
+        if !timing {
+            if self.events.len() == MAX_LOGS {
+                self.events.pop_front();
+            }
+            self.events.push_back(line.clone());
         }
         if self.logs.len() == MAX_LOGS {
             self.logs.pop_front();
@@ -1084,6 +1095,7 @@ impl Active {
                 progress: None,
                 pre_session_backup,
                 has_trace: false,
+                has_log: false,
             },
         })
     }
@@ -1126,7 +1138,7 @@ impl Active {
                     self.oom_seen,
                     status.code(),
                     status.signal(),
-                    &self.logs(),
+                    &self.events(),
                 ));
             }
             self.summary.seconds = self.started.elapsed().as_secs();
@@ -1281,6 +1293,11 @@ impl Active {
 
     pub fn logs(&self) -> Vec<String> {
         self.stream.lock().unwrap().logs.iter().cloned().collect()
+    }
+
+    /// The latest runtime messages without per-frame timing lines.
+    pub fn events(&self) -> Vec<String> {
+        self.stream.lock().unwrap().events.iter().cloned().collect()
     }
 
     pub fn take_trace(&self) -> telemetry::Trace {
@@ -1547,6 +1564,7 @@ mod tests {
                 progress: None,
                 pre_session_backup: false,
                 has_trace: false,
+                has_log: false,
             },
             started: Instant::now(),
             stopping: None,
@@ -1640,6 +1658,28 @@ mod tests {
                 ..Metrics::default()
             })
             .is_some()
+        );
+    }
+
+    #[test]
+    fn runtime_messages_survive_a_flood_of_present_timing() {
+        let mut stream = Stream::default();
+        stream.push("ERROR runtime: DXGI_ERROR_DEVICE_REMOVED".into());
+        for n in 0..(MAX_LOGS * 3) {
+            stream.push(format!(
+                "INFO larp_bench::present: present_timing frame={n} interval_us=16000 draws=8"
+            ));
+        }
+        assert_eq!(stream.logs.len(), MAX_LOGS);
+        assert!(
+            !stream
+                .logs
+                .iter()
+                .any(|line| line.contains("DEVICE_REMOVED"))
+        );
+        assert_eq!(
+            stream.events.iter().collect::<Vec<_>>(),
+            ["ERROR runtime: DXGI_ERROR_DEVICE_REMOVED"]
         );
     }
 
