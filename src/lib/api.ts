@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 
-export type Preset = 'Quality' | 'Balanced' | 'Performance' | 'Custom'
+export type Preset = 'Recommended' | 'Quality' | 'Balanced' | 'Performance' | 'Custom'
 export type Kind = 'Play' | 'Record' | 'Capture' | 'Benchmark' | 'PrepareShaders'
 export type Settings = { preset: Preset; mode: string; options: Record<string, string> }
 export type Mode = {
@@ -35,7 +35,7 @@ export type Runtime = {
   rayTracing: string | null
   profile: string
   modes: Mode[]
-  presets: Record<Exclude<Preset, 'Custom'>, string>
+  presets: Partial<Record<Exclude<Preset, 'Custom'>, string>>
   options: Option[]
   recordingHotkey: string | null
   recordingModes: string[]

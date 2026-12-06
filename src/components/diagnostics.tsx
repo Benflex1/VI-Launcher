@@ -36,7 +36,10 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
   const recordable = Boolean(settings && runtime?.recordingModes.includes(settings.mode) &&
     runtime.recordingUnsupportedOptions.every(id => {
       const current = settings.options[id]
-      return current === undefined || current === runtime.options.find(option => option.id === id)?.default
+      const option = runtime.options.find(option => option.id === id)
+      const mode = runtime.modes.find(mode => mode.id === settings.mode)
+      return current === undefined || current === option?.default ||
+        (option?.requiresFrameGeneration && mode?.frameGeneration === 'Off')
     }))
 
   return <>

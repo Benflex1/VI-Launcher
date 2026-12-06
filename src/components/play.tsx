@@ -1,7 +1,7 @@
 import { Activity, ArrowUpRight, AudioLines, Blocks, Check, ChevronRight, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, WifiOff } from 'lucide-react'
 import type { Runtime, Setup, Status, Settings } from '@/lib/api'
 import { Button } from './ui/button'
-import { duration, Empty, Header, metric, Notice, presets, Select } from './shared'
+import { availablePresets, duration, Empty, Header, metric, Notice, Select } from './shared'
 import type { Preset } from '@/lib/api'
 
 interface Props {
@@ -23,6 +23,17 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
   const active = status.active
   const healthy = setup.health.every(([, ok]) => ok)
   const currentMode = runtime?.modes.find(mode => mode.id === settings?.mode)
+  const optionLabel = (id: string) => {
+    const option = runtime?.options.find(option => option.id === id)
+    return option?.values[settings?.options[id] ?? option.default]
+  }
+  const graphicsSummary = currentMode && [
+    currentMode.output.replace('x', ' × '),
+    optionLabel('display'),
+    optionLabel('console'),
+    currentMode.quality === 'Fixed' ? currentMode.upscaler : `${currentMode.upscaler} ${currentMode.quality}`,
+    currentMode.frameGeneration === 'Off' ? 'Frame generation off' : `${currentMode.frameGeneration} ${optionLabel('fg-generator') ?? 'frame generation'}`,
+  ].filter(Boolean).join(' · ')
   const issue = runtime?.launchIssue || status.external || (!setup.mock && !healthy && 'Host requirements need attention. See System below.')
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
 
@@ -58,11 +69,16 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
           {setup.runtimes.map(build => <option value={build.id} key={build.id}>{build.name}</option>)}
         </Select>
       </label>
-      <label><span><Cpu size={15} /> Graphics preset</span>
-        <Select value={settings.preset} onChange={event => onPreset(event.target.value as Preset)} disabled={pending || Boolean(active)}>
-          {presets.map(preset => <option key={preset}>{preset}</option>)}
-        </Select>
-      </label>
+      <div>
+        <label><span><Cpu size={15} /> Graphics preset</span>
+          <Select value={settings.preset} onChange={event => onPreset(event.target.value as Preset)} disabled={pending || Boolean(active)}>
+            {availablePresets(runtime).map(preset => <option key={preset}>{preset}</option>)}
+          </Select>
+        </label>
+        {runtime.presets.Recommended && settings.preset !== 'Recommended' &&
+          <button type="button" className="recommended-link" onClick={() => onPreset('Recommended')}
+            disabled={pending || Boolean(active)}>Use Recommended</button>}
+      </div>
       <div className="launch-cache"><span><HardDrive size={15} /> Shader cache</span><strong>
         <i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}
       </strong>{runtime.shaderPreparation && <Button variant="ghost" size="sm" className="shader-button"
@@ -91,6 +107,6 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
         </details>
       </section>
     </div>
-    {currentMode && <p className="current-mode">{currentMode.output.replace('x', ' × ')} · {currentMode.upscaler}{currentMode.quality !== 'Fixed' && ` ${currentMode.quality}`} · Frame generation {currentMode.frameGeneration}</p>}
+    {graphicsSummary && <p className="current-mode">{graphicsSummary}</p>}
   </>
 }

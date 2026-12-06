@@ -129,7 +129,8 @@ function App() {
     setStatus(await api.status(page === 'Diagnostics'))
   })
   const stop = () => void run(async () => { await api.stop(); setStatus(await api.status(page === 'Diagnostics')) })
-  const dirty = Boolean(draft && settings && JSON.stringify(draft) !== JSON.stringify(settings))
+  const dirty = Boolean(draft && settings && (draft.preset !== settings.preset || draft.mode !== settings.mode ||
+    runtime?.options.some(option => draft.options[option.id] !== settings.options[option.id])))
 
   return <div className="shell">
     <aside className="sidebar">

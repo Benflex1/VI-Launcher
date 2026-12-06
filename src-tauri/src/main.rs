@@ -22,10 +22,12 @@ use tauri::{Manager, State};
 
 type App = Arc<Mutex<Engine>>;
 type Result<T> = std::result::Result<T, String>;
+const PREFERENCES_VERSION: u32 = 1;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
+    version: u32,
     selected: String,
     previous: Option<String>,
     approved: BTreeSet<String>,
@@ -109,12 +111,20 @@ impl Engine {
         } else {
             home.join("Games")
         };
-        let mut prefs: Preferences =
-            storage::json(&data.join("preferences.json")).unwrap_or_default();
+        let preferences_path = data.join("preferences.json");
+        let stored = storage::json::<Preferences>(&preferences_path);
+        let needs_migration = stored
+            .as_ref()
+            .is_ok_and(|prefs| prefs.version < PREFERENCES_VERSION);
+        let mut prefs = stored.unwrap_or_default();
         let mut history: Vec<Summary> =
             storage::json(&data.join("sessions.json")).unwrap_or_default();
         history.truncate(50);
         let adapters = Self::detect(&games, mock, &mut prefs);
+        if needs_migration {
+            storage::write_json(&preferences_path, &prefs)
+                .map_err(|error| format!("Cannot migrate launcher preferences: {error}"))?;
+        }
         Ok(Self {
             home,
             games,
@@ -138,7 +148,14 @@ impl Engine {
     }
 
     fn detect(games: &Path, mock: bool, prefs: &mut Preferences) -> Vec<Adapter> {
-        let adapters: Vec<_> = adapters::roster(mock)
+        let roster = adapters::roster(mock);
+        for adapter in &roster {
+            if let Some(current) = prefs.settings.get_mut(&adapter.id) {
+                adapter.reconcile_settings(current, prefs.version < PREFERENCES_VERSION);
+            }
+        }
+        prefs.version = prefs.version.max(PREFERENCES_VERSION);
+        let adapters: Vec<_> = roster
             .into_iter()
             .filter(|adapter| {
                 if mock {
@@ -149,23 +166,10 @@ impl Engine {
             })
             .collect();
         for adapter in &adapters {
-            let defaults = adapter.defaults();
-            if let Some(current) = prefs.settings.get_mut(&adapter.id) {
-                current
-                    .options
-                    .retain(|key, _| defaults.options.contains_key(key));
-                for (id, value) in &defaults.options {
-                    current
-                        .options
-                        .entry(id.clone())
-                        .or_insert_with(|| value.clone());
-                }
-                if adapter.validate(current).is_err() {
-                    *current = adapter.named_settings(current.preset).unwrap_or(defaults);
-                }
-            } else {
-                prefs.settings.insert(adapter.id.clone(), defaults);
-            }
+            prefs
+                .settings
+                .entry(adapter.id.clone())
+                .or_insert_with(|| adapter.defaults());
         }
         if !adapters.iter().any(|adapter| adapter.id == prefs.selected) {
             prefs.selected = adapters
@@ -996,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn cnf_freeze_refreshes_defaults_without_changing_the_chosen_preset() {
+    fn cnf_preferences_migrate_only_known_defaults_and_keep_intentional_values() {
         let games = tempfile::tempdir().unwrap();
         let adapter = adapters::roster(false)
             .into_iter()
@@ -1005,19 +1009,33 @@ mod tests {
         let wrapper = games.path().join(&adapter.wrapper);
         fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
         fs::write(wrapper, b"discovery fixture").unwrap();
-        let mut prefs = Preferences::default();
-        let mut old = adapter.defaults();
-        old.preset = Preset::Performance;
-        old.mode = "1080p-fg".into();
-        old.options.insert("exposure".into(), "0".into());
-        prefs.settings.insert(adapter.id.clone(), old);
+        let defaults = adapter.defaults();
+        assert_eq!(defaults.preset, Preset::Recommended);
+        let migrate = |old: Settings| {
+            let mut prefs = Preferences::default();
+            prefs.settings.insert(adapter.id.clone(), old);
+            Engine::detect(games.path(), false, &mut prefs);
+            assert_eq!(prefs.version, PREFERENCES_VERSION);
+            assert!(adapter.validate(&prefs.settings[&adapter.id]).is_ok());
+            prefs.settings.remove(&adapter.id).unwrap()
+        };
+        let mut legacy = defaults.clone();
+        legacy.preset = Preset::Balanced;
+        assert_eq!(migrate(legacy.clone()), defaults);
+        legacy.mode = "1440p-fg-bal".into();
+        legacy.options.insert("exposure".into(), "0".into());
+        assert_eq!(migrate(legacy.clone()), defaults);
 
-        Engine::detect(games.path(), false, &mut prefs);
+        let quality = adapter.named_settings(Preset::Quality).unwrap();
+        assert_eq!(migrate(quality.clone()), quality);
+        legacy.preset = Preset::Custom;
+        assert_eq!(migrate(legacy.clone()), legacy);
 
-        let saved = &prefs.settings[&adapter.id];
-        assert_eq!(saved.preset, Preset::Performance);
-        assert_eq!(saved.options["exposure"], "1");
-        assert_eq!(adapter.validate(saved).unwrap().id, "1080p-fg");
+        let mut drifted = adapter.named_settings(Preset::Performance).unwrap();
+        drifted.options.insert("exposure".into(), "0".into());
+        let migrated = migrate(drifted.clone());
+        drifted.preset = Preset::Custom;
+        assert_eq!(migrated, drifted);
     }
 
     #[test]

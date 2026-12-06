@@ -106,6 +106,9 @@ main { overflow: auto; scrollbar-color: #37373b transparent; }
 .segmented button { padding: 7px 13px; border-radius: 6px; color: var(--color-muted); font-size: 13px; font-weight: 550; }
 .segmented button:hover { color: var(--color-foreground); }
 .segmented button[aria-pressed=true] { background: #32271f; color: var(--color-accent); }
+.segmented .recommended-preset { display: inline-flex; gap: 7px; align-items: center; color: var(--color-accent); }
+.recommended-link { align-self: flex-start; color: var(--color-accent); font-size: 12px; text-underline-offset: 3px; }
+.recommended-link:hover { text-decoration: underline; }
 .tabbar { justify-self: start; }
 .setting-list { padding: 0 19px; }
 .setting-row, .flat-row { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding-block: 14px; }

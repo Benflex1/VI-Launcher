@@ -661,6 +661,39 @@ fn memory_used(path: &Path) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
+fn apply_launch_settings(
+    command: &mut Command,
+    adapter: &Adapter,
+    settings: &Settings,
+    mode: &crate::adapters::Mode,
+    kind: LaunchKind,
+) {
+    let recording = adapter
+        .recording
+        .as_ref()
+        .filter(|_| kind == LaunchKind::Record);
+    command.envs(&adapter.fixed_env);
+    if adapter.cnf_memory_watchdog {
+        command.env("CNF_WATCHDOG", "0");
+    }
+    if let Some(task) = adapter.task(kind) {
+        command.args(&task.args);
+        return;
+    }
+    if !recording.is_some_and(|rec| rec.victory_recorder) {
+        command.arg(&mode.id);
+    }
+    for option in &adapter.options {
+        let unforwarded = recording.is_some_and(|rec| rec.unsupported_options.contains(&option.id));
+        if option.applies_to(mode) && !unforwarded {
+            command.env(
+                &option.env,
+                settings.options.get(&option.id).unwrap_or(&option.default),
+            );
+        }
+    }
+}
+
 pub struct Active {
     child: Child,
     readers: Vec<thread::JoinHandle<()>>,
@@ -759,7 +792,8 @@ impl Active {
                         .ok_or("Input recording is unavailable for this runtime")?;
                     if !rec.modes.contains(&mode.id)
                         || adapter.options.iter().any(|o| {
-                            rec.unsupported_options.contains(&o.id)
+                            o.applies_to(mode)
+                                && rec.unsupported_options.contains(&o.id)
                                 && settings
                                     .options
                                     .get(&o.id)
@@ -812,11 +846,6 @@ impl Active {
             if kind == LaunchKind::Record {
                 command.arg(&session_id);
             }
-            if let Some(task) = task {
-                command.args(&task.args);
-            } else if !victory_record {
-                command.arg(&mode.id);
-            }
             let dir = runtime_dir();
             command
                 .env_clear()
@@ -831,11 +860,8 @@ impl Active {
                 .env(
                     "WAYLAND_DISPLAY",
                     wayland().ok_or("Wayland socket is unavailable")?,
-                )
-                .envs(&adapter.fixed_env);
-            if adapter.cnf_memory_watchdog {
-                command.env("CNF_WATCHDOG", "0");
-            }
+                );
+            apply_launch_settings(&mut command, adapter, settings, mode, kind);
             if victory_record {
                 command
                     .env("VICTORY_CHECKPOINT_SRC", games.join(&adapter.save_path))
@@ -849,20 +875,6 @@ impl Active {
                             "1"
                         },
                     );
-            }
-            for option in adapter.options.iter().filter(|_| task.is_none()) {
-                let inactive = option.requires_frame_generation && mode.frame_generation == "Off";
-                let unforwarded = kind == LaunchKind::Record
-                    && adapter
-                        .recording
-                        .as_ref()
-                        .is_some_and(|r| r.unsupported_options.contains(&option.id));
-                if !inactive && !unforwarded {
-                    command.env(
-                        &option.env,
-                        settings.options.get(&option.id).unwrap_or(&option.default),
-                    );
-                }
             }
             if kind == LaunchKind::Capture {
                 command.env("VICTORY_EXP_CAPTURE", "1");
@@ -1249,6 +1261,45 @@ pub fn mock_worker(generated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recommended_cnf_settings_emit_the_frozen_wrapper_profile() {
+        let adapter = crate::adapters::roster(false).remove(0);
+        let settings = adapter.defaults();
+        let mode = adapter.validate(&settings).unwrap();
+        let mut command = Command::new("/usr/bin/bash");
+        apply_launch_settings(&mut command, &adapter, &settings, mode, LaunchKind::Play);
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["1440p-fg-qual"]);
+        let env: std::collections::BTreeMap<_, _> = command
+            .get_envs()
+            .map(|(key, value)| (key.to_str().unwrap(), value.unwrap().to_str().unwrap()))
+            .collect();
+        assert_eq!(
+            env,
+            [
+                ("CNF_ALIAS_SHARE", "1"),
+                ("CNF_CONSOLE", "series-x"),
+                ("CNF_DISPLAY_MODE", "borderless"),
+                ("CNF_FG_GEN", "fsr"),
+                ("CNF_FRAME_RATE", "240"),
+                ("CNF_FSR_DARK_FIX", "1"),
+                ("CNF_MEMORY_ORPHANS", "1"),
+                ("CNF_NO_SPARSE", "0"),
+                ("CNF_STREAM_BUDGET", ""),
+                ("CNF_WATCHDOG", "0"),
+            ]
+            .into()
+        );
+        let mut custom = settings;
+        custom.preset = crate::adapters::Preset::Custom;
+        custom.mode = "1440p-fsr-qual".into();
+        custom.options.insert("fg-generator".into(), "mvfg".into());
+        let mut off = Command::new("/usr/bin/bash");
+        let mode = adapter.validate(&custom).unwrap();
+        apply_launch_settings(&mut off, &adapter, &custom, mode, LaunchKind::Play);
+        assert_eq!(off.get_args().collect::<Vec<_>>(), ["1440p-fsr-qual"]);
+        assert!(!off.get_envs().any(|(key, _)| key == "CNF_FG_GEN"));
+    }
     fn synthetic_session(app: &Path, script: &str) -> Active {
         let adapter = crate::adapters::roster(true).remove(0);
         Active {

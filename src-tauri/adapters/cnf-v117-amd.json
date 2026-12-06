@@ -18,7 +18,7 @@
       "id": "1440p-fg-qual",
       "output": "2560x1440",
       "internal": "≈ 1707 × 960",
-      "upscaler": "AMD FSR",
+      "upscaler": "AMD FSR 4.1.2",
       "quality": "Quality",
       "frameGeneration": "2×"
     },
@@ -26,7 +26,7 @@
       "id": "1440p-fsr-qual",
       "output": "2560x1440",
       "internal": "≈ 1707 × 960",
-      "upscaler": "AMD FSR",
+      "upscaler": "AMD FSR 4.1.2",
       "quality": "Quality",
       "frameGeneration": "Off"
     },
@@ -34,7 +34,7 @@
       "id": "1440p-fg-bal",
       "output": "2560x1440",
       "internal": "≈ 1506 × 847",
-      "upscaler": "AMD FSR",
+      "upscaler": "AMD FSR 4.1.2",
       "quality": "Balanced",
       "frameGeneration": "2×"
     },
@@ -42,7 +42,7 @@
       "id": "1080p-fg",
       "output": "1920x1080",
       "internal": "≈ 1280 × 720",
-      "upscaler": "AMD FSR",
+      "upscaler": "AMD FSR 4.1.2",
       "quality": "Quality",
       "frameGeneration": "2×"
     },
@@ -50,14 +50,15 @@
       "id": "1080p-fsr",
       "output": "1920x1080",
       "internal": "≈ 1280 × 720",
-      "upscaler": "AMD FSR",
+      "upscaler": "AMD FSR 4.1.2",
       "quality": "Quality",
       "frameGeneration": "Off"
     }
   ],
   "presets": {
+    "Recommended": "1440p-fg-qual",
     "Quality": "1440p-fsr-qual",
-    "Balanced": "1440p-fg-qual",
+    "Balanced": "1440p-fg-bal",
     "Performance": "1080p-fg"
   },
   "options": [
@@ -103,13 +104,13 @@
     },
     {
       "id": "sparse",
-      "label": "Disable sparse buffers",
-      "description": "Enables the Wine sparse-buffer workaround. Leave off for native RADV sparse buffers.",
+      "label": "RADV sparse buffers",
+      "description": "Uses native sparse buffers by default. The Wine workaround disables them.",
       "env": "CNF_NO_SPARSE",
       "default": "0",
       "values": {
-        "0": "Off",
-        "1": "On"
+        "0": "Native · enabled",
+        "1": "Wine workaround"
       },
       "advanced": true
     },
@@ -187,5 +188,8 @@
       "victory-amd/fidelityfx/amd_fidelityfx_framegeneration_dx12.dll": "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"
     }
   },
-  "cnfMemoryWatchdog": true
+  "cnfMemoryWatchdog": true,
+  "fixedEnv": {
+    "CNF_MEMORY_ORPHANS": "1"
+  }
 }

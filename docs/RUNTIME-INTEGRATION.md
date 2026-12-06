@@ -10,6 +10,8 @@ After cleanup, the launcher registry contains CNF v1.1.7-amd + PR #595 and VIcto
 cargo test --locked --manifest-path src-tauri/Cargo.toml retained_runtimes_read_only_discovery -- --ignored --nocapture
 ```
 
+v0.3.3 sends Recommended to the verified wrapper as `1440p-fg-qual`, with borderless output, Series X, FSR frame generation, native sparse buffers, shared alias pools, orphan retirement and the dark-scene fix. The wrapper keeps its 240 FPS default cap. The frozen executable supplies the AMD BVH, pipeline blob and RADV transfer defaults. The launcher leaves the retained-mip override unset. The command construction test inspects the actual argument and environment builder without starting a process.
+
 ## Locking and watchdog handoff
 
 The launcher uses a nonblocking exclusive flock at `/run/user/<uid>/vi-runtime.lock`. Terminal operators take the same lock outside the existing command and hold it for the complete foreground operation, including cleanup. The GUI holds the shared lease and both native lock files during preflight save backup. It releases the selected family lock immediately before starting an audited wrapper that takes that family lock itself. The other family lock remains held until cleanup. Terminal commands that ignore the locks can race process discovery.

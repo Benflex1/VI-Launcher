@@ -50,8 +50,15 @@ pub struct OptionSpec {
     pub requires_frame_generation: bool,
 }
 
+impl OptionSpec {
+    pub fn applies_to(&self, mode: &Mode) -> bool {
+        !self.requires_frame_generation || mode.frame_generation != "Off"
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub enum Preset {
+    Recommended,
     Quality,
     #[default]
     Balanced,
@@ -62,6 +69,7 @@ pub enum Preset {
 impl Preset {
     fn key(self) -> Option<&'static str> {
         match self {
+            Self::Recommended => Some("Recommended"),
             Self::Quality => Some("Quality"),
             Self::Balanced => Some("Balanced"),
             Self::Performance => Some("Performance"),
@@ -70,7 +78,7 @@ impl Preset {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
     pub preset: Preset,
@@ -284,7 +292,8 @@ impl Adapter {
     }
 
     pub fn defaults(&self) -> Settings {
-        self.named_settings(Preset::Balanced)
+        self.named_settings(Preset::Recommended)
+            .or_else(|| self.named_settings(Preset::Balanced))
             .expect("adapter must define a Balanced preset")
     }
 
@@ -298,6 +307,38 @@ impl Adapter {
                 .map(|o| (o.id.clone(), o.default.clone()))
                 .collect(),
         })
+    }
+
+    pub fn reconcile_settings(&self, current: &mut Settings, legacy: bool) {
+        let defaults = self.defaults();
+        if legacy && self.id == "cnf-v117-amd" && current.preset == Preset::Balanced {
+            let mut old = defaults.clone();
+            old.preset = Preset::Balanced;
+            if *current == old {
+                *current = defaults;
+                return;
+            }
+            old.mode = "1440p-fg-bal".into();
+            old.options.insert("exposure".into(), "0".into());
+            if *current == old {
+                *current = defaults;
+                return;
+            }
+        }
+        current.options.retain(|id, value| {
+            self.options
+                .iter()
+                .any(|option| option.id == *id && option.values.contains_key(value))
+        });
+        for (id, value) in defaults.options {
+            current.options.entry(id).or_insert(value);
+        }
+        if !self.modes.iter().any(|mode| mode.id == current.mode) {
+            current.mode = defaults.mode;
+        }
+        if self.validate(current).is_err() {
+            current.preset = Preset::Custom;
+        }
     }
 
     pub fn validate<'a>(&'a self, settings: &Settings) -> Result<&'a Mode, String> {

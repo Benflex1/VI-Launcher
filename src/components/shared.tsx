@@ -6,7 +6,10 @@ import type { Preset, Settings, Runtime } from '@/lib/api'
 
 export type Run = (action: () => Promise<void>, label?: string) => Promise<void>
 
-export const presets: Preset[] = ['Quality', 'Balanced', 'Performance', 'Custom']
+export function availablePresets(runtime: Runtime): Preset[] {
+  const named = ['Recommended', 'Quality', 'Balanced', 'Performance'] as const
+  return [...named.filter(preset => runtime.presets[preset] !== undefined), 'Custom']
+}
 
 export const formatBytes = (bytes: number | null | undefined) => {
   if (bytes == null) return '—'
@@ -28,9 +31,11 @@ export const metric = (value: number | null | undefined, unit = '') => value == 
 
 export function resolvePreset(runtime: Runtime, current: Settings, preset: Preset): Settings {
   if (preset === 'Custom') return { ...current, preset }
+  const mode = runtime.presets[preset]
+  if (!mode) return current
   return {
     preset,
-    mode: runtime.presets[preset],
+    mode,
     options: Object.fromEntries(runtime.options.map(option => [option.id, option.default])),
   }
 }
