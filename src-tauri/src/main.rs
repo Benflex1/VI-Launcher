@@ -1,6 +1,7 @@
 mod adapters;
 mod builder;
 mod coordination;
+mod host;
 mod preflight;
 mod research;
 mod session;
@@ -38,6 +39,10 @@ struct Preferences {
     settings: BTreeMap<String, Settings>,
     /// Automatic pre-session snapshots kept per save profile. `None` means the default.
     snapshot_limit: Option<u32>,
+    /// Keep the screen awake during gameplay. `None` means the default, which is on.
+    keep_awake: Option<bool>,
+    /// Hold the performance power profile during gameplay. Off unless chosen.
+    performance_profile: bool,
 }
 
 impl Preferences {
@@ -59,6 +64,10 @@ struct Setup<'a> {
     health: Vec<(&'static str, bool)>,
     snapshot_limit: u32,
     snapshot_limits: [u32; 5],
+    keep_awake: bool,
+    keep_awake_available: bool,
+    performance_profile: bool,
+    performance_available: bool,
 }
 
 #[derive(Serialize)]
@@ -97,6 +106,8 @@ struct Engine {
     cache_details: BTreeMap<String, (Instant, Option<preflight::CacheDetails>)>,
     /// Desktop notifications waiting for the monitor thread, as (title, body).
     notifications: Vec<(String, String)>,
+    /// Screen and power profile holds for the active gameplay session.
+    holds: Option<host::Holds>,
     _instance: storage::Lock,
 }
 
@@ -162,6 +173,7 @@ impl Engine {
             operation: Arc::new(AtomicBool::new(false)),
             cache_details: BTreeMap::new(),
             notifications: vec![],
+            holds: None,
             _instance: instance,
             status: Status {
                 game_pid: None,
@@ -236,6 +248,7 @@ impl Engine {
             self.status.game_pid = active.game_pid();
             self.status.logs = active.logs();
             if finished {
+                self.holds = None;
                 self.cache_details.clear();
                 let active = self.active.take().unwrap();
                 self.status.active = None;
@@ -318,11 +331,29 @@ impl Engine {
             .get(&adapter.id)
             .ok_or("Runtime settings are unavailable")?;
         let profile = adapter.profile.clone();
-        let active = Active::spawn(adapter, settings, kind, &self.games, &self.home, &self.data)?;
+        let mut active =
+            Active::spawn(adapter, settings, kind, &self.games, &self.home, &self.data)?;
+        let gameplay = matches!(
+            kind,
+            LaunchKind::Play
+                | LaunchKind::DiagnosticPlay
+                | LaunchKind::Record
+                | LaunchKind::Capture
+        );
+        let mut problems = vec![];
+        if gameplay && !self.mock {
+            let (holds, failed) = host::Holds::start(
+                self.prefs.keep_awake.unwrap_or(true),
+                self.prefs.performance_profile,
+            );
+            active.summary.performance_profile = holds.performance;
+            self.holds = Some(holds);
+            problems = failed;
+        }
         self.status.active = Some(active.summary.clone());
         self.status.logs.clear();
         self.status.external = None;
-        self.status.notice = None;
+        self.status.notice = (!problems.is_empty()).then(|| problems.join(" "));
         if active.summary.pre_session_backup {
             let limit = self.prefs.snapshot_limit() as usize;
             if let Err(error) = storage::prune_automatic(&self.data, &profile, limit) {
@@ -549,6 +580,7 @@ async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Sum
             pre_session_backup: false,
             has_trace: false,
             has_log: false,
+            performance_profile: false,
         };
         state.remember_session(summary, snapshot.trace)?;
         Ok(state.status.history.clone())
@@ -642,6 +674,10 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
         },
         snapshot_limit: state.prefs.snapshot_limit(),
         snapshot_limits: SNAPSHOT_LIMITS,
+        keep_awake: state.prefs.keep_awake.unwrap_or(true),
+        keep_awake_available: host::keep_awake_available(),
+        performance_profile: state.prefs.performance_profile,
+        performance_available: host::performance_available(),
     })
     .map_err(err)
 }
@@ -892,6 +928,23 @@ async fn delete_backup(
     })
     .await
     .map_err(err)?
+}
+
+#[tauri::command]
+fn set_session_options(
+    app: State<'_, App>,
+    keep_awake: bool,
+    performance_profile: bool,
+) -> Result<()> {
+    let mut state = engine(&app)?;
+    let previous = (state.prefs.keep_awake, state.prefs.performance_profile);
+    state.prefs.keep_awake = Some(keep_awake);
+    state.prefs.performance_profile = performance_profile;
+    if let Err(error) = storage::write_json(&state.data.join("preferences.json"), &state.prefs) {
+        (state.prefs.keep_awake, state.prefs.performance_profile) = previous;
+        return Err(err(error));
+    }
+    Ok(())
 }
 
 /// Stores the snapshot limit and prunes right away when no session or operation is running.
@@ -1411,6 +1464,10 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Some("--mock-smoke") => return run_mock_smoke(),
+        Some(host::HOLD_FLAG) => {
+            host::hold_until_exit(&args.next().unwrap_or_default());
+            return Ok(());
+        }
         _ => {}
     }
     let mock = std::env::var("VI_LAUNCHER_MOCK").as_deref() == Ok("1");
@@ -1486,6 +1543,7 @@ fn main() -> Result<()> {
             restore_backup,
             delete_backup,
             preflight,
+            set_session_options,
             set_snapshot_limit,
             disk_usage,
             delete_staged_update,
@@ -1545,6 +1603,7 @@ mod tests {
             pre_session_backup: false,
             has_trace: false,
             has_log: false,
+            performance_profile: false,
         }
     }
 

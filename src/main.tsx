@@ -182,7 +182,11 @@ function App() {
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
           onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={() => launch('Play')} onDiagnosticPlay={() => launch('DiagnosticPlay')}
           onStop={stop} onPrepare={() => launch('PrepareShaders')}
-          onDiagnostics={() => setPage('Diagnostics')} />}
+          onDiagnostics={() => setPage('Diagnostics')}
+          onSessionOptions={(keepAwake, performanceProfile) => void run(async () => {
+            await api.sessionOptions(keepAwake, performanceProfile)
+            await refreshSetup()
+          }, status.active ? 'Saved. Applies from the next session.' : undefined)} />}
         {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={setDraft} dirty={dirty} pending={pending}
           save={() => void run(async () => {
             if (!runtime || !draft) return

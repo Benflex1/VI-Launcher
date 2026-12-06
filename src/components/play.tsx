@@ -18,9 +18,10 @@ interface Props {
   onStop: () => void
   onPrepare: () => void
   onDiagnostics: () => void
+  onSessionOptions: (keepAwake: boolean, performanceProfile: boolean) => void
 }
 
-export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics }: Props) {
+export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const healthy = setup.health.every(([, ok]) => ok)
@@ -132,6 +133,19 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
           <p className="panel-note"><WifiOff size={15} /> Network isolated · read-only game mount</p>
           <p className="panel-note"><AudioLines size={15} /> 22 GiB memory cap · swap disabled</p>
         </>}
+        <div className="session-options" role="group" aria-label="During gameplay">
+          <label className="check" title={setup.keepAwakeAvailable ? undefined : 'kde-inhibit or systemd-inhibit is not installed'}>
+            <input type="checkbox" checked={setup.keepAwake} disabled={pending || !setup.keepAwakeAvailable}
+              onChange={event => onSessionOptions(event.target.checked, setup.performanceProfile)} />
+            Keep the screen awake while playing
+          </label>
+          <label className="check" title={setup.performanceAvailable ? 'Applies from the next session' : 'power-profiles-daemon is not installed'}>
+            <input type="checkbox" checked={setup.performanceProfile} disabled={pending || !setup.performanceAvailable}
+              onChange={event => onSessionOptions(setup.keepAwake, event.target.checked)} />
+            Use the performance power profile while playing
+          </label>
+          {setup.mock && <p>Not applied to synthetic sessions.</p>}
+        </div>
         <details className="health"><summary>Host checks <ChevronRight size={14} /></summary>
           {setup.health.map(([name, ok]) => <p key={name}>{ok ? <Check size={14} /> : <Square size={12} />}{name}<span>{ok ? 'Available' : 'Missing'}</span></p>)}
         </details>

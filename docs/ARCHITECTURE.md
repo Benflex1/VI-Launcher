@@ -12,6 +12,14 @@ Runtime discovery lists regular fork and staging directories under the known CNF
 
 An activation now requires an exact source commit and independent review reference in the bundled adapter in addition to its prior executable, wrapper and cache checks. A PE header and hash remain inspection facts. See [the real-runtime checklist](RUNTIME-INTEGRATION.md) for shared lock ordering and watchdog ownership.
 
+## v0.4 additions
+
+Pre-launch checks only read host state: `/proc/bus/input/devices` for gamepad buttons, `/proc/meminfo`, the AMD device's VRAM counters (lowest of three readings) and the adapter's cache tree, whose walk is cached for five minutes. Missing game files disable Play; the other checks only warn.
+
+Gameplay sessions can hold two host settings outside the sandbox: `kde-inhibit --screenSaver --power` (or `systemd-inhibit` without KDE, whose idle inhibitors PowerDevil ignores) and `powerprofilesctl launch --profile performance`. Each tool runs `vi-launcher --hold <launcher pid>` as its child, which waits on a pidfd and exits with the launcher, so a crash releases the hold. Holds lead their own process group and receive SIGTERM when the session ends. Benchmarks, shader preparation and synthetic sessions take no holds. Desktop notifications use `busctl` with fixed arguments and are skipped while the launcher window has focus.
+
+Disk usage scans never follow symbolic links and count hard links once. The games directory is view-only; folders are labelled from adapter paths, fixed launcher dependencies and `~/Games/...` references in the installed reviewed wrappers. Deleting a backup or a downloaded update first renames it to a hidden trash name under the operation lock; leftovers are removed at startup. Session logs exclude per-frame present timing and expire with the session history.
+
 ## Runtime adapters
 
 Reviewed descriptors are under `src-tauri/adapters/` and registered in `adapters::roster`. Each adapter supplies a stable ID, provenance, reviewed launcher and executable SHA-256 pins, fixed save/cache paths, approved wrapper arguments, settings allowlists, and optional recording and capture capabilities. To qualify a new port, review the wrapper and its mounts, pin the wrapper and executable, and register the descriptor. The frontend consumes the same contract. An update workspace cannot register a new trusted adapter.

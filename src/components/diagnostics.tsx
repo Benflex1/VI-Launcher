@@ -338,6 +338,7 @@ function comparisonCaveats(a: Session, b: Session) {
   if (a.runtimeId !== b.runtimeId || a.revision !== b.revision) notes.push('Different runtime builds')
   if (a.kind !== b.kind) notes.push('Different session types')
   if (a.synthetic !== b.synthetic) notes.push('One session is synthetic')
+  if (Boolean(a.performanceProfile) !== Boolean(b.performanceProfile)) notes.push('Only one session used the performance power profile')
   if ([a, b].some(session => session.outcome === 'Failed')) notes.push('A failed session can end before its numbers settle')
   if ([a, b].some(session => session.seconds < 120)) notes.push('Sessions shorter than two minutes are noisy')
   return notes

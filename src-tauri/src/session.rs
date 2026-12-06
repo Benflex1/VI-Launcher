@@ -134,6 +134,9 @@ pub struct Summary {
     pub has_trace: bool,
     #[serde(default)]
     pub has_log: bool,
+    /// The performance power profile was held for this session.
+    #[serde(default)]
+    pub performance_profile: bool,
 }
 
 #[derive(Default)]
@@ -1096,6 +1099,7 @@ impl Active {
                 pre_session_backup,
                 has_trace: false,
                 has_log: false,
+                performance_profile: false,
             },
         })
     }
@@ -1565,6 +1569,7 @@ mod tests {
                 pre_session_backup: false,
                 has_trace: false,
                 has_log: false,
+                performance_profile: false,
             },
             started: Instant::now(),
             stopping: None,

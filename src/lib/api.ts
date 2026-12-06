@@ -56,6 +56,10 @@ export type Setup = {
   health: [string, boolean][]
   snapshotLimit: number
   snapshotLimits: number[]
+  keepAwake: boolean
+  keepAwakeAvailable: boolean
+  performanceProfile: boolean
+  performanceAvailable: boolean
 }
 export type Metrics = {
   realFps: number | null
@@ -152,6 +156,7 @@ export type Session = {
   preSessionBackup: boolean
   hasTrace: boolean
   hasLog: boolean
+  performanceProfile: boolean
 }
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
@@ -222,6 +227,7 @@ export const api = {
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),
   deleteBackup: (id: string) => invoke<Backup>('delete_backup', { id, confirmation: id }),
   snapshotLimit: (limit: number) => invoke<number>('set_snapshot_limit', { limit }),
+  sessionOptions: (keepAwake: boolean, performanceProfile: boolean) => invoke<void>('set_session_options', { keepAwake, performanceProfile }),
   preflight: () => invoke<Preflight>('preflight'),
   diskUsage: () => invoke<DiskUsage>('disk_usage'),
   deleteStaged: (group: string, revision: string) => invoke<void>('delete_staged_update', { group, revision }),
