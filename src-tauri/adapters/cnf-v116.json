@@ -150,6 +150,34 @@
         "1": "On"
       },
       "advanced": true
+    },
+    {
+      "id": "fg-generator",
+      "label": "Frame generator",
+      "description": "Selects FSR or experimental MVFG in the wrapper’s 2× modes.",
+      "env": "CNF_FG_GEN",
+      "default": "fsr",
+      "values": {
+        "fsr": "AMD FSR",
+        "mvfg": "MVFG · experimental"
+      },
+      "advanced": true,
+      "requiresFrameGeneration": true
+    },
+    {
+      "id": "stream-budget",
+      "label": "Streaming budget",
+      "description": "Optional guest streaming limit passed as --stream-budget. Changing it can affect memory pressure.",
+      "env": "CNF_STREAM_BUDGET",
+      "default": "",
+      "values": {
+        "": "Runtime default",
+        "2048": "2 GiB",
+        "4096": "4 GiB",
+        "6144": "6 GiB",
+        "8192": "8 GiB"
+      },
+      "advanced": true
     }
   ],
   "recording": {
@@ -162,7 +190,9 @@
       "1080p-fsr"
     ],
     "unsupportedOptions": [
-      "display"
+      "display",
+      "fg-generator",
+      "stream-budget"
     ]
   }
 }

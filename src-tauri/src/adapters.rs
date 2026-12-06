@@ -81,6 +81,23 @@ pub struct Recording {
     pub hash: String,
     pub modes: Vec<String>,
     pub unsupported_options: Vec<String>,
+    #[serde(default)]
+    pub victory_recorder: bool,
+    pub binary: Option<String>,
+    pub binary_hash: Option<String>,
+}
+
+impl Recording {
+    pub fn available(&self, games: &Path) -> bool {
+        let binary_valid = match (&self.binary, &self.binary_hash) {
+            (Some(path), Some(hash)) => {
+                hash_file(&games.join(path)).is_ok_and(|actual| &actual == hash)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        binary_valid && reviewed_script(&games.join(&self.wrapper), &self.hash).is_ok()
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -248,9 +265,10 @@ impl Adapter {
         } else {
             reviewed_script(&games.join(&self.wrapper), &self.wrapper_hash).err()
         };
-        let recording = self.recording.as_ref().filter(|recording| {
-            real && reviewed_script(&games.join(&recording.wrapper), &recording.hash).is_ok()
-        });
+        let recording = self
+            .recording
+            .as_ref()
+            .filter(|recording| real && recording.available(games));
         RuntimeView {
             id: &self.id,
             family: self.family,
@@ -309,7 +327,12 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
         sample.save_path = "mock-saves".into();
         sample.binary_hash.clear();
         sample.recording = None;
-        return vec![sample];
+        let mut candidate = sample.clone();
+        candidate.id = "mock-candidate".into();
+        candidate.name = "CNF · Mock candidate".into();
+        candidate.revision = crate::research::MOCK_REVISION.into();
+        candidate.binary_hash = format!("{:x}", Sha256::digest(crate::research::mock_executable()));
+        return vec![sample, candidate];
     }
     roster
 }

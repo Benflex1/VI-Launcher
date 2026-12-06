@@ -55,6 +55,10 @@ export type Metrics = {
   ramBytes: number | null
   vramBytes: number | null
   gttBytes: number | null
+  ramLimit: number | null
+  vramTotal: number | null
+  gttTotal: number | null
+  pressure: string | null
 }
 export type Session = {
   id: string
@@ -67,6 +71,7 @@ export type Session = {
   seconds: number
   outcome: string
   exitCode: number | null
+  explanation: string | null
   metrics: Metrics
   synthetic: boolean
 }
@@ -89,7 +94,7 @@ export type Benchmark = {
   exeHash: string
   cacheSet: string
 }
-export type Artifact = { name: string; kind: string; bytes: number; modified: number }
+export type Artifact = { id: string; archived: boolean; name: string; kind: string; bytes: number; modified: number }
 export type Upstream = {
   repo: string
   changes: { sha: string; message: string; date: string }[]
@@ -115,10 +120,14 @@ export const api = {
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),
   benchmarks: () => invoke<Benchmark[]>('saved_benchmarks'),
   artifacts: () => invoke<Artifact[]>('saved_artifacts'),
+  archiveRecording: (id: string, archived: boolean) => invoke<void>('archive_recording', { id, archived }),
   export: (id: string) => invoke<string>('export_report', { id }),
   check: (id: string) => invoke<Upstream>('check_updates', { id }),
   download: (id: string, revision: string) => invoke<Staged>('download_source', { id, revision }),
   staged: (id: string) => invoke<Staged[]>('staged_updates', { id }),
   prepare: (id: string, revision: string) => invoke<Staged>('prepare_workspace', { id, revision }),
   candidate: (id: string, revision: string) => invoke<Candidate>('inspect_candidate', { id, revision }),
+  build: (id: string, revision: string) => invoke<Candidate>('build_candidate', { id, revision }),
+  buildLog: (id: string, revision: string) => invoke<string>('build_log', { id, revision }),
+  activate: (id: string, revision: string, confirmation: string) => invoke<void>('activate_candidate', { id, revision, confirmation }),
 }

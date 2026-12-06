@@ -1,39 +1,38 @@
-import { Activity, Camera, CircleDot, Download, FileText, Radio, RefreshCw, Terminal } from 'lucide-react'
+import { Activity, Camera, CircleDot, Download, FileText, Radio, RefreshCw, Square, Terminal } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type Artifact, type Benchmark, type Kind, type Runtime, type Settings, type Status, type Session } from '@/lib/api'
+import { api, type Artifact, type Benchmark, type Kind, type Metrics, type Runtime, type Settings, type Status, type Session } from '@/lib/api'
 import { Button } from './ui/button'
 import { duration, Empty, formatBytes, formatDate, Header, metric, Notice, Select, type Run } from './shared'
 
 const tabs = ['Live', 'Sessions', 'Benchmarks', 'Recordings'] as const
 type Tab = typeof tabs[number]
 
-export function DiagnosticsPage({ status, runtime, settings, pending, launchIssue, onLaunch, run }: {
+export function DiagnosticsPage({ status, runtime, settings, pending, launchIssue, onLaunch, onStop, run }: {
   status: Status; runtime?: Runtime; settings?: Settings; pending: boolean
-  launchIssue: boolean; onLaunch: (kind: Kind) => void; run: Run
+  launchIssue: boolean; onLaunch: (kind: Kind) => void; onStop: () => void; run: Run
 }) {
   const [tab, setTab] = useState<Tab>('Live')
   const [filter, setFilter] = useState('')
   const [follow, setFollow] = useState(true)
-  const [points, setPoints] = useState<number[]>([])
+  const [points, setPoints] = useState<Metrics[]>([])
   const logsRef = useRef<HTMLPreElement>(null)
-  const latestFrameTime = useRef<number | null>(null)
+  const latestMetrics = useRef<Metrics | undefined>(undefined)
   const active = status.active
   const metrics = active?.metrics
   const logs = status.logs.filter(line => line.toLowerCase().includes(filter.toLowerCase()))
-  useEffect(() => { latestFrameTime.current = metrics?.frameMs ?? null }, [metrics?.frameMs])
+  useEffect(() => { latestMetrics.current = metrics }, [metrics])
   useEffect(() => {
     setPoints([])
     if (!active?.id) return
     const handle = window.setInterval(() => {
-      const sample = latestFrameTime.current
-      if (sample != null) setPoints(prev => [...prev.slice(-39), sample])
+      const sample = latestMetrics.current
+      if (sample) setPoints(prev => [...prev.slice(-39), sample])
     }, 750)
     return () => window.clearInterval(handle)
   }, [active?.id])
   useEffect(() => {
     if (follow && logsRef.current) logsRef.current.scrollTop = logsRef.current.scrollHeight
   }, [status.logs, follow, tab])
-  const max = Math.max(32, ...points)
   const recordable = Boolean(settings && runtime?.recordingModes.includes(settings.mode) &&
     runtime.recordingUnsupportedOptions.every(id => {
       const current = settings.options[id]
@@ -41,7 +40,8 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
     }))
 
   return <>
-    <Header title="Diagnostics" description={active ? `${active.runtime} · ${active.outcome}` : 'Session telemetry and recorded results'} />
+    <Header title="Diagnostics" description={active ? `${active.runtime} · ${active.outcome}` : 'Session telemetry and recorded results'}
+      actions={active && <Button variant="outline" disabled={pending || active.outcome === 'Stopping'} onClick={onStop}><Square /> Stop session</Button>} />
     <div className="segmented tabbar" aria-label="Diagnostics section">
       {tabs.map(name => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
     </div>
@@ -58,9 +58,14 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
             ['Device GTT', formatBytes(metrics?.gttBytes)],
           ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
         </div>
-        {points.length > 0 && <div className="frame-chart" role="img" aria-label={`Recent frame times, latest ${metric(points.at(-1), 'ms')}`}>
-          {points.map((value, i) => <i key={i} style={{ height: `${Math.max(4, value / max * 100)}%` }} />)}
-        </div>}
+        {metrics?.pressure && <Notice error>{metrics.pressure}</Notice>}
+        <div className="telemetry-charts">
+          <MetricChart title="Frame time" points={points.map(point => point.frameMs)} value={metric(metrics?.frameMs, 'ms')} />
+          <MetricChart title="VRAM" points={points.map(point => point.vramBytes)} total={metrics?.vramTotal}
+            value={formatBytes(metrics?.vramBytes)} />
+          <MetricChart title="GTT" points={points.map(point => point.gttBytes)} total={metrics?.gttTotal}
+            value={formatBytes(metrics?.gttBytes)} />
+        </div>
         <p className="panel-note">FPS comes from timed presents. VRAM and GTT are device-wide.</p>
       </section>
       <section className="panel log-panel">
@@ -76,8 +81,21 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
     {tab === 'Sessions' && <Sessions history={status.history} pending={pending} run={run} />}
     {tab === 'Benchmarks' && <Benchmarks pending={pending} run={run} />}
     {tab === 'Recordings' && <Recordings pending={pending} run={run} active={active} launchIssue={launchIssue}
-      capture={Boolean(runtime?.capture)} recordable={recordable} onLaunch={onLaunch} />}
+      capture={Boolean(runtime?.capture)} recordable={recordable} runtime={runtime} onLaunch={onLaunch} />}
   </>
+}
+
+function MetricChart({ title, points, total, value }: {
+  title: string; points: (number | null)[]; total?: number | null; value: string
+}) {
+  const values = points.filter((sample): sample is number => sample != null)
+  const max = Math.max(total ?? 0, ...values, 1)
+  return <section className="metric-chart" aria-label={`${title} history`}>
+    <div><strong>{title}</strong><span>{total ? `${value} / ${formatBytes(total)}` : value}</span></div>
+    {values.length ? <div className="frame-chart" role="img" aria-label={`${title}, latest ${value}`}>
+      {values.map((sample, index) => <i key={index} style={{ height: `${Math.max(3, sample / max * 100)}%` }} />)}
+    </div> : <div className="metric-chart-empty">Waiting for samples</div>}
+  </section>
 }
 
 function Sessions({ history, pending, run }: { history: Session[]; pending: boolean; run: Run }) {
@@ -103,7 +121,7 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
           ? [...prev.slice(-1), session.id] : prev.filter(id => id !== session.id))} /></label>
       <div className="flex-1"><strong>{session.runtime}</strong><p>{formatDate(session.started)} · {duration(session.seconds)} · {session.kind} · {session.graphicsMode}</p></div>
       <div><strong className={session.outcome === 'Failed' ? 'text-danger' : ''}>{session.outcome}</strong>
-        <p>{session.outcome === 'Failed' ? `Exit ${session.exitCode ?? 'signal'}` : metric(session.metrics.realFps, 'FPS')}</p>
+        <p>{session.explanation ?? (session.outcome === 'Failed' ? `Exit ${session.exitCode ?? 'signal'}` : metric(session.metrics.realFps, 'FPS'))}</p>
       </div>
       <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => setExported(await api.export(session.id)))}><Download /> Export report</Button>
     </div>)}
@@ -144,10 +162,12 @@ function Benchmarks({ pending, run }: { pending: boolean; run: Run }) {
   </section>
 }
 
-function Recordings({ pending, run, active, launchIssue, capture, recordable, onLaunch }: {
+function Recordings({ pending, run, active, launchIssue, capture, recordable, runtime, onLaunch }: {
   pending: boolean; run: Run; active: Session | null; launchIssue: boolean; capture: boolean
-  recordable: boolean; onLaunch: (kind: Kind) => void
+  recordable: boolean; runtime?: Runtime; onLaunch: (kind: Kind) => void
 }) {
+  const [showArchived, setShowArchived] = useState(false)
+  const cnf = runtime?.family === 'Cnf' || runtime?.family === 'Mock'
   const [items, setItems] = useState<Artifact[]>([])
   const [error, setError] = useState('')
   const refresh = async () => setItems(await api.artifacts())
@@ -155,7 +175,7 @@ function Recordings({ pending, run, active, launchIssue, capture, recordable, on
   return <>
     <section className="panel padded">
       <div className="section-title"><h2><Radio size={18} /> Recording controls</h2></div>
-      {recordable && <div className="flat-row"><div><strong>CNF input recording</strong><p>Play using a separate save snapshot. Press F9 during the session to start or stop recording.</p></div>
+      {recordable && <div className="flat-row"><div><strong>{cnf ? 'CNF' : 'VIctory'} input recording</strong><p>Play using a separate save snapshot. Press F9 during the session to start or stop recording.</p></div>
         <Button size="sm" variant="outline" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Record')}><CircleDot /> Start recording session</Button>
       </div>}
       {capture && <div className="flat-row"><div><strong>RADV GPU capture</strong><p>Start a dedicated capture session with the audited SQTT driver. Captures add overhead.</p></div>
@@ -164,15 +184,27 @@ function Recordings({ pending, run, active, launchIssue, capture, recordable, on
       </div>}
       {!recordable && !capture && <Empty title="Recording controls unavailable for these graphics settings and build" />}
     </section>
+    {runtime && <section className="panel padded">
+      <div className="section-title"><h2>In-game controls</h2><span>{runtime.name}</span></div>
+      {cnf ? <>
+        <div className="flat-row"><strong>Graphics and runtime settings</strong><kbd>F10</kbd></div>
+        <div className="flat-row"><div><strong>Performance overlay</strong><p>During a recording session, F9 starts or stops recording instead.</p></div><kbd>F9</kbd></div>
+      </> : <div className="flat-row"><div><strong>Input recording</strong><p>Wait for REC:ARMED. Press F9 to start, then press it again to save.</p></div><kbd>F9</kbd></div>}
+    </section>}
     <section className="panel padded">
       <div className="section-title"><h2>Recorded files</h2>
         <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(refresh)}><RefreshCw /> Refresh</Button>
       </div>
       {error && <Notice error>{error}</Notice>}
-      {items.map(item => <div className="flat-row" key={`${item.kind}-${item.name}`}>
-        <div><strong>{item.name}</strong><p>{item.kind} · {formatDate(item.modified)}</p></div><span>{formatBytes(item.bytes)}</span>
+      <label className="check"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)} /> Show archived recordings</label>
+      {items.filter(item => showArchived || !item.archived).map(item => <div className="flat-row" key={item.id}>
+        <div><strong>{item.name}</strong><p>{item.kind} · {formatDate(item.modified)} · {formatBytes(item.bytes)}{item.archived && ' · Archived'}</p></div>
+        <Button size="sm" variant="ghost" disabled={pending} onClick={() => void run(async () => {
+          await api.archiveRecording(item.id, !item.archived)
+          await refresh()
+        })}>{item.archived ? 'Unarchive' : 'Archive'}</Button>
       </div>)}
-      {!items.length && <Empty title="No input recordings or GPU captures found" />}
+      {!items.some(item => showArchived || !item.archived) && <Empty title="No input recordings or GPU captures here" />}
     </section>
   </>
 }

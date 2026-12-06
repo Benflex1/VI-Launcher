@@ -1,4 +1,6 @@
 mod adapters;
+mod builder;
+mod coordination;
 mod research;
 mod session;
 mod storage;
@@ -9,18 +11,22 @@ use session::{Active, LaunchKind, Summary};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{
+    Arc, Mutex, MutexGuard,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Duration, Instant};
 use tauri::{Manager, State};
 
 type App = Arc<Mutex<Engine>>;
 type Result<T> = std::result::Result<T, String>;
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 struct Preferences {
     selected: String,
     previous: Option<String>,
+    approved: BTreeSet<String>,
     settings: BTreeMap<String, Settings>,
 }
 
@@ -65,7 +71,8 @@ struct Engine {
     status: Status,
     active: Option<Active>,
     external_at: Instant,
-    _instance: fs::File,
+    operation: Arc<AtomicBool>,
+    _instance: storage::Lock,
 }
 
 impl Engine {
@@ -85,6 +92,12 @@ impl Engine {
                 )
                 .map_err(err)?;
             }
+            let recording = fixture.join("cnf-eval/recordings/controller-demo");
+            if !recording.exists() {
+                storage::private_dir(&recording).map_err(err)?;
+                fs::write(recording.join("input.jsonl"), "{\"synthetic\":true}\n").map_err(err)?;
+            }
+            write_mock_benchmarks(&fixture)?;
             fixture
         } else {
             home.join("Games")
@@ -104,6 +117,7 @@ impl Engine {
             prefs,
             active: None,
             external_at: Instant::now(),
+            operation: Arc::new(AtomicBool::new(false)),
             _instance: instance,
             status: Status {
                 game_pid: None,
@@ -120,19 +134,27 @@ impl Engine {
         let adapters: Vec<_> = adapters::roster(mock)
             .into_iter()
             .filter(|adapter| {
-                mock || games.join(&adapter.wrapper).is_file()
+                (mock && (adapter.id != "mock-candidate" || prefs.approved.contains(&adapter.id)))
+                    || games.join(&adapter.wrapper).is_file()
                     || games.join(&adapter.binary).is_file()
             })
             .collect();
         for adapter in &adapters {
+            let defaults = adapter.defaults();
+            if let Some(current) = prefs.settings.get_mut(&adapter.id) {
+                for (id, value) in &defaults.options {
+                    current
+                        .options
+                        .entry(id.clone())
+                        .or_insert_with(|| value.clone());
+                }
+            }
             if prefs
                 .settings
                 .get(&adapter.id)
                 .is_none_or(|s| adapter.validate(s).is_err())
             {
-                prefs
-                    .settings
-                    .insert(adapter.id.clone(), adapter.defaults());
+                prefs.settings.insert(adapter.id.clone(), defaults);
             }
         }
         if !adapters.iter().any(|adapter| adapter.id == prefs.selected) {
@@ -209,6 +231,50 @@ impl Engine {
         Ok(())
     }
 
+    fn exclusive(&self) -> Result<OperationLease> {
+        if self.active.is_some() {
+            return Err("Stop the active session before a runtime operation".into());
+        }
+        let locks = session::idle_locks(&self.data, self.mock, None)?;
+        self.operation.store(true, Ordering::Release);
+        Ok(OperationLease {
+            flag: self.operation.clone(),
+            _locks: locks,
+        })
+    }
+
+    fn approve(
+        &mut self,
+        family: adapters::Family,
+        revision: &str,
+        confirmation: &str,
+    ) -> Result<()> {
+        let _lease = self.exclusive()?;
+        let candidate = research::validate_candidate(family, revision, &self.data)?;
+        if candidate.sha256 != confirmation {
+            return Err("Approval must match the validated executable SHA-256".into());
+        }
+        let matched = adapters::roster(self.mock).into_iter().find(|adapter| {
+            adapter.family == family && adapter.binary_hash == candidate.sha256 &&
+                (self.mock || adapter.view(&self.games).launch_issue.is_none())
+        }).ok_or("No installed audited adapter matches this executable. Review and register an adapter before activation.")?;
+        let prior = self.prefs.clone();
+        self.prefs.approved.insert(matched.id.clone());
+        self.prefs
+            .settings
+            .entry(matched.id.clone())
+            .or_insert_with(|| matched.defaults());
+        if self.prefs.selected != matched.id {
+            self.prefs.previous = Some(std::mem::replace(&mut self.prefs.selected, matched.id));
+        }
+        if let Err(error) = storage::write_json(&self.data.join("preferences.json"), &self.prefs) {
+            self.prefs = prior;
+            return Err(err(error));
+        }
+        self.adapters = Self::detect(&self.games, self.mock, &mut self.prefs);
+        Ok(())
+    }
+
     fn select(&mut self, id: String) -> Result<()> {
         self.adapter(&id)?;
         if self.active.is_some() {
@@ -226,6 +292,42 @@ impl Engine {
             return Err(err(error));
         }
         Ok(())
+    }
+}
+
+fn write_mock_benchmarks(fixture: &Path) -> Result<()> {
+    for (name, variant, fps) in [
+        ("20261206-120000-mock-quality", "Synthetic quality", 61.8),
+        ("20261206-120100-mock-balanced", "Synthetic balanced", 69.6),
+    ] {
+        let run = fixture.join("victory-bench/runs").join(name);
+        if run.exists() {
+            continue;
+        }
+        storage::private_dir(&run).map_err(err)?;
+        storage::write_json(
+            &run.join("result.json"),
+            &serde_json::json!({
+                "valid": true, "variant": variant, "workload": "synthetic",
+                "request": { "backend": "offscreen", "pacing": "title", "profile": "mock",
+                    "exe_sha256": "synthetic-build", "cache_set": "mock" },
+                "measurement": { "reported_fps": fps, "fps_source": "synthetic",
+                    "frame_times": { "one_percent_low_fps": fps * 0.84 } }
+            }),
+        )
+        .map_err(err)?;
+    }
+    Ok(())
+}
+
+struct OperationLease {
+    flag: Arc<AtomicBool>,
+    _locks: Vec<storage::Lock>,
+}
+
+impl Drop for OperationLease {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
     }
 }
 
@@ -289,6 +391,7 @@ fn select_runtime(app: State<'_, App>, id: String) -> Result<()> {
 #[tauri::command]
 fn rollback_runtime(app: State<'_, App>) -> Result<()> {
     let mut state = engine(&app)?;
+    let _lease = state.exclusive()?;
     let previous = state
         .prefs
         .previous
@@ -375,7 +478,7 @@ fn save_operation<T: Send + 'static>(
     if state.active.is_some() {
         return Err("Stop the active session before changing saves".into());
     }
-    let locks = session::idle_locks(&state.data, state.mock, None)?;
+    let locks = state.exclusive()?;
     let source = state.profile(&profile)?;
     let data = state.data.clone();
     Ok(move || {
@@ -429,7 +532,32 @@ fn saved_benchmarks(app: State<'_, App>) -> Result<Vec<research::Benchmark>> {
 #[tauri::command]
 fn saved_artifacts(app: State<'_, App>) -> Result<Vec<research::Artifact>> {
     let state = engine(&app)?;
-    Ok(research::artifacts(&state.games))
+    let archived: BTreeSet<String> =
+        storage::json(&state.data.join("recordings.json")).unwrap_or_default();
+    let mut items = research::artifacts(&state.games);
+    for item in &mut items {
+        item.archived = archived.contains(&item.id);
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+fn archive_recording(app: State<'_, App>, id: String, archived: bool) -> Result<()> {
+    let state = engine(&app)?;
+    if !research::artifacts(&state.games)
+        .iter()
+        .any(|artifact| artifact.id == id)
+    {
+        return Err("Recording is unavailable".into());
+    }
+    let path = state.data.join("recordings.json");
+    let mut records: BTreeSet<String> = storage::json(&path).unwrap_or_default();
+    if archived {
+        records.insert(id);
+    } else {
+        records.remove(&id);
+    }
+    storage::write_json(&path, &records).map_err(err)
 }
 
 #[tauri::command]
@@ -461,19 +589,32 @@ async fn check_updates(app: State<'_, App>, id: String) -> Result<research::Upst
         .map_err(err)?
 }
 
+fn update_context(
+    app: &App,
+    id: &str,
+) -> Result<(adapters::Family, PathBuf, PathBuf, OperationLease)> {
+    let state = engine(app)?;
+    Ok((
+        state.adapter(id)?.family,
+        state.data.clone(),
+        state.games.clone(),
+        state.exclusive()?,
+    ))
+}
+
 #[tauri::command]
 async fn download_source(
     app: State<'_, App>,
     id: String,
     revision: String,
 ) -> Result<research::Staged> {
-    let (family, data) = {
-        let state = engine(app.inner())?;
-        (state.adapter(&id)?.family, state.data.clone())
-    };
-    tauri::async_runtime::spawn_blocking(move || research::stage(family, &revision, &data))
-        .await
-        .map_err(err)?
+    let (family, data, _, lease) = update_context(app.inner(), &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        research::stage(family, &revision, &data)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -488,13 +629,13 @@ async fn prepare_workspace(
     id: String,
     revision: String,
 ) -> Result<research::Staged> {
-    let (family, data) = {
-        let state = engine(app.inner())?;
-        (state.adapter(&id)?.family, state.data.clone())
-    };
-    tauri::async_runtime::spawn_blocking(move || research::prepare(family, &revision, &data))
-        .await
-        .map_err(err)?
+    let (family, data, _, lease) = update_context(app.inner(), &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        research::prepare(family, &revision, &data)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -503,15 +644,46 @@ async fn inspect_candidate(
     id: String,
     revision: String,
 ) -> Result<research::Candidate> {
-    let (family, data) = {
-        let state = engine(app.inner())?;
-        (state.adapter(&id)?.family, state.data.clone())
-    };
+    let (family, data, _, lease) = update_context(app.inner(), &id)?;
     tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
         research::validate_candidate(family, &revision, &data)
     })
     .await
     .map_err(err)?
+}
+
+#[tauri::command]
+async fn build_candidate(
+    app: State<'_, App>,
+    id: String,
+    revision: String,
+) -> Result<research::Candidate> {
+    let (family, data, games, lease) = update_context(app.inner(), &id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        builder::build(family, &revision, &data, &games)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+fn build_log(app: State<'_, App>, id: String, revision: String) -> Result<String> {
+    let state = engine(&app)?;
+    builder::recent_log(state.adapter(&id)?.family, &revision, &state.data)
+}
+
+#[tauri::command]
+fn activate_candidate(
+    app: State<'_, App>,
+    id: String,
+    revision: String,
+    confirmation: String,
+) -> Result<()> {
+    let mut state = engine(&app)?;
+    let family = state.adapter(&id)?.family;
+    state.approve(family, &revision, &confirmation)
 }
 
 fn run_mock_smoke() -> Result<()> {
@@ -520,6 +692,9 @@ fn run_mock_smoke() -> Result<()> {
     state.launch(LaunchKind::Play)?;
     if state.launch(LaunchKind::Play).is_ok() {
         return Err("Concurrent launch succeeded".into());
+    }
+    if state.exclusive().is_ok() {
+        return Err("Save or update operation was allowed during gameplay".into());
     }
     let deadline = Instant::now() + Duration::from_secs(8);
     while Instant::now() < deadline {
@@ -562,7 +737,7 @@ fn run_mock_smoke() -> Result<()> {
         .history
         .first()
         .ok_or("Missing stopped session")?;
-    if last.outcome != "Stopped" || !last.synthetic {
+    if last.outcome != "Stopped" || !last.synthetic || last.exit_code != Some(0) {
         return Err("Synthetic session did not stop".into());
     }
     drop(state);
@@ -613,11 +788,11 @@ fn main() -> Result<()> {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && let Ok(mut state) = engine(window.state::<App>().inner())
-                && state.active.is_some()
+                && (state.active.is_some() || state.operation.load(Ordering::Acquire))
             {
                 api.prevent_close();
                 state.status.notice =
-                    Some("Stop the active session before closing VI Launcher.".into());
+                    Some("Wait for the current operation or stop the session before closing VI Launcher.".into());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -636,12 +811,16 @@ fn main() -> Result<()> {
             restore_backup,
             saved_benchmarks,
             saved_artifacts,
+            archive_recording,
             export_report,
             check_updates,
             download_source,
             staged_updates,
             prepare_workspace,
-            inspect_candidate
+            inspect_candidate,
+            build_candidate,
+            build_log,
+            activate_candidate
         ])
         .run(tauri::generate_context!())
         .map_err(err)
@@ -677,6 +856,29 @@ mod tests {
             state.profile("mock").unwrap(),
             app.join("fixture/mock-saves")
         );
+    }
+
+    #[test]
+    fn synthetic_build_requires_approval_and_remains_rollbackable() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("app");
+        let mut state = Engine::new(root.path().to_owned(), data.clone(), true).unwrap();
+        let rev = research::MOCK_REVISION;
+        let family = adapters::Family::Mock;
+        research::stage(family, rev, &data).unwrap();
+        research::prepare(family, rev, &data).unwrap();
+        let candidate = builder::build(family, rev, &data, &state.games).unwrap();
+        assert!(state.select("mock-candidate".into()).is_err());
+        assert!(state.approve(family, rev, "wrong hash").is_err());
+        state.approve(family, rev, &candidate.sha256).unwrap();
+        assert_eq!(state.prefs.selected, "mock-candidate");
+        let previous = state.prefs.previous.clone().unwrap();
+        assert_eq!(previous, "mock");
+        state.select(previous).unwrap();
+        drop(state);
+        let reopened = Engine::new(root.path().to_owned(), data, true).unwrap();
+        assert_eq!(reopened.prefs.selected, "mock");
+        assert!(reopened.adapter("mock-candidate").is_ok());
     }
 
     #[test]

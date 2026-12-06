@@ -1,0 +1,31 @@
+pkgname=vi-launcher
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='Desktop launcher for Xbox Series compatibility runtimes'
+arch=('x86_64')
+license=('LicenseRef-Unspecified')
+depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'librsvg' 'openssl' 'bubblewrap' 'systemd' 'util-linux' 'curl' 'libarchive')
+makedepends=('base-devel' 'nodejs' 'npm' 'rustup' 'pkgconf')
+options=('!debug' '!lto')
+
+prepare() {
+  local project="$startdir/../.."
+  local staging="$srcdir/vi-launcher"
+  mkdir -p "$staging/src-tauri"
+  cp "$project"/{.gitignore,index.html,package.json,package-lock.json,rust-toolchain.toml,tsconfig.json,vite.config.ts} "$staging/"
+  cp -a "$project"/{src,public} "$staging/"
+  cp -a "$project/src-tauri"/{Cargo.toml,Cargo.lock,tauri.conf.json,build.rs,src,adapters,icons} "$staging/src-tauri/"
+}
+
+build() {
+  cd "$srcdir/vi-launcher"
+  npm ci --no-audit --no-fund
+  npm run tauri build -- --no-bundle
+}
+
+package() {
+  install -Dm755 "$srcdir/vi-launcher/src-tauri/target/release/vi-launcher" "$pkgdir/usr/bin/vi-launcher"
+  install -Dm644 "$startdir/../linux/dev.vilauncher.desktop" "$pkgdir/usr/share/applications/dev.vilauncher.desktop"
+  install -Dm644 "$startdir/../linux/dev.vilauncher.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.vilauncher.svg"
+  install -Dm644 "$startdir/../../src-tauri/icons/icon.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/dev.vilauncher.png"
+}

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=VI Launcher
+Comment=Launch and manage Xbox Series compatibility runtimes
+Exec=vi-launcher
+Icon=dev.vilauncher
+Categories=Game;
+Terminal=false
+StartupWMClass=vi-launcher
+Actions=Synthetic;
+
+[Desktop Action Synthetic]
+Name=Launch synthetic runtime
+Exec=env VI_LAUNCHER_MOCK=1 vi-launcher

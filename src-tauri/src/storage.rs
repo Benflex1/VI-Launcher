@@ -63,7 +63,20 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
-pub fn lock(path: &Path) -> io::Result<File> {
+#[derive(Debug)]
+pub struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // A parallel fork can briefly inherit the open description before exec.
+        // Explicit unlock releases the lease when its owner finishes.
+        unsafe {
+            libc::flock(self.0.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+}
+
+pub fn lock(path: &Path) -> io::Result<Lock> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -78,7 +91,7 @@ pub fn lock(path: &Path) -> io::Result<File> {
     if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(file)
+    Ok(Lock(file))
 }
 
 pub fn socket(path: &Path) -> bool {
@@ -170,7 +183,7 @@ pub fn inventory(source: &Path) -> io::Result<Inventory> {
     Ok(stats)
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
     pub id: String,
@@ -178,6 +191,8 @@ pub struct Backup {
     pub created: u64,
     pub reason: String,
     pub inventory: Inventory,
+    #[serde(default)]
+    pub digest: Option<String>,
 }
 
 pub fn backups(app: &Path) -> Vec<Backup> {
@@ -196,6 +211,40 @@ pub fn backups(app: &Path) -> Vec<Backup> {
         .collect();
     items.sort_by(|a, b| b.created.cmp(&a.created).then_with(|| b.id.cmp(&a.id)));
     items
+}
+
+fn tree_digest(path: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    fn feed(path: &Path, hash: &mut Sha256, depth: u8) -> io::Result<()> {
+        if depth > 24 || !fs::symlink_metadata(path)?.is_dir() {
+            return Err(io::Error::other("Unsafe save snapshot directory"));
+        }
+        let mut entries = fs::read_dir(path)?.collect::<io::Result<Vec<_>>>()?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let name = entry.file_name();
+            let bytes = name.as_bytes();
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+            if entry.file_type()?.is_dir() {
+                hash.update([0]);
+                feed(&entry.path(), hash, depth + 1)?;
+            } else {
+                hash.update([1]);
+                let mut file = regular_file(&entry.path())?;
+                let size = file.metadata()?.len();
+                hash.update(size.to_le_bytes());
+                if io::copy(&mut (&mut file).take(size + 1), hash)? != size {
+                    return Err(io::Error::other("Snapshot changed while hashing"));
+                }
+            }
+        }
+        hash.update([255]);
+        Ok(())
+    }
+    let mut hash = Sha256::new();
+    feed(path, &mut hash, 0)?;
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Result<Backup> {
@@ -223,6 +272,7 @@ pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Res
         created,
         reason: reason.into(),
         inventory,
+        digest: Some(tree_digest(&data)?),
     };
     write_json(&temp.path().join("metadata.json"), &metadata)?;
     fs::rename(temp.path(), root.join(&metadata.id))?;
@@ -291,6 +341,10 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
     if metadata.profile != profile || metadata.id != key {
         return Err(io::Error::other("Backup belongs to a different profile"));
     }
+    let original = fs::symlink_metadata(target)?;
+    if !original.is_dir() {
+        return Err(io::Error::other("Save profile is not a real directory"));
+    }
     let parent = target
         .parent()
         .ok_or_else(|| io::Error::other("Invalid save root"))?;
@@ -306,16 +360,38 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
             "Backup contents differ from its inventory",
         ));
     }
+    if let Some(expected) = &metadata.digest
+        && tree_digest(&replacement)? != *expected
+    {
+        return Err(io::Error::other(
+            "Backup checksum mismatch. The current profile was preserved.",
+        ));
+    }
     File::open(&replacement)?.sync_all()?;
+    let parent_fd = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(parent)?;
+    let stage_fd = File::open(stage.path())?;
     let previous = backup(app, target, profile, "Before restore")?;
+    let checked = fs::symlink_metadata(target)?;
+    if !checked.is_dir() || checked.dev() != original.dev() || checked.ino() != original.ino() {
+        return Err(io::Error::other(
+            "Live save directory changed during restore",
+        ));
+    }
     let to_cstr = |path: &Path| CString::new(path.as_os_str().as_bytes()).map_err(io::Error::other);
-    let from = to_cstr(&replacement)?;
-    let to = to_cstr(target)?;
+    let from = to_cstr(Path::new("data"))?;
+    let to = to_cstr(Path::new(
+        target
+            .file_name()
+            .ok_or_else(|| io::Error::other("Invalid save name"))?,
+    ))?;
     if unsafe {
         libc::renameat2(
-            libc::AT_FDCWD,
+            stage_fd.as_raw_fd(),
             from.as_ptr(),
-            libc::AT_FDCWD,
+            parent_fd.as_raw_fd(),
             to.as_ptr(),
             libc::RENAME_EXCHANGE,
         )
@@ -323,7 +399,7 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
     {
         return Err(io::Error::last_os_error());
     }
-    File::open(parent)?.sync_all()?;
+    parent_fd.sync_all()?;
     Ok(previous)
 }
 
@@ -353,6 +429,29 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].name, "slot");
         assert_eq!(files[0].bytes, 8);
+    }
+
+    #[test]
+    fn same_length_corruption_never_replaces_live_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let saves = dir.path().join("saves");
+        fs::create_dir(&saves).unwrap();
+        fs::write(saves.join("slot"), b"good").unwrap();
+        let snapshot = backup(&app, &saves, "primary", "Manual").unwrap();
+        fs::write(
+            app.join("backups").join(&snapshot.id).join("data/slot"),
+            b"evil",
+        )
+        .unwrap();
+        fs::write(saves.join("slot"), b"live").unwrap();
+        assert!(
+            restore(&app, &saves, "primary", &snapshot.id)
+                .unwrap_err()
+                .to_string()
+                .contains("checksum")
+        );
+        assert_eq!(fs::read(saves.join("slot")).unwrap(), b"live");
     }
 
     #[test]

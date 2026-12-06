@@ -1,47 +1,35 @@
 # Architecture
 
-The React webview renders a versioned capability descriptor and invokes typed Tauri commands. Rust owns runtime discovery, validation, process supervision, backups, history and upstream access. The app registers no shell, HTTP, filesystem or opener plugins. The production webview CSP limits loads to bundled assets and Tauri IPC.
+The React webview renders a versioned capability descriptor and invokes typed Tauri commands. Rust owns runtime discovery, validation, coordination, processes, backup and restore, recording metadata, history and upstream access. The app registers no shell, HTTP, filesystem or opener plugins. The production webview CSP limits loads to bundled assets and Tauri IPC.
 
-## Adapter contract v1
+## Runtime adapters
 
-The reviewed descriptors are under `src-tauri/adapters/` and registered in `adapters::roster`. Each descriptor supplies:
+Reviewed descriptors are under `src-tauri/adapters/` and registered in `adapters::roster`. Each adapter supplies a stable ID, provenance, reviewed launcher and executable SHA-256 pins, fixed save/cache paths, approved wrapper arguments, settings allowlists, and optional recording and capture capabilities. To qualify a new port, review the wrapper and its mounts, pin the wrapper and executable, and register the descriptor. The frontend consumes the same contract. An update workspace cannot register a new trusted adapter.
 
-- A stable ID, family, source attribution and revision.
-- Paths relative to the existing Games root and SHA-256 pins for the launcher and executable.
-- Cache path and, where the wrapper uses one, its exact compatibility marker.
-- The save profile and its fixed data path.
-- Launchable mode tuples and named preset mappings. Each approved tuple maps directly to one wrapper argument.
-- Per-setting defaults and accepted values, optional feature dependencies and a fixed mapping to a wrapper environment variable.
-- Optional recording and capture support, where the audited wrapper exposes it.
+The CNF v1.1.6 adapter forwards only parameters the pinned sandbox wrapper copies into the game sandbox. It includes the documented display and frame-rate options, Series X/S profiles, FSR quality combinations, FSR or experimental MVFG in 2× modes, the optional streaming limit, retained mip budget, sparse buffers, alias pools and the dark-scene fix. Engine-only settings such as HDR, input prompts and alternate upscalers are absent from the host controls until an audited wrapper forwards them. CNF’s F10 menu remains available in runtime. Recording uses the dedicated CNF or VIctory wrapper and its own save copy. Archive flags only change the app’s library index. Stage remains detected and disabled because its wrapper shares Final saves.
 
-To add a port, review the wrapper and its paths, qualify its sandbox and cache isolation, pin the wrapper and executable, add a descriptor and register it in the Rust roster. A new wrapper family may need a Rust lock/preflight profile and optional diagnostics hooks. The frontend consumes the same contract. App data and downloaded updates cannot register or change a reviewed adapter.
+## Coordination and processes
 
-Some wrappers use runtime-owned state and caches during normal gameplay. Checking readiness only inspects cache population and any known compatibility marker. **Present** indicates files were found, with no assurance that every shader is warm. Internal resolutions shown for FSR are nominal estimates. Fixed wrapper behaviors appear as read-only values.
+The GUI takes a kernel flock at `/run/user/<uid>/vi-runtime.lock` before gameplay, a recording or capture session, a save mutation, or the download, build, validation, activation and rollback steps. Terminal workflows take the same lock with `flock` and retain it until their foreground process ends. The launcher also probes the existing CNF and VIctory wrapper locks and retains the other family’s lock for gameplay. Save and update mutations retain both family locks. A process scan detects known legacy launchers and benchmark processes at entry. Processes that ignore all these locks remain outside the race-free protocol.
 
-## Process and isolation
+The game launches using a private copy of exact reviewed wrapper bytes and a minimal host environment. The wrappers own network isolation, read-only game mounts, device exposure and systemd memory limits. The pinned install tree remains trusted infrastructure. Wrapper or executable changes require fresh review.
 
-Play starts only a vetted wrapper with a typed preset argument and the minimal host environment needed by its Wayland, audio and systemd contracts. The launcher executes a private temporary copy of the exact hashed wrapper bytes so a file change between review and execution cannot swap the script. Existing wrappers remain responsible for their executable and SDK verification where implemented, namespace isolation, read-only game mounts, device exposure and systemd memory limits. The pinned install tree remains trusted local infrastructure. Changes within that tree require review.
+Each owned child starts in its own process group. After the wrapper joins its user scope, the launcher confirms the owned child’s cgroup membership. Stop sends SIGTERM to the game through an identity-safe pidfd when the game is visible in the verified scope. It falls back to SIGTERM for the scope or, during startup, the owned process group. After eight seconds it requests systemd scope teardown, with process-group SIGKILL for a child that has yet to enter a scope. The launcher retains leases while the owned scope drains. Normal window close is blocked during supervision and exclusive operations. External sessions are never signaled. SIGTERM offers time for runtime cleanup. Game-level save and quit behavior remains runtime-dependent.
 
-An app instance lock and operation lock serialize VI Launcher instances and mutations. For gameplay, the app holds the other runtime family's lock while the selected wrapper obtains its own lock. During save changes, both runtime locks are held. A same-user process scan detects known game, runtime and benchmark processes before launch. Tools that do not honor a shared lock can still race a launch if started externally at the same instant.
+Session logs are drained through bounded readers. Present rates use explicit real/generated tags. Scope RAM and memory-pressure events use cgroup v2; AMD VRAM and GTT values are device-wide. The diagnostics graphs show recent samples. Exit explanations use observed cgroup OOM events, signals or recognizable runtime messages. A missing counter or unclear exit remains unknown. Exported session reports include typed metadata and omit raw logs, local runtime paths and save contents. Victory Bench integration imports existing results.
 
-Each owned child starts in a separate process group. Once the audited wrapper enters its systemd scope, Rust confirms the owned child is a member of its new transient scope and stops that unit on request. Before scope creation, Stop signals the owned process group. The UI prevents a normal window close while a supervised session is active. The app never adopts or signals an externally started session.
+## Save recovery
 
-Session logs are drained through bounded readers and kept in memory. Persisted session summaries include time, build, mode, exit status and available metrics. A failed exit is recorded even when the runtime publishes no crash artifact. Report export writes only typed session metadata and excludes raw logs, environment variables, paths into the runtime tree, recordings and save content.
+App data lives under `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`. The mock app uses the sibling `vi-launcher-mock` directory. Backups and reports use private permissions.
 
-For VIctory present telemetry, the parser uses tagged real and generated present records and their reported intervals. They are submission rates, not a count of physical display refreshes. The memory figures represent cgroup memory and device-wide AMD VRAM/GTT when those counters are available. Historical benchmark comparison requires matching workload, backend, pacing, profile, source, executable hash and cache set, plus two valid runs. Benchmark JSON is imported without running the harness.
-
-## Saves and app data
-
-Real operational files live in `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`. Synthetic fixtures, settings, backup files and sessions use the sibling `vi-launcher-mock` directory. Backups and reports live under the respective app-data directory and use private permissions.
-
-Save backups copy regular files and directories from allowlisted profiles. Restore stages a copy beside the target, creates a pre-restore backup, and exchanges the directory with Linux `renameat2(RENAME_EXCHANGE)`. On filesystems that lack atomic exchange, restore fails with the live profile intact. The UI requires explicit confirmation. CNF recording invokes the existing script that copies saves into separate checkpoint/session data. Final and Hardware RT have distinct profiles.
+The launcher backs up regular files and directories only. New snapshots include a deterministic checksum over names, types and bytes. Restore checks profile identity and snapshot integrity, stages the replacement beside the live profile, and creates a pre-restore snapshot. Linux `renameat2(RENAME_EXCHANGE)` swaps the directories atomically using opened directory file descriptors. A symlink, corrupt snapshot, active session or unsupported atomic exchange fails before the replacement. Older backups still use their original file-count and size checks.
 
 ## Update lifecycle
 
-1. **Check** queries fixed upstream repositories using HTTPS. CNF tracks `linux-test`; VIctory tracks the repository default branch. The frontend presents commit messages and release notes as text.
-2. **Download** saves a source archive for a full commit SHA under `updates/<repository>/<commit>.tar.gz` and reports its SHA-256. A transport hash helps identify the archive and does not attest to its safety.
-3. **Build** starts with a separate private workspace for the selected commit. Follow the generated BUILD.txt to inspect the archive and use a locally reviewed build recipe in a sandbox. The existing CNF and VIctory build wrappers write into shared trees and are intentionally not run by the launcher.
-4. **Validate** checks the x64 PE32+ header and SHA-256 of the fixed workspace output file without executing it. Review the candidate and wrapper independently, pin their hashes and document their provenance and cache compatibility. Give changed storage layouts their own data roots and never reuse a cache across translator versions without evidence.
-5. **Activate** by shipping the reviewed descriptor and selecting the detected build in Runtimes. Rollback reselects the previous reviewed installation without replacing its files.
+1. **Check** reads commits and releases from fixed HTTPS repositories. CNF tracks `linux-test`; VIctory tracks its default branch.
+2. **Download** saves a commit archive and records its SHA-256 in app-private storage.
+3. **Build offline** extracts source in Bubblewrap and cross-compiles it with the existing cargo-xwin, DXC, pinned Rust toolchain and read-only dependency and SDK caches. It uses a fresh source, Cargo-home and target tree with no host home, game files, GPU devices or network. A bounded user scope and timeout limit the build. Missing dependencies or submodules fail the build and produce a local build log. Real cross-builds were left unrun during mock verification.
+4. **Validate** checks the candidate’s x64 PE header and SHA-256 without executing it. Static validation does not establish provenance or runtime compatibility.
+5. **Approve and activate** repeats validation and requires the explicit approval dialog. Rust activates only an installed adapter with the exact executable hash and a currently verified launcher and cache contract. An unmatched candidate stays staged until an audited adapter and installation are reviewed separately. Activation records the previous selection atomically, and rollback re-verifies the previous installation. The existing runtime trees are not replaced.
 
-The upstream checks and downloads run in the launcher host process. The game retains the wrapper's network isolation.
+All reconstructed update stages, including approval and rollback, can be exercised with the synthetic upstream. The game retains its offline sandbox during any future real play.

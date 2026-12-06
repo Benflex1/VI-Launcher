@@ -4,11 +4,12 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::{
     fs::{MetadataExt, OpenOptionsExt},
-    process::CommandExt,
+    process::{CommandExt, ExitStatusExt},
 };
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -36,6 +37,14 @@ pub struct Metrics {
     pub ram_bytes: Option<u64>,
     pub vram_bytes: Option<u64>,
     pub gtt_bytes: Option<u64>,
+    #[serde(default)]
+    pub ram_limit: Option<u64>,
+    #[serde(default)]
+    pub vram_total: Option<u64>,
+    #[serde(default)]
+    pub gtt_total: Option<u64>,
+    #[serde(default)]
+    pub pressure: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,6 +60,8 @@ pub struct Summary {
     pub seconds: u64,
     pub outcome: String,
     pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub explanation: Option<String>,
     pub metrics: Metrics,
     pub synthetic: bool,
 }
@@ -230,7 +241,7 @@ pub fn host_checks() -> Vec<(&'static str, bool)> {
     ]
 }
 
-pub fn external_conflict(mock: bool) -> Option<&'static str> {
+fn external_process(mock: bool) -> Option<&'static str> {
     if mock {
         return None;
     }
@@ -282,14 +293,26 @@ pub fn external_conflict(mock: bool) -> Option<&'static str> {
     None
 }
 
+pub fn external_conflict(mock: bool) -> Option<&'static str> {
+    if !mock && crate::coordination::acquire(&runtime_dir()).is_err() {
+        return Some("A guarded runtime operation is active");
+    }
+    external_process(mock)
+}
+
 pub fn idle_locks(
     app: &Path,
     mock: bool,
     wrapper_owns: Option<Family>,
-) -> Result<Vec<File>, String> {
+) -> Result<Vec<storage::Lock>, String> {
+    let lock_root = if mock {
+        app.to_path_buf()
+    } else {
+        runtime_dir()
+    };
     let mut locks = vec![
-        storage::lock(&app.join("operations.lock"))
-            .map_err(|_| "Another launcher operation is active")?,
+        crate::coordination::acquire(&lock_root)
+            .map_err(|error| format!("Runtime coordination lock unavailable: {error}"))?,
     ];
     if !mock {
         for family in [Family::Cnf, Family::Victory] {
@@ -299,7 +322,7 @@ pub fn idle_locks(
                 locks.push(lock);
             }
         }
-        if let Some(error) = external_conflict(false) {
+        if let Some(error) = external_process(false) {
             return Err(error.into());
         }
     }
@@ -341,6 +364,117 @@ fn scope_populated(path: &Path) -> bool {
         .is_ok_and(|events| events.lines().any(|line| line == "populated 1"))
 }
 
+const STOP_GRACE: Duration = Duration::from_secs(8);
+
+fn signal_group(pid: u32, signal: i32) -> io::Result<()> {
+    if unsafe { libc::kill(-(pid as i32), signal) } == 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(libc::ESRCH) {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+fn term_owned_game(pid: u32, scope: &Path) -> bool {
+    let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if descriptor < 0 {
+        return false;
+    }
+    let handle = unsafe { OwnedFd::from_raw_fd(descriptor as i32) };
+    let Some(cgroup) = cgroup_of(&pid.to_string()) else {
+        return false;
+    };
+    if scope != Path::new("/sys/fs/cgroup").join(cgroup) {
+        return false;
+    }
+    // A pidfd cannot be redirected if the numeric process ID is reused.
+    unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            handle.as_raw_fd(),
+            libc::SIGTERM,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        ) == 0
+    }
+}
+
+fn term_scope(unit: &str) -> io::Result<()> {
+    let status = systemctl()
+        .args(["kill", "--kill-whom=all", "--signal=SIGTERM", unit])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("systemd rejected graceful termination"))
+    }
+}
+
+fn event_count(events: &str, key: &str) -> u64 {
+    events
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+        .find_map(|(name, value)| (name == key).then(|| value.parse().ok()).flatten())
+        .unwrap_or_default()
+}
+
+fn memory_pressure(metrics: &Metrics, psi: &str) -> Option<String> {
+    let near_limit = |used: Option<u64>, limit: Option<u64>| {
+        used.zip(limit)
+            .is_some_and(|(used, limit)| limit > 0 && used as f64 / limit as f64 >= 0.9)
+    };
+    let stalled = psi
+        .lines()
+        .find(|line| line.starts_with("full "))
+        .and_then(|line| {
+            line.split_whitespace()
+                .find_map(|field| field.strip_prefix("avg10="))
+        })
+        .and_then(|value| value.parse::<f64>().ok())
+        .is_some_and(|average| average >= 1.0);
+    if stalled || near_limit(metrics.ram_bytes, metrics.ram_limit) {
+        Some("Runtime memory pressure is high".into())
+    } else if near_limit(metrics.vram_bytes, metrics.vram_total) {
+        Some("GPU memory is nearing its device limit".into())
+    } else if near_limit(metrics.gtt_bytes, metrics.gtt_total) {
+        Some("GPU shared memory is nearing its device limit".into())
+    } else {
+        None
+    }
+}
+
+fn failure_reason(oom: bool, code: Option<i32>, signal: Option<i32>, logs: &[String]) -> String {
+    if oom {
+        return "The operating system killed a process in the session after it ran out of memory."
+            .into();
+    }
+    let has = |needle: &str| {
+        logs.iter()
+            .any(|line| line.to_ascii_lowercase().contains(needle))
+    };
+    if has("device_removed") || has("device_lost") || has("device_hung") {
+        "The runtime reported that the graphics device was lost or stopped responding.".into()
+    } else if has("hash mismatch") || has("checksum failed") {
+        "The audited wrapper rejected a runtime or SDK file that failed its checksum.".into()
+    } else if has("already active") {
+        "The audited wrapper found another session holding its runtime lock.".into()
+    } else if signal == Some(libc::SIGSEGV) || code == Some(139) || has("access violation") {
+        "The runtime reported an invalid memory access.".into()
+    } else if let Some(code) = code {
+        format!(
+            "The wrapper exited with code {code}. See the session log for the last runtime messages."
+        )
+    } else {
+        format!(
+            "The session was interrupted by signal {}.",
+            signal.unwrap_or_default()
+        )
+    }
+}
+
 fn stop_scope(unit: &str) -> io::Result<()> {
     let status = systemctl().args(["--no-block", "stop", unit]).status()?;
     if status.success() {
@@ -363,9 +497,11 @@ pub struct Active {
     stopping: Option<Instant>,
     exited: Option<Instant>,
     scope_stop_sent: bool,
+    scope_term_sent: bool,
+    oom_seen: bool,
     scope: Option<(String, PathBuf)>,
     _wrapper: Option<tempfile::NamedTempFile>,
-    _locks: Vec<File>,
+    _locks: Vec<storage::Lock>,
 }
 
 impl Active {
@@ -423,6 +559,7 @@ impl Active {
                 return Err("The audited game mount is incomplete".into());
             }
             let mut command = Command::new("/usr/bin/bash");
+            let mut victory_record = false;
             let (script, hash) = match kind {
                 LaunchKind::Record => {
                     let rec = adapter
@@ -442,8 +579,15 @@ impl Active {
                             "Recording wrapper does not support this graphics configuration".into(),
                         );
                     }
-                    storage::checked_dir(games, Path::new(&adapter.save_path))
+                    if !rec.available(games) {
+                        return Err("The recording wrapper or executable changed".into());
+                    }
+                    let profile = storage::checked_dir(games, Path::new(&adapter.save_path))
                         .map_err(|_| "Recording requires an initialized save profile")?;
+                    storage::inventory(&profile)
+                        .map_err(|error| format!("Recording save snapshot is unsafe: {error}"))?;
+                    victory_record = rec.victory_recorder;
+
                     (&rec.wrapper, &rec.hash)
                 }
                 LaunchKind::Capture => {
@@ -470,7 +614,9 @@ impl Active {
             if kind == LaunchKind::Record {
                 command.arg(&session_id);
             }
-            command.arg(&mode.id);
+            if !victory_record {
+                command.arg(&mode.id);
+            }
             let dir = runtime_dir();
             command
                 .env_clear()
@@ -487,6 +633,20 @@ impl Active {
                     wayland().ok_or("Wayland socket is unavailable")?,
                 )
                 .envs(&adapter.fixed_env);
+            if victory_record {
+                command
+                    .env("VICTORY_CHECKPOINT_SRC", games.join(&adapter.save_path))
+                    .env("VICTORY_RECORD_OUTPUT", &mode.output)
+                    .env("VICTORY_RECORD_FSR", mode.quality.to_ascii_lowercase())
+                    .env(
+                        "VICTORY_RECORD_FG",
+                        if mode.frame_generation == "Off" {
+                            "0"
+                        } else {
+                            "1"
+                        },
+                    );
+            }
             for option in &adapter.options {
                 let inactive = option.requires_frame_generation && mode.frame_generation == "Off";
                 let unforwarded = kind == LaunchKind::Record
@@ -531,6 +691,8 @@ impl Active {
             stopping: None,
             exited: None,
             scope_stop_sent: false,
+            scope_term_sent: false,
+            oom_seen: false,
             scope: None,
             _wrapper: wrapper,
             _locks: locks,
@@ -545,6 +707,7 @@ impl Active {
                 seconds: 0,
                 outcome: "Starting".into(),
                 exit_code: None,
+                explanation: None,
                 metrics: Metrics::default(),
                 synthetic: mock,
             },
@@ -553,13 +716,20 @@ impl Active {
 
     pub fn poll(&mut self) -> io::Result<bool> {
         if let Some(status) = self.child.try_wait()? {
+            if let Some((_, path)) = &self.scope {
+                let events = fs::read_to_string(path.join("memory.events")).unwrap_or_default();
+                self.oom_seen |= event_count(&events, "oom_kill") > 0;
+            }
             let elapsed = self.exited.get_or_insert_with(Instant::now).elapsed();
             // The scope can outlive its leader briefly. Keep the locks until its
             // processes exit and give the log readers time to drain.
             if let Some((unit, path)) = &self.scope
                 && scope_populated(path)
             {
-                if elapsed >= Duration::from_secs(3) && !self.scope_stop_sent {
+                if elapsed >= Duration::from_secs(3)
+                    && self.stopping.is_none_or(|t| t.elapsed() >= STOP_GRACE)
+                    && !self.scope_stop_sent
+                {
                     stop_scope(unit)?;
                     self.scope_stop_sent = true;
                 }
@@ -577,6 +747,14 @@ impl Active {
             }
             .into();
             self.summary.exit_code = status.code();
+            if self.summary.outcome == "Failed" {
+                self.summary.explanation = Some(failure_reason(
+                    self.oom_seen,
+                    status.code(),
+                    status.signal(),
+                    &self.logs(),
+                ));
+            }
             self.summary.seconds = self.started.elapsed().as_secs();
             self.summary.metrics = self.stream.lock().unwrap().session_metrics();
             return Ok(true);
@@ -588,12 +766,16 @@ impl Active {
         if let Some(stopping) = self.stopping {
             self.summary.outcome = "Stopping".into();
             if let Some((unit, _)) = &self.scope {
-                if !self.scope_stop_sent {
+                if !self.scope_term_sent {
+                    term_scope(unit)?;
+                    self.scope_term_sent = true;
+                }
+                if stopping.elapsed() >= STOP_GRACE && !self.scope_stop_sent {
                     stop_scope(unit)?;
                     self.scope_stop_sent = true;
                 }
-            } else if stopping.elapsed().as_secs() >= 6 {
-                self.child.kill()?;
+            } else if stopping.elapsed() >= STOP_GRACE {
+                signal_group(pid, libc::SIGKILL)?;
             }
         } else if self.summary.synthetic || self.scope.is_some() {
             self.summary.outcome = "Running".into();
@@ -601,18 +783,30 @@ impl Active {
         self.summary.seconds = self.started.elapsed().as_secs();
         if let Some((_, cgroup)) = &self.scope {
             let mut stream = self.stream.lock().unwrap();
-            stream.metrics.ram_bytes = memory_used(&cgroup.join("memory.current"));
-            stream.metrics.vram_bytes =
-                memory_used(&Path::new(MEMORY_DEVICE).join("mem_info_vram_used"));
-            stream.metrics.gtt_bytes =
-                memory_used(&Path::new(MEMORY_DEVICE).join("mem_info_gtt_used"));
+            let metrics = &mut stream.metrics;
+            metrics.ram_bytes = memory_used(&cgroup.join("memory.current"));
+            metrics.ram_limit = memory_used(&cgroup.join("memory.max"));
+            let device = Path::new(MEMORY_DEVICE);
+            metrics.vram_bytes = memory_used(&device.join("mem_info_vram_used"));
+            metrics.gtt_bytes = memory_used(&device.join("mem_info_gtt_used"));
+            metrics.vram_total = memory_used(&device.join("mem_info_vram_total"));
+            metrics.gtt_total = memory_used(&device.join("mem_info_gtt_total"));
+            let events = fs::read_to_string(cgroup.join("memory.events")).unwrap_or_default();
+            self.oom_seen |= event_count(&events, "oom_kill") > 0;
+            let psi = fs::read_to_string(cgroup.join("memory.pressure")).unwrap_or_default();
+            metrics.pressure = memory_pressure(metrics, &psi);
         }
         if self.summary.synthetic {
-            let variation = self.summary.seconds % 11 * 12 * 1024 * 1024;
+            let variation =
+                (self.started.elapsed().as_millis() / 300 % 30) as u64 * 24 * 1024 * 1024;
             let mut stream = self.stream.lock().unwrap();
-            stream.metrics.ram_bytes = Some(8 * 1024 * 1024 * 1024 + variation);
-            stream.metrics.vram_bytes = Some(6 * 1024 * 1024 * 1024 + variation);
-            stream.metrics.gtt_bytes = Some(480 * 1024 * 1024 + variation);
+            let metrics = &mut stream.metrics;
+            metrics.ram_bytes = Some(8 * 1024 * 1024 * 1024 + variation * 2);
+            metrics.vram_bytes = Some(6 * 1024 * 1024 * 1024 + variation);
+            metrics.gtt_bytes = Some(480 * 1024 * 1024 + variation / 4);
+            metrics.ram_limit = Some(22 * 1024 * 1024 * 1024);
+            metrics.vram_total = Some(16 * 1024 * 1024 * 1024);
+            metrics.gtt_total = Some(24 * 1024 * 1024 * 1024);
         }
         let stream = self.stream.lock().unwrap();
         self.summary.metrics = stream.metrics.clone();
@@ -656,17 +850,16 @@ impl Active {
         }
         if let Some((unit, scope)) = &self.scope {
             if !exited || scope_populated(scope) {
-                stop_scope(unit).map_err(|e| e.to_string())?;
-                self.scope_stop_sent = true;
+                let game_signaled = self
+                    .game_pid()
+                    .is_some_and(|pid| term_owned_game(pid, scope));
+                if !game_signaled {
+                    term_scope(unit).map_err(|e| e.to_string())?;
+                }
+                self.scope_term_sent = true;
             }
         } else if !exited {
-            // Before the scope is created, only this owned process group is signaled.
-            if unsafe { libc::kill(-(pid as i32), libc::SIGTERM) } != 0 {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    return Err(error.to_string());
-                }
-            }
+            signal_group(pid, libc::SIGTERM).map_err(|e| e.to_string())?;
         }
         self.stopping = Some(Instant::now());
         self.summary.outcome = "Stopping".into();
@@ -700,9 +893,22 @@ impl Active {
     }
 }
 
+static MOCK_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn mock_term(_: libc::c_int) {
+    MOCK_STOP.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub fn mock_worker(generated: bool) {
+    unsafe {
+        libc::signal(libc::SIGTERM, mock_term as *const () as libc::sighandler_t);
+    }
     println!("Synthetic runtime started. No game files or GPU are in use.");
     for frame in 1..=2400 {
+        if MOCK_STOP.load(std::sync::atomic::Ordering::Relaxed) {
+            println!("Synthetic runtime flushed its session and shut down.");
+            return;
+        }
         let regular_interval = 13_800 + (frame * 419 % 2400);
         let interval = if generated {
             regular_interval / 2
@@ -727,6 +933,66 @@ pub fn mock_worker(generated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn graceful_signal_only_stops_the_owned_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ready");
+        let done = dir.path().join("graceful");
+        let mut unrelated = Command::new("/usr/bin/sleep")
+            .arg("8")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let mut owned = Command::new("/usr/bin/bash")
+            .args([
+                "-c",
+                "trap 'touch \"$2\"; exit 0' TERM; touch \"$1\"; while :; do sleep .05; done",
+                "fixture",
+            ])
+            .arg(&marker)
+            .arg(&done)
+            .process_group(0)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        for _ in 0..50 {
+            if marker.exists() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let ready = marker.exists();
+        signal_group(owned.id(), libc::SIGTERM).unwrap();
+        let completed = owned.wait().unwrap().success();
+        let unrelated_running = unrelated.try_wait().unwrap().is_none();
+        if unrelated_running {
+            unrelated.kill().unwrap();
+        }
+        unrelated.wait().unwrap();
+        assert!(ready && completed && done.is_file() && unrelated_running);
+    }
+
+    #[test]
+    fn pressure_and_failure_messages_require_evidence() {
+        let memory = Metrics {
+            vram_bytes: Some(95),
+            vram_total: Some(100),
+            ..Metrics::default()
+        };
+        assert_eq!(
+            memory_pressure(&memory, "").as_deref(),
+            Some("GPU memory is nearing its device limit")
+        );
+        assert!(memory_pressure(&Metrics::default(), "full avg10=1.30 avg60=0.00").is_some());
+        assert_eq!(event_count("oom 5\noom_kill 1\n", "oom_kill"), 1);
+        assert!(failure_reason(true, Some(137), None, &[]).contains("out of memory"));
+        assert!(!failure_reason(false, Some(137), None, &[]).contains("out of memory"));
+        assert!(
+            failure_reason(false, Some(1), None, &["VK_ERROR_DEVICE_LOST".into()])
+                .contains("graphics device")
+        );
+    }
+
     #[test]
     fn metrics_keep_generated_rate_separate_and_require_evidence() {
         let mut stream = Stream::default();

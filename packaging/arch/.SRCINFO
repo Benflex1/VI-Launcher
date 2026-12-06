@@ -1,0 +1,25 @@
+pkgbase = vi-launcher
+	pkgdesc = Desktop launcher for Xbox Series compatibility runtimes
+	pkgver = 0.2.0
+	pkgrel = 1
+	arch = x86_64
+	license = LicenseRef-Unspecified
+	makedepends = base-devel
+	makedepends = nodejs
+	makedepends = npm
+	makedepends = rustup
+	makedepends = pkgconf
+	depends = webkit2gtk-4.1
+	depends = gtk3
+	depends = libayatana-appindicator
+	depends = librsvg
+	depends = openssl
+	depends = bubblewrap
+	depends = systemd
+	depends = util-linux
+	depends = curl
+	depends = libarchive
+	options = !debug
+	options = !lto
+
+pkgname = vi-launcher

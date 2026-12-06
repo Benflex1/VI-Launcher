@@ -56,6 +56,17 @@ function App() {
   }, [refreshSetup])
   useEffect(() => { scroll.current?.scrollTo(0, 0) }, [page])
   useEffect(() => {
+    const navigate = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || document.querySelector('dialog[open]')) return
+      const next = pages[Number(event.key) - 1]
+      if (!next) return
+      event.preventDefault()
+      setPage(next.title)
+    }
+    window.addEventListener('keydown', navigate)
+    return () => window.removeEventListener('keydown', navigate)
+  }, [])
+  useEffect(() => {
     if (!status.notice) return
     setMessage({ text: status.notice, error: true })
   }, [status.notice])
@@ -96,14 +107,15 @@ function App() {
     await api.launch(kind)
     setStatus(await api.status())
   })
+  const stop = () => void run(async () => { await api.stop(); setStatus(await api.status()) })
   const dirty = Boolean(draft && settings && JSON.stringify(draft) !== JSON.stringify(settings))
 
   return <div className="shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark" aria-hidden>VI</div><div><strong>VI Launcher</strong><span>Xbox Series runtimes</span></div></div>
       <nav aria-label="Launcher pages">
-        {pages.map(({ title, icon: Icon }) => <button key={title} type="button" onClick={() => setPage(title)}
-          aria-current={page === title ? 'page' : undefined}><Icon size={18} strokeWidth={1.8} /><span>{title}</span></button>)}
+        {pages.map(({ title, icon: Icon }, index) => <button key={title} type="button" onClick={() => setPage(title)}
+          title={`${title} · Alt+${index + 1}`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={page === title ? 'page' : undefined}><Icon size={18} strokeWidth={1.8} /><span>{title}</span></button>)}
       </nav>
       <div className="sidebar-footer">
         <ShieldCheck size={17} /><div><strong>{setup?.mock ? 'Development mode' : 'Linux desktop'}</strong>
@@ -114,7 +126,7 @@ function App() {
       {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <>
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
           onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={() => launch('Play')}
-          onStop={() => void run(async () => { await api.stop(); setStatus(await api.status()) })}
+          onStop={stop}
           onDiagnostics={() => setPage('Diagnostics')} />}
         {page === 'Graphics' && <GraphicsPage runtime={runtime} draft={draft} change={setDraft} dirty={dirty} pending={pending}
           save={() => void run(async () => {
@@ -125,10 +137,10 @@ function App() {
         {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)} select={chooseRuntime}
           rollback={() => void run(async () => { await api.rollback(); await refreshSetup() }, 'Runtime selection restored')}
           refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })} />}
-        {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} pending={pending} run={run} />}
+        {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} pending={pending} run={run} onActivate={refreshSetup} />}
         {page === 'Saves' && <SavesPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
-          launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(([, ok]) => !ok))} onLaunch={launch} run={run} />}
+          launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(([, ok]) => !ok))} onLaunch={launch} onStop={stop} run={run} />}
       </>}
     </div></main>
     {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>

@@ -103,5 +103,23 @@
   "rayTracing": "Software path",
   "experimental": false,
   "sharedSaveRisk": false,
-  "capture": true
+  "capture": true,
+  "recording": {
+    "wrapper": "victory-xmem-runtime-97c995c/launch-record.sh",
+    "hash": "d4a52cd17c87315c1804ae0a32eb2f74b5837099e00acaca30a00689c4dd2fa3",
+    "modes": [
+      "1080p-fsr",
+      "1080p-fg",
+      "1440p-fg-bal",
+      "1440p-fg-perf"
+    ],
+    "unsupportedOptions": [
+      "pages",
+      "panel",
+      "latency"
+    ],
+    "victoryRecorder": true,
+    "binary": "victory-xmem-runtime-97c995c-fg/app-rec/victory-rec.exe",
+    "binaryHash": "1f704be86440f89c26fa2fef2ec71afc5e1276cac687fb4d8c6aed50fdd06ef1"
+  }
 }

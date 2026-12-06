@@ -29,9 +29,9 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     <Header title="Play" actions={<div className="session-state"><i className={active ? 'live' : ''} />{sessionState}</div>} />
     <section className="hero" aria-label="Session controls">
       <div className="hero-content">
-        <p className="eyebrow"><Gamepad2 size={16} /> Xbox Series compatibility</p>
-        <h2>Game session</h2>
-        <p className="hero-description">{active ? `${active.runtime} · ${status.gamePid ? 'Process active' : 'Waiting for game process'} · ${duration(active.seconds)} elapsed` : 'Choose a runtime and graphics preset to get started.'}</p>
+        <p className="eyebrow"><Gamepad2 size={16} /> {runtime?.name ?? 'Xbox Series'}</p>
+        <h2>{active ? 'Session active' : status.external ? 'Runtime busy' : issue || !runtime ? 'Runtime unavailable' : 'Ready to play'}</h2>
+        <p className="hero-description">{active ? `${active.runtime} · ${status.gamePid ? 'Process active' : 'Waiting for game process'} · ${duration(active.seconds)} elapsed` : 'Xbox Series compatibility on Linux.'}</p>
         <div className="actions hero-actions">
           <Button size="lg" className="play-button" onClick={onPlay} disabled={pending || Boolean(active || issue) || !runtime}>
             <Play fill="currentColor" /> Play
@@ -43,6 +43,8 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
       </div>
     </section>
     {issue && <Notice error>{issue}</Notice>}
+    {active?.metrics.pressure && <Notice error>{active.metrics.pressure}</Notice>}
+    {!active && last?.explanation && <Notice error>{last.explanation}</Notice>}
     {runtime && settings ? <section className="launch-bar" aria-label="Launch configuration">
       <label><span><Blocks size={15} /> Runtime</span>
         <Select value={runtime.id} onChange={event => onRuntime(event.target.value)} disabled={pending || Boolean(active)}>

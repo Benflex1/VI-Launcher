@@ -97,6 +97,8 @@ pub fn benchmarks(games: &Path) -> Vec<Benchmark> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Artifact {
+    pub id: String,
+    pub archived: bool,
     name: String,
     kind: &'static str,
     bytes: u64,
@@ -165,7 +167,11 @@ pub fn artifacts(games: &Path) -> Vec<Artifact> {
                         file.file_name().unwrap_or_default().to_string_lossy()
                     )
                 };
+                use sha2::{Digest, Sha256};
+                let id = format!("{:x}", Sha256::digest(format!("{kind}\0{name}")));
                 result.push(Artifact {
+                    id,
+                    archived: false,
                     name,
                     kind,
                     bytes: metadata.len(),
@@ -263,6 +269,20 @@ fn api_list(repo: &str, path: &str) -> Result<Vec<Value>, String> {
 }
 
 pub fn check(family: Family) -> Result<Upstream, String> {
+    if family == Family::Mock {
+        return Ok(Upstream {
+            repo: "Synthetic upstream",
+            changes: vec![Change {
+                sha: MOCK_REVISION.into(),
+                message: "Synthetic runtime update
+Exercises build, validation and approval."
+                    .into(),
+                date: "2026-12-06".into(),
+            }],
+            releases: vec![],
+            release_error: None,
+        });
+    }
     let (repo, branch) = upstream(family)?;
     let changes = api_list(repo, &format!("commits?per_page=8{branch}"))?
         .iter()
@@ -302,6 +322,19 @@ pub fn check(family: Family) -> Result<Upstream, String> {
     })
 }
 
+pub const MOCK_REVISION: &str = "0436029000000000000000000000000000000001";
+
+pub fn mock_executable() -> [u8; 128] {
+    let mut pe = [0; 128];
+    pe[..2].copy_from_slice(b"MZ");
+    pe[60] = 64;
+    pe[64..68].copy_from_slice(b"PE\0\0");
+    pe[68..70].copy_from_slice(&[0x64, 0x86]);
+    pe[86] = 2;
+    pe[88..90].copy_from_slice(&[0x0b, 0x02]);
+    pe
+}
+
 fn is_sha(revision: &str) -> bool {
     revision.len() == 40
         && revision
@@ -318,12 +351,16 @@ pub struct Staged {
     workspace: Option<String>,
 }
 
-fn update_group(family: Family, app: &Path) -> Result<(&'static str, PathBuf), String> {
-    let (repo, _) = upstream(family)?;
+pub(crate) fn update_group(family: Family, app: &Path) -> Result<(&'static str, PathBuf), String> {
+    let repo = if family == Family::Mock {
+        "mock"
+    } else {
+        upstream(family)?.0
+    };
     Ok((repo, app.join("updates").join(repo.replace('/', "_"))))
 }
 
-fn checked_revision(revision: &str) -> Result<(), String> {
+pub(crate) fn checked_revision(revision: &str) -> Result<(), String> {
     if !is_sha(revision) {
         return Err("A full lowercase commit SHA is required".into());
     }
@@ -331,9 +368,6 @@ fn checked_revision(revision: &str) -> Result<(), String> {
 }
 
 pub fn staged(family: Family, app: &Path) -> Result<Vec<Staged>, String> {
-    if family == Family::Mock {
-        return Ok(vec![]);
-    }
     let (_, group) = update_group(family, app)?;
     let entries = match fs::read_dir(group) {
         Ok(entries) => entries,
@@ -371,11 +405,18 @@ pub fn stage(family: Family, revision: &str, app: &Path) -> Result<Staged, Strin
         .map_err(|_| "Another update operation is active")?;
     let dest = group.join(format!("{revision}.tar.gz"));
     let tmp = tempfile::NamedTempFile::new_in(&group).map_err(|e| e.to_string())?;
-    curl(
-        &format!("https://codeload.github.com/{repo}/tar.gz/{revision}"),
-        128 * 1024 * 1024,
-        Some(tmp.path()),
-    )?;
+    if family == Family::Mock {
+        use std::io::Write;
+        tmp.as_file()
+            .write_all(b"Synthetic source fixture")
+            .map_err(|error| error.to_string())?;
+    } else {
+        curl(
+            &format!("https://codeload.github.com/{repo}/tar.gz/{revision}"),
+            128 * 1024 * 1024,
+            Some(tmp.path()),
+        )?;
+    }
     tmp.as_file().sync_all().map_err(|e| e.to_string())?;
     let sha256 = hash_file(tmp.path()).map_err(|e| e.to_string())?;
     match tmp.persist_noclobber(&dest) {
@@ -399,7 +440,7 @@ pub fn stage(family: Family, revision: &str, app: &Path) -> Result<Staged, Strin
     Ok(meta)
 }
 
-fn verified_archive(group: &Path, revision: &str) -> Result<(Staged, PathBuf), String> {
+pub(crate) fn verified_archive(group: &Path, revision: &str) -> Result<(Staged, PathBuf), String> {
     checked_revision(revision)?;
     let archive = group.join(format!("{revision}.tar.gz"));
     let meta: Staged =
@@ -452,11 +493,11 @@ Only a separately reviewed adapter can activate an installation.
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
     revision: String,
-    sha256: String,
+    pub sha256: String,
     bytes: u64,
 }
 
-fn inspect_executable(path: &Path, revision: &str) -> Result<Candidate, String> {
+pub(crate) fn inspect_executable(path: &Path, revision: &str) -> Result<Candidate, String> {
     let mut file = storage::regular_file(path).map_err(|e| e.to_string())?;
     let bytes = file.metadata().map_err(|e| e.to_string())?.len();
     if !(64..=512 * 1024 * 1024).contains(&bytes) {
