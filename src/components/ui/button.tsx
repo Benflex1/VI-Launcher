@@ -4,13 +4,13 @@ import type { ComponentProps } from 'react'
 import { cn } from '@/lib/utils'
 
 const buttonVariants = cva(
-  'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-40 [&_svg]:size-4',
+  'inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-[11px] text-sm font-semibold transition-[color,background-color,border-color,transform,box-shadow] duration-200 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent disabled:pointer-events-none disabled:opacity-45 [&_svg]:size-4',
   {
     variants: {
       variant: {
-        default: 'bg-accent text-accent-foreground hover:bg-accent-hover',
-        outline: 'border border-line bg-surface hover:bg-raised',
-        ghost: 'text-muted hover:bg-raised hover:text-foreground',
+        default: 'btn-cta',
+        outline: 'btn-glass',
+        ghost: 'text-muted hover:bg-white/[.08] hover:text-foreground',
         danger: 'border border-danger/40 bg-danger/10 text-danger hover:bg-danger/20',
       },
       size: {

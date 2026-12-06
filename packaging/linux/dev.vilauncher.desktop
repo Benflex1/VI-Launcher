@@ -5,6 +5,7 @@ Comment=Launch and manage Xbox Series compatibility runtimes
 Exec=vi-launcher
 Icon=dev.vilauncher
 Categories=Game;
+Keywords=GTA;GTA VI;GTA 6;GTA6;Grand Theft Auto;Vice City;Xbox;
 Terminal=false
 StartupWMClass=vi-launcher
 Actions=Synthetic;

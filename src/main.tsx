@@ -7,7 +7,10 @@ import { PlayPage } from './components/play'
 import { GraphicsPage } from './components/graphics'
 import { RuntimesPage, SavesPage, UpdatesPage } from './components/library'
 import { DiagnosticsPage } from './components/diagnostics'
-import { Empty, Header, Notice, resolvePreset } from './components/shared'
+import { duration, Empty, Header, Notice, resolvePreset } from './components/shared'
+import '@fontsource-variable/inter'
+import '@fontsource-variable/archivo/wdth.css'
+import '@fontsource/yellowtail'
 import './index.css'
 
 const pages = [
@@ -132,21 +135,33 @@ function App() {
   const dirty = Boolean(draft && settings && (draft.preset !== settings.preset || draft.mode !== settings.mode ||
     runtime?.options.some(option => draft.options[option.id] !== settings.options[option.id])))
 
-  return <div className="shell">
-    <aside className="sidebar">
-      <div className="brand"><div className="brand-mark" aria-hidden>VI</div><div><strong>VI Launcher</strong><span>Xbox Series runtimes</span></div></div>
+  return <div className="shell" data-page={page.toLowerCase()}>
+    <div className="backdrop" aria-hidden><div className="backdrop-art" /></div>
+    <header className="topbar">
+      <div className="brand">
+        <div className="brand-mark" aria-hidden>VI</div>
+        <div><strong>Launcher</strong><span>Xbox Series runtimes</span></div>
+      </div>
       <nav aria-label="Launcher pages">
         {pages.map(({ title, icon: Icon }, index) => <button key={title} type="button" onClick={() => setPage(title)}
-          title={`${title} · Alt+${index + 1}`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={page === title ? 'page' : undefined}><Icon size={18} strokeWidth={1.8} /><span>{title}</span></button>)}
+          title={`${title} · Alt+${index + 1}`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={page === title ? 'page' : undefined}>
+          <Icon size={17} strokeWidth={1.9} /><span>{title}</span></button>)}
       </nav>
-      <Button className="tray-button" variant="ghost" size="sm" onClick={() => void run(async () => { await api.minimize() })}
-        aria-label="Minimize launcher" title="Minimize launcher"><PanelTopClose /> <span>Minimize</span></Button>
-      <div className="sidebar-footer">
-        <ShieldCheck size={17} /><div><strong>{setup?.mock ? 'Development mode' : 'Linux desktop'}</strong>
-          <span>{setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}</span></div>
+      <div className="topbar-end">
+        {status.active && <button type="button" className="live-chip" onClick={() => setPage(page === 'Play' ? 'Diagnostics' : 'Play')}
+          aria-label={`Session active: ${status.active.runtime}, ${status.active.outcome}. Open ${page === 'Play' ? 'Diagnostics' : 'Play'}`}
+          title={status.active.runtime}>
+          <i /><b>Live</b><span>{duration(status.active.seconds)}</span>
+        </button>}
+        <div className="host-chip" title={setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}>
+          <ShieldCheck size={15} /><div><strong>{setup?.mock ? 'Development mode' : 'Linux desktop'}</strong>
+            <span>{setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}</span></div>
+        </div>
+        <Button className="tray-button" variant="ghost" size="icon" onClick={() => void run(async () => { await api.minimize() })}
+          aria-label="Minimize launcher" title="Minimize launcher"><PanelTopClose /></Button>
       </div>
-    </aside>
-    <main ref={scroll}><div className="content">
+    </header>
+    <main ref={scroll}><div className="content" key={page}>
       {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <>
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
           onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={() => launch('Play')} onDiagnosticPlay={() => launch('DiagnosticPlay')}

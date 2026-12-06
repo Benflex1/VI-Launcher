@@ -1,5 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect x="4" y="4" width="248" height="248" rx="57" fill="#24211e"/>
-  <path d="M53 86 86 170 121 86m40 0v84" fill="none" stroke="#efc283" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M196 86v84" stroke="#efc283" stroke-width="8" stroke-linecap="round"/>
+  <defs>
+    <linearGradient id="brand" gradientUnits="userSpaceOnUse" x1="0" y1="834" x2="0" y2="-166">
+      <stop offset="0" stop-color="#355fcf"/>
+      <stop offset=".18" stop-color="#7d5ace"/>
+      <stop offset=".3" stop-color="#9e57cf"/>
+      <stop offset=".42" stop-color="#c353cf"/>
+      <stop offset=".5" stop-color="#dd51ce"/>
+      <stop offset=".62" stop-color="#ff7e94"/>
+      <stop offset=".72" stop-color="#ff8871"/>
+      <stop offset=".84" stop-color="#f79256"/>
+      <stop offset="1" stop-color="#ffae47"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="11" stdDeviation="27" flood-color="#c9349b" flood-opacity=".35"/>
+    </filter>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="57" fill="#12001d"/>
+  <g transform="translate(41.4 184.8) scale(.165 -.165)" fill="url(#brand)" filter="url(#glow)">
+    <path d="M261 0 17 688H253L348 370Q352 357 359.0 332.0Q366 307 374.5 279.0Q383 251 389 228H397Q403 249 411.0 276.0Q419 303 426.5 328.5Q434 354 438 370L534 688H760L517 0Z"/>
+    <path transform="translate(738 0)" d="M74 0V688H295V0Z"/>
+  </g>
 </svg>

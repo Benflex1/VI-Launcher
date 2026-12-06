@@ -1,7 +1,7 @@
 import { Activity, ArrowUpRight, AudioLines, Blocks, Check, ChevronRight, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, WifiOff } from 'lucide-react'
 import type { Runtime, Setup, Status, Settings } from '@/lib/api'
 import { Button } from './ui/button'
-import { availablePresets, duration, Empty, Header, metric, Notice, Select } from './shared'
+import { availablePresets, duration, Empty, metric, Notice, Select } from './shared'
 import type { Preset } from '@/lib/api'
 
 interface Props {
@@ -34,15 +34,19 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     optionLabel('console'),
     currentMode.quality === 'Fixed' ? currentMode.upscaler : `${currentMode.upscaler} ${currentMode.quality}`,
     currentMode.frameGeneration === 'Off' ? 'Frame generation off' : `${currentMode.frameGeneration} ${optionLabel('fg-generator') ?? 'frame generation'}`,
-  ].filter(Boolean).join(' · ')
+  ].filter((part): part is string => Boolean(part))
   const issue = runtime?.launchIssue || status.external || (!setup.mock && !healthy && 'Host requirements need attention. See System below.')
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
 
   return <>
-    <Header title="Play" actions={<div className="session-state"><i className={active ? 'live' : ''} />{sessionState}</div>} />
+    <h1 className="sr-only">Play</h1>
     <section className="hero" aria-label="Session controls">
       <div className="hero-content">
-        <p className="eyebrow"><Gamepad2 size={16} /> {runtime?.name ?? 'Xbox Series'}{runtime?.family === 'Cnf' && (runtime.optIn ? ' · Experimental' : ' · Stable')}</p>
+        <div className="hero-meta">
+          <p className="eyebrow"><Gamepad2 size={15} /> {runtime?.name ?? 'Xbox Series'}{runtime?.family === 'Cnf' && (runtime.optIn ? ' · Experimental' : ' · Stable')}</p>
+          <p className="session-state" role="status"><i className={active ? 'live' : ''} />{sessionState}</p>
+        </div>
+        <p className="hero-script" aria-hidden>Vice City</p>
         <h2>{active?.kind === 'PrepareShaders' ? 'Preparing shaders' : active?.kind === 'Benchmark' ? 'Benchmark running' : active ? 'Session active' : status.external ? 'Runtime busy' : issue || !runtime ? 'Runtime unavailable' : 'Ready to play'}</h2>
         <p className="hero-description">{active
           ? `${active.runtime} · ${active.progress?.phase ?? (status.gamePid ? 'Game process active' : active.outcome)} · ${duration(active.seconds)} elapsed`
@@ -50,15 +54,22 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
         {active && (active.kind === 'PrepareShaders' || active.kind === 'Benchmark') &&
           <progress className="task-progress" aria-label="Task progress" max={active.progress?.total}
             value={active.progress?.completed} />}
+        {graphicsSummary && !active && <div className="mode-chips" aria-label="Current graphics mode">
+          {graphicsSummary.map(part => <span key={part}>{part}</span>)}
+        </div>}
         <div className="actions hero-actions">
-          <Button size="lg" className="play-button" onClick={onPlay} disabled={pending || Boolean(active || issue) || !runtime}>
-            <Play fill="currentColor" /> Play
-          </Button>
-          <Button size="lg" variant="outline" className="stop-button" onClick={onStop} disabled={pending || !active || active.outcome === 'Stopping'}>
-            <Square size={14} /> Stop
-          </Button>
-          {runtime?.detailedTiming && <Button size="lg" variant="outline" onClick={onDiagnosticPlay}
-            disabled={pending || Boolean(active || issue)}><Activity /> Diagnostic Play</Button>}
+          {active ? <>
+            <Button size="lg" variant="outline" className="stop-button stop-live" onClick={onStop} disabled={pending || active.outcome === 'Stopping'}>
+              <Square size={14} fill="currentColor" /> {active.outcome === 'Stopping' ? 'Stopping' : 'Stop'}
+            </Button>
+            <Button size="lg" variant="outline" onClick={onDiagnostics}><Activity /> Live diagnostics</Button>
+          </> : <>
+            <Button size="lg" className="play-button" onClick={onPlay} disabled={pending || Boolean(issue) || !runtime}>
+              <Play fill="currentColor" /> Play
+            </Button>
+            {runtime?.detailedTiming && <Button size="lg" variant="outline" onClick={onDiagnosticPlay}
+              disabled={pending || Boolean(issue)}><Activity /> Diagnostic Play</Button>}
+          </>}
         </div>
       </div>
     </section>
@@ -67,25 +78,32 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     {!active?.explanation && active?.metrics.pressure && <Notice error>{active.metrics.pressure}</Notice>}
     {!active && last?.explanation && <Notice error>{last.explanation}</Notice>}
     {runtime && settings ? <section className="launch-bar" aria-label="Launch configuration">
-      <label><span><Blocks size={15} /> Runtime</span>
-        <Select value={runtime.id} onChange={event => onRuntime(event.target.value)} disabled={pending || Boolean(active)}>
-          {setup.runtimes.map(build => <option value={build.id} key={build.id}>{build.name}{build.family === 'Cnf' && (build.optIn ? ' · Experimental' : ' · Stable')}</option>)}
-        </Select>
-      </label>
-      <div>
-        <label><span><Cpu size={15} /> Graphics preset</span>
+      <div className="launch-field">
+        <label><span className="field-label"><Blocks size={15} /> Runtime</span>
+          <Select value={runtime.id} onChange={event => onRuntime(event.target.value)} disabled={pending || Boolean(active)}>
+            {setup.runtimes.map(build => <option value={build.id} key={build.id}>{build.name}{build.family === 'Cnf' && (build.optIn ? ' · Experimental' : ' · Stable')}</option>)}
+          </Select>
+        </label>
+        <p className="field-hint">{runtime.revision}</p>
+      </div>
+      <div className="launch-field">
+        <label><span className="field-label"><Cpu size={15} /> Graphics preset</span>
           <Select value={settings.preset} onChange={event => onPreset(event.target.value as Preset)} disabled={pending || Boolean(active)}>
             {availablePresets(runtime).map(preset => <option key={preset}>{preset}</option>)}
           </Select>
         </label>
-        {runtime.presets.Recommended && settings.preset !== 'Recommended' &&
-          <button type="button" className="recommended-link" onClick={() => onPreset('Recommended')}
-            disabled={pending || Boolean(active)}>Use Recommended</button>}
+        {runtime.presets.Recommended && settings.preset !== 'Recommended'
+          ? <button type="button" className="field-hint field-action" onClick={() => onPreset('Recommended')}
+            disabled={pending || Boolean(active)}>Use Recommended</button>
+          : <p className="field-hint">{currentMode ? `${currentMode.internal} internal render` : 'Preset applies on next launch'}</p>}
       </div>
-      <div className="launch-cache"><span><HardDrive size={15} /> Shader cache</span><strong>
-        <i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}
-      </strong>{runtime.shaderPreparation && <Button variant="ghost" size="sm" className="shader-button"
-          disabled={pending || Boolean(active || issue)} onClick={onPrepare}>Prepare shaders</Button>}</div>
+      <div className="launch-field launch-cache">
+        <span className="field-label"><HardDrive size={15} /> Shader cache</span>
+        <strong className="field-value"><i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}</strong>
+        {runtime.shaderPreparation
+          ? <button type="button" className="field-hint field-action" disabled={pending || Boolean(active || issue)} onClick={onPrepare}>Prepare shaders</button>
+          : <p className="field-hint">{runtime.cacheCompatibility}</p>}
+      </div>
     </section> : <Empty title="No compatible runtime found">Install an audited CNF or VIctory-xmem build to enable Play.</Empty>}
     <div className="play-bottom">
       <section className="panel last-session">
@@ -110,6 +128,5 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
         </details>
       </section>
     </div>
-    {graphicsSummary && <p className="current-mode">{graphicsSummary}</p>}
   </>
 }
