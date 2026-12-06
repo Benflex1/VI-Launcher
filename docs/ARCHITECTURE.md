@@ -4,7 +4,7 @@ The React webview renders a versioned capability descriptor and invokes typed Ta
 
 ## CNF v1.1.7-amd
 
-The pinned adapter uses the reviewed v1.1.7-amd wrappers and cache slot. The launcher disables the wrapper watchdog in GUI-owned sessions, verifies the direct scoped child of the foreground script, and applies the agreed pressure policy itself. The F8 recording toggle leaves F9 available for the performance overlay. Positive retained-mip budget overrides are excluded from CNF adapters. See the [runtime integration checklist](RUNTIME-INTEGRATION.md) for the agreed thresholds and remaining real-runtime checks.
+The pinned adapter uses the frozen v1.1.7-amd + PR #595 executable, reviewed wrappers and cache slot. Play checks the frozen FidelityFX SDK in its wrapper. The launcher checks the same SDK pins before exposing or starting Record. The launcher disables the wrapper watchdog in GUI-owned sessions, verifies the direct scoped child of the foreground script, and applies the agreed pressure policy itself. The F8 recording toggle leaves F9 available for the performance overlay. Positive retained-mip budget overrides are excluded from CNF adapters. See the [runtime integration checklist](RUNTIME-INTEGRATION.md) for the agreed thresholds and remaining real-runtime checks.
 
 ## v0.3 additions
 

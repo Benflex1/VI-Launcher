@@ -59,6 +59,17 @@ pub enum Preset {
     Custom,
 }
 
+impl Preset {
+    fn key(self) -> Option<&'static str> {
+        match self {
+            Self::Quality => Some("Quality"),
+            Self::Balanced => Some("Balanced"),
+            Self::Performance => Some("Performance"),
+            Self::Custom => None,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Settings {
@@ -86,6 +97,8 @@ pub struct Recording {
     pub binary: Option<String>,
     pub binary_hash: Option<String>,
     pub hotkey: Option<String>,
+    #[serde(default)]
+    pub required_files: BTreeMap<String, String>,
 }
 
 impl Recording {
@@ -97,7 +110,11 @@ impl Recording {
             (None, None) => true,
             _ => false,
         };
-        binary_valid && reviewed_script(&games.join(&self.wrapper), &self.hash).is_ok()
+        binary_valid
+            && reviewed_script(&games.join(&self.wrapper), &self.hash).is_ok()
+            && self.required_files.iter().all(|(path, hash)| {
+                hash_file(&games.join(path)).is_ok_and(|actual| &actual == hash)
+            })
     }
 }
 
@@ -267,15 +284,20 @@ impl Adapter {
     }
 
     pub fn defaults(&self) -> Settings {
-        Settings {
-            preset: Preset::Balanced,
-            mode: self.presets["Balanced"].clone(),
+        self.named_settings(Preset::Balanced)
+            .expect("adapter must define a Balanced preset")
+    }
+
+    pub fn named_settings(&self, preset: Preset) -> Option<Settings> {
+        Some(Settings {
+            preset,
+            mode: self.presets.get(preset.key()?)?.clone(),
             options: self
                 .options
                 .iter()
                 .map(|o| (o.id.clone(), o.default.clone()))
                 .collect(),
-        }
+        })
     }
 
     pub fn validate<'a>(&'a self, settings: &Settings) -> Result<&'a Mode, String> {
@@ -293,14 +315,11 @@ impl Adapter {
                 return Err(format!("Unsupported value for {id}"));
             }
         }
-        let preset = match settings.preset {
-            Preset::Quality => "Quality",
-            Preset::Balanced => "Balanced",
-            Preset::Performance => "Performance",
-            Preset::Custom => return Ok(mode),
-        };
-        let defaults = self.defaults();
-        if self.presets[preset] != settings.mode || settings.options != defaults.options {
+        if settings.preset != Preset::Custom
+            && self.named_settings(settings.preset).is_none_or(|named| {
+                named.mode != settings.mode || named.options != settings.options
+            })
+        {
             return Err(
                 "The named preset does not match these settings. Select Custom for overrides."
                     .into(),
@@ -462,6 +481,16 @@ mod tests {
         assert_eq!(recorder.hotkey.as_deref(), Some("F8"));
         assert_ne!(recorder.hash, amd.wrapper_hash);
         assert!(amd.cache_root.ends_with("/cache-v117-amd"));
+        let defaults = amd.defaults();
+        let mode = amd.validate(&defaults).unwrap();
+        assert_eq!(mode.id, "1440p-fg-qual");
+        assert_eq!(defaults.options["display"], "borderless");
+        assert_eq!(defaults.options["console"], "series-x");
+        assert_eq!(defaults.options["exposure"], "1");
+        assert_eq!(defaults.options["fg-generator"], "fsr");
+        assert_eq!(defaults.options["sparse"], "0");
+        assert_eq!(defaults.options["alias"], "1");
+        assert!(recorder.modes.contains(&mode.id));
         assert!(
             roster
                 .iter()
@@ -471,5 +500,30 @@ mod tests {
                     .iter()
                     .all(|option| !option.env.contains("KEPT_MIPS")))
         );
+    }
+
+    #[test]
+    fn recording_rejects_missing_or_changed_sdk_files() {
+        let games = tempfile::tempdir().unwrap();
+        let wrapper = games.path().join("record.sh");
+        fs::write(&wrapper, b"#!/usr/bin/bash\n").unwrap();
+        let sdk = games.path().join("sdk.dll");
+        fs::write(&sdk, b"reviewed recording SDK").unwrap();
+        let recording = Recording {
+            wrapper: "record.sh".into(),
+            hash: hash_file(&wrapper).unwrap(),
+            modes: vec![],
+            unsupported_options: vec![],
+            victory_recorder: false,
+            binary: None,
+            binary_hash: None,
+            hotkey: None,
+            required_files: [("sdk.dll".into(), hash_file(&sdk).unwrap())].into(),
+        };
+        assert!(recording.available(games.path()));
+        fs::write(&sdk, b"changed").unwrap();
+        assert!(!recording.available(games.path()));
+        fs::remove_file(sdk).unwrap();
+        assert!(!recording.available(games.path()));
     }
 }

@@ -2,7 +2,7 @@
 
 VI Launcher is a Linux desktop app for the audited CNF and VIctory-xmem wrappers under `~/Games`. It includes runtime-specific graphics settings, session supervision, save recovery, recording management and a guided update workflow. The Play page uses original Miami-inspired artwork. Its Minimize action uses the system tray if a StatusNotifier watcher is available.
 
-v0.3.1 adds the reviewed CNF v1.1.7-amd Play and Record adapter, F8 recording controls and the coordinated in-launcher memory watchdog. Actual GPU validation remains on the runtime integration checklist.
+v0.3.2 pins the frozen CNF v1.1.7-amd + PR #595 Play and Record artifacts. The default uses 1440p borderless, Series X, FSR Quality with 2× FSR frame generation, and the dark-scene exposure fix. Live gameplay validation remains on the runtime integration checklist.
 
 ## Install on CachyOS or Arch
 
@@ -17,7 +17,7 @@ VI_LAUNCHER_MOCK=1 vi-launcher
 To install the built x86_64 package from the repository directory:
 
 ```bash
-sudo pacman -U ./vi-launcher-0.3.1-1-x86_64.pkg.tar.zst
+sudo pacman -U ./vi-launcher-0.3.2-1-x86_64.pkg.tar.zst
 VI_LAUNCHER_MOCK=1 vi-launcher
 ```
 

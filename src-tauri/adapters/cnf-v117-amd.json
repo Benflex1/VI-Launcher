@@ -2,13 +2,13 @@
   "version": 1,
   "id": "cnf-v117-amd",
   "family": "Cnf",
-  "name": "CNF v1.1.7-amd",
-  "revision": "edc9319 + reviewed RDNA3 fixes",
-  "provenance": "gamingwithhomie/larp · edc9319 · larp-amd fixes 19bb0d2 and 750aabb · PR #600 and local recording/exposure patches",
+  "name": "CNF v1.1.7-amd + PR #595",
+  "revision": "edc9319 · 2026-12-06 freeze",
+  "provenance": "gamingwithhomie/larp · edc9319160855d5b7832f6d1e65ccda68a37a024 · CNF freeze manifest · PR #595, PR #600, selective RDNA3 and local patches",
   "wrapper": "cnf-eval/runtime/launch-cnf-v117.sh",
-  "wrapperHash": "10de24364a5fef2948e8bc72801bccf4464fb4e78a29922d1b24d6793f2d850c",
+  "wrapperHash": "abe19e8dd44d289f35abc813f7eb682fa599b87ad8483aa1f41070c2183e80f1",
   "binary": "cnf-eval/runtime/app-cnf-v117-amd/larp-v117-amd.exe",
-  "binaryHash": "25e3b569f75ab21ac79fcf4fb23a9b7f223d525f406675b26af20f2d2399fece",
+  "binaryHash": "713c40fdacef1ebfdb67c621c375427e64ddc5e9518fbe1a58f20f607957a9b8",
   "cacheRoot": "cnf-eval/runtime/state/cache-v117-amd",
   "cacheCompatibility": "CNF v1.1.7-amd · cache-v117-amd",
   "profile": "cnf",
@@ -57,7 +57,7 @@
   ],
   "presets": {
     "Quality": "1440p-fsr-qual",
-    "Balanced": "1440p-fg-bal",
+    "Balanced": "1440p-fg-qual",
     "Performance": "1080p-fg"
   },
   "options": [
@@ -130,7 +130,7 @@
       "label": "FSR dark-scene fix",
       "description": "Disables FSR auto-exposure and uses the wrapper’s fixed pre-exposure.",
       "env": "CNF_FSR_DARK_FIX",
-      "default": "0",
+      "default": "1",
       "values": {
         "0": "Off",
         "1": "On"
@@ -168,7 +168,7 @@
   ],
   "recording": {
     "wrapper": "cnf-eval/runtime/launch-cnf-record.sh",
-    "hash": "1206a0b7eae87701f51b5c8829cb89376f1a2c98540199fc7a7e6121b5e19605",
+    "hash": "51425f7388cd99d51f6363ace244fe10cff081a65bfb4b3b33ffa8163c07371a",
     "modes": [
       "1440p-fg-qual",
       "1440p-fsr-qual",
@@ -180,7 +180,12 @@
       "fg-generator",
       "stream-budget"
     ],
-    "hotkey": "F8"
+    "hotkey": "F8",
+    "requiredFiles": {
+      "victory-amd/fidelityfx/amd_fidelityfx_loader_dx12.dll": "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+      "victory-amd/fidelityfx/amd_fidelityfx_upscaler_dx12.dll": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+      "victory-amd/fidelityfx/amd_fidelityfx_framegeneration_dx12.dll": "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"
+    }
   },
   "cnfMemoryWatchdog": true
 }

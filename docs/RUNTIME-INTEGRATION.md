@@ -1,8 +1,14 @@
 # Real-runtime integration checklist
 
-v0.3.1 was verified with synthetic workloads only. Run the following checks after GPU access is available and the runtime agent has released the test window. Use disposable save profiles and isolated caches for fault injection.
+v0.3.2 integrates the 2026-12-06 CNF v1.1.7-amd + PR #595 freeze. The binary, Play wrapper, Record wrapper, standalone watchdog and three FidelityFX DLLs matched the freeze checksums. The launcher pins the executable and both wrappers and checks the SDK files before enabling Record. Play verifies its SDK in the wrapper. The freeze identifies upstream base `edc9319160855d5b7832f6d1e65ccda68a37a024` and the local patches.
 
-The current CNF Play wrapper, Record wrapper and executable differ from the hashes in the released adapter. The launcher blocks those operations for mismatched files. Review the current artifacts and their dependencies with the runtime agent before approving a new adapter pin, or use a separately retained copy of the exact reviewed artifacts. A matching checksum identifies reviewed bytes. Trust also depends on the review of those bytes, their provenance and their execution environment.
+The installed runtime was discovered with an eligible Play wrapper, an F8 Record entry and a populated shader cache. The sandbox probe ran against the real read-only game and dependency mounts with temporary writable state. It reported loopback-only networking, a read-only game mount, the PulseAudio socket and 86 shader replacements in each heap variant. No readable controller was attached during the probe. The GUI-owned watchdog settings and F8/F9 behavior were reviewed statically. Actual hotkeys and watchdog shutdown remain manual tests.
+
+Repeat the read-only discovery check from the launcher repository with the frozen CNF install under `~/Games`:
+
+```bash
+cargo test --locked --manifest-path src-tauri/Cargo.toml frozen_cnf_read_only_discovery -- --ignored --nocapture
+```
 
 ## Locking and watchdog handoff
 
@@ -15,11 +21,13 @@ For a new audited benchmark or shader recipe, use a foreground wrapper that hold
 ## Checklist
 
 - [x] Confirm the shared flock path, lock ordering and watchdog ownership with the runtime agent.
-- [ ] Reserve the GPU test window before validation.
-- [ ] Before launching from the installed package, verify each candidate's wrapper and executable against the reviewed adapter. Confirm a mismatch blocks both Play and Record. Verify sandbox isolation with the approved probe, including network isolation, read-only game mounts, writable mount boundaries, device exposure, cgroup memory limits and swap limits.
+- [x] Verify discovery, the frozen hashes and sandbox probe output without starting gameplay. Confirm the shared lock rejects another owner and that the wrapper refuses a held CNF family lock.
+- [ ] Reserve the GPU test window before gameplay validation. Use disposable save profiles and isolated caches for fault injection.
+- [ ] Confirm the installed package rejects a tampered wrapper, executable or recording SDK using a disposable test install. During real Play and Record, verify writable mount boundaries, device exposure, cgroup memory limits and swap limits.
 - [ ] Review larp-amd or any other fork’s exact source provenance, build inputs, build recipe and wrapper. Verify offline game networking, read-only game mounts, device exposure, cgroup limits and isolated writable state. Register only after review.
 - [ ] For an update, record an exact source commit and independent audit report in the bundled adapter, pin the wrapper and executable, and check matching cache provenance. Verify a structurally valid but unmatched artifact stays staged.
 - [ ] Verify CNF and VIctory Play with the expected preset, actual render/output dimensions, preserved shader caches and the pre-session save snapshot. Confirm the snapshot is reused only while its bytes match.
+- [ ] Follow the CNF freeze manifest's manual scenarios for driving and streaming, particles and transparencies, night exposure, and RT effects. Record any device-removed errors near the VRAM target. The manifest documents residual PR #595 risks when memory crosses that target or a texture uses a dedicated allocation.
 - [ ] Exercise simultaneous GUI and external commands in both directions. Check gameplay, cache preparation, benchmark, update and save operations all contend on the shared lease. Test legacy lock contention and two runtime families.
 - [ ] Kill a lease owner and verify acquisition works on the same lock file once all owners exit. Terminate the launcher during startup and during an active run, then reopen it. If work survives, verify the family lock or process scan blocks new work and save restoration until cleanup completes. Verify the reopened launcher leaves surviving work under its existing owner. Audit scope cleanup and the loss of GUI watchdog coverage after a forced launcher exit.
 - [ ] Validate graceful normal Stop, Stop while a runtime is starting and escalation on an owned stubborn process. Verify an unrelated game or shell stays untouched and the shared lease releases after cleanup.

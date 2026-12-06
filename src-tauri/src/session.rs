@@ -771,7 +771,10 @@ impl Active {
                         );
                     }
                     if !rec.available(games) {
-                        return Err("The recording wrapper or executable changed".into());
+                        return Err(
+                            "A reviewed recording wrapper, executable or dependency is missing or changed"
+                                .into(),
+                        );
                     }
                     let profile = storage::checked_dir(games, Path::new(&adapter.save_path))
                         .map_err(|_| "Recording requires an initialized save profile")?;

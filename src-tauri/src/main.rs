@@ -160,12 +160,10 @@ impl Engine {
                         .entry(id.clone())
                         .or_insert_with(|| value.clone());
                 }
-            }
-            if prefs
-                .settings
-                .get(&adapter.id)
-                .is_none_or(|s| adapter.validate(s).is_err())
-            {
+                if adapter.validate(current).is_err() {
+                    *current = adapter.named_settings(current.preset).unwrap_or(defaults);
+                }
+            } else {
                 prefs.settings.insert(adapter.id.clone(), defaults);
             }
         }
@@ -940,6 +938,28 @@ mod tests {
     use adapters::Preset;
 
     #[test]
+    #[ignore = "requires the local frozen CNF installation; reads metadata only"]
+    fn frozen_cnf_read_only_discovery() {
+        let games = PathBuf::from(std::env::var_os("HOME").unwrap()).join("Games");
+        let detected = Engine::detect(&games, false, &mut Preferences::default());
+        let adapter = detected.iter().find(|a| a.id == "cnf-v117-amd").unwrap();
+        let view = adapter.view(&games);
+        assert_eq!(view.hash.as_deref(), Some(view.expected_hash));
+        assert_eq!(view.launch_issue, None);
+        assert_eq!(view.cache, "Present");
+        assert_eq!(view.recording_hotkey, Some("F8"));
+        assert!(
+            view.recording_modes
+                .iter()
+                .any(|mode| mode == "1440p-fg-qual")
+        );
+        println!(
+            "{} discovered with its verified executable, Play and Record wrappers, recording SDK and populated cache",
+            view.name
+        );
+    }
+
+    #[test]
     fn all_adapters_validate_defaults_and_reject_unknown_parameters() {
         for adapter in adapters::roster(false) {
             let mut config = adapter.defaults();
@@ -951,6 +971,31 @@ mod tests {
             config.mode = "probe".into();
             assert!(adapter.validate(&config).is_err());
         }
+    }
+
+    #[test]
+    fn cnf_freeze_refreshes_defaults_without_changing_the_chosen_preset() {
+        let games = tempfile::tempdir().unwrap();
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|a| a.id == "cnf-v117-amd")
+            .unwrap();
+        let wrapper = games.path().join(&adapter.wrapper);
+        fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+        fs::write(wrapper, b"discovery fixture").unwrap();
+        let mut prefs = Preferences::default();
+        let mut old = adapter.defaults();
+        old.preset = Preset::Performance;
+        old.mode = "1080p-fg".into();
+        old.options.insert("exposure".into(), "0".into());
+        prefs.settings.insert(adapter.id.clone(), old);
+
+        Engine::detect(games.path(), false, &mut prefs);
+
+        let saved = &prefs.settings[&adapter.id];
+        assert_eq!(saved.preset, Preset::Performance);
+        assert_eq!(saved.options["exposure"], "1");
+        assert_eq!(adapter.validate(saved).unwrap().id, "1080p-fg");
     }
 
     #[test]
