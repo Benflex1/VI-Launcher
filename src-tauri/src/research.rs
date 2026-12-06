@@ -464,6 +464,97 @@ pub fn staged(family: Family, app: &Path) -> Result<Vec<Staged>, String> {
         .collect())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedUsage {
+    pub group: String,
+    pub revision: String,
+    pub bytes: u64,
+    pub built: bool,
+}
+
+/// Lists every downloaded revision in every update group with its archive and workspace size.
+pub fn staged_usage(
+    app: &Path,
+    seen: &mut std::collections::HashSet<(u64, u64)>,
+) -> Vec<StagedUsage> {
+    let Ok(root) = storage::checked_dir(app, Path::new("updates")) else {
+        return vec![];
+    };
+    let mut result = vec![];
+    for group in fs::read_dir(&root).into_iter().flatten().flatten() {
+        let Some(name) = group.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !storage::id(&name) || !group.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        for entry in fs::read_dir(group.path()).into_iter().flatten().flatten() {
+            let path = entry.path();
+            let Some(revision) = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .filter(|stem| is_sha(stem) && path.extension().is_some_and(|ext| ext == "json"))
+            else {
+                continue;
+            };
+            let mut bytes = 0;
+            for part in [
+                format!("{revision}.json"),
+                format!("{revision}.tar.gz"),
+                revision.into(),
+            ] {
+                let part = group.path().join(part);
+                if fs::symlink_metadata(&part).is_ok() {
+                    bytes += storage::disk_usage(&part, seen).bytes;
+                }
+            }
+            result.push(StagedUsage {
+                group: name.clone(),
+                revision: revision.into(),
+                bytes,
+                built: storage::checked_dir(&group.path(), &Path::new(revision).join("output"))
+                    .is_ok_and(|output| storage::regular_file(&output.join("runtime.exe")).is_ok()),
+            });
+        }
+    }
+    result.sort_by_key(|a| std::cmp::Reverse(a.bytes));
+    result
+}
+
+/// Deletes a downloaded revision: its metadata, source archive and build workspace.
+/// Activated runtimes live in the reviewed install tree, so this never affects them.
+pub fn delete_staged(app: &Path, group: &str, revision: &str) -> Result<(), String> {
+    checked_revision(revision)?;
+    if !storage::id(group) {
+        return Err("Invalid update group".into());
+    }
+    let dir =
+        storage::checked_dir(app, &Path::new("updates").join(group)).map_err(|e| e.to_string())?;
+    let _lock = storage::lock(&dir.join("updates.lock"))
+        .map_err(|_| "Another update operation is active")?;
+    let workspace = dir.join(revision);
+    match fs::symlink_metadata(&workspace) {
+        Ok(_) => storage::remove_tree(&dir, revision).map_err(|e| e.to_string())?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    for file in [format!("{revision}.tar.gz"), format!("{revision}.json")] {
+        match fs::symlink_metadata(dir.join(&file)) {
+            Ok(meta) if meta.is_file() => {
+                fs::remove_file(dir.join(&file)).map_err(|e| e.to_string())?
+            }
+            Ok(_) => return Err("Unexpected entry in the update directory".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+    storage::sweep_trash(&dir);
+    fs::File::open(&dir)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|e| e.to_string())
+}
+
 pub fn stage(family: Family, revision: &str, app: &Path) -> Result<Staged, String> {
     let (repo, group) = update_group(family, app)?;
     checked_revision(revision)?;
@@ -620,6 +711,29 @@ pub fn validate_candidate(family: Family, revision: &str, app: &Path) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deleting_a_staged_revision_removes_only_that_revision() {
+        let dir = tempfile::tempdir().unwrap();
+        let group = dir.path().join("updates/mock");
+        let (keep, drop) = ("a".repeat(40), "b".repeat(40));
+        for revision in [&keep, &drop] {
+            fs::create_dir_all(group.join(revision).join("output")).unwrap();
+            fs::write(group.join(revision).join("output/runtime.exe"), b"MZ").unwrap();
+            fs::write(group.join(format!("{revision}.tar.gz")), b"src").unwrap();
+            fs::write(group.join(format!("{revision}.json")), b"{}").unwrap();
+        }
+        let listed = staged_usage(dir.path(), &mut Default::default());
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().all(|item| item.built && item.group == "mock"));
+        assert!(delete_staged(dir.path(), "..", &drop).is_err());
+        assert!(delete_staged(dir.path(), "mock", "../x").is_err());
+        delete_staged(dir.path(), "mock", &drop).unwrap();
+        let listed = staged_usage(dir.path(), &mut Default::default());
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].revision, keep);
+        assert!(!group.join(&drop).exists() && !group.join(format!("{drop}.tar.gz")).exists());
+    }
     #[test]
     fn cnf_import_prefers_real_fps_and_retains_missing_conditions() {
         let fixture = serde_json::json!({"segment_done": true, "errors": 0, "preset": "1080p-fg",

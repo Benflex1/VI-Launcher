@@ -54,6 +54,8 @@ export type Setup = {
   runtimes: Runtime[]
   discovered: { name: string; kind: string; path: string }[]
   health: [string, boolean][]
+  snapshotLimit: number
+  snapshotLimits: number[]
 }
 export type Metrics = {
   realFps: number | null
@@ -155,6 +157,16 @@ export type Inventory = { files: number; bytes: number }
 export type Profile = { id: string; runtime: string[]; isolated: boolean; available: boolean; inventory: Inventory | null }
 export type Backup = { id: string; profile: string; created: number; reason: string; inventory: Inventory }
 export type BackupFile = { name: string; bytes: number }
+export type StagedUsage = { group: string; revision: string; bytes: number; built: boolean }
+export type FolderUsage = { name: string; path: string; bytes: number; complete: boolean; uses: string[] }
+export type DiskUsage = {
+  scanned: number
+  dataPath: string
+  launcher: { id: string; label: string; bytes: number }[]
+  updates: StagedUsage[]
+  gamesPath: string
+  games: FolderUsage[]
+}
 export type Benchmark = {
   id: string
   suite: 'Victory' | 'CNF'
@@ -203,6 +215,10 @@ export const api = {
   inspect: (id: string) => invoke<BackupFile[]>('inspect_backup', { id }),
   backup: (profile: string) => invoke<Backup>('create_backup', { profile }),
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),
+  deleteBackup: (id: string) => invoke<Backup>('delete_backup', { id, confirmation: id }),
+  snapshotLimit: (limit: number) => invoke<number>('set_snapshot_limit', { limit }),
+  diskUsage: () => invoke<DiskUsage>('disk_usage'),
+  deleteStaged: (group: string, revision: string) => invoke<void>('delete_staged_update', { group, revision }),
   benchmarks: () => invoke<Benchmark[]>('saved_benchmarks'),
   artifacts: () => invoke<Artifact[]>('saved_artifacts'),
   archiveRecording: (id: string, archived: boolean) => invoke<void>('archive_recording', { id, archived }),

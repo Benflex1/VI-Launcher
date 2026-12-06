@@ -312,7 +312,7 @@ fn tree_digest(path: &Path) -> io::Result<String> {
 pub fn ensure_session_backup(app: &Path, source: &Path, profile: &str) -> io::Result<()> {
     let last = backups(app)
         .into_iter()
-        .find(|snapshot| snapshot.profile == profile && snapshot.reason == "Before session");
+        .find(|snapshot| snapshot.profile == profile && snapshot.reason == AUTOMATIC_REASON);
     if let Some(snapshot) = last
         && let Some(digest) = snapshot.digest
     {
@@ -322,7 +322,7 @@ pub fn ensure_session_backup(app: &Path, source: &Path, profile: &str) -> io::Re
             return Ok(());
         }
     }
-    backup(app, source, profile, "Before session").map(|_| ())
+    backup(app, source, profile, AUTOMATIC_REASON).map(|_| ())
 }
 
 pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Result<Backup> {
@@ -356,6 +356,118 @@ pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Res
     fs::rename(temp.path(), root.join(&metadata.id))?;
     File::open(&root)?.sync_all()?;
     Ok(metadata)
+}
+
+/// Reason recorded on snapshots taken automatically before a session. Only these are pruned.
+pub const AUTOMATIC_REASON: &str = "Before session";
+const TRASH_PREFIX: &str = ".trash-";
+
+/// Removes a real directory below `parent`. The directory first moves to a hidden trash name,
+/// so an interrupted removal never leaves a half-deleted entry that looks valid.
+pub fn remove_tree(parent: &Path, name: &str) -> io::Result<()> {
+    if !id(name) || !fs::symlink_metadata(parent)?.is_dir() {
+        return Err(io::Error::other("Unsafe removal target"));
+    }
+    if !fs::symlink_metadata(parent.join(name))?.is_dir() {
+        return Err(io::Error::other("Expected a real directory"));
+    }
+    let trash = parent.join(format!("{TRASH_PREFIX}{name}"));
+    fs::rename(parent.join(name), &trash)?;
+    File::open(parent)?.sync_all()?;
+    // std's remove_dir_all never follows symbolic links.
+    fs::remove_dir_all(&trash)
+}
+
+/// Finishes removals that a crash or power loss interrupted.
+pub fn sweep_trash(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .and_then(|name| name.strip_prefix(TRASH_PREFIX))
+            .is_some_and(id)
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+pub fn delete_backup(app: &Path, key: &str) -> io::Result<Backup> {
+    if !id(key) {
+        return Err(io::Error::other("Invalid backup ID"));
+    }
+    let root = checked_dir(app, Path::new("backups"))?;
+    let base = checked_dir(&root, Path::new(key))?;
+    let metadata: Backup = json(&base.join("metadata.json"))?;
+    if metadata.id != key {
+        return Err(io::Error::other(
+            "Backup metadata does not match the selected snapshot",
+        ));
+    }
+    remove_tree(&root, key)?;
+    Ok(metadata)
+}
+
+/// Keeps the newest `keep` automatic snapshots of `profile` and deletes older ones.
+/// Manual backups and pre-restore safety copies are never touched.
+pub fn prune_automatic(app: &Path, profile: &str, keep: usize) -> io::Result<usize> {
+    let stale: Vec<_> = backups(app)
+        .into_iter()
+        .filter(|backup| backup.profile == profile && backup.reason == AUTOMATIC_REASON)
+        .skip(keep.max(1))
+        .collect();
+    for backup in &stale {
+        delete_backup(app, &backup.id)?;
+    }
+    Ok(stale.len())
+}
+
+#[derive(Default, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub bytes: u64,
+    pub complete: bool,
+}
+
+/// Allocated size of a tree, like `du`. Never follows symbolic links and counts each
+/// hard-linked file once across every call that shares `seen`.
+pub fn disk_usage(path: &Path, seen: &mut std::collections::HashSet<(u64, u64)>) -> Usage {
+    let mut usage = Usage {
+        bytes: 0,
+        complete: true,
+    };
+    let mut pending = vec![path.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let Ok(metadata) = fs::symlink_metadata(&current) else {
+            usage.complete = false;
+            continue;
+        };
+        if !metadata.is_dir()
+            && metadata.nlink() > 1
+            && !seen.insert((metadata.dev(), metadata.ino()))
+        {
+            continue;
+        }
+        usage.bytes = usage.bytes.saturating_add(metadata.blocks() * 512);
+        if metadata.is_dir() {
+            match fs::read_dir(&current) {
+                Ok(entries) => {
+                    for entry in entries {
+                        match entry {
+                            Ok(entry) => pending.push(entry.path()),
+                            Err(_) => usage.complete = false,
+                        }
+                    }
+                }
+                Err(_) => usage.complete = false,
+            }
+        }
+    }
+    usage
 }
 
 #[derive(Serialize)]
@@ -567,6 +679,75 @@ mod tests {
                 .contains("checksum")
         );
         assert_eq!(fs::read(saves.join("slot")).unwrap(), b"live");
+    }
+
+    #[test]
+    fn pruning_keeps_newest_automatic_snapshots_and_every_manual_backup() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let saves = dir.path().join("saves");
+        fs::create_dir(&saves).unwrap();
+        let manual = backup(&app, &saves, "primary", "Manual backup").unwrap();
+        let other = backup(&app, &saves, "other", AUTOMATIC_REASON).unwrap();
+        for index in 0..4 {
+            fs::write(saves.join("slot"), index.to_string()).unwrap();
+            backup(&app, &saves, "primary", AUTOMATIC_REASON).unwrap();
+        }
+        // Same-second snapshots sort by ID, so derive the expected order from the listing.
+        let order: Vec<_> = backups(&app)
+            .into_iter()
+            .filter(|b| b.profile == "primary" && b.reason == AUTOMATIC_REASON)
+            .map(|b| b.id)
+            .collect();
+        assert_eq!(prune_automatic(&app, "primary", 2).unwrap(), 2);
+        let left: Vec<_> = backups(&app).into_iter().map(|b| b.id).collect();
+        assert!(left.contains(&manual.id) && left.contains(&other.id));
+        assert!(left.contains(&order[0]) && left.contains(&order[1]));
+        assert!(!left.contains(&order[2]) && !left.contains(&order[3]));
+        // A limit of zero still keeps the newest snapshot.
+        assert_eq!(prune_automatic(&app, "primary", 0).unwrap(), 1);
+    }
+
+    #[test]
+    fn deleting_a_backup_rejects_links_and_traversal_and_sweeps_trash() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let saves = dir.path().join("saves");
+        fs::create_dir(&saves).unwrap();
+        fs::write(saves.join("slot"), b"keep").unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("precious"), b"x").unwrap();
+        private_dir(&app.join("backups")).unwrap();
+        symlink(&outside, app.join("backups").join("1-link")).unwrap();
+        assert!(delete_backup(&app, "1-link").is_err());
+        assert!(delete_backup(&app, "../outside").is_err());
+        assert!(outside.join("precious").exists());
+        let snapshot = backup(&app, &saves, "primary", "Manual backup").unwrap();
+        delete_backup(&app, &snapshot.id).unwrap();
+        assert!(backups(&app).is_empty());
+        assert!(saves.join("slot").exists());
+        let leftover = app.join("backups").join(".trash-1-stale");
+        fs::create_dir_all(leftover.join("data")).unwrap();
+        sweep_trash(&app.join("backups"));
+        assert!(!leftover.exists());
+        assert!(app.join("backups/1-link").exists());
+    }
+
+    #[test]
+    fn disk_usage_counts_hard_links_once_and_skips_symlink_targets() {
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path().join("tree");
+        fs::create_dir(&tree).unwrap();
+        fs::write(tree.join("a"), vec![1u8; 64 * 1024]).unwrap();
+        let single = disk_usage(&tree, &mut Default::default()).bytes;
+        fs::hard_link(tree.join("a"), tree.join("b")).unwrap();
+        let big = dir.path().join("big");
+        fs::write(&big, vec![1u8; 1024 * 1024]).unwrap();
+        symlink(&big, tree.join("link")).unwrap();
+        let usage = disk_usage(&tree, &mut Default::default());
+        assert!(usage.complete);
+        assert!(usage.bytes >= 64 * 1024 && usage.bytes < single + 8192);
     }
 
     #[test]

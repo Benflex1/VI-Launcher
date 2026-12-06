@@ -284,6 +284,29 @@ pub fn reviewed_script(path: &Path, expected: &str) -> Result<Vec<u8>, String> {
 }
 
 impl Adapter {
+    /// Every runtime-relative path this adapter reads or writes.
+    pub fn paths(&self) -> Vec<&str> {
+        let mut paths = vec![
+            self.wrapper.as_str(),
+            self.binary.as_str(),
+            self.cache_root.as_str(),
+            self.save_path.as_str(),
+        ];
+        paths.extend(self.marker.iter().map(|marker| marker.path.as_str()));
+        if let Some(recording) = &self.recording {
+            paths.push(&recording.wrapper);
+            paths.extend(recording.binary.as_deref());
+            paths.extend(recording.required_files.keys().map(String::as_str));
+        }
+        paths.extend(
+            [&self.benchmark, &self.shader_preparation]
+                .into_iter()
+                .flatten()
+                .map(|task| task.wrapper.as_str()),
+        );
+        paths
+    }
+
     pub fn task(&self, kind: crate::session::LaunchKind) -> Option<&TaskSpec> {
         use crate::session::LaunchKind;
         match kind {

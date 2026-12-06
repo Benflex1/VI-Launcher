@@ -1,6 +1,6 @@
-import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react'
+import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type Backup, type BackupFile, type Candidate, type Profile, type Setup, type Runtime, type Staged, type Upstream } from '@/lib/api'
+import { api, type Backup, type BackupFile, type Candidate, type DiskUsage, type Profile, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
 import { Button } from './ui/button'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, Row, Select, type Run } from './shared'
 
@@ -46,14 +46,16 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
   </>
 }
 
-export function SavesPage({ pending, running, run }: {
-  pending: boolean; running: boolean; run: Run
+type SaveAction = { kind: 'restore' | 'delete'; backup: Backup }
+
+export function SavesPage({ setup, pending, running, run, onSetup }: {
+  setup: Setup; pending: boolean; running: boolean; run: Run; onSetup: () => Promise<void>
 }) {
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [backups, setBackups] = useState<Backup[]>([])
   const [ready, setReady] = useState(false)
   const [problem, setProblem] = useState('')
-  const [item, setItem] = useState<Backup | null>(null)
+  const [action, setAction] = useState<SaveAction | null>(null)
   const [files, setFiles] = useState<Record<string, BackupFile[]>>({})
   const dialog = useRef<HTMLDialogElement>(null)
   const refresh = async () => {
@@ -64,12 +66,13 @@ export function SavesPage({ pending, running, run }: {
   }
   useEffect(() => { void refresh().catch(error => setProblem(String(error))) }, [])
   useEffect(() => {
-    if (item && !dialog.current?.open) dialog.current?.showModal()
-  }, [item])
-  const close = () => { dialog.current?.close(); setItem(null) }
+    if (action && !dialog.current?.open) dialog.current?.showModal()
+  }, [action])
+  const close = () => { dialog.current?.close(); setAction(null) }
+  const automatic = backups.filter(backup => backup.reason === 'Before session').length
 
   return <>
-    <Header title="Saves" description="Profile snapshots and recovery" actions={
+    <Header title="Saves" description="Profile snapshots, recovery and disk usage" actions={
       <Button variant="outline" onClick={() => void run(refresh)} disabled={pending}><RefreshCw /> Refresh</Button>
     } />
     {problem && <Notice error>{problem}</Notice>}
@@ -89,6 +92,21 @@ export function SavesPage({ pending, running, run }: {
     </section>
     <section className="panel padded">
       <div className="section-title"><h2>Backups</h2></div>
+      <Row title="Automatic snapshots" description={`Kept per save profile before each session. Manual backups and pre-restore copies are never removed automatically. ${automatic} automatic ${automatic === 1 ? 'snapshot' : 'snapshots'} stored.`}>
+        <Select aria-label="Automatic snapshots to keep" value={setup.snapshotLimit} disabled={pending}
+          onChange={event => {
+            const limit = Number(event.target.value)
+            void run(async () => {
+              await api.snapshotLimit(limit)
+              await onSetup()
+              await refresh()
+            }, running
+              ? `Keeping the last ${limit}. Older snapshots are removed when the next session starts.`
+              : `Keeping the last ${limit} automatic snapshots`)
+          }}>
+          {setup.snapshotLimits.map(limit => <option key={limit} value={limit}>Keep last {limit}</option>)}
+        </Select>
+      </Row>
       {backups.map(backup => <details className="backup" key={backup.id}>
         <summary><span><strong>{backup.profile}</strong><small>{backup.reason} · {formatDate(backup.created)}</small></span><span>{formatBytes(backup.inventory.bytes)}</span></summary>
         <div className="flat-row">
@@ -98,7 +116,8 @@ export function SavesPage({ pending, running, run }: {
               const contents = await api.inspect(backup.id)
               setFiles(current => ({ ...current, [backup.id]: contents }))
             })}>Inspect files</Button>
-            <Button size="sm" variant="outline" disabled={pending || running || !profiles.some(profile => profile.id === backup.profile && profile.available)} onClick={() => setItem(backup)}><RotateCcw /> Restore</Button>
+            <Button size="sm" variant="ghost" disabled={pending || running} onClick={() => setAction({ kind: 'delete', backup })}><Trash2 /> Delete</Button>
+            <Button size="sm" variant="outline" disabled={pending || running || !profiles.some(profile => profile.id === backup.profile && profile.available)} onClick={() => setAction({ kind: 'restore', backup })}><RotateCcw /> Restore</Button>
           </div>
         </div>
         {files[backup.id] && <ul className="backup-files" aria-label="Backup contents">
@@ -109,21 +128,109 @@ export function SavesPage({ pending, running, run }: {
       </details>)}
       {!backups.length && <Empty title={ready ? 'No backups yet' : 'Reading backups…'} />}
     </section>
-    <dialog ref={dialog} onClose={() => setItem(null)} className="confirm-dialog">
-      {item && <>
-        <h2>Restore {item.profile}?</h2>
-        <p>Restore the snapshot from {formatDate(item.created)}. VI Launcher will back up the current profile before replacing its contents.</p>
+    <DiskUsagePanel pending={pending} running={running} run={run} />
+    <dialog ref={dialog} onClose={() => setAction(null)} className="confirm-dialog">
+      {action?.kind === 'restore' && <>
+        <h2>Restore {action.backup.profile}?</h2>
+        <p>Restore the snapshot from {formatDate(action.backup.created)}. VI Launcher will back up the current profile before replacing its contents.</p>
         <div className="actions">
           <Button variant="outline" onClick={close} autoFocus>Cancel</Button>
           <Button variant="danger" disabled={pending || running} onClick={() => void run(async () => {
-            await api.restore(item.profile, item.id)
+            await api.restore(action.backup.profile, action.backup.id)
             close()
             await refresh()
           }, 'Profile restored')}>Confirm restore</Button>
         </div>
       </>}
+      {action?.kind === 'delete' && <>
+        <h2>Delete this backup?</h2>
+        <p>{action.backup.profile} · {action.backup.reason} · {formatDate(action.backup.created)} · {formatBytes(action.backup.inventory.bytes)}. The snapshot is removed permanently. Your live saves are not changed.</p>
+        <div className="actions">
+          <Button variant="outline" onClick={close} autoFocus>Cancel</Button>
+          <Button variant="danger" disabled={pending || running} onClick={() => void run(async () => {
+            await api.deleteBackup(action.backup.id)
+            close()
+            await refresh()
+          }, 'Backup deleted')}>Delete backup</Button>
+        </div>
+      </>}
     </dialog>
   </>
+}
+
+function DiskUsagePanel({ pending, running, run }: { pending: boolean; running: boolean; run: Run }) {
+  const [usage, setUsage] = useState<DiskUsage | null>(null)
+  const [scanning, setScanning] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [target, setTarget] = useState<StagedUsage | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    if (target && !dialog.current?.open) dialog.current?.showModal()
+  }, [target])
+  const close = () => { dialog.current?.close(); setTarget(null) }
+  // Scanning reads hundreds of thousands of entries, so it runs outside the shared busy state.
+  const scan = async () => {
+    setScanning(true)
+    setProblem('')
+    try { setUsage(await api.diskUsage()) } catch (error) { setProblem(String(error)) } finally { setScanning(false) }
+  }
+  const largest = Math.max(1, ...(usage?.games.map(folder => folder.bytes) ?? []))
+  const launcherTotal = usage?.launcher.reduce((sum, item) => sum + item.bytes, 0) ?? 0
+  const gamesTotal = usage?.games.reduce((sum, item) => sum + item.bytes, 0) ?? 0
+
+  return <section className="panel padded disk-usage">
+    <div className="section-title"><h2><HardDrive size={18} /> Disk usage</h2>
+      <BusyButton size="sm" variant="outline" busy={scanning} onClick={() => void scan()}>{scanning ? 'Scanning…' : usage ? <><RefreshCw /> Scan again</> : 'Scan disk usage'}</BusyButton>
+    </div>
+    {problem && <Notice error>{problem}</Notice>}
+    {!usage && !scanning && <Empty title="Not scanned yet">Measures launcher data and every folder in your games directory. Nothing is changed.</Empty>}
+    {!usage && scanning && <Empty title="Measuring folders…">Large runtime folders can take a few seconds.</Empty>}
+    {usage && <>
+      <p className="panel-note">Scanned {formatDate(usage.scanned)}</p>
+      <h3 className="usage-heading">Launcher data <span>{formatBytes(launcherTotal)}</span></h3>
+      <p className="usage-path mono">{usage.dataPath}</p>
+      {usage.launcher.map(item => <div className="flat-row compact" key={item.id}>
+        <div><strong>{item.label}</strong></div><span className="row-value">{formatBytes(item.bytes)}</span>
+      </div>)}
+      {usage.updates.length > 0 && <>
+        <h3 className="usage-heading">Downloaded updates <span>{usage.updates.length}</span></h3>
+        <p className="usage-path">Source archives and build workspaces. Activated runtimes are installed separately and are not affected.</p>
+        {usage.updates.map(item => <div className="flat-row compact" key={`${item.group}/${item.revision}`}>
+          <div><strong className="mono">{item.revision.slice(0, 12)}</strong><p>{item.group}{item.built ? ' · Built' : ''}</p></div>
+          <div className="actions"><span className="row-value">{formatBytes(item.bytes)}</span>
+            <Button size="sm" variant="ghost" disabled={pending || running} onClick={() => setTarget(item)}><Trash2 /> Delete</Button></div>
+        </div>)}
+      </>}
+      <h3 className="usage-heading">Games directory <span>{formatBytes(gamesTotal)}</span></h3>
+      <p className="usage-path">View only. Folders without a reference may still hold your own notes or investigation data. Review them before deleting anything yourself.</p>
+      {usage.games.map(folder => <div className="flat-row compact usage-folder" key={folder.name}>
+        <div>
+          <strong>{folder.name}</strong>
+          <p className="usage-tags">{folder.uses.length
+            ? folder.uses.map(use => <span key={use} className="subtag">{use}</span>)
+            : <span className="usage-unused">No launcher or wrapper reference</span>}</p>
+          <p className="mono">{folder.path}</p>
+          <span className="usage-bar" aria-hidden><span style={{ width: `${Math.max(0.5, folder.bytes / largest * 100)}%` }} /></span>
+        </div>
+        <span className="row-value">{formatBytes(folder.bytes)}{!folder.complete && <small title="Some entries could not be read">+</small>}</span>
+      </div>)}
+      {!usage.games.length && <Empty title="No folders found" />}
+    </>}
+    <dialog ref={dialog} onClose={() => setTarget(null)} className="confirm-dialog">
+      {target && <>
+        <h2>Delete downloaded update?</h2>
+        <p>Remove revision {target.revision.slice(0, 12)} ({formatBytes(target.bytes)}): its source archive{target.built ? ', build workspace and built executable' : ' and workspace'}. You can download it again later.</p>
+        <div className="actions">
+          <Button variant="outline" onClick={close} autoFocus>Cancel</Button>
+          <Button variant="danger" disabled={pending || running} onClick={() => void run(async () => {
+            await api.deleteStaged(target.group, target.revision)
+            close()
+            await scan()
+          }, 'Downloaded update deleted')}>Delete update</Button>
+        </div>
+      </>}
+    </dialog>
+  </section>
 }
 
 export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {

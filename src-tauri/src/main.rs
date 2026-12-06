@@ -11,7 +11,7 @@ mod tray;
 use adapters::{Adapter, Settings};
 use serde::{Deserialize, Serialize};
 use session::{Active, LaunchKind, Summary};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -24,6 +24,8 @@ use tauri::{Manager, State};
 type App = Arc<Mutex<Engine>>;
 type Result<T> = std::result::Result<T, String>;
 const PREFERENCES_VERSION: u32 = 1;
+const SNAPSHOT_LIMITS: [u32; 5] = [3, 5, 10, 20, 50];
+const DEFAULT_SNAPSHOT_LIMIT: u32 = 10;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -33,6 +35,16 @@ struct Preferences {
     previous: Option<String>,
     approved: BTreeSet<String>,
     settings: BTreeMap<String, Settings>,
+    /// Automatic pre-session snapshots kept per save profile. `None` means the default.
+    snapshot_limit: Option<u32>,
+}
+
+impl Preferences {
+    fn snapshot_limit(&self) -> u32 {
+        self.snapshot_limit
+            .filter(|limit| SNAPSHOT_LIMITS.contains(limit))
+            .unwrap_or(DEFAULT_SNAPSHOT_LIMIT)
+    }
 }
 
 #[derive(Serialize)]
@@ -44,6 +56,8 @@ struct Setup<'a> {
     runtimes: Vec<adapters::RuntimeView<'a>>,
     discovered: Vec<adapters::Discovered>,
     health: Vec<(&'static str, bool)>,
+    snapshot_limit: u32,
+    snapshot_limits: [u32; 5],
 }
 
 #[derive(Serialize)]
@@ -89,6 +103,7 @@ impl Engine {
         storage::private_dir(&data).map_err(err)?;
         let instance = storage::lock(&data.join("instance.lock"))
             .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
+        storage::sweep_trash(&data.join("backups"));
         let games = if mock {
             let fixture = data.join("fixture");
             let save = fixture.join("mock-saves");
@@ -274,11 +289,18 @@ impl Engine {
             .settings
             .get(&adapter.id)
             .ok_or("Runtime settings are unavailable")?;
+        let profile = adapter.profile.clone();
         let active = Active::spawn(adapter, settings, kind, &self.games, &self.home, &self.data)?;
         self.status.active = Some(active.summary.clone());
         self.status.logs.clear();
         self.status.external = None;
         self.status.notice = None;
+        if active.summary.pre_session_backup {
+            let limit = self.prefs.snapshot_limit() as usize;
+            if let Err(error) = storage::prune_automatic(&self.data, &profile, limit) {
+                self.status.notice = Some(format!("Could not remove old save snapshots: {error}"));
+            }
+        }
         self.active = Some(active);
         Ok(())
     }
@@ -529,6 +551,8 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
         } else {
             session::host_checks()
         },
+        snapshot_limit: state.prefs.snapshot_limit(),
+        snapshot_limits: SNAPSHOT_LIMITS,
     })
     .map_err(err)
 }
@@ -702,6 +726,237 @@ async fn restore_backup(
     tauri::async_runtime::spawn_blocking(run)
         .await
         .map_err(err)?
+}
+
+#[tauri::command]
+async fn delete_backup(
+    app: State<'_, App>,
+    id: String,
+    confirmation: String,
+) -> Result<storage::Backup> {
+    if confirmation != id {
+        return Err("Confirm the exact backup before deleting it".into());
+    }
+    let (data, lease) = {
+        let state = engine(app.inner())?;
+        (state.data.clone(), state.exclusive()?)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        storage::delete_backup(&data, &id).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Stores the snapshot limit and prunes right away when no session or operation is running.
+/// Returns how many snapshots were removed.
+#[tauri::command]
+fn set_snapshot_limit(app: State<'_, App>, limit: u32) -> Result<usize> {
+    if !SNAPSHOT_LIMITS.contains(&limit) {
+        return Err("Unsupported snapshot limit".into());
+    }
+    let mut state = engine(&app)?;
+    let previous = state.prefs.snapshot_limit;
+    state.prefs.snapshot_limit = Some(limit);
+    if let Err(error) = storage::write_json(&state.data.join("preferences.json"), &state.prefs) {
+        state.prefs.snapshot_limit = previous;
+        return Err(err(error));
+    }
+    let Ok(_lease) = state.exclusive() else {
+        return Ok(0);
+    };
+    let profiles: BTreeSet<_> = state.adapters.iter().map(|a| a.profile.clone()).collect();
+    let mut removed = 0;
+    for profile in profiles {
+        removed += storage::prune_automatic(&state.data, &profile, limit as usize).map_err(err)?;
+    }
+    Ok(removed)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LauncherUsage {
+    id: &'static str,
+    label: &'static str,
+    bytes: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderUsage {
+    name: String,
+    path: String,
+    bytes: u64,
+    complete: bool,
+    uses: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiskUsage {
+    scanned: u64,
+    data_path: String,
+    launcher: Vec<LauncherUsage>,
+    updates: Vec<research::StagedUsage>,
+    games_path: String,
+    games: Vec<FolderUsage>,
+}
+
+/// Top-level `~/Games` folders a reviewed wrapper script mentions, such as `$HOME/Games/victory-amd`.
+fn wrapper_references(script: &Path) -> BTreeSet<String> {
+    let Ok(file) = storage::regular_file(script) else {
+        return BTreeSet::new();
+    };
+    let mut text = String::new();
+    if std::io::Read::read_to_string(&mut std::io::Read::take(file, 1024 * 1024), &mut text)
+        .is_err()
+    {
+        return BTreeSet::new();
+    }
+    let mut found = BTreeSet::new();
+    for prefix in ["$HOME/Games/", "${HOME}/Games/", "~/Games/"] {
+        for (start, _) in text.match_indices(prefix) {
+            let name: String = text[start + prefix.len()..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+                .collect();
+            if !name.is_empty() && name != "." && name != ".." {
+                found.insert(name);
+            }
+        }
+    }
+    found
+}
+
+fn top_folder(path: &str) -> Option<&str> {
+    match Path::new(path).components().next()? {
+        std::path::Component::Normal(name) => name.to_str(),
+        _ => None,
+    }
+}
+
+#[tauri::command]
+async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
+    let (data, games, mut uses) = {
+        let state = engine(app.inner())?;
+        let mut uses: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut tag = |folder: &str, label: String| {
+            uses.entry(folder.to_owned()).or_default().insert(label);
+        };
+        // Fixed launcher dependencies outside the adapter descriptors.
+        for (path, label) in [
+            ("GTA6-Build", "Game files"),
+            ("cnf-eval", "Offline build toolchain"),
+            ("victory-xmem-build-97c995c", "Offline build toolchain"),
+            ("victory-xmem-build-97c995c", "GPU capture tools"),
+            ("victory-bench", "Benchmark history"),
+            ("cnf-eval", "Benchmark history"),
+            ("cnf-eval", "Recordings"),
+            ("victory-xmem-runtime-97c995c-fg", "Recordings"),
+        ] {
+            tag(path, label.into());
+        }
+        for adapter in &state.adapters {
+            for path in adapter.paths() {
+                if let Some(folder) = top_folder(path) {
+                    tag(folder, adapter.name.clone());
+                }
+            }
+            let mut scripts = vec![adapter.wrapper.as_str()];
+            scripts.extend(adapter.recording.iter().map(|rec| rec.wrapper.as_str()));
+            for script in scripts {
+                for folder in wrapper_references(&state.games.join(script)) {
+                    tag(&folder, adapter.name.clone());
+                }
+            }
+        }
+        (state.data.clone(), state.games.clone(), uses)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut seen = HashSet::new();
+        let mut size = |path: &Path| storage::disk_usage(path, &mut seen).bytes;
+        let traces = fs::read_dir(&data)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("trace-") && name.ends_with(".json"))
+            })
+            .map(|entry| size(&entry.path()))
+            .sum();
+        let launcher = vec![
+            LauncherUsage {
+                id: "backups",
+                label: "Save backups",
+                bytes: size(&data.join("backups")),
+            },
+            LauncherUsage {
+                id: "updates",
+                label: "Update sources and builds",
+                bytes: size(&data.join("updates")),
+            },
+            LauncherUsage {
+                id: "traces",
+                label: "Session telemetry",
+                bytes: traces,
+            },
+            LauncherUsage {
+                id: "reports",
+                label: "Exported reports",
+                bytes: size(&data.join("reports")),
+            },
+        ];
+        let updates = research::staged_usage(&data, &mut seen);
+        let mut folders = vec![];
+        for entry in fs::read_dir(&games).map_err(err)?.flatten() {
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let usage = storage::disk_usage(&entry.path(), &mut seen);
+            folders.push(FolderUsage {
+                path: entry.path().display().to_string(),
+                bytes: usage.bytes,
+                complete: usage.complete,
+                uses: uses
+                    .remove(&name)
+                    .map(|set| set.into_iter().collect())
+                    .unwrap_or_default(),
+                name,
+            });
+        }
+        folders.sort_by_key(|a| std::cmp::Reverse(a.bytes));
+        Ok(DiskUsage {
+            scanned: storage::now(),
+            data_path: data.display().to_string(),
+            launcher,
+            updates,
+            games_path: games.display().to_string(),
+            games: folders,
+        })
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+async fn delete_staged_update(app: State<'_, App>, group: String, revision: String) -> Result<()> {
+    let (data, lease) = {
+        let state = engine(app.inner())?;
+        (state.data.clone(), state.exclusive()?)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        research::delete_staged(&data, &group, &revision)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -1061,6 +1316,10 @@ fn main() -> Result<()> {
             create_backup,
             inspect_backup,
             restore_backup,
+            delete_backup,
+            set_snapshot_limit,
+            disk_usage,
+            delete_staged_update,
             saved_benchmarks,
             saved_artifacts,
             archive_recording,
@@ -1082,6 +1341,31 @@ fn main() -> Result<()> {
 mod tests {
     use super::*;
     use adapters::Preset;
+
+    #[test]
+    fn wrapper_references_find_top_level_games_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("launch.sh");
+        fs::write(
+            &script,
+            "SDK=\"$HOME/Games/victory-amd/fidelityfx\"\nGAME=${HOME}/Games/GTA6-Build\ncd ~/Games/victory-bench && x\n# $HOME/Games/../etc\n",
+        )
+        .unwrap();
+        let found: Vec<_> = wrapper_references(&script).into_iter().collect();
+        assert_eq!(found, ["GTA6-Build", "victory-amd", "victory-bench"]);
+        assert_eq!(top_folder("cnf-eval/runtime/x.sh"), Some("cnf-eval"));
+        assert_eq!(top_folder("/etc/passwd"), None);
+    }
+
+    #[test]
+    fn snapshot_limit_falls_back_to_default_for_unknown_values() {
+        let mut prefs = Preferences::default();
+        assert_eq!(prefs.snapshot_limit(), DEFAULT_SNAPSHOT_LIMIT);
+        prefs.snapshot_limit = Some(7);
+        assert_eq!(prefs.snapshot_limit(), DEFAULT_SNAPSHOT_LIMIT);
+        prefs.snapshot_limit = Some(20);
+        assert_eq!(prefs.snapshot_limit(), 20);
+    }
 
     #[test]
     #[ignore = "requires the two retained local runtimes; reads files without launching them"]
