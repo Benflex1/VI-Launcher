@@ -126,20 +126,6 @@
       "advanced": true
     },
     {
-      "id": "mips",
-      "label": "Retained mip budget",
-      "description": "Caps stale streamed textures retained by the runtime.",
-      "env": "CNF_KEPT_MIPS_MB",
-      "default": "0",
-      "values": {
-        "512": "512 MiB",
-        "1024": "1 GiB",
-        "2048": "2 GiB",
-        "0": "Unbounded"
-      },
-      "advanced": true
-    },
-    {
       "id": "exposure",
       "label": "FSR dark-scene fix",
       "description": "Disables FSR auto-exposure and uses the wrapper’s fixed pre-exposure.",

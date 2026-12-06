@@ -71,6 +71,16 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
           <MetricChart title="GTT" points={points.map(point => point.gttBytes)} total={metrics?.gttTotal} unit="GiB"
             value={formatBytes(metrics?.gttBytes)} />
         </div>
+        {(metrics?.scopeAnonBytes != null || metrics?.hostSwapInPages != null) && <details className="build-details">
+          <summary>Memory counters</summary>
+          <div className="metrics-grid">
+            <div><span>Scope anonymous</span><strong>{formatBytes(metrics?.scopeAnonBytes)}</strong></div>
+            <div><span>Scope file-backed</span><strong>{formatBytes(metrics?.scopeFileBytes)}</strong></div>
+            <div><span>Host swap in · pages/sample</span><strong>{metrics?.hostSwapInPages ?? '—'}</strong></div>
+            <div><span>Host swap out · pages/sample</span><strong>{metrics?.hostSwapOutPages ?? '—'}</strong></div>
+          </div>
+          <p>Host swap counters cover the whole system. Scope memory excludes unrelated processes.</p>
+        </details>}
         <p className="panel-note">Lows and hitches use the last 2,048 real-frame intervals. VRAM and GTT are device-wide.</p>
       </section>
       <section className="panel log-panel">
@@ -246,6 +256,7 @@ function Recordings({ pending, run, active, launchIssue, capture, recordable, ru
 }) {
   const [showArchived, setShowArchived] = useState(false)
   const cnf = runtime?.family === 'Cnf' || runtime?.family === 'Mock'
+  const hotkey = runtime?.recordingHotkey ?? 'F9'
   const [items, setItems] = useState<Artifact[]>([])
   const [error, setError] = useState('')
   const refresh = async () => setItems(await api.artifacts())
@@ -253,7 +264,7 @@ function Recordings({ pending, run, active, launchIssue, capture, recordable, ru
   return <>
     <section className="panel padded">
       <div className="section-title"><h2><Radio size={18} /> Recording controls</h2></div>
-      {recordable && <div className="flat-row"><div><strong>{cnf ? 'CNF' : 'VIctory'} input recording</strong><p>Play using a separate save snapshot. Press F9 during the session to start or stop recording.</p></div>
+      {recordable && <div className="flat-row"><div><strong>{cnf ? 'CNF' : 'VIctory'} input recording</strong><p>Play using a separate save snapshot. Press {hotkey} during the session to start or stop recording.</p></div>
         <Button size="sm" variant="outline" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Record')}><CircleDot /> Start recording session</Button>
       </div>}
       {capture && <div className="flat-row"><div><strong>RADV GPU capture</strong><p>Start a dedicated capture session with the audited SQTT driver. Captures add overhead.</p></div>
@@ -266,8 +277,9 @@ function Recordings({ pending, run, active, launchIssue, capture, recordable, ru
       <div className="section-title"><h2>In-game controls</h2><span>{runtime.name}</span></div>
       {cnf ? <>
         <div className="flat-row"><strong>Graphics and runtime settings</strong><kbd>F10</kbd></div>
-        <div className="flat-row"><div><strong>Performance overlay</strong><p>During a recording session, F9 starts or stops recording instead.</p></div><kbd>F9</kbd></div>
-      </> : <div className="flat-row"><div><strong>Input recording</strong><p>Wait for REC:ARMED. Press F9 to start, then press it again to save.</p></div><kbd>F9</kbd></div>}
+        <div className="flat-row"><div><strong>Performance overlay</strong><p>{hotkey === 'F9' ? 'During a recording session, F9 starts or stops recording instead.' : 'Available while recording.'}</p></div><kbd>F9</kbd></div>
+        {hotkey !== 'F9' && <div className="flat-row"><strong>Input recording</strong><kbd>{hotkey}</kbd></div>}
+      </> : <div className="flat-row"><div><strong>Input recording</strong><p>Wait for REC:ARMED, then toggle recording.</p></div><kbd>{hotkey}</kbd></div>}
     </section>}
     <section className="panel padded">
       <div className="section-title"><h2>Recorded files</h2>

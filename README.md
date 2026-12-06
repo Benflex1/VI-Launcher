@@ -2,6 +2,8 @@
 
 VI Launcher is a Linux desktop app for the audited CNF and VIctory-xmem wrappers under `~/Games`. It includes runtime-specific graphics settings, session supervision, save recovery, recording management and a guided update workflow. The Play page uses original Miami-inspired artwork. Its Minimize action uses the system tray if a StatusNotifier watcher is available.
 
+v0.3.1 adds the reviewed CNF v1.1.7-amd Play and Record adapter, F8 recording controls and the coordinated in-launcher memory watchdog. Actual GPU validation remains on the runtime integration checklist.
+
 ## Install on CachyOS or Arch
 
 Run from the launcher repository. Makepkg installs missing declared dependencies through pacman when requested.

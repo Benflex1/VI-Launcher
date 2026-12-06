@@ -37,6 +37,7 @@ export type Runtime = {
   modes: Mode[]
   presets: Record<Exclude<Preset, 'Custom'>, string>
   options: Option[]
+  recordingHotkey: string | null
   recordingModes: string[]
   recordingUnsupportedOptions: string[]
   capture: boolean
@@ -63,6 +64,10 @@ export type Metrics = {
   gttTotal: number | null
   pressure: string | null
   hostAvailable: number | null
+  scopeAnonBytes: number | null
+  scopeFileBytes: number | null
+  hostSwapInPages: number | null
+  hostSwapOutPages: number | null
   hostPsiSome: number | null
   hostPsiFull: number | null
   frameStats: { lowOne: number | null; lowTenth: number | null; hitches: number | null; samples: number }

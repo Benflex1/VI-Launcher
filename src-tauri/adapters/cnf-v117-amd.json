@@ -1,0 +1,186 @@
+{
+  "version": 1,
+  "id": "cnf-v117-amd",
+  "family": "Cnf",
+  "name": "CNF v1.1.7-amd",
+  "revision": "edc9319 + reviewed RDNA3 fixes",
+  "provenance": "gamingwithhomie/larp · edc9319 · larp-amd fixes 19bb0d2 and 750aabb · PR #600 and local recording/exposure patches",
+  "wrapper": "cnf-eval/runtime/launch-cnf-v117.sh",
+  "wrapperHash": "10de24364a5fef2948e8bc72801bccf4464fb4e78a29922d1b24d6793f2d850c",
+  "binary": "cnf-eval/runtime/app-cnf-v117-amd/larp-v117-amd.exe",
+  "binaryHash": "25e3b569f75ab21ac79fcf4fb23a9b7f223d525f406675b26af20f2d2399fece",
+  "cacheRoot": "cnf-eval/runtime/state/cache-v117-amd",
+  "cacheCompatibility": "CNF v1.1.7-amd · cache-v117-amd",
+  "profile": "cnf",
+  "savePath": "cnf-eval/runtime/state/data",
+  "modes": [
+    {
+      "id": "1440p-fg-qual",
+      "output": "2560x1440",
+      "internal": "≈ 1707 × 960",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1440p-fsr-qual",
+      "output": "2560x1440",
+      "internal": "≈ 1707 × 960",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    },
+    {
+      "id": "1440p-fg-bal",
+      "output": "2560x1440",
+      "internal": "≈ 1506 × 847",
+      "upscaler": "AMD FSR",
+      "quality": "Balanced",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1080p-fg",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1080p-fsr",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    }
+  ],
+  "presets": {
+    "Quality": "1440p-fsr-qual",
+    "Balanced": "1440p-fg-bal",
+    "Performance": "1080p-fg"
+  },
+  "options": [
+    {
+      "id": "fps",
+      "label": "FPS cap",
+      "description": "Sets the runtime frame-rate target at startup.",
+      "env": "CNF_FRAME_RATE",
+      "default": "240",
+      "values": {
+        "30": "30 FPS",
+        "40": "40 FPS",
+        "60": "60 FPS",
+        "120": "120 FPS",
+        "240": "240 FPS"
+      },
+      "advanced": false
+    },
+    {
+      "id": "display",
+      "label": "Display mode",
+      "description": "Selects how Wine presents the game window.",
+      "env": "CNF_DISPLAY_MODE",
+      "default": "borderless",
+      "values": {
+        "borderless": "Borderless",
+        "windowed": "Windowed",
+        "fullscreen": "Fullscreen"
+      },
+      "advanced": false
+    },
+    {
+      "id": "console",
+      "label": "Console profile",
+      "description": "Selects the guest console configuration.",
+      "env": "CNF_CONSOLE",
+      "default": "series-x",
+      "values": {
+        "series-x": "Series X",
+        "series-s": "Series S"
+      },
+      "advanced": true
+    },
+    {
+      "id": "sparse",
+      "label": "Disable sparse buffers",
+      "description": "Enables the Wine sparse-buffer workaround. Leave off for native RADV sparse buffers.",
+      "env": "CNF_NO_SPARSE",
+      "default": "0",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    },
+    {
+      "id": "alias",
+      "label": "Share alias pools",
+      "description": "Allows the runtime to share aliased ray-tracing pools.",
+      "env": "CNF_ALIAS_SHARE",
+      "default": "1",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    },
+    {
+      "id": "exposure",
+      "label": "FSR dark-scene fix",
+      "description": "Disables FSR auto-exposure and uses the wrapper’s fixed pre-exposure.",
+      "env": "CNF_FSR_DARK_FIX",
+      "default": "0",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    },
+    {
+      "id": "fg-generator",
+      "label": "Frame generator",
+      "description": "Selects FSR or experimental MVFG in the wrapper’s 2× modes.",
+      "env": "CNF_FG_GEN",
+      "default": "fsr",
+      "values": {
+        "fsr": "AMD FSR",
+        "mvfg": "MVFG · experimental"
+      },
+      "advanced": true,
+      "requiresFrameGeneration": true
+    },
+    {
+      "id": "stream-budget",
+      "label": "Streaming budget",
+      "description": "Optional guest streaming limit passed as --stream-budget. Changing it can affect memory pressure.",
+      "env": "CNF_STREAM_BUDGET",
+      "default": "",
+      "values": {
+        "": "Runtime default",
+        "2048": "2 GiB",
+        "4096": "4 GiB",
+        "6144": "6 GiB",
+        "8192": "8 GiB"
+      },
+      "advanced": true
+    }
+  ],
+  "recording": {
+    "wrapper": "cnf-eval/runtime/launch-cnf-record.sh",
+    "hash": "1206a0b7eae87701f51b5c8829cb89376f1a2c98540199fc7a7e6121b5e19605",
+    "modes": [
+      "1440p-fg-qual",
+      "1440p-fsr-qual",
+      "1080p-fg",
+      "1080p-fsr"
+    ],
+    "unsupportedOptions": [
+      "display",
+      "fg-generator",
+      "stream-budget"
+    ],
+    "hotkey": "F8"
+  },
+  "cnfMemoryWatchdog": true
+}

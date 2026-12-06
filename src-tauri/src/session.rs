@@ -50,6 +50,14 @@ pub struct Metrics {
     #[serde(default)]
     pub host_available: Option<u64>,
     #[serde(default)]
+    pub scope_anon_bytes: Option<u64>,
+    #[serde(default)]
+    pub scope_file_bytes: Option<u64>,
+    #[serde(default)]
+    pub host_swap_in_pages: Option<u64>,
+    #[serde(default)]
+    pub host_swap_out_pages: Option<u64>,
+    #[serde(default)]
     pub host_psi_some: Option<f64>,
     #[serde(default)]
     pub host_psi_full: Option<f64>,
@@ -436,6 +444,79 @@ fn scope_populated(path: &Path) -> bool {
         .is_ok_and(|events| events.lines().any(|line| line == "populated 1"))
 }
 
+fn owned_scope(leader: u32) -> Option<(String, PathBuf)> {
+    if let Some(scope) = child_scope(leader) {
+        return Some(scope);
+    }
+    let children = PathBuf::from(format!("/proc/{leader}/task/{leader}/children"));
+    let direct = fs::read_to_string(&children).ok()?;
+    for child in direct
+        .split_whitespace()
+        .filter_map(|pid| pid.parse::<u32>().ok())
+    {
+        if unsafe { libc::getpgid(child as i32) } != leader as i32 {
+            continue;
+        }
+        let Some(scope) = child_scope(child) else {
+            continue;
+        };
+        let still_owned = fs::read_to_string(&children).is_ok_and(|list| {
+            list.split_whitespace()
+                .any(|pid| pid.parse::<u32>() == Ok(child))
+        });
+        if still_owned {
+            return Some(scope);
+        }
+    }
+    None
+}
+
+#[derive(Default)]
+struct CnfWatchdog {
+    last_sample: Option<Instant>,
+    critical_streak: u8,
+}
+
+impl CnfWatchdog {
+    fn sample(&mut self, now: Instant, metrics: &Metrics) -> Option<&'static str> {
+        if self
+            .last_sample
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(5))
+        {
+            return None;
+        }
+        self.last_sample = Some(now);
+        let reason = if metrics.host_available.is_some_and(|n| n < 2048 * MIB) {
+            Some("Host available RAM is below 2 GiB.")
+        } else if metrics.gtt_bytes.is_some_and(|n| n > 7680 * MIB) {
+            Some("Device-wide GTT usage is above 7.5 GiB.")
+        } else {
+            None
+        };
+        self.critical_streak = if reason.is_some() {
+            self.critical_streak.saturating_add(1)
+        } else {
+            0
+        };
+        reason.filter(|_| self.critical_streak >= 2)
+    }
+}
+
+const MIB: u64 = 1024 * 1024;
+
+fn cnf_memory_warning(metrics: &Metrics) -> Option<String> {
+    let warning = if metrics.host_available.is_some_and(|n| n < 4096 * MIB) {
+        "Host available RAM is below 4 GiB"
+    } else if metrics.gtt_bytes.is_some_and(|n| n > 5120 * MIB) {
+        "Device-wide GTT usage is above 5 GiB"
+    } else if metrics.ram_bytes.is_some_and(|n| n > 19456 * MIB) {
+        "CNF scope memory is above 19 GiB"
+    } else {
+        return None;
+    };
+    Some(warning.into())
+}
+
 const STOP_GRACE: Duration = Duration::from_secs(8);
 
 fn signal_group(pid: u32, signal: i32) -> io::Result<()> {
@@ -485,12 +566,15 @@ fn term_scope(unit: &str) -> io::Result<()> {
     }
 }
 
-fn event_count(events: &str, key: &str) -> u64 {
-    events
+fn counter(counters: &str, key: &str) -> Option<u64> {
+    counters
         .lines()
         .filter_map(|line| line.split_once(' '))
-        .find_map(|(name, value)| (name == key).then(|| value.parse().ok()).flatten())
-        .unwrap_or_default()
+        .find_map(|(name, value)| (name == key).then(|| value.trim().parse().ok()).flatten())
+}
+
+fn event_count(events: &str, key: &str) -> u64 {
+    counter(events, key).unwrap_or_default()
 }
 
 fn memory_pressure(metrics: &Metrics, psi: &str) -> Option<String> {
@@ -552,7 +636,15 @@ fn failure_reason(oom: bool, code: Option<i32>, signal: Option<i32>, logs: &[Str
     }
 }
 
-fn stop_scope(unit: &str) -> io::Result<()> {
+fn stop_scope(unit: &str, force: bool) -> io::Result<()> {
+    if force {
+        let status = systemctl()
+            .args(["kill", "--kill-whom=all", "--signal=SIGKILL", unit])
+            .status()?;
+        if status.success() {
+            return Ok(());
+        }
+    }
     let status = systemctl().args(["--no-block", "stop", unit]).status()?;
     if status.success() {
         Ok(())
@@ -575,8 +667,11 @@ pub struct Active {
     exited: Option<Instant>,
     scope_stop_sent: bool,
     scope_term_sent: bool,
+    watchdog: Option<CnfWatchdog>,
+    stop_grace: Duration,
     oom_seen: bool,
     sampled_at: Option<Instant>,
+    host_swap_sample: Option<(u64, u64)>,
     scope: Option<(String, PathBuf)>,
     _wrapper: Option<tempfile::NamedTempFile>,
     _locks: RuntimeLease,
@@ -731,6 +826,9 @@ impl Active {
                     wayland().ok_or("Wayland socket is unavailable")?,
                 )
                 .envs(&adapter.fixed_env);
+            if adapter.cnf_memory_watchdog {
+                command.env("CNF_WATCHDOG", "0");
+            }
             if victory_record {
                 command
                     .env("VICTORY_CHECKPOINT_SRC", games.join(&adapter.save_path))
@@ -808,8 +906,15 @@ impl Active {
             exited: None,
             scope_stop_sent: false,
             scope_term_sent: false,
+            watchdog: (!mock && adapter.cnf_memory_watchdog).then(CnfWatchdog::default),
+            stop_grace: if adapter.cnf_memory_watchdog {
+                Duration::from_secs(10)
+            } else {
+                STOP_GRACE
+            },
             oom_seen: false,
             sampled_at: None,
+            host_swap_sample: None,
             scope: None,
             _wrapper: wrapper,
             _locks: locks,
@@ -846,10 +951,10 @@ impl Active {
                 && scope_populated(path)
             {
                 if elapsed >= Duration::from_secs(3)
-                    && self.stopping.is_none_or(|t| t.elapsed() >= STOP_GRACE)
+                    && self.stopping.is_none_or(|t| t.elapsed() >= self.stop_grace)
                     && !self.scope_stop_sent
                 {
-                    stop_scope(unit)?;
+                    stop_scope(unit, self.watchdog.is_some() && self.stopping.is_some())?;
                     self.scope_stop_sent = true;
                 }
                 return Ok(false);
@@ -882,7 +987,7 @@ impl Active {
         }
         let pid = self.child.id();
         if self.scope.is_none() && !self.summary.synthetic {
-            self.scope = child_scope(pid);
+            self.scope = owned_scope(pid);
         }
         if let Some(stopping) = self.stopping {
             self.summary.outcome = "Stopping".into();
@@ -891,11 +996,11 @@ impl Active {
                     term_scope(unit)?;
                     self.scope_term_sent = true;
                 }
-                if stopping.elapsed() >= STOP_GRACE && !self.scope_stop_sent {
-                    stop_scope(unit)?;
+                if stopping.elapsed() >= self.stop_grace && !self.scope_stop_sent {
+                    stop_scope(unit, self.watchdog.is_some() && self.stopping.is_some())?;
                     self.scope_stop_sent = true;
                 }
-            } else if stopping.elapsed() >= STOP_GRACE {
+            } else if stopping.elapsed() >= self.stop_grace {
                 signal_group(pid, libc::SIGKILL)?;
             }
         } else if self.summary.synthetic || self.scope.is_some() {
@@ -910,6 +1015,17 @@ impl Active {
             let metrics = &mut stream.metrics;
             metrics.ram_bytes = memory_used(&cgroup.join("memory.current"));
             metrics.ram_limit = memory_used(&cgroup.join("memory.max"));
+            let stat = fs::read_to_string(cgroup.join("memory.stat")).unwrap_or_default();
+            metrics.scope_anon_bytes = counter(&stat, "anon");
+            metrics.scope_file_bytes = counter(&stat, "file");
+            let vmstat = fs::read_to_string("/proc/vmstat").unwrap_or_default();
+            let swap = counter(&vmstat, "pswpin").zip(counter(&vmstat, "pswpout"));
+            let delta = swap.zip(self.host_swap_sample);
+            metrics.host_swap_in_pages =
+                delta.and_then(|((now, _), (before, _))| now.checked_sub(before));
+            metrics.host_swap_out_pages =
+                delta.and_then(|((_, now), (_, before))| now.checked_sub(before));
+            self.host_swap_sample = swap;
             let device = Path::new(MEMORY_DEVICE);
             metrics.vram_bytes = memory_used(&device.join("mem_info_vram_used"));
             metrics.gtt_bytes = memory_used(&device.join("mem_info_gtt_used"));
@@ -923,7 +1039,12 @@ impl Active {
             metrics.host_available = telemetry::available_memory(&meminfo);
             metrics.host_psi_full = telemetry::psi_average(&host_psi, "full");
             metrics.host_psi_some = telemetry::psi_average(&host_psi, "some");
-            metrics.pressure = memory_pressure(metrics, &psi);
+            metrics.pressure = if self.watchdog.is_some() {
+                cnf_memory_warning(metrics)
+            } else {
+                None
+            }
+            .or_else(|| memory_pressure(metrics, &psi));
         }
         if due && self.summary.synthetic {
             let variation =
@@ -954,6 +1075,18 @@ impl Active {
             self.summary.metrics.real_fps = None;
             self.summary.metrics.generated_fps = None;
             self.summary.metrics.frame_ms = None;
+        }
+        drop(stream);
+        if due
+            && self.stopping.is_none()
+            && self.scope.is_some()
+            && let Some(watchdog) = &mut self.watchdog
+            && let Some(reason) = watchdog.sample(Instant::now(), &self.summary.metrics)
+        {
+            self.stop().map_err(io::Error::other)?;
+            self.summary.explanation = Some(format!(
+                "Launcher watchdog requested a graceful stop after two critical memory samples. {reason}"
+            ));
         }
         Ok(false)
     }
@@ -986,7 +1119,7 @@ impl Active {
         let exited = self.child.try_wait().map_err(|e| e.to_string())?.is_some();
         let pid = self.child.id();
         if self.scope.is_none() && !exited {
-            self.scope = child_scope(pid);
+            self.scope = owned_scope(pid);
         }
         if let Some((unit, scope)) = &self.scope {
             if !exited || scope_populated(scope) {
@@ -1109,6 +1242,44 @@ pub fn mock_worker(generated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cnf_watchdog_uses_two_spaced_critical_samples_and_resets() {
+        let start = Instant::now();
+        let mut watchdog = CnfWatchdog::default();
+        let gtt = Metrics {
+            gtt_bytes: Some(7681 * MIB),
+            ..Metrics::default()
+        };
+        assert!(watchdog.sample(start, &gtt).is_none());
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(1), &gtt)
+                .is_none()
+        );
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(5), &Metrics::default())
+                .is_none()
+        );
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(10), &gtt)
+                .is_none()
+        );
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(15), &gtt)
+                .is_some()
+        );
+        assert!(
+            cnf_memory_warning(&Metrics {
+                host_available: Some(4095 * MIB),
+                ..Metrics::default()
+            })
+            .is_some()
+        );
+    }
+
     #[test]
     fn cnf_presents_do_not_imply_generated_fps() {
         let mut stream = Stream::default();

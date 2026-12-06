@@ -2,6 +2,10 @@
 
 The React webview renders a versioned capability descriptor and invokes typed Tauri commands. Rust owns runtime discovery, validation, coordination, processes, backup and restore, recording metadata, history and upstream access. The app registers no shell, HTTP, filesystem or opener plugins. The production webview CSP limits loads to bundled assets and Tauri IPC.
 
+## CNF v1.1.7-amd
+
+The pinned adapter uses the reviewed v1.1.7-amd wrappers and cache slot. The launcher disables the wrapper watchdog in GUI-owned sessions, verifies the direct scoped child of the foreground script, and applies the agreed pressure policy itself. The F8 recording toggle leaves F9 available for the performance overlay. Positive retained-mip budget overrides are excluded from CNF adapters. See the [runtime integration checklist](RUNTIME-INTEGRATION.md) for the agreed thresholds and remaining real-runtime checks.
+
 ## v0.3 additions
 
 Runtime discovery lists regular fork and staging directories under the known CNF roots, including larp-amd, independently of the bundled trusted registry. A discovered item cannot supply arguments, executable or trust. Reviewed optional task recipes carry a wrapper, exact hash, fixed arguments and an audit reference. The synthetic runtime exercises benchmark and shader jobs. The pinned VIctory t13 adapter exposes its existing warm entry point. Real benchmark recipes remain disabled pending runtime integration.
@@ -12,7 +16,7 @@ An activation now requires an exact source commit and independent review referen
 
 Reviewed descriptors are under `src-tauri/adapters/` and registered in `adapters::roster`. Each adapter supplies a stable ID, provenance, reviewed launcher and executable SHA-256 pins, fixed save/cache paths, approved wrapper arguments, settings allowlists, and optional recording and capture capabilities. To qualify a new port, review the wrapper and its mounts, pin the wrapper and executable, and register the descriptor. The frontend consumes the same contract. An update workspace cannot register a new trusted adapter.
 
-The CNF v1.1.6 adapter forwards only parameters the pinned sandbox wrapper copies into the game sandbox. It includes the documented display and frame-rate options, Series X/S profiles, FSR quality combinations, FSR or experimental MVFG in 2× modes, the optional streaming limit, retained mip budget, sparse buffers, alias pools and the dark-scene fix. Engine-only settings such as HDR, input prompts and alternate upscalers are absent from the host controls until an audited wrapper forwards them. CNF’s F10 menu remains available in runtime. Recording uses the dedicated CNF or VIctory wrapper and its own save copy. Archive flags only change the app’s library index. Stage remains detected and disabled because its wrapper shares Final saves.
+The CNF v1.1.6 adapter forwards only parameters the pinned sandbox wrapper copies into the game sandbox. It includes the documented display and frame-rate options, Series X/S profiles, FSR quality combinations, FSR or experimental MVFG in 2× modes, the optional streaming limit, sparse buffers, alias pools and the dark-scene fix. Engine-only settings such as HDR, input prompts and alternate upscalers are absent from the host controls until an audited wrapper forwards them. CNF’s F10 menu remains available in runtime. Recording uses the dedicated CNF or VIctory wrapper and its own save copy. Archive flags only change the app’s library index. Stage remains detected and disabled because its wrapper shares Final saves.
 
 ## Coordination and processes
 

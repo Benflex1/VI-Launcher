@@ -146,6 +146,9 @@ impl Engine {
         for adapter in &adapters {
             let defaults = adapter.defaults();
             if let Some(current) = prefs.settings.get_mut(&adapter.id) {
+                current
+                    .options
+                    .retain(|key, _| defaults.options.contains_key(key));
                 for (id, value) in &defaults.options {
                     current
                         .options

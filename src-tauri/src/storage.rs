@@ -82,7 +82,7 @@ pub fn lock(path: &Path) -> io::Result<Lock> {
         .write(true)
         .create(true)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
         .open(path)?;
     let m = file.metadata()?;
     if !m.is_file() || m.uid() != unsafe { libc::geteuid() } {
@@ -423,6 +423,14 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn coordination_lock_is_close_on_exec() {
+        let dir = tempfile::tempdir().unwrap();
+        let lease = lock(&dir.path().join("vi-runtime.lock")).unwrap();
+        let flags = unsafe { libc::fcntl(lease.0.as_raw_fd(), libc::F_GETFD) };
+        assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+    }
 
     #[test]
     fn unchanged_pre_session_snapshot_is_reused_and_corruption_triggers_recovery() {

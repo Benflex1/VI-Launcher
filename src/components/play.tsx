@@ -49,7 +49,8 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
       </div>
     </section>
     {issue && <Notice error>{issue}</Notice>}
-    {active?.metrics.pressure && <Notice error>{active.metrics.pressure}</Notice>}
+    {active?.explanation && <Notice error>{active.explanation}</Notice>}
+    {!active?.explanation && active?.metrics.pressure && <Notice error>{active.metrics.pressure}</Notice>}
     {!active && last?.explanation && <Notice error>{last.explanation}</Notice>}
     {runtime && settings ? <section className="launch-bar" aria-label="Launch configuration">
       <label><span><Blocks size={15} /> Runtime</span>

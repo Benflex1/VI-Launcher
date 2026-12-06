@@ -1,18 +1,19 @@
 # Real-runtime integration checklist
 
-v0.3.0 was verified with synthetic workloads only. Run the following checks after GPU access is available and the runtime agent has released the test window.
+v0.3.1 was verified with synthetic workloads only. Run the following checks after GPU access is available and the runtime agent has released the test window.
 
 ## Locking and watchdog handoff
 
 The launcher uses a nonblocking exclusive flock at `/run/user/<uid>/vi-runtime.lock`. Terminal operators take the same lock outside the existing command and hold it for the complete foreground operation, including cleanup. The GUI holds the shared lease and both native lock files during preflight save backup. It releases the selected family lock immediately before starting an audited wrapper that takes that family lock itself. The other family lock remains held until cleanup. Terminal commands that ignore the locks can race process discovery.
 
-The CNF watchdog currently samples host available RAM, device-wide GTT and the game cgroup. The launcher reports its own observations from the same kernel interfaces, including PSI and cgroup OOM events. GUI Stop is owned by the launcher and uses a pidfd or a verified systemd scope. Treat any wrapper-owned watchdog as the sole automatic stop authority until a reviewed contract transfers that responsibility. The launcher does not start the current standalone PID-based watchdog.
+The CNF watchdog currently samples host available RAM, device-wide GTT and the game cgroup. The launcher reports its own observations from the same kernel interfaces, including PSI and cgroup OOM events. GUI Stop is owned by the launcher and uses a pidfd or a verified systemd scope. For the pinned CNF v1.1.7-amd Play and Record wrappers, the launcher sets CNF_WATCHDOG=0 and becomes the sole automatic stop authority. Standalone runs retain the wrapper default. On an owned scope, the GUI samples every five seconds and requests graceful Stop after two consecutive critical readings below 2 GiB available RAM or above 7.5 GiB device-wide GTT. The scoped Stop path allows ten seconds for cleanup before escalation. Warnings begin below 4 GiB available RAM, above 5 GiB GTT, or above 19 GiB scope memory. The shared lock is close-on-exec.
 
 For a new audited benchmark or shader recipe, use a foreground wrapper that holds the legacy lock and owns cancellation for all descendants. Keep the systemd scope and sandbox restrictions of the runtime launcher. Optional stdout progress records use `VI_PROGRESS <completed> <total> <phase>` with bounded positive totals. The launcher displays indeterminate progress for wrappers that publish no counts.
 
 ## Checklist
 
-- [ ] Agree with the runtime agent on the shared flock path, lock ordering, watchdog ownership and a GPU test window.
+- [x] Confirm the shared flock path, lock ordering and watchdog ownership with the runtime agent.
+- [ ] Reserve the GPU test window before validation.
 - [ ] Review larp-amd or any other fork’s exact source provenance, build inputs, build recipe and wrapper. Verify offline game networking, read-only game mounts, device exposure, cgroup limits and isolated writable state. Register only after review.
 - [ ] For an update, record an exact source commit and independent audit report in the bundled adapter, pin the wrapper and executable, and check matching cache provenance. Verify a structurally valid but unmatched artifact stays staged.
 - [ ] Verify CNF and VIctory Play with the expected preset, actual render/output dimensions, preserved shader caches and the pre-session save snapshot. Confirm the snapshot is reused only while its bytes match.
@@ -23,4 +24,4 @@ For a new audited benchmark or shader recipe, use a foreground wrapper that hold
 - [ ] Register a real benchmark recipe only after its complete dependency chain, save isolation, executable, fixed workload, cancellation behavior and report schema are reviewed. Verify terminal contention, chart comparability and no partially cancelled result presented as valid.
 - [ ] On the target Linux desktop, verify the tray host can reopen the launcher. Inspect idle, minimized and monitoring resource figures under hardware-accelerated WebKit with representative real logs.
 
-The active runtime agent was asked to review the locking and watchdog boundary via Orca. Real benchmark activation remains conditional on that review and the checks above.
+The runtime agent confirmed this contract and identified the memory-investigation harness as a candidate. The harness requires a separate integration review for its imported modules, shared runtime mounts and descendant cleanup before a real benchmark recipe is registered.

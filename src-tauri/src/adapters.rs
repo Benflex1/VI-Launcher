@@ -85,6 +85,7 @@ pub struct Recording {
     pub victory_recorder: bool,
     pub binary: Option<String>,
     pub binary_hash: Option<String>,
+    pub hotkey: Option<String>,
 }
 
 impl Recording {
@@ -142,7 +143,10 @@ pub fn discover(games: &Path) -> Vec<Discovered> {
             if !name.starts_with(prefix)
                 || !crate::storage::id(&name)
                 || !entry.file_type().is_ok_and(|kind| kind.is_dir())
-                || matches!(name.as_str(), "larp-v116-fix" | "app-cnf-v116")
+                || matches!(
+                    name.as_str(),
+                    "larp-v116-fix" | "app-cnf-v116" | "app-cnf-v117-amd"
+                )
             {
                 continue;
             }
@@ -191,6 +195,8 @@ pub struct Adapter {
     pub benchmark: Option<TaskSpec>,
     pub shader_preparation: Option<TaskSpec>,
     pub update_review: Option<UpdateReview>,
+    #[serde(default)]
+    pub cnf_memory_watchdog: bool,
 }
 
 #[derive(Serialize)]
@@ -213,6 +219,7 @@ pub struct RuntimeView<'a> {
     pub presets: &'a BTreeMap<String, String>,
     pub options: &'a [OptionSpec],
     pub recording_modes: &'a [String],
+    pub recording_hotkey: Option<&'a str>,
     pub recording_unsupported_options: &'a [String],
     pub capture: bool,
     pub benchmark: bool,
@@ -367,6 +374,11 @@ impl Adapter {
             presets: &self.presets,
             options: &self.options,
             recording_modes: recording.map_or(&[], |rec| &rec.modes),
+            recording_hotkey: if real {
+                recording.map(|rec| rec.hotkey.as_deref().unwrap_or("F9"))
+            } else {
+                Some("F8")
+            },
             recording_unsupported_options: recording.map_or(&[], |rec| &rec.unsupported_options),
             capture: self.capture
                 && real
@@ -391,6 +403,7 @@ impl Adapter {
 
 pub fn roster(mock: bool) -> Vec<Adapter> {
     let manifests = [
+        include_str!("../adapters/cnf-v117-amd.json"),
         include_str!("../adapters/cnf-v116.json"),
         include_str!("../adapters/cnf-481.json"),
         include_str!("../adapters/victory-final.json"),
@@ -419,6 +432,7 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
         sample.save_path = "mock-saves".into();
         sample.binary_hash.clear();
         sample.recording = None;
+        sample.cnf_memory_watchdog = false;
         let mut candidate = sample.clone();
         candidate.id = "mock-candidate".into();
         candidate.name = "CNF · Mock candidate".into();
@@ -431,4 +445,31 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
         return vec![sample, candidate];
     }
     roster
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn v117_uses_its_own_pins_and_no_cnf_profile_enables_aggressive_mip_eviction() {
+        let roster = roster(false);
+        let amd = roster
+            .iter()
+            .find(|adapter| adapter.id == "cnf-v117-amd")
+            .unwrap();
+        assert!(amd.cnf_memory_watchdog);
+        let recorder = amd.recording.as_ref().unwrap();
+        assert_eq!(recorder.hotkey.as_deref(), Some("F8"));
+        assert_ne!(recorder.hash, amd.wrapper_hash);
+        assert!(amd.cache_root.ends_with("/cache-v117-amd"));
+        assert!(
+            roster
+                .iter()
+                .filter(|adapter| adapter.family == Family::Cnf)
+                .all(|adapter| adapter
+                    .options
+                    .iter()
+                    .all(|option| !option.env.contains("KEPT_MIPS")))
+        );
+    }
 }
