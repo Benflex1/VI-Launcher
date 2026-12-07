@@ -22,6 +22,7 @@ The candidate needs an initialized `state/data-v118-stream` so each GUI launch c
 
 - [ ] During a reserved test window, drive a repeatable urban route on v1.1.8-stream. Check texture integrity, stability, CPU preparation, frame lows, and mip hit/miss/drop/quarantine counters against the stable build.
 - [ ] Verify timing, save backups, scoped Stop and watchdog escalation through real Diagnostic Play. Check that the stable profile remains intact and that the stable wrapper never forwards a retained-mip budget.
+- [ ] Re-run Diagnostic Play beyond the first pipeline preload on v0.4.1. A harmless scope regression check already exercises Bubblewrap's parent-death protection past the request worker's idle timeout.
 - [ ] Verify a real standalone CSV and JSON pair in Diagnostics, then import it into history and reopen the saved timeline. Imported reports provide totals and sampled resources. Timestamped hitches come from the launcher's per-frame stream.
 
 ## Locking and watchdog handoff

@@ -13,7 +13,7 @@ use std::os::unix::{
 };
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -826,8 +826,36 @@ fn apply_launch_settings(
     }
 }
 
+fn spawn_session(mut command: Command) -> io::Result<(Child, mpsc::Sender<()>)> {
+    let (result, child) = mpsc::sync_channel(0);
+    let (owner, lifetime) = mpsc::channel();
+    thread::Builder::new()
+        .name("vi-session-parent".into())
+        .spawn(move || {
+            let process = command.spawn();
+            let started = process.is_ok();
+            match result.send(process) {
+                Ok(()) if started => {
+                    // Linux ties Bubblewrap's parent-death signal to the thread that
+                    // spawned it. Keep that thread alive through scope and log cleanup.
+                    let _ = lifetime.recv();
+                }
+                Err(mpsc::SendError(Ok(mut abandoned))) => {
+                    let _ = abandoned.kill();
+                    let _ = abandoned.wait();
+                }
+                _ => {}
+            }
+        })?;
+    let child = child
+        .recv()
+        .map_err(|_| io::Error::other("Session parent ended before reporting startup"))??;
+    Ok((child, owner))
+}
+
 pub struct Active {
     child: Child,
+    _session_parent: mpsc::Sender<()>,
     readers: Vec<thread::JoinHandle<()>>,
     stream: Arc<Mutex<Stream>>,
     pub summary: Summary,
@@ -1043,14 +1071,13 @@ impl Active {
         }
         // The global lease stays held. The audited wrapper acquires its own legacy lock.
         locks.legacy.retain(|(owner, _)| *owner != adapter.family);
-        let mut child = command
+        command
             .current_dir(app)
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+            .stderr(Stdio::piped());
+        let (mut child, session_parent) = spawn_session(command).map_err(|e| e.to_string())?;
         let time_origin = Instant::now();
         let stream = Arc::new(Mutex::new(Stream {
             time_origin: Some(time_origin),
@@ -1062,6 +1089,7 @@ impl Active {
         ];
         Ok(Self {
             child,
+            _session_parent: session_parent,
             readers,
             stream,
             started: time_origin,
@@ -1540,15 +1568,83 @@ mod tests {
         );
         assert_eq!(settings.options["present-timing"], "0");
     }
+    #[test]
+    fn parent_death_child_outlives_the_launch_request_thread() {
+        let launch_request = thread::spawn(|| {
+            let mut command = Command::new("/usr/bin/sleep");
+            command.arg("0.2");
+            // Model Bubblewrap's parent-death setting without a sandbox or game.
+            unsafe {
+                command.pre_exec(|| {
+                    if libc::prctl(
+                        libc::PR_SET_PDEATHSIG,
+                        libc::SIGKILL,
+                        0 as libc::c_ulong,
+                        0 as libc::c_ulong,
+                        0 as libc::c_ulong,
+                    ) == -1
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+            spawn_session(command).unwrap()
+        });
+        let (mut child, _owner) = launch_request.join().unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+
+    #[test]
+    #[ignore = "requires a running systemd user manager and Bubblewrap"]
+    fn bubblewrap_scope_outlives_the_blocking_pool_timeout() {
+        let (mut child, _owner) =
+            tauri::async_runtime::block_on(tauri::async_runtime::spawn_blocking(|| {
+                let mut command = Command::new("/usr/bin/systemd-run");
+                command
+                    .args([
+                        "--user",
+                        "--scope",
+                        "--collect",
+                        "-q",
+                        "/usr/bin/bwrap",
+                        "--unshare-all",
+                        "--die-with-parent",
+                        "--new-session",
+                        "--cap-drop",
+                        "ALL",
+                        "--clearenv",
+                        "--ro-bind",
+                        "/usr",
+                        "/usr",
+                        "--symlink",
+                        "usr/lib",
+                        "/lib64",
+                        "--proc",
+                        "/proc",
+                        "--dev",
+                        "/dev",
+                        "/usr/bin/sleep",
+                        "12",
+                    ])
+                    .process_group(0);
+                spawn_session(command).unwrap()
+            }))
+            .unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+
     fn synthetic_session(app: &Path, script: &str) -> Active {
         let adapter = crate::adapters::roster(true).remove(0);
+        let mut command = Command::new("/usr/bin/bash");
+        command
+            .args(["-c", script])
+            .current_dir(app)
+            .process_group(0);
+        let (child, session_parent) = spawn_session(command).unwrap();
         Active {
-            child: Command::new("/usr/bin/bash")
-                .args(["-c", script])
-                .current_dir(app)
-                .process_group(0)
-                .spawn()
-                .unwrap(),
+            child,
+            _session_parent: session_parent,
             readers: Vec::new(),
             stream: Arc::new(Mutex::new(Stream::default())),
             summary: Summary {
