@@ -7,3 +7,4 @@ src-tauri/gen/
 /packaging/arch/pkg/
 /packaging/arch/*.pkg.tar.*
 /*.pkg.tar.*
+/*.AppImage

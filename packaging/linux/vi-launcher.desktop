@@ -8,8 +8,3 @@ Categories=Game;
 Keywords=GTA;GTA VI;GTA 6;GTA6;Grand Theft Auto;Vice City;Xbox;
 Terminal=false
 StartupWMClass=vi-launcher
-Actions=Synthetic;
-
-[Desktop Action Synthetic]
-Name=Launch synthetic runtime
-Exec=env VI_LAUNCHER_MOCK=1 vi-launcher

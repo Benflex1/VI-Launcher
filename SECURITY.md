@@ -1,0 +1,38 @@
+# Security policy
+
+## Supported versions
+
+VI Launcher is pre-release. Security fixes are applied to the current
+development line; older packaged versions may not receive updates.
+
+## Reporting a vulnerability
+
+Please report security issues privately, not in a public issue. Use the
+repository's private security advisory channel when one exists, or contact the
+maintainer through the private address listed in the repository profile.
+
+Include the version or commit, your distribution and desktop session, the
+steps to reproduce, and the impact. You will get an acknowledgement and a
+coordinated fix and disclosure.
+
+## Scope
+
+In scope: the launcher application, runtime manifest handling, the update and
+import pipeline, save backup/restore, and the launcher's own packaging.
+
+Out of scope: vulnerabilities in a game runtime, wrapper, Wine/Proton, graphics
+driver or the game itself. Report those to their upstream projects. The
+launcher does not distribute runtime binaries and cannot patch them.
+
+## Security-relevant design
+
+- No telemetry is sent. Diagnostic reports are created only on request and
+  previewed before they are saved.
+- Runtime downloads come from their original upstream project, only after an
+  explicit user action, and are verified when the upstream publishes checksums
+  or signatures.
+- Sandboxing is optional. When sandboxing is explicitly requested and fails,
+  the launcher reports the failure; it does not silently run unsandboxed.
+- Untrusted runtime manifests are data-only and cannot supply executable code.
+- The launcher's webview has a strict content security policy and registers no
+  shell, filesystem or HTTP plugins.
