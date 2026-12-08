@@ -36,6 +36,15 @@ pub struct Mode {
     pub upscaler: String,
     pub quality: String,
     pub frame_generation: String,
+    /// Minimum dedicated VRAM in GiB for this mode, when the descriptor knows it.
+    #[serde(default)]
+    pub min_vram_gb: Option<u32>,
+    /// GPU vendors this mode is validated for, e.g. `["amd","nvidia"]`.
+    #[serde(default)]
+    pub vendors: Vec<String>,
+    /// Descriptor-declared recommendation rank; higher is preferred.
+    #[serde(default)]
+    pub quality_rank: Option<u32>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -356,6 +365,10 @@ pub struct Adapter {
     /// Launch behavior profile ID. Unknown IDs use the generic profile.
     #[serde(default)]
     pub launch_profile: String,
+    /// Environment variable the reviewed wrapper honors for an external game
+    /// directory. `None` means the wrapper only supports its own root layout.
+    #[serde(default)]
+    pub game_dir_env: Option<String>,
     /// Capability IDs this runtime needs before it can launch.
     #[serde(default)]
     pub requires: Vec<String>,

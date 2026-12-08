@@ -7,10 +7,12 @@ mod gpu;
 mod host;
 mod host_config;
 mod importer;
+mod lifecycle;
 mod migration;
 mod paths;
 mod platform;
 mod preflight;
+mod recommend;
 mod registry;
 mod research;
 mod runtime_profile;
@@ -89,6 +91,7 @@ struct Setup<'a> {
     discovered: Vec<adapters::Discovered>,
     health: Vec<Capability>,
     gpu_name: Option<String>,
+    recommendation: recommend::Recommendation,
     runtime_root: String,
     runtime_roots: Vec<String>,
     game_directory: String,
@@ -865,6 +868,21 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
         },
         health: state.capabilities.items().to_vec(),
         gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
+        recommendation: {
+            let selected = state
+                .adapters
+                .iter()
+                .find(|runtime| runtime.id == state.prefs.selected);
+            match selected {
+                Some(runtime) => recommend::recommend(&runtime.adapter, state.gpu.as_ref()),
+                None => recommend::Recommendation {
+                    mode_id: String::new(),
+                    preset: String::new(),
+                    hardware_aware: false,
+                    reason: "No runtime is selected.".into(),
+                },
+            }
+        },
         runtime_root: state
             .runtime_roots
             .first()
@@ -1013,23 +1031,119 @@ fn diagnostic_preview(app: State<'_, App>, id: String) -> Result<serde_json::Val
     Ok(report)
 }
 
+/// Recursively redacts a diagnostic report.
+///
+/// Replaces the home path, every configured runtime root, the username,
+/// hostname and UID, and removes values behind sensitive key names. Literal
+/// replacements are applied longest-first so a shorter secret cannot leave a
+/// longer path partially exposed.
 fn redact_report(value: &mut serde_json::Value, home: &Path, roots: &[PathBuf]) {
-    let redact_path = |text: &str| -> String {
-        let mut out = text.replace(&home.display().to_string(), "~");
-        for root in roots {
-            out = out.replace(&root.display().to_string(), "<runtime-root>");
+    let mut literals: Vec<(String, String)> = Vec::new();
+    let mut add = |secret: String, replacement: &str| {
+        let secret = secret.trim().to_owned();
+        if secret.len() >= 2 && !literals.iter().any(|(existing, _)| existing == &secret) {
+            literals.push((secret, replacement.to_owned()));
         }
-        out.replace(&unsafe { libc::getuid() }.to_string(), "<uid>")
     };
+
+    add(home.display().to_string(), "~");
+    for root in roots {
+        add(root.display().to_string(), "<runtime-root>");
+    }
+    if let Some(name) = home.file_name().and_then(|n| n.to_str()) {
+        add(name.to_owned(), "<user>");
+    }
+    if let Ok(user) = std::env::var("USER") {
+        add(user, "<user>");
+    }
+    if let Ok(host) = std::env::var("HOSTNAME") {
+        add(host, "<host>");
+    } else if let Ok(host) = fs::read_to_string("/etc/hostname") {
+        add(host.trim().to_owned(), "<host>");
+    }
+    add(unsafe { libc::getuid() }.to_string(), "<uid>");
+
+    // Longest secrets first so /home/user/Games is replaced before "user".
+    literals.sort_by_key(|(secret, _)| std::cmp::Reverse(secret.len()));
+
+    redact_value(value, &literals);
+}
+
+/// Pure recursive redaction over already-resolved literal secrets.
+fn redact_value(value: &mut serde_json::Value, literals: &[(String, String)]) {
+    const SENSITIVE_KEYS: &[&str] = &[
+        "env",
+        "environment",
+        "token",
+        "password",
+        "passwd",
+        "secret",
+        "cookie",
+        "authorization",
+        "api_key",
+        "apikey",
+        "credential",
+        "credentials",
+    ];
+
     match value {
-        serde_json::Value::String(text) => *text = redact_path(text),
+        serde_json::Value::String(text) => {
+            for (secret, replacement) in literals {
+                if text.contains(secret.as_str()) {
+                    *text = text.replace(secret, replacement);
+                }
+            }
+        }
         serde_json::Value::Array(items) => items
             .iter_mut()
-            .for_each(|item| redact_report(item, home, roots)),
-        serde_json::Value::Object(map) => map
-            .values_mut()
-            .for_each(|item| redact_report(item, home, roots)),
+            .for_each(|item| redact_value(item, literals)),
+        serde_json::Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                let sensitive = SENSITIVE_KEYS
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name));
+                if sensitive && !item.is_null() {
+                    *item = serde_json::json!("[redacted]");
+                } else {
+                    redact_value(item, literals);
+                }
+            }
+        }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::redact_value;
+    use serde_json::json;
+
+    #[test]
+    fn redacts_paths_user_host_uid_and_sensitive_keys() {
+        let mut report = json!({
+            "runtime": "CNF",
+            "path": "/home/alice/Games/cnf-eval/runtime/launch.sh",
+            "home": "/home/alice/.local/share/vi-launcher",
+            "note": "user alice on host workstation uid 1000",
+            "env": { "PATH": "/usr/bin", "TOKEN": "abc123" },
+            "nested": { "password": "hunter2", "ok": "/home/alice/Games/x" }
+        });
+        let literals = vec![
+            ("/home/alice/Games".to_owned(), "<runtime-root>".to_owned()),
+            ("/home/alice".to_owned(), "~".to_owned()),
+            ("alice".to_owned(), "<user>".to_owned()),
+            ("workstation".to_owned(), "<host>".to_owned()),
+            ("1000".to_owned(), "<uid>".to_owned()),
+        ];
+        redact_value(&mut report, &literals);
+        let text = report.to_string();
+        assert!(!text.contains("/home/alice"), "home path leaked: {text}");
+        assert!(!text.contains("alice"), "username leaked: {text}");
+        assert!(!text.contains("workstation"), "hostname leaked: {text}");
+        assert!(!text.contains("1000"), "uid leaked: {text}");
+        assert!(!text.contains("hunter2") && !text.contains("abc123"));
+        assert!(text.contains("<runtime-root>"));
+        assert!(text.contains("[redacted]"));
     }
 }
 
@@ -1665,6 +1779,156 @@ fn export_report(app: State<'_, App>, id: String) -> Result<String> {
 }
 
 #[tauri::command]
+async fn lifecycle_releases(
+    app: State<'_, App>,
+    id: String,
+) -> Result<Vec<lifecycle::ReleaseInfo>> {
+    let (repo, tools) = {
+        let state = engine(app.inner())?;
+        let adapter = state.adapter(&id)?;
+        let repo = adapter
+            .upstream
+            .as_deref()
+            .and_then(|url| {
+                url.trim_start_matches("https://github.com/")
+                    .split('/')
+                    .take(2)
+                    .collect::<Vec<_>>()
+                    .get(..2)
+                    .map(|parts| parts.join("/"))
+            })
+            .ok_or("This runtime does not declare a GitHub Releases source")?;
+        (repo, state.tools.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || lifecycle::fetch_releases(&tools, &repo))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+fn managed_versions(app: State<'_, App>, id: String) -> Result<Vec<lifecycle::InstalledVersion>> {
+    let state = engine(&app)?;
+    Ok(lifecycle::ManagedStore::new(&state.data).list_versions(&id))
+}
+
+#[tauri::command]
+fn managed_disk_usage(app: State<'_, App>) -> Result<u64> {
+    let state = engine(&app)?;
+    Ok(lifecycle::ManagedStore::new(&state.data).disk_usage())
+}
+
+#[tauri::command]
+async fn lifecycle_download(
+    app: State<'_, App>,
+    id: String,
+    asset: lifecycle::ReleaseAsset,
+) -> Result<lifecycle::InstalledVersion> {
+    let (tools, data, pinned_archive_digest) = {
+        let state = engine(app.inner())?;
+        if state.active.is_some() {
+            return Err("Stop the running session before installing a runtime".into());
+        }
+        // A bundled adapter may pin an archive digest; otherwise there is no
+        // launcher-side pin and provenance comes from the upstream checksum.
+        let pin = state
+            .adapters
+            .iter()
+            .find(|runtime| runtime.id == id)
+            .map(|runtime| runtime.binary_hash.clone());
+        (state.tools.clone(), state.data.clone(), pin)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let store = lifecycle::ManagedStore::new(&data);
+        let dir = data.join("downloads").join(&id);
+        let archive = lifecycle::download_asset(&tools, &asset, &dir)?;
+
+        // Prefer an upstream-published checksum. Never trust a value supplied
+        // by the webview for verification.
+        let upstream_digest = match &asset.digest_url {
+            Some(url) => lifecycle::fetch_checksum(&tools, url)?,
+            None => None,
+        };
+        let actual = adapters::hash_file(&archive).map_err(|e| e.to_string())?;
+        let provenance = lifecycle::Provenance::classify(
+            &actual,
+            upstream_digest.as_deref(),
+            pinned_archive_digest.as_deref(),
+        );
+        // install_archive re-verifies the digest when one is available.
+        store.install_archive(&archive, upstream_digest.as_deref(), provenance)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+fn lifecycle_activate(app: State<'_, App>, id: String, version: String) -> Result<()> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the running session before switching versions".into());
+    }
+    let store = lifecycle::ManagedStore::new(&state.data);
+    let installed = store.list_versions(&id);
+    let target = installed
+        .iter()
+        .find(|item| item.version == version)
+        .ok_or("That managed version is not installed")?;
+    let mut pointers = lifecycle::ActivePointers::load(&state.data.join("active-versions.json"));
+    pointers.activate(&id, &version);
+    pointers.save(&state.data.join("active-versions.json"))?;
+    // Register the managed root as an installation and select it.
+    state
+        .registry
+        .select(&id, &target.path)
+        .map_err(|e| format!("Installed, but selection was not saved: {e}"))?;
+    state.refresh()?;
+    Ok(())
+}
+
+#[tauri::command]
+fn lifecycle_rollback(app: State<'_, App>, id: String) -> Result<Option<String>> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the running session before rolling back".into());
+    }
+    let path = state.data.join("active-versions.json");
+    let mut pointers = lifecycle::ActivePointers::load(&path);
+    let previous = pointers.rollback(&id);
+    pointers.save(&path)?;
+    if let Some(version) = &previous {
+        let store = lifecycle::ManagedStore::new(&state.data);
+        if let Some(target) = store
+            .list_versions(&id)
+            .into_iter()
+            .find(|item| &item.version == version)
+        {
+            let _ = state.registry.select(&id, &target.path);
+        }
+        state.refresh()?;
+    }
+    Ok(previous)
+}
+
+#[tauri::command]
+fn lifecycle_remove(app: State<'_, App>, id: String, version: String) -> Result<u64> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the running session before removing a version".into());
+    }
+    let active_version = state
+        .registry
+        .state()
+        .active
+        .get(&id)
+        .and_then(|root| root.file_name())
+        .map(|name| name.to_string_lossy().into_owned());
+    let store = lifecycle::ManagedStore::new(&state.data);
+    let removed = store.remove_version(&id, &version, active_version.as_deref())?;
+    state.refresh()?;
+    Ok(removed)
+}
+
+#[tauri::command]
 async fn check_updates(app: State<'_, App>, id: String) -> Result<research::Upstream> {
     let (family, tools) = {
         let state = engine(app.inner())?;
@@ -2143,6 +2407,13 @@ fn main() -> Result<()> {
             archive_recording,
             export_report,
             check_updates,
+            lifecycle_releases,
+            lifecycle_download,
+            lifecycle_activate,
+            lifecycle_rollback,
+            lifecycle_remove,
+            managed_versions,
+            managed_disk_usage,
             download_source,
             staged_updates,
             prepare_workspace,

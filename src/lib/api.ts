@@ -235,6 +235,10 @@ export type Upstream = {
 export type Staged = { revision: string; sha256: string; location: string; workspace: string | null; built: boolean }
 export type Candidate = { revision: string; sha256: string; bytes: number; eligible: boolean }
 
+export type ReleaseAsset = { name: string; url: string; size: number; digestUrl: string | null }
+export type ReleaseInfo = { tag: string; name: string; prerelease: boolean; publishedAt: string; notes: string; assets: ReleaseAsset[] }
+export type InstalledVersion = { id: string; version: string; path: string; adapterId: string }
+
 export const api = {
   setup: () => invoke<Setup>('setup_data'),
   rescan: () => invoke<void>('rescan_runtimes'),
@@ -287,4 +291,12 @@ export const api = {
   build: (id: string, revision: string) => invoke<Candidate>('build_candidate', { id, revision }),
   buildLog: (id: string, revision: string) => invoke<string>('build_log', { id, revision }),
   activate: (id: string, revision: string, confirmation: string) => invoke<void>('activate_candidate', { id, revision, confirmation }),
+  lifecycleReleases: (id: string) => invoke<ReleaseInfo[]>('lifecycle_releases', { id }),
+  lifecycleDownload: (id: string, asset: ReleaseAsset) =>
+    invoke<InstalledVersion>('lifecycle_download', { id, asset }),
+  lifecycleActivate: (id: string, version: string) => invoke<void>('lifecycle_activate', { id, version }),
+  lifecycleRollback: (id: string) => invoke<string | null>('lifecycle_rollback', { id }),
+  lifecycleRemove: (id: string, version: string) => invoke<number>('lifecycle_remove', { id, version }),
+  managedVersions: (id: string) => invoke<InstalledVersion[]>('managed_versions', { id }),
+  managedDiskUsage: () => invoke<number>('managed_disk_usage'),
 }

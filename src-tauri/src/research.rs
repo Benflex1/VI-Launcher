@@ -248,7 +248,7 @@ fn upstream(family: Family) -> Result<(&'static str, &'static str), String> {
     }
 }
 
-fn curl(
+pub(crate) fn curl(
     tools: &Tools,
     url: &str,
     max_bytes: u64,

@@ -276,6 +276,10 @@ impl Registry {
         &self.installations
     }
 
+    pub fn state(&self) -> &RegistryState {
+        &self.state
+    }
+
     /// One row per installation for the UI, marking the active ones.
     pub fn installation_views(&self, active: &[Runtime]) -> Vec<InstallationView> {
         self.installations

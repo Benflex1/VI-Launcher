@@ -1,6 +1,6 @@
 import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, GitMerge, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type Backup, type BackupFile, type Candidate, type DiskUsage, type MigrationPlan, type Profile, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
+import { api, type Backup, type BackupFile, type Candidate, type DiskUsage, type InstalledVersion, type MigrationPlan, type Profile, type ReleaseAsset, type ReleaseInfo, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
 import { Button } from './ui/button'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, Row, Select, type Run } from './shared'
 
@@ -327,6 +327,9 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
   const [upstream, setUpstream] = useState<Upstream | null>(null)
   const [staged, setStaged] = useState<Staged[]>([])
   const [candidates, setCandidates] = useState<Record<string, Candidate>>({})
+  const [releases, setReleases] = useState<ReleaseInfo[]>([])
+  const [versions, setVersions] = useState<InstalledVersion[]>([])
+  const [releaseBusy, setReleaseBusy] = useState('')
   const [problem, setProblem] = useState('')
   const [log, setLog] = useState('')
   const [approval, setApproval] = useState<Candidate | null>(null)
@@ -341,8 +344,46 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
     let current = true
     void api.staged(id).then(items => { if (current) setStaged(items) })
       .catch(error => { if (current) setProblem(String(error)) })
+    void api.managedVersions(id).then(items => { if (current) setVersions(items) }).catch(() => {})
     return () => { current = false }
   }, [id, mock])
+
+  const loadReleases = () => run(async () => {
+    if (!id) return
+    setReleases(await api.lifecycleReleases(id))
+  }, 'Releases loaded')
+
+  const installAsset = (release: ReleaseInfo, asset: ReleaseAsset) => run(async () => {
+    if (!id) return
+    setReleaseBusy(asset.name)
+    try {
+      await api.lifecycleDownload(id, asset)
+      setVersions(await api.managedVersions(id))
+    } finally {
+      setReleaseBusy('')
+    }
+  })
+
+  const activateVersion = (version: string) => run(async () => {
+    if (!id) return
+    await api.lifecycleActivate(id, version)
+    setVersions(await api.managedVersions(id))
+    await onActivate()
+  }, `Version ${version} activated`)
+
+  const rollbackVersion = () => run(async () => {
+    if (!id) return
+    const previous = await api.lifecycleRollback(id)
+    setVersions(await api.managedVersions(id))
+    await onActivate()
+    if (!previous) setProblem('No previous version is available to roll back to.')
+  })
+
+  const removeVersion = (version: string) => run(async () => {
+    if (!id) return
+    await api.lifecycleRemove(id, version)
+    setVersions(await api.managedVersions(id))
+  }, `Version ${version} removed`)
 
   const selected = staged.find(item => item.revision === revision) ?? staged[0]
   const candidate = selected && candidates[selected.revision]
@@ -367,6 +408,37 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
   return <>
     <Header title="Updates" description={runtime?.name} />
     {problem && <Notice error>{problem}</Notice>}
+    {!mock && <section className="panel padded">
+      <div className="section-title">
+        <h2><Download size={18} /> Releases</h2>
+        <div className="actions">
+          <Button size="sm" variant="outline" disabled={pending || !runtime?.upstream} onClick={loadReleases}>Check releases</Button>
+          {versions.length > 0 && <Button size="sm" variant="ghost" disabled={pending} onClick={rollbackVersion}>Roll back</Button>}
+        </div>
+      </div>
+      {!runtime?.upstream && <p className="panel-note">This runtime does not declare an upstream release source. Import a build from the Runtimes page.</p>}
+      {runtime?.upstream && releases.length === 0 && <Empty title="No releases loaded">Check the upstream project for releases, or import an existing build.</Empty>}
+      {versions.length > 0 && <div className="setting-list">
+        {versions.map(item => <Row key={item.path} title={`Version ${item.version}`} description={item.path}>
+          <div className="actions">
+            <Button size="sm" variant="outline" disabled={pending} onClick={() => activateVersion(item.version)}>Activate</Button>
+            <Button size="sm" variant="ghost" disabled={pending} onClick={() => removeVersion(item.version)}><Trash2 size={14} /></Button>
+          </div>
+        </Row>)}
+      </div>}
+      {releases.map(release => <details key={release.tag} className="backup">
+        <summary><span><strong>{release.name || release.tag}</strong><small>{release.publishedAt.slice(0, 10)}{release.prerelease ? ' · Pre-release' : ''}</small></span><span>{release.assets.length} files</span></summary>
+        <div className="setting-list">
+          {release.notes && <p className="panel-note release-notes">{release.notes}</p>}
+          {release.assets.map(asset => <Row key={asset.url} title={asset.name}
+            description={`${(asset.size / 1024 / 1024).toFixed(1)} MiB · ${asset.digestUrl ? 'Upstream checksum available' : 'No upstream checksum; digest recorded locally'}`}>
+            <Button size="sm" variant="outline" disabled={pending || releaseBusy === asset.name}
+              onClick={() => installAsset(release, asset)}>{releaseBusy === asset.name ? 'Downloading…' : 'Download & install'}</Button>
+          </Row>)}
+        </div>
+      </details>)}
+      <p className="panel-note">Downloads come only from the runtime's original upstream project. A checksum proves the file was not corrupted or altered in transit; it does not by itself prove the runtime is safe. Installed files are never executed during download or installation.</p>
+    </section>}
     <section className="panel padded">
       <div className="section-title"><h2>Runtime update</h2>{mock && <span>Synthetic source</span>}</div>
       <ol className="update-steps">

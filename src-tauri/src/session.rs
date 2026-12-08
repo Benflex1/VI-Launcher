@@ -1098,6 +1098,25 @@ impl Active {
             {
                 return Err(format!("{error} (changed during preflight)"));
             }
+            // A separately configured game directory only works when the
+            // reviewed wrapper documents an environment override for it.
+            // Otherwise the wrapper only supports its own root layout, so say
+            // so explicitly instead of silently ignoring the setting.
+            if game_directory != runtime_root {
+                match adapter.game_dir_env.as_deref() {
+                    Some(variable) => {
+                        command.env(variable, game_directory);
+                    }
+                    None => {
+                        return Err(format!(
+                            "This runtime only supports game files inside its own folder layout ({}). \
+                             Move the game directory back to the runtime root, or use a runtime descriptor \
+                             that documents an external game-directory override.",
+                            runtime_root.display()
+                        ));
+                    }
+                }
+            }
             command
         };
         let mut pre_session_backup = false;

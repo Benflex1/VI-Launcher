@@ -42,6 +42,12 @@ Development version: `0.5.0-dev`.
   redacted diagnostic report preview.
 - Digest-bound wrapper acceptance for custom/legacy runtimes without weakening
   official reviewed runtimes; explicit errors for unknown launch profiles.
+- GitHub Releases discovery, verified downloads, safe archive extraction,
+  launcher-managed versioned installs, activation, rollback and removal.
+- Hardware-aware graphics recommendations with explicit runtime-default
+  labeling when descriptor data or GPU facts are unavailable.
+- Hardened diagnostic redaction for usernames, hostnames, paths, UIDs and
+  sensitive configuration keys.
 - v0.5 release-foundation work: single-source version management, CI, license
   and third-party notices, asset provenance register, and repository
   documentation.
