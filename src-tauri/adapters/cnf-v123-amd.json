@@ -214,18 +214,57 @@
       "victory-amd/fidelityfx/amd_fidelityfx_framegeneration_dx12.dll": "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"
     }
   },
-  "requires": ["wayland", "systemd", "gpu", "ntsync", "bubblewrap", "proton"],
+  "requires": [
+    "wayland",
+    "systemd",
+    "gpu",
+    "ntsync",
+    "bubblewrap",
+    "proton"
+  ],
   "release": "1.2.3-amd",
   "optionGroups": [
-    { "id": "display", "label": "Display", "options": ["display", "fps"] },
-    { "id": "rendering", "label": "Rendering", "options": ["fg-generator", "console", "exposure"] },
-    { "id": "compatibility", "label": "Memory and compatibility", "options": ["sparse", "alias", "stream-budget", "present-timing"] }
+    {
+      "id": "display",
+      "label": "Display",
+      "options": [
+        "display",
+        "fps"
+      ]
+    },
+    {
+      "id": "rendering",
+      "label": "Rendering",
+      "options": [
+        "fg-generator",
+        "console",
+        "exposure"
+      ]
+    },
+    {
+      "id": "compatibility",
+      "label": "Memory and compatibility",
+      "options": [
+        "sparse",
+        "alias",
+        "stream-budget",
+        "present-timing"
+      ]
+    }
   ],
   "requiredFiles": [
     "GTA6-Build/game_scarlett_master.exe",
     "GTA6-Build/shaders.rpf"
   ],
-  "saveLayout": { "namespace": "7952987A/saves", "versioning": "numbered" },
-  "telemetry": ["cnf-v1"],
-  "launchProfile": "cnf"
+  "saveLayout": {
+    "namespace": "7952987A/saves",
+    "versioning": "numbered"
+  },
+  "telemetry": [
+    "cnf-v1"
+  ],
+  "launchProfile": "cnf",
+  "gameDirArg": {
+    "position": 2
+  }
 }

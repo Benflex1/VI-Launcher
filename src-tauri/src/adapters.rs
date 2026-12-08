@@ -27,6 +27,17 @@ impl Family {
     }
 }
 
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameDirArg {
+    /// Wrapper argument position that receives the game directory. The
+    /// audited CNF wrappers use position 2 (`$2`), after the mode at `$1`.
+    pub position: u32,
+    /// Subdirectory appended to the configured game root, e.g. `GTA6-Build`.
+    #[serde(default)]
+    pub subpath: Option<String>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mode {
@@ -365,10 +376,11 @@ pub struct Adapter {
     /// Launch behavior profile ID. Unknown IDs use the generic profile.
     #[serde(default)]
     pub launch_profile: String,
-    /// Environment variable the reviewed wrapper honors for an external game
-    /// directory. `None` means the wrapper only supports its own root layout.
+    /// Positional host game-directory contract for wrappers that accept one.
+    /// The audited CNF wrappers are `launch.sh <mode> [game_dir]`, where the
+    /// value is the game build folder (containing the executable).
     #[serde(default)]
-    pub game_dir_env: Option<String>,
+    pub game_dir_arg: Option<GameDirArg>,
     /// Capability IDs this runtime needs before it can launch.
     #[serde(default)]
     pub requires: Vec<String>,

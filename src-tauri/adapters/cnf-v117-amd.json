@@ -193,18 +193,56 @@
   "fixedEnv": {
     "CNF_MEMORY_ORPHANS": "1"
   },
-  "requires": ["wayland", "systemd", "gpu", "ntsync", "bubblewrap", "proton"],
+  "requires": [
+    "wayland",
+    "systemd",
+    "gpu",
+    "ntsync",
+    "bubblewrap",
+    "proton"
+  ],
   "release": "1.1.7-amd",
   "optionGroups": [
-    { "id": "display", "label": "Display", "options": ["display", "fps"] },
-    { "id": "rendering", "label": "Rendering", "options": ["fg-generator", "console", "exposure"] },
-    { "id": "compatibility", "label": "Memory and compatibility", "options": ["sparse", "alias", "stream-budget"] }
+    {
+      "id": "display",
+      "label": "Display",
+      "options": [
+        "display",
+        "fps"
+      ]
+    },
+    {
+      "id": "rendering",
+      "label": "Rendering",
+      "options": [
+        "fg-generator",
+        "console",
+        "exposure"
+      ]
+    },
+    {
+      "id": "compatibility",
+      "label": "Memory and compatibility",
+      "options": [
+        "sparse",
+        "alias",
+        "stream-budget"
+      ]
+    }
   ],
   "requiredFiles": [
     "GTA6-Build/game_scarlett_master.exe",
     "GTA6-Build/shaders.rpf"
   ],
-  "saveLayout": { "namespace": "7952987A/saves", "versioning": "numbered" },
-  "telemetry": ["cnf-v1"],
-  "launchProfile": "cnf"
+  "saveLayout": {
+    "namespace": "7952987A/saves",
+    "versioning": "numbered"
+  },
+  "telemetry": [
+    "cnf-v1"
+  ],
+  "launchProfile": "cnf",
+  "gameDirArg": {
+    "position": 2
+  }
 }

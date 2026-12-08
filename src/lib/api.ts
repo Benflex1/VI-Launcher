@@ -292,8 +292,8 @@ export const api = {
   buildLog: (id: string, revision: string) => invoke<string>('build_log', { id, revision }),
   activate: (id: string, revision: string, confirmation: string) => invoke<void>('activate_candidate', { id, revision, confirmation }),
   lifecycleReleases: (id: string) => invoke<ReleaseInfo[]>('lifecycle_releases', { id }),
-  lifecycleDownload: (id: string, asset: ReleaseAsset) =>
-    invoke<InstalledVersion>('lifecycle_download', { id, asset }),
+  lifecycleDownload: (id: string, asset: ReleaseAsset, version: string) =>
+    invoke<InstalledVersion>('lifecycle_download', { id, asset, version }),
   lifecycleActivate: (id: string, version: string) => invoke<void>('lifecycle_activate', { id, version }),
   lifecycleRollback: (id: string) => invoke<string | null>('lifecycle_rollback', { id }),
   lifecycleRemove: (id: string, version: string) => invoke<number>('lifecycle_remove', { id, version }),

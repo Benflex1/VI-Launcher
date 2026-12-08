@@ -783,6 +783,46 @@ fn memory_used(path: &Path) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
+/// Decides the host game-directory argument for a launch.
+///
+/// Returns `None` when the configured directory equals the runtime root (the
+/// wrapper default applies and no argument is added), `Some(path)` when the
+/// wrapper declares a positional host contract, or an error when an external
+/// directory is configured but the runtime/launch kind cannot accept one.
+pub fn game_directory_argument<'a>(
+    adapter: &Adapter,
+    kind: LaunchKind,
+    runtime_root: &'a Path,
+    game_directory: &'a Path,
+) -> Result<Option<PathBuf>, String> {
+    if game_directory == runtime_root {
+        return Ok(None);
+    }
+    let positional = matches!(
+        kind,
+        LaunchKind::Play | LaunchKind::DiagnosticPlay | LaunchKind::Record
+    );
+    match (&adapter.game_dir_arg, positional) {
+        (Some(contract), true) => {
+            let mut path = game_directory.to_path_buf();
+            if let Some(subpath) = &contract.subpath {
+                path = path.join(subpath);
+            }
+            if fs::symlink_metadata(&path).is_err() {
+                return Err(format!(
+                    "The configured game directory does not exist: {}",
+                    path.display()
+                ));
+            }
+            Ok(Some(path))
+        }
+        _ => Err(format!(
+            "This runtime does not support an external game directory. It expects game files under its own folder layout ({}).",
+            runtime_root.display()
+        )),
+    }
+}
+
 fn apply_launch_settings(
     command: &mut Command,
     adapter: &Adapter,
@@ -1098,24 +1138,14 @@ impl Active {
             {
                 return Err(format!("{error} (changed during preflight)"));
             }
-            // A separately configured game directory only works when the
-            // reviewed wrapper documents an environment override for it.
-            // Otherwise the wrapper only supports its own root layout, so say
-            // so explicitly instead of silently ignoring the setting.
-            if game_directory != runtime_root {
-                match adapter.game_dir_env.as_deref() {
-                    Some(variable) => {
-                        command.env(variable, game_directory);
-                    }
-                    None => {
-                        return Err(format!(
-                            "This runtime only supports game files inside its own folder layout ({}). \
-                             Move the game directory back to the runtime root, or use a runtime descriptor \
-                             that documents an external game-directory override.",
-                            runtime_root.display()
-                        ));
-                    }
-                }
+            // A separately configured game directory is only forwarded when
+            // the reviewed wrapper declares a positional host contract. The
+            // audited CNF wrappers are `launch.sh <mode> [game_build_dir]` and
+            // otherwise default to $HOME/Games/GTA6-Build.
+            if let Some(game_path) =
+                game_directory_argument(adapter, kind, runtime_root, game_directory)?
+            {
+                command.arg(&game_path);
             }
             command
         };
@@ -1564,6 +1594,37 @@ pub fn mock_worker(generated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_directory_contract_is_positional_and_defaults_when_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("Games");
+        let game = temp.path().join("OtherGame");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&game).unwrap();
+
+        let mut adapter = crate::adapters::roster(false).remove(0);
+        // The bundled CNF adapter declares the positional contract.
+        assert!(adapter.game_dir_arg.is_some());
+
+        // Same root: no argument, no error (legacy default behavior).
+        let same = game_directory_argument(&adapter, LaunchKind::Play, &root, &root).unwrap();
+        assert!(same.is_none());
+
+        // External existing directory: passed through as a positional path.
+        let arg = game_directory_argument(&adapter, LaunchKind::Play, &root, &game)
+            .unwrap()
+            .expect("an argument");
+        assert_eq!(arg, game);
+
+        // Missing external directory is an actionable error.
+        let missing = temp.path().join("nope");
+        assert!(game_directory_argument(&adapter, LaunchKind::Play, &root, &missing).is_err());
+
+        // A runtime without the contract rejects external directories.
+        adapter.game_dir_arg = None;
+        assert!(game_directory_argument(&adapter, LaunchKind::Play, &root, &game).is_err());
+    }
 
     #[test]
     fn recommended_cnf_settings_emit_the_frozen_wrapper_profile() {

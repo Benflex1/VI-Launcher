@@ -1822,6 +1822,7 @@ async fn lifecycle_download(
     app: State<'_, App>,
     id: String,
     asset: lifecycle::ReleaseAsset,
+    version: String,
 ) -> Result<lifecycle::InstalledVersion> {
     let (tools, data, pinned_archive_digest) = {
         let state = engine(app.inner())?;
@@ -1854,8 +1855,25 @@ async fn lifecycle_download(
             upstream_digest.as_deref(),
             pinned_archive_digest.as_deref(),
         );
-        // install_archive re-verifies the digest when one is available.
-        store.install_archive(&archive, upstream_digest.as_deref(), provenance)
+
+        let name = asset.name.to_ascii_lowercase();
+        let is_generic_archive =
+            name.ends_with(".zip") || name.ends_with(".tar.gz") || name.ends_with(".tgz");
+        if is_generic_archive {
+            // Real upstream FULL/UPDATE archives have no launcher package
+            // manifest. Extract generically into a versioned managed store.
+            store.install_upstream_archive(
+                &archive,
+                &id,
+                &version,
+                upstream_digest.as_deref(),
+                provenance,
+                None,
+            )
+        } else {
+            // Launcher package (.tar.gz with vi-package.json + adapter.json).
+            store.install_archive(&archive, upstream_digest.as_deref(), provenance)
+        }
     })
     .await
     .map_err(err)?

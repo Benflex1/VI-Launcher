@@ -48,6 +48,9 @@ Development version: `0.5.0-dev`.
   labeling when descriptor data or GPU facts are unavailable.
 - Hardened diagnostic redaction for usernames, hostnames, paths, UIDs and
   sensitive configuration keys.
+- Generic ZIP/TAR.GZ upstream archive extraction and managed versioned install
+  without requiring a launcher package manifest; positional game-directory
+  contract matching the audited CNF wrappers.
 - v0.5 release-foundation work: single-source version management, CI, license
   and third-party notices, asset provenance register, and repository
   documentation.

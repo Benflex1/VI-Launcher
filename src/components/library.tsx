@@ -357,7 +357,7 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
     if (!id) return
     setReleaseBusy(asset.name)
     try {
-      await api.lifecycleDownload(id, asset)
+      await api.lifecycleDownload(id, asset, release.tag || release.name)
       setVersions(await api.managedVersions(id))
     } finally {
       setReleaseBusy('')

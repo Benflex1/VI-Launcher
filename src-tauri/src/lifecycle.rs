@@ -213,7 +213,127 @@ pub fn validate_entry_path(path: &Path) -> Result<PathBuf, String> {
     Ok(path.to_path_buf())
 }
 
-/// Extracts a `.tar.gz` into `dest`, rejecting traversal, absolute paths,
+/// Extracts an archive into `dest` without requiring a launcher package
+/// manifest. Supports the formats real upstream projects publish: `.zip` and
+/// `.tar.gz`. Every entry is path-validated; links, special files, traversal,
+/// absolute paths and oversized trees are rejected. Nothing is executed.
+pub fn safe_extract_generic(archive_path: &Path, dest: &Path) -> Result<u64, String> {
+    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let name = archive_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if name.ends_with(".zip") {
+        safe_extract_zip(archive_path, dest)
+    } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        safe_extract_targz_generic(archive_path, dest)
+    } else {
+        Err("Unsupported archive format (expected .zip or .tar.gz)".into())
+    }
+}
+
+fn safe_extract_zip(archive_path: &Path, dest: &Path) -> Result<u64, String> {
+    let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
+    if archive.len() as u64 > MAX_ENTRIES {
+        return Err("Archive has too many entries".into());
+    }
+    let mut total = 0u64;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
+        let raw_name: String = entry.name().map_err(|e| e.to_string())?.to_string();
+        let relative = match entry.enclosed_name() {
+            Some(path) => path.to_owned(),
+            None => {
+                let raw = PathBuf::from(&raw_name);
+                validate_entry_path(&raw)?;
+                return Err(format!("Unsafe ZIP entry: {raw_name}"));
+            }
+        };
+        validate_entry_path(&relative)?;
+        let target = dest.join(&relative);
+        if entry.is_dir() {
+            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            continue;
+        }
+        // Reject Unix mode bits indicating a symlink or special file.
+        if let Some(mode) = entry.unix_mode() {
+            let kind = mode & 0o170000;
+            if kind != 0 && kind != 0o100000 && kind != 0o040000 {
+                return Err(format!(
+                    "ZIP entry is not a regular file or directory: {raw_name}"
+                ));
+            }
+        }
+        let size = entry.size();
+        if size > MAX_FILE_BYTES {
+            return Err(format!("File too large in archive: {raw_name}"));
+        }
+        total = total.saturating_add(size);
+        if total > MAX_EXTRACTED_BYTES {
+            return Err("Archive exceeds the extraction size limit".into());
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut out = File::create(&target).map_err(|e| e.to_string())?;
+        io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        out.sync_all().ok();
+    }
+    Ok(total)
+}
+
+fn safe_extract_targz_generic(archive_path: &Path, dest: &Path) -> Result<u64, String> {
+    let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
+    let decoder = GzDecoder::new(file);
+    let mut archive = Archive::new(decoder);
+    let mut count = 0u64;
+    let mut total = 0u64;
+    for entry in archive
+        .entries()
+        .map_err(|e| format!("Cannot read archive: {e}"))?
+    {
+        let entry = entry.map_err(|e| e.to_string())?;
+        count += 1;
+        if count > MAX_ENTRIES {
+            return Err("Archive has too many entries".into());
+        }
+        let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+        validate_entry_path(&path)?;
+        match entry.header().entry_type() {
+            EntryType::Regular | EntryType::Continuous => {}
+            EntryType::Directory => {
+                fs::create_dir_all(dest.join(&path)).map_err(|e| e.to_string())?;
+                continue;
+            }
+            _ => {
+                return Err(format!(
+                    "Archive contains a link or special file: {}",
+                    path.display()
+                ));
+            }
+        }
+        let size = entry.header().size().map_err(|e| e.to_string())?;
+        if size > MAX_FILE_BYTES {
+            return Err(format!("File too large in archive: {}", path.display()));
+        }
+        total = total.saturating_add(size);
+        if total > MAX_EXTRACTED_BYTES {
+            return Err("Archive exceeds the extraction size limit".into());
+        }
+        let target = dest.join(&path);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut out = File::create(&target).map_err(|e| e.to_string())?;
+        io::copy(&mut entry.take(size.saturating_add(1)), &mut out).map_err(|e| e.to_string())?;
+        out.sync_all().ok();
+    }
+    Ok(total)
+}
+
+/// Extracts a launcher package `.tar.gz` into `dest`, rejecting traversal, absolute paths,
 /// links, special files and oversized trees. Never executes entries.
 pub fn safe_extract_targz(archive_path: &Path, dest: &Path) -> Result<ExtractedPackage, String> {
     let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
@@ -313,6 +433,22 @@ pub struct PackageManifest {
     pub adapter_id: String,
 }
 
+/// Declarative description of a real upstream archive layout, supplied by an
+/// adapter or release hint. No scripts or code are executed.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpstreamLayout {
+    /// Single top-level directory the upstream archive wraps its files in.
+    #[serde(default)]
+    pub strip_top_level: Option<String>,
+    /// Files that must exist (relative to the content root) for install to succeed.
+    #[serde(default)]
+    pub required_files: Option<Vec<String>>,
+    /// Asset name substrings that identify a FULL archive (vs an UPDATE patch).
+    #[serde(default)]
+    pub full_asset_markers: Vec<String>,
+}
+
 #[derive(Clone)]
 pub struct ExtractedPackage {
     pub id: String,
@@ -394,6 +530,102 @@ impl ManagedStore {
             version: extracted.version,
             path: version_dir,
             adapter_id: extracted.adapter_id,
+        })
+    }
+
+    /// Installs a real upstream archive (ZIP or TAR.GZ) that has no launcher
+    /// package manifest. `id` is the runtime id, `version` the release tag, and
+    /// `layout` optionally names the single top-level directory the upstream
+    /// archive wraps its files in (which is flattened). Existing versions and
+    /// saves are untouched; a failed extraction removes only the staging dir.
+    pub fn install_upstream_archive(
+        &self,
+        archive: &Path,
+        id: &str,
+        version: &str,
+        expected_digest: Option<&str>,
+        provenance: Provenance,
+        layout: Option<&UpstreamLayout>,
+    ) -> Result<InstalledVersion, String> {
+        if let Some(expected) = expected_digest {
+            let actual = hash_file(archive).map_err(|e| e.to_string())?;
+            if !verify_digest(&actual, expected) {
+                return Err(
+                    "Downloaded archive checksum did not match; installation aborted".into(),
+                );
+            }
+        }
+        let version = safe_version(version)?;
+        let id_dir = self.id_dir(id)?;
+        let version_dir = id_dir.join(&version);
+        if version_dir.exists() {
+            return Err(format!("Version {version} is already installed"));
+        }
+
+        let staging_root = self.root.join(".stage");
+        let _ = fs::remove_dir_all(&staging_root);
+        fs::create_dir_all(&staging_root).map_err(|e| e.to_string())?;
+        let stage = tempfile::Builder::new()
+            .prefix("up-")
+            .tempdir_in(&staging_root)
+            .map_err(|e| e.to_string())?;
+
+        safe_extract_generic(archive, stage.path())?;
+
+        // Upstream FULL/UPDATE archives commonly wrap everything in one folder.
+        // Flatten a declared wrapper, or auto-flatten when extraction produced
+        // exactly one top-level directory and no loose root files.
+        let mut content_root = stage.path().to_path_buf();
+        let declared_wrapper = layout.and_then(|l| l.strip_top_level.as_ref());
+        if let Some(wrapper) = declared_wrapper {
+            let wrapped = stage.path().join(wrapper);
+            if wrapped.is_dir() {
+                content_root = wrapped;
+            }
+        } else if let Ok(entries) = fs::read_dir(stage.path()) {
+            let items: Vec<_> = entries.flatten().collect();
+            if items.len() == 1 && items[0].file_type().is_ok_and(|t| t.is_dir()) {
+                content_root = items[0].path();
+            }
+        }
+
+        // Declarative required files, relative to the (possibly flattened) root.
+        if let Some(required) = layout.and_then(|l| l.required_files.as_ref()) {
+            for file in required {
+                let relative = validate_entry_path(Path::new(file))?;
+                if !content_root.join(&relative).is_file() {
+                    return Err(format!("Upstream archive is missing expected file: {file}"));
+                }
+            }
+        }
+
+        fs::create_dir_all(&id_dir).map_err(|e| e.to_string())?;
+        let provenance_path = content_root.join("install-provenance.json");
+        fs::write(
+            &provenance_path,
+            serde_json::to_vec_pretty(&ProvenanceRecord {
+                provenance,
+                digest: expected_digest.map(str::to_owned),
+                installed_at: crate::storage::now(),
+            })
+            .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+
+        // Move the content root into place. If it is the stage root itself,
+        // rename the whole temp dir; otherwise move the flattened subtree.
+        if content_root == stage.path() {
+            fs::rename(stage.path(), &version_dir).map_err(|e| e.to_string())?;
+        } else {
+            fs::rename(&content_root, &version_dir).map_err(|e| e.to_string())?;
+        }
+        let _ = fs::remove_dir_all(&staging_root);
+
+        Ok(InstalledVersion {
+            id: id.to_owned(),
+            version,
+            path: version_dir,
+            adapter_id: String::new(),
         })
     }
 
@@ -579,6 +811,7 @@ mod tests {
     use super::*;
     use flate2::Compression;
     use flate2::write::GzEncoder;
+    use std::io::Write;
 
     fn adapter_json() -> serde_json::Value {
         serde_json::json!({
@@ -750,5 +983,77 @@ mod tests {
         assert!(safe_version("1.0.0").is_ok());
         assert!(safe_version("../etc").is_err());
         assert!(safe_version("a/b").is_err());
+    }
+
+    fn build_zip(dir: &Path, entries: &[(&str, &[u8])]) -> PathBuf {
+        let path = dir.join("upstream.zip");
+        let file = File::create(&path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, data) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(data).unwrap();
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn generic_zip_extraction_flattens_single_wrapper_dir() {
+        let temp = tempfile::tempdir().unwrap();
+        // Real upstream FULL archives wrap everything in one top-level folder.
+        let zip = build_zip(
+            temp.path(),
+            &[
+                ("larp-v1.3.0/game.exe", b"MZ game"),
+                ("larp-v1.3.0/wrap.sh", b"#!/bin/sh\nexit 0\n"),
+            ],
+        );
+        let dest = temp.path().join("out");
+        let bytes = safe_extract_generic(&zip, &dest).unwrap();
+        assert!(bytes > 0);
+        assert!(dest.join("larp-v1.3.0/game.exe").is_file());
+
+        let store = ManagedStore::new(&temp.path().join("data"));
+        let installed = store
+            .install_upstream_archive(
+                &zip,
+                "cnf-v124-amd",
+                "v1.3.0",
+                None,
+                Provenance::LocallyRecorded,
+                None,
+            )
+            .unwrap();
+        // Auto-flatten moved the single wrapper dir to the version root.
+        assert!(installed.path.join("game.exe").is_file());
+        assert!(installed.path.join("wrap.sh").is_file());
+        assert_eq!(installed.version, "v1.3.0");
+    }
+
+    #[test]
+    fn generic_install_rejects_traversal_zip_entries() {
+        let temp = tempfile::tempdir().unwrap();
+        let zip = build_zip(temp.path(), &[("../escape.txt", b"x")]);
+        let dest = temp.path().join("out");
+        assert!(safe_extract_generic(&zip, &dest).is_err());
+        assert!(!temp.path().join("escape.txt").exists());
+    }
+
+    #[test]
+    fn generic_install_checksum_mismatch_aborts() {
+        let temp = tempfile::tempdir().unwrap();
+        let zip = build_zip(temp.path(), &[("app/game.exe", b"MZ")]);
+        let store = ManagedStore::new(&temp.path().join("data"));
+        let result = store.install_upstream_archive(
+            &zip,
+            "id",
+            "v1",
+            Some(&"0".repeat(64)),
+            Provenance::UpstreamVerified,
+            None,
+        );
+        assert!(result.is_err());
+        assert!(!temp.path().join("data/runtimes").exists());
     }
 }
