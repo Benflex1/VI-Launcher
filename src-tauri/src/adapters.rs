@@ -304,6 +304,9 @@ pub struct Adapter {
     pub name: String,
     pub revision: String,
     pub provenance: String,
+    /// Optional upstream project URL for manual installation. Never fetched automatically.
+    #[serde(default)]
+    pub upstream: Option<String>,
     pub wrapper: String,
     pub wrapper_hash: String,
     pub binary: String,
@@ -366,6 +369,7 @@ pub struct RuntimeView<'a> {
     pub name: &'a str,
     pub revision: &'a str,
     pub provenance: &'a str,
+    pub upstream: Option<&'a str>,
     pub hash: Option<String>,
     pub expected_hash: &'a str,
     pub cache_compatibility: &'a str,
@@ -589,7 +593,42 @@ impl Adapter {
         }
     }
 
-    pub fn view(&self, games: &Path, accepted_digest: Option<&str>) -> RuntimeView<'_> {
+    /// Reads and verifies the launch wrapper. Returns the exact bytes to run.
+    ///
+    /// The pinned wrapper hash is always accepted. A changed wrapper is only
+    /// accepted for non-official trust tiers and only when its current digest
+    /// was explicitly remembered. Official runtimes are never weakened.
+    pub fn wrapper_bytes(
+        &self,
+        root: &Path,
+        acceptance: &crate::registry::Acceptance<'_>,
+    ) -> Result<Vec<u8>, String> {
+        let path = root.join(&self.wrapper);
+        let file = crate::storage::regular_file(&path)
+            .map_err(|error| format!("Cannot read launch wrapper {}: {error}", self.wrapper))?;
+        let mut bytes = Vec::new();
+        file.take(128 * 1024)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        let actual = format!("{:x}", Sha256::digest(&bytes));
+        if actual == self.wrapper_hash {
+            return Ok(bytes);
+        }
+        if acceptance.allow_wrapper_change && acceptance.wrapper_digest == Some(actual.as_str()) {
+            return Ok(bytes);
+        }
+        Err(
+            "The launch wrapper changed since it was reviewed. Restore the reviewed file, \
+             or open Runtime details and accept the current wrapper for this installation."
+                .to_owned(),
+        )
+    }
+
+    pub fn view(
+        &self,
+        games: &Path,
+        acceptance: &crate::registry::Acceptance<'_>,
+    ) -> RuntimeView<'_> {
         let real = self.family != Family::Mock;
         let hash = real
             .then(|| hash_file(&games.join(&self.binary)).ok())
@@ -599,14 +638,19 @@ impl Adapter {
         let accepted = hash_mismatch
             && hash
                 .as_deref()
-                .is_some_and(|actual| accepted_digest == Some(actual));
+                .is_some_and(|actual| acceptance.exe_digest == Some(actual));
+        let wrapper_issue = if !real {
+            None
+        } else {
+            self.wrapper_bytes(games, acceptance).err()
+        };
         let launch_issue = if !real {
             None
         } else if hash_mismatch && !accepted {
             Some(if hash.is_none() {
                 "Runtime executable is missing".into()
             } else {
-                "Runtime executable hash differs from the reviewed build".into()
+                "Runtime executable hash differs from the reviewed build. Review the change, then accept this build if you trust it.".into()
             })
         } else if let Some(error) = self
             .shader_set
@@ -623,7 +667,7 @@ impl Adapter {
         {
             Some("The experimental build needs its initialized, isolated save directory.".into())
         } else {
-            reviewed_script(&games.join(&self.wrapper), &self.wrapper_hash).err()
+            wrapper_issue
         };
         let recording = self
             .recording
@@ -635,6 +679,7 @@ impl Adapter {
             name: &self.name,
             revision: &self.revision,
             provenance: &self.provenance,
+            upstream: self.upstream.as_deref(),
             hash,
             expected_hash: &self.binary_hash,
             cache_compatibility: &self.cache_compatibility,
@@ -1008,17 +1053,20 @@ mod tests {
             );
         let mut adapter: Adapter = serde_json::from_str(&raw).unwrap();
         adapter.normalize();
-        let view = adapter.view(root.path(), None);
+        let view = adapter.view(root.path(), &crate::registry::Acceptance::default());
         assert!(view.hash_mismatch && !view.accepted);
         assert!(view.launch_issue.unwrap().contains("hash"));
-        let view = adapter.view(root.path(), Some(&actual));
+        let accepted = crate::registry::Acceptance {
+            exe_digest: Some(&actual),
+            ..Default::default()
+        };
+        let view = adapter.view(root.path(), &accepted);
         assert!(view.hash_mismatch && view.accepted);
         assert_eq!(view.launch_issue, None);
-        assert!(
-            adapter
-                .view(root.path(), Some("wrong"))
-                .launch_issue
-                .is_some()
-        );
+        let wrong = crate::registry::Acceptance {
+            exe_digest: Some("wrong"),
+            ..Default::default()
+        };
+        assert!(adapter.view(root.path(), &wrong).launch_issue.is_some());
     }
 }

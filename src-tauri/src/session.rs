@@ -789,17 +789,17 @@ fn apply_launch_settings(
     settings: &Settings,
     mode: &crate::adapters::Mode,
     kind: LaunchKind,
-) {
+) -> Result<(), String> {
     let recording = adapter
         .recording
         .as_ref()
         .filter(|_| kind == LaunchKind::Record);
-    let profile = crate::runtime_profile::LaunchProfile::from_id(&adapter.launch_profile);
+    let profile = crate::runtime_profile::LaunchProfile::from_id(&adapter.launch_profile)?;
     command.envs(&adapter.fixed_env);
     profile.session_env(&mut *command, adapter);
     if let Some(task) = adapter.task(kind) {
         command.args(&task.args);
-        return;
+        return Ok(());
     }
     if !recording.is_some_and(|rec| rec.victory_recorder) {
         command.arg(&mode.id);
@@ -814,6 +814,7 @@ fn apply_launch_settings(
         }
     }
     profile.diagnostic_env(&mut *command, adapter, kind);
+    Ok(())
 }
 
 fn spawn_session(mut command: Command) -> io::Result<(Child, mpsc::Sender<()>)> {
@@ -854,8 +855,10 @@ pub struct LaunchContext<'a> {
     pub gpu: Option<&'a GpuDevice>,
     pub capabilities: &'a HostCapabilities,
     pub execution: ExecutionMode,
-    /// Executable digest the user accepted for this runtime, if any.
-    pub accepted: Option<&'a str>,
+    /// Remembered integrity acceptance for this runtime installation.
+    pub acceptance: crate::registry::Acceptance<'a>,
+    /// Whether the launcher memory watchdog is enabled for this session.
+    pub watchdog: bool,
 }
 
 pub struct Active {
@@ -897,7 +900,8 @@ impl Active {
             gpu,
             capabilities,
             execution,
-            accepted,
+            acceptance,
+            watchdog: watchdog_enabled,
         } = context;
         let mode = adapter.validate(settings)?;
         if kind == LaunchKind::DiagnosticPlay && !adapter.detailed_timing {
@@ -945,7 +949,7 @@ impl Active {
             }
             command
         } else {
-            if let Some(error) = adapter.view(runtime_root, accepted).launch_issue {
+            if let Some(error) = adapter.view(runtime_root, &acceptance).launch_issue {
                 return Err(error);
             }
             // Required capabilities come from the runtime manifest and the
@@ -1018,7 +1022,16 @@ impl Active {
                     (&task.wrapper, &task.hash)
                 }
             };
-            let code = reviewed_script(&runtime_root.join(script), hash)?;
+            // The main launch wrapper may be user-accepted for custom runtimes;
+            // recording and task wrappers always require their reviewed hash.
+            let code = if matches!(
+                kind,
+                LaunchKind::Play | LaunchKind::DiagnosticPlay | LaunchKind::Capture
+            ) {
+                adapter.wrapper_bytes(runtime_root, &acceptance)?
+            } else {
+                reviewed_script(&runtime_root.join(script), hash)?
+            };
             let mut file = tempfile::Builder::new()
                 .prefix("audited-")
                 .tempfile_in(app)
@@ -1050,7 +1063,7 @@ impl Active {
             if let Some(authority) = std::env::var_os("XAUTHORITY") {
                 command.env("XAUTHORITY", authority);
             }
-            apply_launch_settings(&mut command, adapter, settings, mode, kind);
+            apply_launch_settings(&mut command, adapter, settings, mode, kind)?;
             if victory_record {
                 command
                     .env(
@@ -1140,7 +1153,8 @@ impl Active {
             exited: None,
             scope_stop_sent: false,
             scope_term_sent: false,
-            watchdog: (!mock && adapter.cnf_memory_watchdog).then(CnfWatchdog::default),
+            watchdog: (!mock && adapter.cnf_memory_watchdog && watchdog_enabled)
+                .then(CnfWatchdog::default),
             stop_grace: if adapter.cnf_memory_watchdog {
                 Duration::from_secs(10)
             } else {
@@ -1538,7 +1552,7 @@ mod tests {
         let settings = adapter.defaults();
         let mode = adapter.validate(&settings).unwrap();
         let mut command = Command::new("bash");
-        apply_launch_settings(&mut command, &adapter, &settings, mode, LaunchKind::Play);
+        apply_launch_settings(&mut command, &adapter, &settings, mode, LaunchKind::Play).unwrap();
         assert_eq!(command.get_args().collect::<Vec<_>>(), ["1440p-fg-qual"]);
         let env: std::collections::BTreeMap<_, _> = command
             .get_envs()
@@ -1566,7 +1580,7 @@ mod tests {
         custom.options.insert("fg-generator".into(), "mvfg".into());
         let mut off = Command::new("bash");
         let mode = adapter.validate(&custom).unwrap();
-        apply_launch_settings(&mut off, &adapter, &custom, mode, LaunchKind::Play);
+        apply_launch_settings(&mut off, &adapter, &custom, mode, LaunchKind::Play).unwrap();
         assert_eq!(off.get_args().collect::<Vec<_>>(), ["1440p-fsr-qual"]);
         assert!(!off.get_envs().any(|(key, _)| key == "CNF_FG_GEN"));
     }
@@ -1583,7 +1597,8 @@ mod tests {
             &settings,
             stream.validate(&settings).unwrap(),
             LaunchKind::Play,
-        );
+        )
+        .unwrap();
         assert_eq!(
             recommended.get_args().collect::<Vec<_>>(),
             ["1440p-fg-qual"]
@@ -1614,7 +1629,8 @@ mod tests {
             &settings,
             stream.validate(&settings).unwrap(),
             LaunchKind::DiagnosticPlay,
-        );
+        )
+        .unwrap();
         assert!(
             diagnostic
                 .get_envs()
@@ -1640,7 +1656,8 @@ mod tests {
                 ("1440p-fg-qual", "2560x1440", "Quality", "2×")
             );
             let mut command = Command::new("bash");
-            apply_launch_settings(&mut command, candidate, &settings, mode, LaunchKind::Play);
+            apply_launch_settings(&mut command, candidate, &settings, mode, LaunchKind::Play)
+                .unwrap();
             assert_eq!(command.get_args().collect::<Vec<_>>(), ["1440p-fg-qual"]);
             let env: std::collections::BTreeMap<_, _> = command
                 .get_envs()
@@ -1669,7 +1686,8 @@ mod tests {
                 &settings,
                 mode,
                 LaunchKind::Record,
-            );
+            )
+            .unwrap();
             assert_eq!(recording.get_args().collect::<Vec<_>>(), ["1440p-fg-qual"]);
             for (key, value) in recording.get_envs() {
                 assert_eq!(env[key.to_str().unwrap()], value.unwrap().to_str().unwrap());
@@ -1697,7 +1715,8 @@ mod tests {
             &defaults,
             amd.validate(&defaults).unwrap(),
             LaunchKind::Play,
-        );
+        )
+        .unwrap();
         assert!(!stable.get_envs().any(|(key, _)| key == "CNF_KEPT_MIPS_MB"));
     }
 

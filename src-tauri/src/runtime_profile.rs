@@ -15,10 +15,16 @@ pub enum LaunchProfile {
 }
 
 impl LaunchProfile {
-    pub fn from_id(id: &str) -> Self {
+    /// Resolves a manifest profile ID. Unknown IDs are an error, never a
+    /// silent fallback, so a typo or unsupported runtime cannot launch with
+    /// the wrong environment contract.
+    pub fn from_id(id: &str) -> Result<Self, String> {
         match id {
-            "cnf" => Self::Cnf,
-            _ => Self::Generic,
+            "generic" => Ok(Self::Generic),
+            "cnf" => Ok(Self::Cnf),
+            other => Err(format!(
+                "Unsupported launch profile '{other}'. Update VI Launcher or use a reviewed runtime descriptor."
+            )),
         }
     }
 
@@ -52,6 +58,9 @@ mod tests {
         assert_eq!(command.get_envs().count(), 0);
         LaunchProfile::Cnf.session_env(&mut command, &adapter);
         assert!(command.get_envs().any(|(name, _)| name == "CNF_WATCHDOG"));
+        assert!(LaunchProfile::from_id("cnf").is_ok());
+        assert!(LaunchProfile::from_id("generic").is_ok());
+        assert!(LaunchProfile::from_id("future-profile").is_err());
         let mut diagnostic = Command::new("bash");
         LaunchProfile::Cnf.diagnostic_env(&mut diagnostic, &adapter, LaunchKind::DiagnosticPlay);
         assert!(

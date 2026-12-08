@@ -1,4 +1,4 @@
-import { Activity, Boxes, Download, Gamepad2, HardDrive, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
+import { Activity, Boxes, Download, Gamepad2, HardDrive, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, type Kind, type Preset, type Settings, type Setup, type Status } from './lib/api'
@@ -7,6 +7,8 @@ import { PlayPage } from './components/play'
 import { GraphicsPage } from './components/graphics'
 import { RuntimesPage, SavesPage, UpdatesPage } from './components/library'
 import { DiagnosticsPage } from './components/diagnostics'
+import { SettingsPage } from './components/settings'
+import { OnboardingWizard } from './components/onboarding'
 import { duration, Empty, Header, Notice, resolvePreset } from './components/shared'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/archivo/wdth.css'
@@ -20,6 +22,7 @@ const pages = [
   { title: 'Updates', icon: Download },
   { title: 'Saves', icon: HardDrive },
   { title: 'Diagnostics', icon: Activity },
+  { title: 'Settings', icon: Settings2 },
 ] as const
 type Page = typeof pages[number]['title']
 
@@ -204,8 +207,10 @@ function App() {
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
           onImported={history => setStatus(current => ({ ...current, history }))}
           launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(cap => !cap.available && runtime?.requires.includes(cap.id)))} onLaunch={launch} onStop={stop} run={run} />}
+        {page === 'Settings' && <SettingsPage setup={setup} pending={pending} run={run} refresh={refreshSetup} />}
       </>}
     </div></main>
+    {setup?.needsSetup && !setup.mock && <OnboardingWizard setup={setup} run={run} refresh={refreshSetup} onClose={() => void run(async () => { await api.completeSetup(); await refreshSetup() })} />}
     {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>
       <Button aria-label="Dismiss message" variant="ghost" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
     </div>}

@@ -5,6 +5,7 @@
   "name": "CNF v1.2.4-amd",
   "revision": "4674906 · v1.2.4-linux + 5 post-release fixes · isolated candidate",
   "provenance": "larpcity/larp v1.2.4-linux (4674906) + PR #709, #1825, #2389, #2378, #1774 + local PR #595, 8-second mip quarantine, PR #600, F8 recording, memory telemetry and normal-priority reaper · LAUNCHER-INTERFACES.md",
+  "upstream": "https://github.com/larpcity/larp",
   "wrapper": "cnf-eval/runtime/launch-cnf-v124.sh",
   "wrapperHash": "a592fc2700797efbcae4952aa82939029ce8394feff61593e585883d89acd91f",
   "binary": "cnf-eval/runtime/app-cnf-v124/larp-v124.exe",

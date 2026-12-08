@@ -5,6 +5,7 @@
   "name": "VIctory-xmem · Hardware RT",
   "revision": "HWRT #342 + #344 + a8df01c",
   "provenance": "lobomfz/VIctory-xmem · locally pinned hwrt-auto-consolidated build",
+  "upstream": "https://github.com/lobomfz/VIctory-xmem",
   "wrapper": "victory-xmem-runtime-97c995c/launch-final-t14.sh",
   "wrapperHash": "215846040dfa9bfc6a66ed0869680518d62fa99db8c64456fe03f5c737995411",
   "binary": "victory-xmem-runtime-97c995c-fg/app-hwrt/victory-hwrt342-consolidated.exe",

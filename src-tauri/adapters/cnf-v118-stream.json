@@ -5,6 +5,7 @@
   "name": "CNF v1.1.8-stream",
   "revision": "v1.1.8-stream · isolated candidate",
   "provenance": "Frozen CNF base + PR #1256, PR #1162, PR #1200, PR #1041 and 8-second mip quarantine · LAUNCHER-INTERFACES.md",
+  "upstream": "https://github.com/gamingwithhomie/larp",
   "wrapper": "cnf-eval/runtime/launch-cnf-v118-stream.sh",
   "wrapperHash": "2ff38b020452612bc0003641dff70b87a04cf71fa7765fe2850a97f9e5a09902",
   "binary": "cnf-eval/runtime/app-cnf-v118-stream/larp-v118-stream.exe",

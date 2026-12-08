@@ -1,4 +1,4 @@
-import { Activity, Camera, CircleDot, Download, FileText, Radio, RefreshCw, Square, Terminal } from 'lucide-react'
+import { Activity, Camera, CircleDot, Download, FileText, Radio, RefreshCw, Square, Terminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, type Artifact, type Benchmark, type CnfSnapshot, type CnfSource, type Kind, type Metrics, type Runtime, type RuntimeMemory, type SessionTrace, type Settings, type Status, type Session } from '@/lib/api'
 import { Button } from './ui/button'
@@ -385,6 +385,7 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
   const [exported, setExported] = useState('')
   const [timeline, setTimeline] = useState<{id: string; trace: SessionTrace}>()
   const [log, setLog] = useState<Session | null>(null)
+  const [preview, setPreview] = useState<{ session: Session; text: string } | null>(null)
   const selected = history.filter(session => comparison.includes(session.id)).sort((x, y) => x.started - y.started)
   return <section className="panel padded">
     <div className="section-title"><h2><FileText size={18} /> Session history</h2><span>Select two sessions to compare</span></div>
@@ -407,10 +408,28 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
             if (trace) setTimeline({id: session.id, trace})
           })
         }}><Activity /> Timeline</Button>}
-      <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => setExported(await api.export(session.id)))}><Download /> Export report</Button>
+      <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => {
+        const report = await api.diagnosticPreview(session.id)
+        setPreview({ session, text: JSON.stringify(report, null, 2) })
+      })}><Download /> Export report</Button>
     </div>{timeline?.id === session.id && <SessionTimeline key={session.id} metrics={session.metrics} trace={timeline.trace} />}</div>)}
     {!history.length && <Empty title="No completed sessions" />}
     {log && <SessionLogDialog session={log} onClose={() => setLog(null)} />}
+    {preview && <dialog className="confirm-dialog log-dialog" open aria-label="Diagnostic report preview" onClose={() => setPreview(null)}>
+      <div className="section-title"><h2>Report preview</h2>
+        <Button variant="ghost" size="icon" aria-label="Close preview" onClick={() => setPreview(null)}><X /></Button>
+      </div>
+      <p className="panel-note">Paths, your home folder, user ID and runtime roots are redacted. Logs, environment and save contents are never included. Review before saving.</p>
+      <pre tabIndex={0}>{preview.text}</pre>
+      <div className="actions">
+        <Button variant="outline" onClick={() => setPreview(null)}>Cancel</Button>
+        <Button disabled={pending} onClick={() => void run(async () => {
+          const path = await api.export(preview.session.id)
+          setExported(path)
+          setPreview(null)
+        }, 'Report exported')}>Save report</Button>
+      </div>
+    </dialog>}
   </section>
 }
 

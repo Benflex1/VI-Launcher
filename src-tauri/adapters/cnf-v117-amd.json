@@ -5,6 +5,7 @@
   "name": "CNF v1.1.7-amd + PR #595",
   "revision": "edc9319 · 2026-12-06 freeze",
   "provenance": "gamingwithhomie/larp · edc9319160855d5b7832f6d1e65ccda68a37a024 · CNF freeze manifest · PR #595, PR #600, selective RDNA3 and local patches",
+  "upstream": "https://github.com/gamingwithhomie/larp",
   "wrapper": "cnf-eval/runtime/launch-cnf-v117.sh",
   "wrapperHash": "abe19e8dd44d289f35abc813f7eb682fa599b87ad8483aa1f41070c2183e80f1",
   "binary": "cnf-eval/runtime/app-cnf-v117-amd/larp-v117-amd.exe",

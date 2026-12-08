@@ -34,6 +34,14 @@ Development version: `0.5.0-dev`.
 - Remembered executable-digest acceptance for unverified runtime builds.
 - Non-destructive, idempotent legacy import (`--import-legacy`) for existing
   preferences, history, backups, registry and host configuration.
+- Skippable first-launch setup with hardware, dependency and installation
+  detection, graphical legacy import, folder validation and an explainable
+  recommended preset.
+- Settings page for execution mode, runtime roots, game directory, watchdog
+  toggle and host capabilities; upstream links for unavailable runtimes;
+  redacted diagnostic report preview.
+- Digest-bound wrapper acceptance for custom/legacy runtimes without weakening
+  official reviewed runtimes; explicit errors for unknown launch profiles.
 - v0.5 release-foundation work: single-source version management, CI, license
   and third-party notices, asset provenance register, and repository
   documentation.

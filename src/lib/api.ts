@@ -23,12 +23,19 @@ export type Option = {
 export type Capability = { id: string; label: string; available: boolean; detail: string }
 export type OptionGroup = { id: string; label: string; options: string[] }
 export type Installation = { runtimeId: string; version: string; root: string; origin: 'external' | 'managed'; active: boolean }
+export type LegacyReport = {
+  source: string; target: string; alreadyImported: boolean
+  preferences: boolean; sessions: boolean; registry: boolean; hostConfig: boolean
+  backups: number; traces: number; logs: number; reports: number
+  skippedExisting: string[]; runtimeRoots: string[]
+}
 export type Runtime = {
   id: string
   family: 'Cnf' | 'Victory' | 'Mock'
   name: string
   revision: string
   provenance: string
+  upstream: string | null
   hash: string | null
   expectedHash: string
   cacheCompatibility: string
@@ -69,13 +76,18 @@ export type Setup = {
   health: Capability[]
   gpuName: string | null
   runtimeRoot: string
+  runtimeRoots: string[]
   gameDirectory: string
+  execution: 'standard' | 'managed' | 'sandboxed'
+  needsSetup: boolean
+  legacyData: string | null
   snapshotLimit: number
   snapshotLimits: number[]
   keepAwake: boolean
   keepAwakeAvailable: boolean
   performanceProfile: boolean
   performanceAvailable: boolean
+  watchdogEnabled: boolean
 }
 export type Metrics = {
   realFps: number | null
@@ -236,6 +248,13 @@ export const api = {
   window: (action: 'drag' | 'minimize' | 'maximize' | 'close') => invoke<void>('window_control', { action }),
   select: (id: string) => invoke<void>('select_runtime', { id }),
   accept: (id: string) => invoke<void>('accept_runtime', { id }),
+  completeSetup: () => invoke<void>('complete_setup'),
+  saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null, execution: 'standard' | 'managed' | 'sandboxed') =>
+    invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory, execution }),
+  validateDirectory: (path: string, kind: 'runtime' | 'game') =>
+    invoke<{ valid: boolean; reason?: string; writable?: boolean; detail?: { hasExpectedLayout?: boolean; note?: string } }>('validate_directory', { path, kind }),
+  importLegacy: (source: string) => invoke<LegacyReport>('import_legacy_gui', { source }),
+  diagnosticPreview: (id: string) => invoke<unknown>('diagnostic_preview', { id }),
   selectInstallation: (id: string, root: string) => invoke<void>('select_installation', { id, root }),
   importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),
   rollback: () => invoke<void>('rollback_runtime'),
@@ -252,6 +271,7 @@ export const api = {
   deleteBackup: (id: string) => invoke<Backup>('delete_backup', { id, confirmation: id }),
   snapshotLimit: (limit: number) => invoke<number>('set_snapshot_limit', { limit }),
   sessionOptions: (keepAwake: boolean, performanceProfile: boolean) => invoke<void>('set_session_options', { keepAwake, performanceProfile }),
+  setWatchdog: (enabled: boolean) => invoke<void>('set_watchdog', { enabled }),
   preflight: () => invoke<Preflight>('preflight'),
   diskUsage: () => invoke<DiskUsage>('disk_usage'),
   deleteStaged: (group: string, revision: string) => invoke<void>('delete_staged_update', { group, revision }),

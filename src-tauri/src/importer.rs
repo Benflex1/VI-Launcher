@@ -53,6 +53,21 @@ struct Copied {
     reports: u32,
 }
 
+/// Detects a previous data directory that is different from the active one.
+/// The historical location is `~/.local/share/vi-launcher`; on a default
+/// Linux install that equals the active data directory and is not "legacy".
+pub fn detect_legacy_data(home: &Path, current_data: &Path) -> Option<PathBuf> {
+    let candidate = home.join(".local/share/vi-launcher");
+    let canonical_current =
+        fs::canonicalize(current_data).unwrap_or_else(|_| current_data.to_path_buf());
+    let canonical_candidate = fs::canonicalize(&candidate).unwrap_or_else(|_| candidate.clone());
+    if candidate.is_dir() && canonical_candidate != canonical_current {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
 pub fn import(
     source_data: &Path,
     target_data: &Path,

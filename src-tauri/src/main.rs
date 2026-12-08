@@ -61,6 +61,13 @@ struct Preferences {
     keep_awake: Option<bool>,
     /// Hold the performance power profile during gameplay. Off unless chosen.
     performance_profile: bool,
+    /// Launcher-owned memory watchdog. `None` keeps the runtime default;
+    /// `Some(false)` disables it for runtimes that support the toggle.
+    #[serde(default)]
+    watchdog_enabled: Option<bool>,
+    /// First-launch setup has been completed or explicitly skipped.
+    #[serde(default)]
+    onboarded: bool,
 }
 
 impl Preferences {
@@ -83,13 +90,18 @@ struct Setup<'a> {
     health: Vec<Capability>,
     gpu_name: Option<String>,
     runtime_root: String,
+    runtime_roots: Vec<String>,
     game_directory: String,
+    execution: ExecutionMode,
+    needs_setup: bool,
+    legacy_data: Option<String>,
     snapshot_limit: u32,
     snapshot_limits: [u32; 5],
     keep_awake: bool,
     keep_awake_available: bool,
     performance_profile: bool,
     performance_available: bool,
+    watchdog_enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -355,6 +367,18 @@ impl Engine {
             .ok_or("Unknown runtime".into())
     }
 
+    /// Builds the integrity acceptance for a runtime. Official reviewed
+    /// runtimes never allow a changed wrapper; legacy/user runtimes may use a
+    /// wrapper digest the user explicitly accepted.
+    fn acceptance(&self, runtime: &Runtime) -> registry::Acceptance<'_> {
+        let accepted = self.registry.accepted(&runtime.id);
+        registry::Acceptance {
+            exe_digest: accepted.map(|item| item.sha256.as_str()),
+            wrapper_digest: accepted.and_then(|item| item.wrapper_sha256.as_deref()),
+            allow_wrapper_change: !matches!(runtime.trust, Trust::Official),
+        }
+    }
+
     fn profile(&self, id: &str) -> Result<PathBuf> {
         let adapter = self
             .adapters
@@ -469,7 +493,8 @@ impl Engine {
             gpu: self.gpu.as_ref(),
             capabilities: &self.capabilities,
             execution: self.execution,
-            accepted: self.registry.accepted(&adapter.id),
+            acceptance: self.acceptance(adapter),
+            watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
         let gameplay = matches!(
@@ -535,7 +560,7 @@ impl Engine {
                     && adapter.accepts_update(revision, &candidate.sha256)
                     && (self.mock
                         || adapter
-                            .view(&adapter.root, self.registry.accepted(&adapter.id))
+                            .view(&adapter.root, &self.acceptance(adapter))
                             .launch_issue
                             .is_none())
             })
@@ -821,7 +846,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             .adapters
             .iter()
             .map(|a| registry::RuntimeSummary {
-                view: a.view(&a.root, state.registry.accepted(&a.id)),
+                view: a.view(&a.root, &state.acceptance(a)),
                 trust: a.trust,
                 origin: a.origin,
                 version: &a.version,
@@ -829,11 +854,15 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             })
             .collect(),
         installations: state.registry.installation_views(&state.adapters),
-        discovered: state
-            .runtime_roots
-            .first()
-            .map(|root| adapters::discover(root))
-            .unwrap_or_default(),
+        discovered: {
+            let mut seen = std::collections::BTreeSet::new();
+            state
+                .runtime_roots
+                .iter()
+                .flat_map(|root| adapters::discover(root))
+                .filter(|item| seen.insert(item.path.clone()))
+                .collect::<Vec<_>>()
+        },
         health: state.capabilities.items().to_vec(),
         gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
         runtime_root: state
@@ -841,15 +870,167 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             .first()
             .map(|root| root.display().to_string())
             .unwrap_or_default(),
+        runtime_roots: state
+            .runtime_roots
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect(),
         game_directory: state.game_directory.display().to_string(),
+        execution: state.execution,
+        needs_setup: !state.prefs.onboarded,
+        legacy_data: importer::detect_legacy_data(&state.home, &state.data)
+            .map(|path| path.display().to_string()),
         snapshot_limit: state.prefs.snapshot_limit(),
         snapshot_limits: SNAPSHOT_LIMITS,
         keep_awake: state.prefs.keep_awake.unwrap_or(true),
         keep_awake_available: host::keep_awake_available(&state.tools),
         performance_profile: state.prefs.performance_profile,
         performance_available: host::performance_available(&state.tools),
+        watchdog_enabled: state.prefs.watchdog_enabled.unwrap_or(true),
     })
     .map_err(err)
+}
+
+#[tauri::command]
+fn complete_setup(app: State<'_, App>) -> Result<()> {
+    let mut state = engine(&app)?;
+    state.prefs.onboarded = true;
+    storage::write_json(&state.data.join("preferences.json"), &state.prefs)
+        .map_err(|error| format!("Cannot save setup choice: {error}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+fn save_host_settings(
+    app: State<'_, App>,
+    runtime_roots: Vec<String>,
+    game_directory: Option<String>,
+    execution: ExecutionMode,
+) -> Result<serde_json::Value> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the session before changing host settings".into());
+    }
+    let roots: Vec<PathBuf> = runtime_roots.into_iter().map(PathBuf::from).collect();
+    let game = game_directory
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from);
+    let config = HostConfig::save(
+        &state.config.join(crate::paths::HOST_CONFIG),
+        roots,
+        game,
+        execution,
+    )?;
+    state.execution = config.execution;
+    state.runtime_roots = config.runtime_roots(&state.home);
+    state.game_directory = config.game_directory(&state.home);
+    state.tools = Tools::new(config.tools.clone());
+    state.refresh()?;
+    Ok(serde_json::json!({
+        "runtimeRoots": state.runtime_roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "gameDirectory": state.game_directory.display().to_string(),
+        "execution": state.execution,
+    }))
+}
+
+#[tauri::command]
+fn validate_directory(path: String, kind: String) -> Result<serde_json::Value> {
+    let path = PathBuf::from(&path);
+    if path.as_os_str().is_empty() || !path.is_absolute() {
+        return Ok(
+            serde_json::json!({ "valid": false, "reason": "Enter an absolute path such as /home/you/Games." }),
+        );
+    }
+    if !path.is_dir() {
+        return Ok(
+            serde_json::json!({ "valid": false, "reason": "That folder does not exist. Create it or choose an existing folder." }),
+        );
+    }
+    let writable = fs::metadata(&path)
+        .and_then(|m| {
+            if m.permissions().readonly() {
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "read-only",
+                ))
+            } else {
+                Ok(())
+            }
+        })
+        .is_ok();
+    let mut detail = serde_json::Map::new();
+    if kind == "game" {
+        let has_build = path.join("GTA6-Build").is_dir();
+        detail.insert(
+            "hasExpectedLayout".into(),
+            serde_json::Value::Bool(has_build),
+        );
+        if !has_build {
+            detail.insert(
+                "note".into(),
+                serde_json::Value::String(
+                    "The folder exists, but GTA6-Build was not found. Some runtimes expect game files under <root>/GTA6-Build; check the runtime's own layout instructions.".into(),
+                ),
+            );
+        }
+    }
+    Ok(serde_json::json!({ "valid": true, "writable": writable, "detail": detail }))
+}
+
+#[tauri::command]
+async fn import_legacy_gui(app: State<'_, App>, source: String) -> Result<importer::Report> {
+    let (data, config, home, roots) = {
+        let state = engine(app.inner())?;
+        (
+            state.data.clone(),
+            state.config.clone(),
+            state.home.clone(),
+            state.runtime_roots.clone(),
+        )
+    };
+    let source_config = crate::platform::config_home(&home).join(crate::platform::APP_DIR);
+    let report = tauri::async_runtime::spawn_blocking(move || {
+        importer::import(Path::new(&source), &data, &source_config, &config, &roots)
+    })
+    .await
+    .map_err(err)??;
+    let mut state = engine(app.inner())?;
+    state.refresh()?;
+    Ok(report)
+}
+
+#[tauri::command]
+fn diagnostic_preview(app: State<'_, App>, id: String) -> Result<serde_json::Value> {
+    let state = engine(&app)?;
+    let session = state
+        .status
+        .history
+        .iter()
+        .find(|summary| summary.id == id && storage::id(&id))
+        .ok_or("Unknown completed session")?;
+    let mut report = serde_json::json!({ "version": 1, "session": session });
+    redact_report(&mut report, &state.home, &state.runtime_roots);
+    Ok(report)
+}
+
+fn redact_report(value: &mut serde_json::Value, home: &Path, roots: &[PathBuf]) {
+    let redact_path = |text: &str| -> String {
+        let mut out = text.replace(&home.display().to_string(), "~");
+        for root in roots {
+            out = out.replace(&root.display().to_string(), "<runtime-root>");
+        }
+        out.replace(&unsafe { libc::getuid() }.to_string(), "<uid>")
+    };
+    match value {
+        serde_json::Value::String(text) => *text = redact_path(text),
+        serde_json::Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| redact_report(item, home, roots)),
+        serde_json::Value::Object(map) => map
+            .values_mut()
+            .for_each(|item| redact_report(item, home, roots)),
+        _ => {}
+    }
 }
 
 #[tauri::command]
@@ -888,7 +1069,7 @@ fn rollback_runtime(app: State<'_, App>) -> Result<()> {
         .ok_or("There is no previous runtime selection")?;
     let adapter = state.adapter(&previous)?;
     if let Some(error) = adapter
-        .view(&adapter.root, state.registry.accepted(&adapter.id))
+        .view(&adapter.root, &state.acceptance(adapter))
         .launch_issue
     {
         return Err(error);
@@ -1180,6 +1361,18 @@ fn set_session_options(
     Ok(())
 }
 
+#[tauri::command]
+fn set_watchdog(app: State<'_, App>, enabled: bool) -> Result<()> {
+    let mut state = engine(&app)?;
+    let previous = state.prefs.watchdog_enabled;
+    state.prefs.watchdog_enabled = Some(enabled);
+    if let Err(error) = storage::write_json(&state.data.join("preferences.json"), &state.prefs) {
+        state.prefs.watchdog_enabled = previous;
+        return Err(err(error));
+    }
+    Ok(())
+}
+
 /// Stores the snapshot limit and prunes right away when no session or operation is running.
 /// Returns how many snapshots were removed.
 #[tauri::command]
@@ -1465,11 +1658,9 @@ fn export_report(app: State<'_, App>, id: String) -> Result<String> {
     storage::private_dir(&exports).map_err(err)?;
     let path = exports.join(format!("session-{id}.json"));
     // Only typed launcher metadata goes into the export. Logs, env and saves stay local.
-    storage::write_json(
-        &path,
-        &serde_json::json!({ "version": 1, "session": session }),
-    )
-    .map_err(err)?;
+    let mut report = serde_json::json!({ "version": 1, "session": session });
+    redact_report(&mut report, &state.home, &state.runtime_roots);
+    storage::write_json(&path, &report).map_err(err)?;
     Ok(path.display().to_string())
 }
 
@@ -1549,7 +1740,11 @@ async fn inspect_candidate(
         candidate.eligible = adapters::roster(mock).into_iter().any(|adapter| {
             adapter.family == family
                 && adapter.accepts_update(&revision, &candidate.sha256)
-                && (mock || adapter.view(&games, None).launch_issue.is_none())
+                && (mock
+                    || adapter
+                        .view(&games, &registry::Acceptance::default())
+                        .launch_issue
+                        .is_none())
         });
         Ok(candidate)
     })
@@ -1603,12 +1798,16 @@ fn activate_candidate(
 #[tauri::command]
 fn accept_runtime(app: State<'_, App>, id: String) -> Result<()> {
     let mut state = engine(&app)?;
-    let digest = {
+    let (digest, wrapper_digest, allow_wrapper) = {
         let adapter = state.adapter(&id)?;
-        adapters::hash_file(&adapter.path(&adapter.binary))
-            .map_err(|error| format!("Cannot read the runtime executable: {error}"))?
+        let exe = adapters::hash_file(&adapter.path(&adapter.binary))
+            .map_err(|error| format!("Cannot read the runtime executable: {error}"))?;
+        let wrapper = adapters::hash_file(&adapter.path(&adapter.wrapper)).ok();
+        let allow = !matches!(adapter.trust, Trust::Official);
+        (exe, if allow { wrapper } else { None }, allow)
     };
-    state.registry.accept(&id, &digest)
+    let _ = allow_wrapper;
+    state.registry.accept(&id, &digest, wrapper_digest)
 }
 
 #[tauri::command]
@@ -1902,6 +2101,11 @@ fn main() -> Result<()> {
         })
         .invoke_handler(tauri::generate_handler![
             setup_data,
+            complete_setup,
+            save_host_settings,
+            validate_directory,
+            import_legacy_gui,
+            diagnostic_preview,
             tray::minimize_launcher,
             tray::window_control,
             rescan_runtimes,
@@ -1930,6 +2134,7 @@ fn main() -> Result<()> {
             delete_backup,
             preflight,
             set_session_options,
+            set_watchdog,
             set_snapshot_limit,
             disk_usage,
             delete_staged_update,
@@ -2083,7 +2288,7 @@ mod tests {
         );
         assert_eq!(prefs.selected, "cnf-v117-amd");
         for adapter in &detected {
-            let view = adapter.view(&adapter.root, None);
+            let view = adapter.view(&adapter.root, &registry::Acceptance::default());
             assert_eq!(view.hash.as_deref(), Some(view.expected_hash));
             assert_eq!(view.launch_issue, None);
             assert_eq!(view.cache, "Present");

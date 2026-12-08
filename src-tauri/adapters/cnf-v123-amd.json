@@ -5,6 +5,7 @@
   "name": "CNF v1.2.3-amd",
   "revision": "2de66e0 · v1.2.3-linux.1 + 8 audited PRs · isolated candidate",
   "provenance": "larpcity/larp v1.2.3-linux.1 (2de66e0) + PR #2013, #2231, #1161, #2167, #1997, #1602, #1526, #2233 + local delta (PR #595, 8-second mip quarantine, PR #600, larp-amd 19bb0d2 and 750aabb, F8 recording, mem_detail telemetry) · LAUNCHER-INTERFACES.md",
+  "upstream": "https://github.com/larpcity/larp",
   "wrapper": "cnf-eval/runtime/launch-cnf-v123.sh",
   "wrapperHash": "ca3bb0b54f63ccae5824c69d40b830542090480663ee8ab1626d74bf2efb61fc",
   "binary": "cnf-eval/runtime/app-cnf-v123/larp-v123.exe",

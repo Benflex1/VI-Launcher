@@ -83,10 +83,22 @@ impl Runtime {
     }
 }
 
+/// What the user has accepted for a runtime installation. Official reviewed
+/// runtimes only accept the pinned executable; legacy/user runtimes may also
+/// accept a changed wrapper, because the user owns those files.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Acceptance<'a> {
+    pub exe_digest: Option<&'a str>,
+    pub wrapper_digest: Option<&'a str>,
+    pub allow_wrapper_change: bool,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Accepted {
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapper_sha256: Option<String>,
     pub at: u64,
 }
 
@@ -280,8 +292,8 @@ impl Registry {
             .collect()
     }
 
-    pub fn accepted(&self, id: &str) -> Option<&str> {
-        self.state.accepted.get(id).map(|item| item.sha256.as_str())
+    pub fn accepted(&self, id: &str) -> Option<&Accepted> {
+        self.state.accepted.get(id)
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -305,7 +317,12 @@ impl Registry {
         self.save()
     }
 
-    pub fn accept(&mut self, id: &str, sha256: &str) -> Result<(), String> {
+    pub fn accept(
+        &mut self,
+        id: &str,
+        sha256: &str,
+        wrapper_sha256: Option<String>,
+    ) -> Result<(), String> {
         if sha256.is_empty() {
             return Err("Cannot accept an empty executable digest".into());
         }
@@ -313,6 +330,7 @@ impl Registry {
             id.to_owned(),
             Accepted {
                 sha256: sha256.to_owned(),
+                wrapper_sha256,
                 at: storage::now(),
             },
         );
@@ -427,12 +445,40 @@ mod tests {
             RegistryState::default(),
             state_path,
         );
-        registry.accept("cnf-v117-amd", &"a".repeat(64)).unwrap();
+        registry
+            .accept("cnf-v117-amd", &"a".repeat(64), None)
+            .unwrap();
         assert_eq!(
-            registry.accepted("cnf-v117-amd"),
+            registry
+                .accepted("cnf-v117-amd")
+                .map(|item| item.sha256.as_str()),
             Some("a".repeat(64).as_str())
         );
         registry.forget("cnf-v117-amd").unwrap();
-        assert_eq!(registry.accepted("cnf-v117-amd"), None);
+        assert!(registry.accepted("cnf-v117-amd").is_none());
+    }
+
+    #[test]
+    fn wrapper_acceptance_is_digest_bound_and_optional() {
+        let temp = tempfile::tempdir().unwrap();
+        let state_path = temp.path().join("registry.json");
+        let mut registry = Registry::discover(
+            &[],
+            &[],
+            &temp.path().join("m"),
+            RegistryState::default(),
+            state_path,
+        );
+        let wrapper = "b".repeat(64);
+        registry
+            .accept("custom-runtime", &"a".repeat(64), Some(wrapper.clone()))
+            .unwrap();
+        let accepted = registry.accepted("custom-runtime").unwrap();
+        assert_eq!(accepted.wrapper_sha256.as_deref(), Some(wrapper.as_str()));
+        // A changed wrapper digest no longer matches the remembered one.
+        assert_ne!(
+            accepted.wrapper_sha256.as_deref(),
+            Some("c".repeat(64).as_str())
+        );
     }
 }

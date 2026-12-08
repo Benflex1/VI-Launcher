@@ -88,6 +88,47 @@ impl HostConfig {
                 .unwrap_or_else(|| home.join("Games"))
         })
     }
+
+    /// Validates and persists host overrides. `None` leaves a field unchanged;
+    /// empty root lists clear the override so defaults apply.
+    pub fn save(
+        config_path: &Path,
+        runtime_roots: Vec<PathBuf>,
+        game_directory: Option<PathBuf>,
+        execution: ExecutionMode,
+    ) -> Result<HostConfig, String> {
+        let mut config = HostConfig::load(config_path)?;
+        let roots: Vec<PathBuf> = runtime_roots
+            .into_iter()
+            .filter(|root| root.is_absolute())
+            .collect();
+        for root in &roots {
+            if !root.is_dir() {
+                return Err(format!(
+                    "{} is not an existing directory. Create it or choose another folder.",
+                    root.display()
+                ));
+            }
+        }
+        if let Some(game) = &game_directory
+            && (!game.is_absolute() || !game.is_dir())
+        {
+            return Err(format!(
+                "{} is not an existing game directory.",
+                game.display()
+            ));
+        }
+        config.runtime_root = None;
+        config.runtime_roots = roots;
+        config.game_directory = game_directory;
+        config.execution = execution;
+        config.validate(config_path)?;
+        if let Some(parent) = config_path.parent() {
+            crate::storage::private_dir(parent).map_err(|error| error.to_string())?;
+        }
+        crate::storage::write_json(config_path, &config).map_err(|error| error.to_string())?;
+        Ok(config)
+    }
 }
 
 #[cfg(test)]
@@ -139,5 +180,51 @@ mod tests {
         );
         write(dir.path(), r#"{"unknownField":true}"#);
         assert!(HostConfig::load(&dir.path().join(crate::paths::HOST_CONFIG)).is_err());
+    }
+
+    #[test]
+    fn save_validates_existing_dirs_and_persists_roots_and_execution() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join(crate::paths::HOST_CONFIG);
+        let root = dir.path().join("Games");
+        let game = dir.path().join("GameFiles");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&game).unwrap();
+
+        // A nonexistent root is rejected and nothing is written.
+        assert!(
+            HostConfig::save(
+                &config_path,
+                vec![dir.path().join("missing")],
+                None,
+                ExecutionMode::Managed,
+            )
+            .is_err()
+        );
+        assert!(!config_path.exists());
+
+        let saved = HostConfig::save(
+            &config_path,
+            vec![root.clone()],
+            Some(game.clone()),
+            ExecutionMode::Sandboxed,
+        )
+        .unwrap();
+        assert_eq!(saved.runtime_roots, vec![root.clone()]);
+        assert_eq!(saved.game_directory, Some(game.clone()));
+        assert_eq!(saved.execution, ExecutionMode::Sandboxed);
+
+        // Reload from disk and resolve defaults.
+        let home = dir.path().join("home");
+        let loaded = HostConfig::load(&config_path).unwrap();
+        assert_eq!(loaded.runtime_roots(&home), vec![root]);
+        assert_eq!(loaded.game_directory(&home), game);
+        assert_eq!(loaded.execution, ExecutionMode::Sandboxed);
+
+        // Empty roots clear overrides and fall back to ~/Games.
+        let cleared =
+            HostConfig::save(&config_path, vec![], None, ExecutionMode::Standard).unwrap();
+        assert!(cleared.runtime_roots.is_empty());
+        assert_eq!(cleared.runtime_roots(&home), vec![home.join("Games")]);
     }
 }
