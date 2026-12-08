@@ -1,0 +1,216 @@
+{
+  "version": 1,
+  "id": "cnf-v124-amd",
+  "family": "Cnf",
+  "name": "CNF v1.2.4-amd",
+  "revision": "4674906 · v1.2.4-linux + 5 post-release fixes · isolated candidate",
+  "provenance": "larpcity/larp v1.2.4-linux (4674906) + PR #709, #1825, #2389, #2378, #1774 + local PR #595, 8-second mip quarantine, PR #600, F8 recording, memory telemetry and normal-priority reaper · LAUNCHER-INTERFACES.md",
+  "wrapper": "cnf-eval/runtime/launch-cnf-v124.sh",
+  "wrapperHash": "a592fc2700797efbcae4952aa82939029ce8394feff61593e585883d89acd91f",
+  "binary": "cnf-eval/runtime/app-cnf-v124/larp-v124.exe",
+  "binaryHash": "57f74952e7c90f97dff19777ba7f798608616a9b52e315d65ded6b84932bd03e",
+  "shaderSet": {
+    "path": "cnf-eval/runtime/app-cnf-v124/shader-replace",
+    "files": 247,
+    "digest": "38d6babcfc62fd2f4d87e4a90274762159d04d16a714a9e0a7f6a14952d59d8b"
+  },
+  "cacheRoot": "cnf-eval/runtime/state/cache-v124",
+  "cacheCompatibility": "CNF v1.2.4-amd · cache-v124",
+  "profile": "cnf-v124",
+  "savePath": "cnf-eval/runtime/state/data-v124",
+  "modes": [
+    {
+      "id": "1440p-fg-qual",
+      "output": "2560x1440",
+      "internal": "≈ 1707 × 960",
+      "upscaler": "AMD FSR 4.1.2",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1440p-fsr-qual",
+      "output": "2560x1440",
+      "internal": "≈ 1707 × 960",
+      "upscaler": "AMD FSR 4.1.2",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    },
+    {
+      "id": "1440p-fg-bal",
+      "output": "2560x1440",
+      "internal": "≈ 1506 × 847",
+      "upscaler": "AMD FSR 4.1.2",
+      "quality": "Balanced",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1080p-fg",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR 4.1.2",
+      "quality": "Quality",
+      "frameGeneration": "2×"
+    },
+    {
+      "id": "1080p-fsr",
+      "output": "1920x1080",
+      "internal": "≈ 1280 × 720",
+      "upscaler": "AMD FSR 4.1.2",
+      "quality": "Quality",
+      "frameGeneration": "Off"
+    }
+  ],
+  "presets": {
+    "Recommended": "1440p-fg-qual",
+    "Quality": "1440p-fsr-qual",
+    "Balanced": "1440p-fg-bal",
+    "Performance": "1080p-fg"
+  },
+  "options": [
+    {
+      "id": "fps",
+      "label": "FPS cap",
+      "description": "Sets the runtime frame-rate target at startup.",
+      "env": "CNF_FRAME_RATE",
+      "default": "240",
+      "values": {
+        "30": "30 FPS",
+        "40": "40 FPS",
+        "60": "60 FPS",
+        "120": "120 FPS",
+        "240": "240 FPS"
+      },
+      "advanced": false
+    },
+    {
+      "id": "display",
+      "label": "Display mode",
+      "description": "Selects how Wine presents the game window.",
+      "env": "CNF_DISPLAY_MODE",
+      "default": "borderless",
+      "values": {
+        "borderless": "Borderless",
+        "windowed": "Windowed",
+        "fullscreen": "Fullscreen"
+      },
+      "advanced": false
+    },
+    {
+      "id": "console",
+      "label": "Console profile",
+      "description": "Selects the guest console configuration.",
+      "env": "CNF_CONSOLE",
+      "default": "series-x",
+      "values": {
+        "series-x": "Series X",
+        "series-s": "Series S"
+      },
+      "advanced": true
+    },
+    {
+      "id": "sparse",
+      "label": "RADV sparse buffers",
+      "description": "Uses native sparse buffers by default. The Wine workaround disables them.",
+      "env": "CNF_NO_SPARSE",
+      "default": "0",
+      "values": {
+        "0": "Native · enabled",
+        "1": "Wine workaround"
+      },
+      "advanced": true
+    },
+    {
+      "id": "alias",
+      "label": "Share alias pools",
+      "description": "Allows the runtime to share aliased ray-tracing pools.",
+      "env": "CNF_ALIAS_SHARE",
+      "default": "1",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    },
+    {
+      "id": "exposure",
+      "label": "FSR dark-scene fix",
+      "description": "Disables FSR auto-exposure and uses the wrapper’s fixed pre-exposure.",
+      "env": "CNF_FSR_DARK_FIX",
+      "default": "1",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    },
+    {
+      "id": "fg-generator",
+      "label": "Frame generator",
+      "description": "Selects FSR or experimental MVFG in the wrapper’s 2× modes.",
+      "env": "CNF_FG_GEN",
+      "default": "fsr",
+      "values": {
+        "fsr": "AMD FSR",
+        "mvfg": "MVFG · experimental"
+      },
+      "advanced": true,
+      "requiresFrameGeneration": true
+    },
+    {
+      "id": "stream-budget",
+      "label": "Streaming budget",
+      "description": "Optional guest streaming limit passed as --stream-budget. Changing it can affect memory pressure.",
+      "env": "CNF_STREAM_BUDGET",
+      "default": "",
+      "values": {
+        "": "Runtime default",
+        "2048": "2 GiB",
+        "4096": "4 GiB",
+        "6144": "6 GiB",
+        "8192": "8 GiB"
+      },
+      "advanced": true
+    },
+    {
+      "id": "present-timing",
+      "label": "Detailed frame timing",
+      "description": "Logs each rendered present for frame lows and hitch inspection. Diagnostic Play always enables it.",
+      "env": "CNF_PRESENT_TIMING",
+      "default": "1",
+      "values": {
+        "0": "Off",
+        "1": "On"
+      },
+      "advanced": true
+    }
+  ],
+  "rayTracing": "Xbox Series X (DXR 1.1 / Console RT Defaults)",
+  "cnfMemoryWatchdog": true,
+  "fixedEnv": {
+    "CNF_MEMORY_ORPHANS": "1",
+    "CNF_TELEMETRY": "0",
+    "CNF_KEPT_MIPS_MB": "1024",
+    "CNF_HOST_RAM_FLOOR_MB": "768"
+  },
+  "experimental": true,
+  "optIn": true,
+  "detailedTiming": true,
+  "recording": {
+    "wrapper": "cnf-eval/runtime/launch-cnf-v124-record.sh",
+    "hash": "f6480a7b64777e5743d5e9cb1f0eff045f1176661a5692e260d6e9b3080de7b8",
+    "modes": [
+      "1440p-fg-qual",
+      "1440p-fsr-qual",
+      "1440p-fg-bal",
+      "1080p-fg",
+      "1080p-fsr"
+    ],
+    "unsupportedOptions": [],
+    "hotkey": "F8",
+    "requiredFiles": {
+      "victory-amd/fidelityfx/amd_fidelityfx_loader_dx12.dll": "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+      "victory-amd/fidelityfx/amd_fidelityfx_upscaler_dx12.dll": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+      "victory-amd/fidelityfx/amd_fidelityfx_framegeneration_dx12.dll": "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"
+    }
+  }
+}

@@ -2,6 +2,10 @@
 
 VI Launcher is a Linux desktop app for the audited CNF and VIctory-xmem wrappers under `~/Games`. It includes runtime-specific graphics settings, session supervision, save recovery, recording management and a guided update workflow. The Play page uses original Miami-inspired artwork. Its Minimize action uses the system tray if a StatusNotifier watcher is available.
 
+v0.4.3 adds **CNF v1.2.4-amd** as an opt-in candidate with its own saves and caches. v1.1.7-amd remains the stable default.
+
+v0.4.2 registers the isolated CNF v1.2.3-amd candidate (`larpcity/larp` v1.2.3-linux.1 plus 8 audited PRs and the local AMD patches) as an opt-in build. Its pinned executable, wrapper and shader set keep their own caches and save profile (`data-v123`), and the launcher never selects it by default. v1.1.7-amd remains the stable fallback and v1.1.8-stream remains available for comparison. **Saves → Add latest saves** previews, then additively copies newer save versions from another profile into an isolated one after a backup, without replacing any existing save.
+
 v0.4.1 fixes early session termination when the launch request's background worker exits. The launcher retains the thread that started the sandbox until session cleanup finishes.
 
 v0.4.0 adds a **Before you play** panel on Play that checks game files, the controller, free memory, VRAM held by other applications and the shader cache, whose size and last update now appear next to its status. **Saves** limits automatic pre-session snapshots (10 per profile by default), deletes individual backups and downloaded updates, and scans disk usage, including a view-only, labelled breakdown of `~/Games`. Each session keeps its last runtime messages, available from **Log** in **Diagnostics → Sessions** and **View log** on Play. Selecting two sessions shows a side-by-side comparison. Desktop notifications report unexpected session ends and finished shader preparation, benchmarks and offline builds. During gameplay the launcher keeps the screen awake (on by default) and can hold the performance power profile (opt-in), both from outside the sandbox.
@@ -31,7 +35,7 @@ VI_LAUNCHER_MOCK=1 vi-launcher
 To install the built x86_64 package from the repository directory:
 
 ```bash
-sudo pacman -U ./vi-launcher-0.4.1-1-x86_64.pkg.tar.zst
+sudo pacman -U ./vi-launcher-0.4.3-1-x86_64.pkg.tar.zst
 VI_LAUNCHER_MOCK=1 vi-launcher
 ```
 

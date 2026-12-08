@@ -9,9 +9,18 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::Path;
 
-pub const RUNTIME_ID: &str = "cnf-v118-stream";
 const ROOT: &str = "cnf-eval/runtime/state/logs";
-const PREFIX: &str = "play-cnf-v118-stream-";
+/// Runtimes whose standalone telemetry sidecar output can be read: adapter id, session
+/// log prefix and history label. They share the same CSV and JSON contract.
+const RUNTIMES: [(&str, &str, &str); 3] = [
+    (
+        "cnf-v118-stream",
+        "play-cnf-v118-stream-",
+        "CNF v1.1.8-stream · sidecar",
+    ),
+    ("cnf-v123-amd", "play-cnf-v123-", "CNF v1.2.3-amd · sidecar"),
+    ("cnf-v124-amd", "play-cnf-v124-", "CNF v1.2.4-amd · sidecar"),
+];
 const CSV_SUFFIX: &str = ".telemetry.csv";
 const CSV_HEADER: &str = "elapsed_s,vram_mb,gtt_mb,pss_mb,priv_dirty_mb,cg_cur_mb,cg_anon_mb,cg_file_mb,mem_avail_mb,d_pswpin,d_pswpout,psi_some10,psi_full10";
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
@@ -21,6 +30,7 @@ const MIB: u64 = 1024 * 1024;
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     pub id: String,
+    pub runtime: String,
     pub mode: String,
     pub completed: bool,
 }
@@ -87,8 +97,19 @@ struct Swap {
     pswpout: u64,
 }
 
+/// Adapter id and history label of the runtime that wrote this sidecar session.
+pub fn runtime(id: &str) -> Option<(&'static str, &'static str)> {
+    let (runtime, _, label) = RUNTIMES
+        .iter()
+        .find(|(_, prefix, _)| id.starts_with(prefix))?;
+    session_name(id).map(|_| (*runtime, *label))
+}
+
 fn session_name(id: &str) -> Option<(&str, &str)> {
-    let tail = id.strip_prefix(PREFIX)?;
+    let (_, prefix, _) = RUNTIMES
+        .iter()
+        .find(|(_, prefix, _)| id.starts_with(prefix))?;
+    let tail = id.strip_prefix(prefix)?;
     if tail.len() < 16 || !storage::id(id) {
         return None;
     }
@@ -131,6 +152,7 @@ pub fn sources(games: &Path) -> Vec<Source> {
                 stamp.to_owned(),
                 Source {
                     id: id.into(),
+                    runtime: runtime(id)?.0.into(),
                     mode: mode.into(),
                     completed: fs::symlink_metadata(root.join(format!("{id}.telemetry.json")))
                         .is_ok_and(|m| m.is_file()),
@@ -347,6 +369,7 @@ pub fn read(games: &Path, id: &str) -> io::Result<Snapshot> {
 mod tests {
     use super::*;
     const ID: &str = "play-cnf-v118-stream-1440p-fg-qual-20261206-180035";
+    const ID_V123: &str = "play-cnf-v123-1080p-fg-20261207-130500";
     const ROW1: &str = "0.0,-1,-1,0,0,0,0,0,12800,0,0,0.07,0.0\n";
     const ROW2: &str = "5.0,17000,2100,7000,6900,7400,7250,110,12000,35,7,0.81,0.43\n";
 
@@ -369,6 +392,36 @@ mod tests {
         assert_eq!(snap.metrics.host_psi_full, Some(0.43));
         assert_eq!(sources(root.path())[0].id, ID);
         assert!(read(root.path(), "../alternate").is_err());
+    }
+
+    #[test]
+    fn candidates_are_read_with_their_own_runtime_identity() {
+        const ID_V124: &str = "play-cnf-v124-1440p-fsr-qual-20261207-233000";
+        assert_eq!(runtime(ID).unwrap().0, "cnf-v118-stream");
+        assert_eq!(runtime(ID_V123).unwrap().0, "cnf-v123-amd");
+        assert_eq!(runtime(ID_V123).unwrap().1, "CNF v1.2.3-amd · sidecar");
+        // A stream-prefixed id never aliases the shorter v1.2.3 prefix, and bad modes fail.
+        assert!(runtime("play-cnf-v123-unknown-mode-20261207-130500").is_none());
+        assert!(runtime("play-cnf-v1234-1440p-fg-qual-20261207-130500").is_none());
+        let root = tempfile::tempdir().unwrap();
+        let logs = root.path().join(ROOT);
+        fs::create_dir_all(&logs).unwrap();
+        for id in [ID, ID_V123, ID_V124] {
+            fs::write(
+                logs.join(format!("{id}{CSV_SUFFIX}")),
+                format!("{CSV_HEADER}\n{ROW1}{ROW2}"),
+            )
+            .unwrap();
+        }
+        let found: Vec<_> = sources(root.path())
+            .into_iter()
+            .map(|s| (s.runtime, s.mode))
+            .collect();
+        assert!(found.contains(&("cnf-v123-amd".into(), "1080p-fg".into())));
+        assert!(found.contains(&("cnf-v118-stream".into(), "1440p-fg-qual".into())));
+        assert!(found.contains(&("cnf-v124-amd".into(), "1440p-fsr-qual".into())));
+        assert_eq!(read(root.path(), ID_V123).unwrap().mode, "1080p-fg");
+        assert_eq!(runtime(ID_V124).unwrap().1, "CNF v1.2.4-amd · sidecar");
     }
 
     #[test]

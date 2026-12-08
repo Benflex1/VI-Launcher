@@ -136,7 +136,7 @@ export type SidecarTotals = {
   p999Ms: number | null
   hitches100Ms: number | null
 }
-export type CnfSource = {id: string; mode: string; completed: boolean}
+export type CnfSource = {id: string; runtime: string; mode: string; completed: boolean}
 export type CnfSnapshot = {mode: string; started: number; seconds: number; complete: boolean; metrics: Metrics; trace: SessionTrace}
 export type Session = {
   id: string
@@ -160,8 +160,11 @@ export type Session = {
 }
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
-export type Profile = { id: string; runtime: string[]; isolated: boolean; available: boolean; inventory: Inventory | null }
+export type Profile = { id: string; runtime: string[]; isolated: boolean; available: boolean; inventory: Inventory | null; newestSave: number | null }
 export type Backup = { id: string; profile: string; created: number; reason: string; inventory: Inventory }
+export type MigrationItem = { container: string; action: 'Add' | 'Identical' | 'Skip'; fromVersion: number; toVersion: number | null; bytes: number; reason: string }
+export type MigrationPlan = { items: MigrationItem[]; additions: number }
+export type MigrationOutcome = { plan: MigrationPlan; backup: Backup | null; copied: number }
 export type BackupFile = { name: string; bytes: number }
 export type PreflightCheck = { id: 'game' | 'controller' | 'memory' | 'vram' | 'cache'; label: string; state: 'Ok' | 'Warn' | 'Fail'; detail: string }
 export type CacheDetails = { bytes: number; files: number; updated: number | null }
@@ -222,6 +225,8 @@ export const api = {
   stop: () => invoke<void>('stop'),
   capture: () => invoke<void>('gpu_capture'),
   saves: () => invoke<[Profile[], Backup[]]>('saves'),
+  planMigration: (source: string, target: string) => invoke<MigrationPlan>('plan_save_migration', { source, target }),
+  migrateSaves: (source: string, target: string) => invoke<MigrationOutcome>('migrate_saves', { source, target, confirmation: target }),
   inspect: (id: string) => invoke<BackupFile[]>('inspect_backup', { id }),
   backup: (profile: string) => invoke<Backup>('create_backup', { profile }),
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),

@@ -2,6 +2,7 @@ mod adapters;
 mod builder;
 mod coordination;
 mod host;
+mod migration;
 mod preflight;
 mod research;
 mod session;
@@ -89,6 +90,7 @@ struct Profile {
     isolated: bool,
     available: bool,
     inventory: Option<storage::Inventory>,
+    newest_save: Option<u64>,
 }
 
 struct Engine {
@@ -549,19 +551,22 @@ async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Sum
     let state = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let games = engine(&state)?.games.clone();
-        let snapshot = sidecar::read(&games, &id).map_err(err)?;
+        let source = id;
+        let snapshot = sidecar::read(&games, &source).map_err(err)?;
         if !snapshot.complete || snapshot.trace.samples.is_empty() {
             return Err("The sidecar session needs a completed JSON report and CSV samples".into());
         }
         let mut state = engine(&state)?;
-        let id = format!("sidecar-{id}");
+        let id = format!("sidecar-{source}");
         if state.status.history.iter().any(|entry| entry.id == id) {
             return Ok(state.status.history.clone());
         }
+        let (runtime_id, label) =
+            sidecar::runtime(&source).ok_or("Unknown CNF telemetry source")?;
         let summary = Summary {
             id,
-            runtime: "CNF v1.1.8-stream · sidecar".into(),
-            runtime_id: sidecar::RUNTIME_ID.into(),
+            runtime: label.into(),
+            runtime_id: runtime_id.into(),
             revision: "Standalone sidecar · executable unverified".into(),
             graphics_mode: snapshot.mode,
             kind: if snapshot.metrics.frame_stats.samples > 0 {
@@ -792,6 +797,7 @@ fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<storage::Backup>)> {
                     .collect(),
                 isolated: a.profile == "victory-hwrt" || a.opt_in || state.mock,
                 available: path.is_some(),
+                newest_save: path.as_deref().and_then(migration::newest_save),
                 inventory: path.and_then(|path| storage::inventory(&path).ok()),
             }
         })
@@ -825,6 +831,54 @@ async fn create_backup(app: State<'_, App>, profile: String) -> Result<storage::
     tauri::async_runtime::spawn_blocking(run)
         .await
         .map_err(err)?
+}
+
+/// Resolves a migration's two profiles. Only an isolated candidate may receive saves, so the
+/// stable profile can never be a migration target.
+fn migration_profiles(state: &Engine, source: &str, target: &str) -> Result<(PathBuf, PathBuf)> {
+    let receives = state
+        .adapters
+        .iter()
+        .any(|adapter| adapter.profile == target && adapter.opt_in);
+    if source == target || !receives {
+        return Err("Saves can only be added to a different, isolated candidate profile".into());
+    }
+    Ok((state.profile(source)?, state.profile(target)?))
+}
+
+#[tauri::command]
+async fn plan_save_migration(
+    app: State<'_, App>,
+    source: String,
+    target: String,
+) -> Result<migration::Plan> {
+    let (from, to) = migration_profiles(&*engine(app.inner())?, &source, &target)?;
+    tauri::async_runtime::spawn_blocking(move || migration::plan(&from, &to).map_err(err))
+        .await
+        .map_err(err)?
+}
+
+#[tauri::command]
+async fn migrate_saves(
+    app: State<'_, App>,
+    source: String,
+    target: String,
+    confirmation: String,
+) -> Result<migration::Outcome> {
+    if confirmation != target {
+        return Err("Confirm the target profile before migrating".into());
+    }
+    let (data, from, to, locks) = {
+        let state = engine(app.inner())?;
+        let (from, to) = migration_profiles(&state, &source, &target)?;
+        (state.data.clone(), from, to, state.exclusive()?)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let _locks = locks;
+        migration::migrate(&data, &from, &to, &target).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -1539,6 +1593,8 @@ fn main() -> Result<()> {
             gpu_capture,
             saves,
             create_backup,
+            plan_save_migration,
+            migrate_saves,
             inspect_backup,
             restore_backup,
             delete_backup,
@@ -1660,7 +1716,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the two retained local runtimes; reads files without launching them"]
+    #[ignore = "requires local runtime installations; reads files without launching them"]
     fn retained_runtimes_read_only_discovery() {
         let games = PathBuf::from(std::env::var_os("HOME").unwrap()).join("Games");
         let mut prefs = Preferences {
@@ -1670,7 +1726,13 @@ mod tests {
         let detected = Engine::detect(&games, false, &mut prefs);
         assert_eq!(
             detected.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-            ["cnf-v117-amd", "victory-hwrt", "cnf-v118-stream"]
+            [
+                "cnf-v117-amd",
+                "victory-hwrt",
+                "cnf-v118-stream",
+                "cnf-v123-amd",
+                "cnf-v124-amd"
+            ]
         );
         assert_eq!(prefs.selected, "cnf-v117-amd");
         for adapter in &detected {
@@ -1686,13 +1748,26 @@ mod tests {
                 "{}: verified wrapper and binary, populated shader cache, {} save files",
                 view.name, inventory.files,
             );
-            if adapter.id == "cnf-v117-amd" {
+            if matches!(
+                adapter.id.as_str(),
+                "cnf-v117-amd" | "cnf-v123-amd" | "cnf-v124-amd"
+            ) {
                 assert_eq!(view.recording_hotkey, Some("F8"));
                 assert!(
                     view.recording_modes
                         .iter()
                         .any(|mode| mode == "1440p-fg-qual")
                 );
+                if adapter.opt_in {
+                    assert!(view.opt_in && view.detailed_timing);
+                    assert_eq!(view.retained_mips_mib, Some(1024));
+                    let slot = if adapter.id == "cnf-v124-amd" {
+                        "data-v124"
+                    } else {
+                        "data-v123"
+                    };
+                    assert!(save.ends_with(slot));
+                }
             } else if adapter.family == adapters::Family::Victory {
                 assert!(view.recording_modes.is_empty());
                 assert_eq!(
@@ -1703,7 +1778,7 @@ mod tests {
                 assert!(view.recording_modes.is_empty());
                 assert!(view.opt_in && view.detailed_timing);
                 assert_eq!(view.retained_mips_mib, Some(1024));
-                assert!(save.ends_with("data-v118-stream"));
+                assert!(save.ends_with("data-v118-stream"), "{}", save.display());
             }
         }
     }

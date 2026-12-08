@@ -25,6 +25,20 @@ The candidate needs an initialized `state/data-v118-stream` so each GUI launch c
 - [ ] Re-run Diagnostic Play beyond the first pipeline preload on v0.4.1. A harmless scope regression check already exercises Bubblewrap's parent-death protection past the request worker's idle timeout.
 - [ ] Verify a real standalone CSV and JSON pair in Diagnostics, then import it into history and reopen the saved timeline. Imported reports provide totals and sampled resources. Timestamped hitches come from the launcher's per-frame stream.
 
+## CNF v1.2.3-amd candidate
+
+v0.4.2 registers `v1.2.3-amd` as a second explicit opt-in selection beside `v1.1.8-stream`. It is built from `larpcity/larp` tag `v1.2.3-linux.1` (`2de66e0`) with eight post-release `main` PRs (#2013, #2231, #1161, #2167, #1997, #1602, #1526, #2233) and the local delta in `LAUNCHER-INTERFACES.md`. The launcher pins the executable (`70dbfa1badd73abf09aa2745d826d4e27509d87302e98c7b2d9cd35873b57bdb`) and the Play wrapper (`ca3bb0b54f63ccae5824c69d40b830542090480663ee8ab1626d74bf2efb61fc`). The adapter also pins the replacement shader directory with a SHA-256 over every relative path, size and byte (247 files: 87 portable and 87 `heap-2097152` DXIL plus their interface and view files), checked before launch and again after preflight. Adding, removing, editing or linking any shader blocks launch. The wrapper checks the SDK DLLs itself.
+
+Candidate Recommended is `1440p-fg-qual`: 2560x1440 FSR Quality, FSR 2× frame generation, Series X, the dark-scene fix, `CNF_KEPT_MIPS_MB=1024`, `CNF_HOST_RAM_FLOOR_MB=768`, orphan retirement and detailed frame timing. The verified Series X label is **Xbox Series X (DXR 1.1 / Console RT Defaults)**. With default settings, dynamic RT shadows are enabled and LOD-light RT shadows are off. The wrapper provides no ray-tracing quality switch. GUI Play sets `CNF_WATCHDOG=0` and `CNF_TELEMETRY=0`, so the wrapper `exec`s into the foreground scope and the launcher keeps stop authority, telemetry and the shared lock exactly as for v1.1.8-stream and the v0.4.1 parent-thread fix. The retained-mip budget is accepted only for these two reviewed adapters. The stable wrapper never receives it.
+
+**Diagnostics → Recordings** uses the pinned v1.2.3 Record wrapper (`6b0801fc87e2e7e4535a61305870476b0c9c5d9ddc79129ec7dd7fb49cb9244d`) with F8. Play masks both older save profiles. Record masks all three CNF save profiles and mounts its copied checkpoint read-only while the session copy stays writable. The wrapper also accepts `--replay <name> [preset]` from the terminal. Standalone `play-cnf-v123-*` telemetry sidecar output can be imported in Diagnostics alongside v1.1.8-stream output.
+
+**Saves → Add latest saves** moves saves into an isolated profile without replacing anything. For each container it adds the source's highest complete `v<N>` only when `N` is higher than the target's and the source was written no earlier. It never touches an existing version, `settings.ini`, caches or crash logs. It skips symlinks, unreadable versions and any version number the target already uses, and it backs up the target first under the reason "Before save migration". The game keeps the highest committed version and prunes the older one after it reads the new one.
+
+- [ ] During a reserved test window, load the migrated profile on v1.2.3-amd and confirm the game reads the added versions and prunes the superseded ones. Compare an urban route against v1.1.7-amd and v1.1.8-stream.
+- [ ] Verify night exposure with the dark-scene fix, particles and water on the wave-32 shaders, and RT effects. Record any device-removed errors near the VRAM target.
+- [ ] Verify F8 recording, F9 overlay, checkpoint protection and scoped Stop during manual v1.2.3 acceptance.
+
 ## Locking and watchdog handoff
 
 The launcher uses a nonblocking exclusive flock at `/run/user/<uid>/vi-runtime.lock`. Terminal operators take the same lock outside the existing command and hold it for the complete foreground operation, including cleanup. The GUI holds the shared lease and both native lock files during preflight save backup. It releases the selected family lock immediately before starting an audited wrapper that takes that family lock itself. The other family lock remains held until cleanup. Terminal commands that ignore the locks can race process discovery.
@@ -55,3 +69,13 @@ For a new audited benchmark or shader recipe, use a foreground wrapper that hold
 - [ ] On the target Linux desktop, verify the tray host can reopen the launcher. Inspect idle, minimized and monitoring resource figures under hardware-accelerated WebKit with representative real logs.
 
 The runtime agent confirmed this contract and identified the memory-investigation harness as a candidate. The harness requires a separate integration review for its imported modules, shared runtime mounts and descendant cleanup before a real benchmark recipe is registered.
+
+## CNF v1.2.4-amd candidate
+
+v0.4.3 adds this explicit opt-in build beside the retained CNF and VIctory builds. Its base is larpcity/larp v1.2.4-linux (`4674906`) with PRs #709, #1825, #2389, #2378 and #1774, plus the local delta documented in `LAUNCHER-INTERFACES.md`. The built-in adapter pins the executable, Play and Record/Replay wrappers, and all 247 files in the replacement shader directory.
+
+Play uses `data-v124` and `cache-v124` and masks the three older CNF saves. Record masks all four CNF saves, mounts the checkpoint read-only and writes to a session copy. F8 toggles recording. The wrapper also accepts `--replay <name> [preset]` from the terminal. Both wrappers set `LARP_VIEW_HEAP=uncapped`. The launcher holds the shared outer lock and uses foreground scope ownership with `CNF_WATCHDOG=0` and `CNF_TELEMETRY=0`. Diagnostics can import standalone `play-cnf-v124-*` sidecar output.
+
+Recommended uses `1440p-fg-qual`, the 1024 MiB retained-mip budget, 768 MiB host RAM floor, FSR dark-scene fix and memory orphans. Diagnostic Play also requests per-present timing. The graphics label remains Xbox Series X (DXR 1.1 / Console RT Defaults).
+
+- [ ] In a reserved gameplay window, verify GUI Play and Diagnostic Play in the v1.2.4 profile, telemetry, scoped Stop and F8 recording. Compare against the stable profile using the same route and display settings.

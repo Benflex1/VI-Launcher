@@ -480,6 +480,10 @@ fn external_process(mock: bool) -> Option<&'static str> {
                         | "mem-investigate.py"
                         | "launch-cnf-v117.sh"
                         | "launch-cnf-v118-stream.sh"
+                        | "launch-cnf-v123.sh"
+                        | "launch-cnf-v123-record.sh"
+                        | "launch-cnf-v124.sh"
+                        | "launch-cnf-v124-record.sh"
                         | "launch-cnf-v116.sh"
                         | "launch-cnf-record.sh"
                         | "replay-cnf.py"
@@ -1048,6 +1052,9 @@ impl Active {
             {
                 return Err("Runtime executable changed during preflight".into());
             }
+            if let Some(Err(error)) = adapter.shader_set.as_ref().map(|set| set.verify(games)) {
+                return Err(format!("{error} (changed during preflight)"));
+            }
             command
         };
         let mut pre_session_backup = false;
@@ -1568,6 +1575,85 @@ mod tests {
         );
         assert_eq!(settings.options["present-timing"], "0");
     }
+    #[test]
+    fn upstream_cnf_candidates_forward_the_reviewed_profile_and_never_the_stable_one() {
+        let roster = crate::adapters::roster(false);
+        for id in ["cnf-v123-amd", "cnf-v124-amd"] {
+            let candidate = roster.iter().find(|a| a.id == id).unwrap();
+            let settings = candidate.defaults();
+            assert_eq!(settings.preset, crate::adapters::Preset::Recommended);
+            let mode = candidate.validate(&settings).unwrap();
+            assert_eq!(
+                (
+                    mode.id.as_str(),
+                    mode.output.as_str(),
+                    mode.quality.as_str(),
+                    mode.frame_generation.as_str()
+                ),
+                ("1440p-fg-qual", "2560x1440", "Quality", "2×")
+            );
+            let mut command = Command::new("/usr/bin/bash");
+            apply_launch_settings(&mut command, candidate, &settings, mode, LaunchKind::Play);
+            assert_eq!(command.get_args().collect::<Vec<_>>(), ["1440p-fg-qual"]);
+            let env: std::collections::BTreeMap<_, _> = command
+                .get_envs()
+                .map(|(key, value)| (key.to_str().unwrap(), value.unwrap().to_str().unwrap()))
+                .collect();
+            for (key, value) in [
+                ("CNF_CONSOLE", "series-x"),
+                ("CNF_FG_GEN", "fsr"),
+                ("CNF_FSR_DARK_FIX", "1"),
+                ("CNF_KEPT_MIPS_MB", "1024"),
+                ("CNF_HOST_RAM_FLOOR_MB", "768"),
+                ("CNF_MEMORY_ORPHANS", "1"),
+                ("CNF_NO_SPARSE", "0"),
+                ("CNF_ALIAS_SHARE", "1"),
+                // The launcher owns telemetry and the stop authority, as on v0.4.1.
+                ("CNF_TELEMETRY", "0"),
+                ("CNF_WATCHDOG", "0"),
+            ] {
+                assert_eq!(env[key], value, "{key}");
+            }
+            assert!(candidate.recording.is_some() && candidate.opt_in && candidate.experimental);
+            let mut recording = Command::new("/usr/bin/bash");
+            apply_launch_settings(
+                &mut recording,
+                candidate,
+                &settings,
+                mode,
+                LaunchKind::Record,
+            );
+            assert_eq!(recording.get_args().collect::<Vec<_>>(), ["1440p-fg-qual"]);
+            for (key, value) in recording.get_envs() {
+                assert_eq!(env[key.to_str().unwrap()], value.unwrap().to_str().unwrap());
+            }
+        }
+        // No other CNF profile may receive a retained-mip budget.
+        for other in roster.iter().filter(|a| {
+            !matches!(
+                a.id.as_str(),
+                "cnf-v124-amd" | "cnf-v123-amd" | "cnf-v118-stream"
+            )
+        }) {
+            assert!(
+                !other.fixed_env.contains_key("CNF_KEPT_MIPS_MB"),
+                "{}",
+                other.id
+            );
+        }
+        let mut stable = Command::new("/usr/bin/bash");
+        let amd = roster.iter().find(|a| a.id == "cnf-v117-amd").unwrap();
+        let defaults = amd.defaults();
+        apply_launch_settings(
+            &mut stable,
+            amd,
+            &defaults,
+            amd.validate(&defaults).unwrap(),
+            LaunchKind::Play,
+        );
+        assert!(!stable.get_envs().any(|(key, _)| key == "CNF_KEPT_MIPS_MB"));
+    }
+
     #[test]
     fn parent_death_child_outlives_the_launch_request_thread() {
         let launch_request = thread::spawn(|| {

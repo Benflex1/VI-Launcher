@@ -1,6 +1,6 @@
-import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
+import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, GitMerge, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type Backup, type BackupFile, type Candidate, type DiskUsage, type Profile, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
+import { api, type Backup, type BackupFile, type Candidate, type DiskUsage, type MigrationPlan, type Profile, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
 import { Button } from './ui/button'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, Row, Select, type Run } from './shared'
 
@@ -46,7 +46,9 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
   </>
 }
 
-type SaveAction = { kind: 'restore' | 'delete'; backup: Backup }
+type SaveAction =
+  | { kind: 'restore' | 'delete'; backup: Backup }
+  | { kind: 'migrate'; target: string }
 
 export function SavesPage({ setup, pending, running, run, onSetup }: {
   setup: Setup; pending: boolean; running: boolean; run: Run; onSetup: () => Promise<void>
@@ -57,6 +59,8 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
   const [problem, setProblem] = useState('')
   const [action, setAction] = useState<SaveAction | null>(null)
   const [files, setFiles] = useState<Record<string, BackupFile[]>>({})
+  const [source, setSource] = useState('')
+  const [plan, setPlan] = useState<MigrationPlan | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const refresh = async () => {
     const [profiles, backups] = await api.saves()
@@ -68,7 +72,23 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
   useEffect(() => {
     if (action && !dialog.current?.open) dialog.current?.showModal()
   }, [action])
-  const close = () => { dialog.current?.close(); setAction(null) }
+  const close = () => { dialog.current?.close(); setAction(null); setPlan(null) }
+  const migrationTarget = action?.kind === 'migrate' ? action.target : null
+  const sources = profiles.filter(profile => profile.available && profile.id !== migrationTarget)
+  // Plans are read-only previews, so a changed source simply recomputes them.
+  useEffect(() => {
+    setPlan(null)
+    if (!migrationTarget || !source) return
+    let canceled = false
+    api.planMigration(source, migrationTarget).then(next => { if (!canceled) setPlan(next) }, error => { if (!canceled) setProblem(String(error)) })
+    return () => { canceled = true }
+  }, [migrationTarget, source])
+  const startMigration = (target: string) => {
+    const latest = profiles.filter(profile => profile.available && profile.id !== target)
+      .sort((a, b) => (b.newestSave ?? 0) - (a.newestSave ?? 0))[0]
+    setSource(latest?.id ?? '')
+    setAction({ kind: 'migrate', target })
+  }
   const automatic = backups.filter(backup => backup.reason === 'Before session').length
 
   return <>
@@ -83,10 +103,13 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
           <p>{profile.runtime.join(' · ')}</p>
           <p>{profile.inventory ? `${profile.inventory.files} ${profile.inventory.files === 1 ? 'file' : 'files'} · ${formatBytes(profile.inventory.bytes)}` : profile.available ? 'Inventory unavailable' : 'Profile has not been initialized'}</p>
         </div>
-        <Button size="sm" variant="outline" disabled={pending || running || !profile.available} onClick={() => void run(async () => {
-          await api.backup(profile.id)
-          await refresh()
-        }, 'Backup created')}><Archive /> Create backup</Button>
+        <div className="actions">
+          {profile.isolated && profile.available && profiles.length > 1 && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
+          <Button size="sm" variant="outline" disabled={pending || running || !profile.available} onClick={() => void run(async () => {
+            await api.backup(profile.id)
+            await refresh()
+          }, 'Backup created')}><Archive /> Create backup</Button>
+        </div>
       </div>)}
       {!profiles.length && <Empty title={ready ? 'No save profiles found' : 'Reading save profiles…'} />}
     </section>
@@ -140,6 +163,33 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
             close()
             await refresh()
           }, 'Profile restored')}>Confirm restore</Button>
+        </div>
+      </>}
+      {action?.kind === 'migrate' && <>
+        <h2>Add latest saves to {action.target}?</h2>
+        <p>Copies newer saves into this isolated profile. Existing saves, settings and caches are never replaced or deleted, and VI Launcher backs up {action.target} first.</p>
+        <Row title="Copy from" description="Defaults to the profile with the most recent save.">
+          <Select aria-label="Source profile" value={source} onChange={event => setSource(event.target.value)}>
+            {sources.map(profile => <option key={profile.id} value={profile.id}>{profile.id}{profile.newestSave ? ` · saved ${formatDate(profile.newestSave)}` : ''}</option>)}
+          </Select>
+        </Row>
+        {!plan && source && <Empty title="Comparing saves…" />}
+        {plan && <ul className="backup-files" aria-label="Planned changes">
+          {plan.items.map(item => <li key={item.container}>
+            <span>{item.container.split('/').pop()} · {item.action === 'Add' ? `add v${item.fromVersion}` : item.action === 'Identical' ? 'already present' : 'kept'}</span>
+            <span title={item.reason}>{item.reason}</span>
+          </li>)}
+          {!plan.items.length && <li>No save containers found in the source</li>}
+        </ul>}
+        <div className="actions">
+          <Button variant="outline" onClick={close} autoFocus>Cancel</Button>
+          <Button disabled={pending || running || !plan?.additions} onClick={() => void run(async () => {
+            const outcome = await api.migrateSaves(source, action.target)
+            close()
+            await refresh()
+            setProblem('')
+            if (!outcome.copied) setProblem('Nothing needed to be added.')
+          }, 'Saves added')}>{plan?.additions ? `Add ${plan.additions} ${plan.additions === 1 ? 'save' : 'saves'}` : 'Nothing to add'}</Button>
         </div>
       </>}
       {action?.kind === 'delete' && <>

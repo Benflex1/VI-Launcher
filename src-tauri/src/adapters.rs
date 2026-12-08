@@ -3,6 +3,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 pub const CONTRACT_VERSION: u32 = 1;
@@ -126,6 +127,69 @@ impl Recording {
     }
 }
 
+/// A reviewed directory of replacement shaders. The digest covers every relative path,
+/// size and byte, so adding, removing or editing one file blocks launch.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ShaderSet {
+    pub path: String,
+    pub files: usize,
+    pub digest: String,
+}
+
+impl ShaderSet {
+    pub fn verify(&self, games: &Path) -> Result<(), String> {
+        let root = crate::storage::checked_dir(games, Path::new(&self.path))
+            .map_err(|_| "Replacement shader directory is missing".to_owned())?;
+        match shader_digest(&root) {
+            Ok((count, digest)) if count == self.files && digest == self.digest => Ok(()),
+            _ => Err("Replacement shaders differ from the reviewed set".into()),
+        }
+    }
+}
+
+/// Returns the file count and digest of a shader tree. Links and special files are rejected.
+pub fn shader_digest(root: &Path) -> io::Result<(usize, String)> {
+    fn collect(root: &Path, dir: &Path, depth: u8, files: &mut Vec<Vec<u8>>) -> io::Result<()> {
+        if depth > 4 || files.len() > 4096 {
+            return Err(io::Error::other("Unexpected shader tree"));
+        }
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let kind = fs::symlink_metadata(entry.path())?.file_type();
+            if kind.is_dir() {
+                collect(root, &entry.path(), depth + 1, files)?;
+            } else if kind.is_file() {
+                let relative = entry
+                    .path()
+                    .strip_prefix(root)
+                    .map_err(io::Error::other)?
+                    .to_owned();
+                files.push(relative.as_os_str().as_encoded_bytes().to_vec());
+            } else {
+                return Err(io::Error::other("Shader trees may only hold regular files"));
+            }
+        }
+        Ok(())
+    }
+    let mut files = vec![];
+    collect(root, root, 0, &mut files)?;
+    files.sort();
+    let mut sha = Sha256::new();
+    for relative in &files {
+        let path = root.join(std::ffi::OsStr::from_bytes(relative));
+        let mut file = crate::storage::regular_file(&path)?;
+        let size = file.metadata()?.len();
+        sha.update((relative.len() as u64).to_le_bytes());
+        sha.update(relative);
+        sha.update(size.to_le_bytes());
+        if io::copy(&mut (&mut file).take(size + 1), &mut sha)? != size {
+            return Err(io::Error::other("Shader changed while hashing"));
+        }
+    }
+    Ok((files.len(), format!("{:x}", sha.finalize())))
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskSpec {
@@ -175,6 +239,10 @@ pub fn discover(games: &Path) -> Vec<Discovered> {
                         | "app-cnf-v117-amd"
                         | "larp-v118-stream"
                         | "app-cnf-v118-stream"
+                        | "larp-v123"
+                        | "app-cnf-v123"
+                        | "larp-v124"
+                        | "app-cnf-v124"
                 )
             {
                 continue;
@@ -222,6 +290,7 @@ pub struct Adapter {
     pub detailed_timing: bool,
     #[serde(default)]
     pub shared_save_risk: bool,
+    pub shader_set: Option<ShaderSet>,
     pub recording: Option<Recording>,
     #[serde(default)]
     pub capture: bool,
@@ -439,6 +508,12 @@ impl Adapter {
             } else {
                 "Runtime executable hash differs from the reviewed build".into()
             })
+        } else if let Some(error) = self
+            .shader_set
+            .as_ref()
+            .and_then(|set| set.verify(games).err())
+        {
+            Some(error)
         } else if self.shared_save_risk {
             Some("This experimental wrapper shares Final saves. Launch is disabled until it has an isolated save profile.".into())
         } else if cache == "Incompatible" {
@@ -510,6 +585,8 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
         include_str!("../adapters/cnf-v117-amd.json"),
         include_str!("../adapters/victory-hwrt.json"),
         include_str!("../adapters/cnf-v118-stream.json"),
+        include_str!("../adapters/cnf-v123-amd.json"),
+        include_str!("../adapters/cnf-v124-amd.json"),
     ];
     let mut roster: Vec<Adapter> = manifests
         .iter()
@@ -524,8 +601,10 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
             );
             assert!(adapter.fixed_env.iter().all(|(name, value)| {
                 !name.contains("KEPT_MIPS")
-                    || (adapter.id == "cnf-v118-stream"
-                        && name == "CNF_KEPT_MIPS_MB"
+                    || (matches!(
+                        adapter.id.as_str(),
+                        "cnf-v118-stream" | "cnf-v123-amd" | "cnf-v124-amd"
+                    ) && name == "CNF_KEPT_MIPS_MB"
                         && value == "1024")
             }));
             adapter
@@ -568,7 +647,13 @@ mod tests {
         let roster = roster(false);
         assert_eq!(
             roster.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
-            ["cnf-v117-amd", "victory-hwrt", "cnf-v118-stream"]
+            [
+                "cnf-v117-amd",
+                "victory-hwrt",
+                "cnf-v118-stream",
+                "cnf-v123-amd",
+                "cnf-v124-amd"
+            ]
         );
         assert!(
             roster
@@ -608,6 +693,99 @@ mod tests {
                     .iter()
                     .all(|option| !option.env.contains("KEPT_MIPS")))
         );
+    }
+
+    #[test]
+    fn v123_candidate_has_isolated_pins_and_never_replaces_the_fallbacks() {
+        let roster = roster(false);
+        let v123 = roster.iter().find(|a| a.id == "cnf-v123-amd").unwrap();
+        assert_eq!(
+            v123.binary_hash,
+            "70dbfa1badd73abf09aa2745d826d4e27509d87302e98c7b2d9cd35873b57bdb"
+        );
+        assert_eq!(
+            v123.wrapper_hash,
+            "ca3bb0b54f63ccae5824c69d40b830542090480663ee8ab1626d74bf2efb61fc"
+        );
+        assert!(v123.opt_in && v123.experimental && v123.cnf_memory_watchdog);
+        let recording = v123.recording.as_ref().unwrap();
+        assert_eq!(
+            recording.hash,
+            "6b0801fc87e2e7e4535a61305870476b0c9c5d9ddc79129ec7dd7fb49cb9244d"
+        );
+        assert_eq!(recording.hotkey.as_deref(), Some("F8"));
+        assert_eq!(
+            recording.modes,
+            v123.modes
+                .iter()
+                .map(|mode| mode.id.clone())
+                .collect::<Vec<_>>()
+        );
+        assert!(recording.unsupported_options.is_empty());
+        assert_eq!(v123.profile, "cnf-v123");
+        assert!(v123.save_path.ends_with("/data-v123") && v123.cache_root.ends_with("/cache-v123"));
+        for other in roster
+            .iter()
+            .filter(|a| a.family == Family::Cnf && a.id != v123.id)
+        {
+            assert_ne!(other.save_path, v123.save_path);
+            assert_ne!(other.cache_root, v123.cache_root);
+            assert_ne!(other.profile, v123.profile);
+            assert_ne!(other.binary_hash, v123.binary_hash);
+        }
+        // Stable fallback and comparison build keep their reviewed pins and Recommended preset.
+        let stable = roster.iter().find(|a| a.id == "cnf-v117-amd").unwrap();
+        assert!(!stable.opt_in && stable.recording.is_some());
+        assert_eq!(
+            stable.binary_hash,
+            "713c40fdacef1ebfdb67c621c375427e64ddc5e9518fbe1a58f20f607957a9b8"
+        );
+        let stream = roster.iter().find(|a| a.id == "cnf-v118-stream").unwrap();
+        assert_eq!(
+            stream.binary_hash,
+            "9522361eef4f6497e1497783630c0588b39e34472f0d1bb4a917eb2fd53d9199"
+        );
+        let recommended = v123.named_settings(Preset::Recommended).unwrap();
+        assert_eq!(recommended.mode, "1440p-fg-qual");
+        assert_eq!(v123.validate(&recommended).unwrap().frame_generation, "2×");
+        assert_eq!(
+            v123.ray_tracing.as_deref(),
+            Some("Xbox Series X (DXR 1.1 / Console RT Defaults)")
+        );
+        let set = v123.shader_set.as_ref().unwrap();
+        assert_eq!(set.files, 247);
+        assert!(set.path.ends_with("app-cnf-v123/shader-replace"));
+    }
+
+    #[test]
+    fn shader_set_rejects_any_changed_added_removed_or_linked_file() {
+        let games = tempfile::tempdir().unwrap();
+        let root = games.path().join("shaders");
+        fs::create_dir_all(root.join("heap")).unwrap();
+        fs::write(root.join("a.dxil"), b"portable").unwrap();
+        fs::write(root.join("heap/a.dxil"), b"wide").unwrap();
+        let (files, digest) = shader_digest(&root).unwrap();
+        let set = ShaderSet {
+            path: "shaders".into(),
+            files,
+            digest,
+        };
+        assert!(set.verify(games.path()).is_ok());
+        fs::write(root.join("heap/a.dxil"), b"wid3").unwrap();
+        assert!(set.verify(games.path()).is_err());
+        fs::write(root.join("heap/a.dxil"), b"wide").unwrap();
+        fs::write(root.join("extra.dxil"), b"x").unwrap();
+        assert!(set.verify(games.path()).is_err());
+        fs::remove_file(root.join("extra.dxil")).unwrap();
+        fs::rename(root.join("a.dxil"), root.join("b.dxil")).unwrap();
+        assert!(set.verify(games.path()).is_err());
+        fs::rename(root.join("b.dxil"), root.join("a.dxil")).unwrap();
+        assert!(set.verify(games.path()).is_ok());
+        std::os::unix::fs::symlink("/etc/hostname", root.join("link.dxil")).unwrap();
+        assert!(set.verify(games.path()).is_err());
+        fs::remove_file(root.join("link.dxil")).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        assert!(set.verify(games.path()).is_err());
     }
 
     #[test]

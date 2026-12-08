@@ -1,6 +1,6 @@
 pkgbase = vi-launcher
 	pkgdesc = Desktop launcher for Xbox Series compatibility runtimes
-	pkgver = 0.4.1
+	pkgver = 0.4.3
 	pkgrel = 1
 	arch = x86_64
 	license = LicenseRef-Unspecified
