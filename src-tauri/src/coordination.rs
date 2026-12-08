@@ -15,10 +15,10 @@ mod tests {
     fn terminal_lock_and_launcher_lock_contend_on_the_same_inode() {
         let dir = tempfile::tempdir().unwrap();
         let lease = acquire(dir.path()).unwrap();
-        let status = Command::new("/usr/bin/flock")
+        let status = Command::new("flock")
             .arg("-n")
             .arg(dir.path().join(LOCK_NAME))
-            .arg("/usr/bin/true")
+            .arg("true")
             .status()
             .unwrap();
         assert_eq!(status.code(), Some(1));
@@ -30,10 +30,10 @@ mod tests {
     fn a_terminal_lease_blocks_the_launcher() {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("ready");
-        let mut holder = Command::new("/usr/bin/flock")
+        let mut holder = Command::new("flock")
             .arg("-n")
             .arg(dir.path().join(LOCK_NAME))
-            .args(["/usr/bin/bash", "-c", "touch \"$1\"; sleep 1", "fixture"])
+            .args(["bash", "-c", "touch \"$1\"; sleep 1", "fixture"])
             .arg(&marker)
             .spawn()
             .unwrap();
@@ -56,10 +56,10 @@ mod tests {
     fn a_crashed_owner_leaves_a_reusable_lock_file() {
         let dir = tempfile::tempdir().unwrap();
         let lock = dir.path().join(LOCK_NAME);
-        let mut holder = Command::new("/usr/bin/flock")
+        let mut holder = Command::new("flock")
             .args(["-F", "-n"])
             .arg(&lock)
-            .args(["/usr/bin/sleep", "5"])
+            .args(["sleep", "5"])
             .spawn()
             .unwrap();
         let contended = (0..100).any(|_| {

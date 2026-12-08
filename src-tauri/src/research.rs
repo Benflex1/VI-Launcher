@@ -1,13 +1,14 @@
 use crate::{
     adapters::{Family, hash_file},
     storage,
+    tools::Tools,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -247,11 +248,16 @@ fn upstream(family: Family) -> Result<(&'static str, &'static str), String> {
     }
 }
 
-fn curl(url: &str, max_bytes: u64, destination: Option<&Path>) -> Result<Vec<u8>, String> {
-    let mut command = Command::new("/usr/bin/curl");
+fn curl(
+    tools: &Tools,
+    url: &str,
+    max_bytes: u64,
+    destination: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    let mut command = tools.command("curl", "Downloading runtime sources")?;
     command
         .env_clear()
-        .env("PATH", "/usr/bin")
+        .env("PATH", tools.path_env())
         .stdin(Stdio::null())
         .args([
             "--disable",
@@ -313,8 +319,9 @@ pub struct Upstream {
     release_error: Option<String>,
 }
 
-fn api_list(repo: &str, path: &str) -> Result<Vec<Value>, String> {
+fn api_list(tools: &Tools, repo: &str, path: &str) -> Result<Vec<Value>, String> {
     serde_json::from_slice(&curl(
+        tools,
         &format!("https://api.github.com/repos/{repo}/{path}"),
         1024 * 1024,
         None,
@@ -322,7 +329,7 @@ fn api_list(repo: &str, path: &str) -> Result<Vec<Value>, String> {
     .map_err(|e| format!("Invalid upstream response: {e}"))
 }
 
-pub fn check(family: Family) -> Result<Upstream, String> {
+pub fn check(family: Family, tools: &Tools) -> Result<Upstream, String> {
     if family == Family::Mock {
         return Ok(Upstream {
             repo: "Synthetic upstream",
@@ -338,7 +345,7 @@ Exercises build, validation and approval."
         });
     }
     let (repo, branch) = upstream(family)?;
-    let changes = api_list(repo, &format!("commits?per_page=8{branch}"))?
+    let changes = api_list(tools, repo, &format!("commits?per_page=8{branch}"))?
         .iter()
         .map(|value| Change {
             sha: field(value, "/sha"),
@@ -348,7 +355,7 @@ Exercises build, validation and approval."
         .filter(|change| is_sha(&change.sha))
         .collect();
     let mut release_error = None;
-    let releases = match api_list(repo, "releases?per_page=5") {
+    let releases = match api_list(tools, repo, "releases?per_page=5") {
         Ok(releases) => releases
             .iter()
             .map(|value| Release {
@@ -555,7 +562,7 @@ pub fn delete_staged(app: &Path, group: &str, revision: &str) -> Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
-pub fn stage(family: Family, revision: &str, app: &Path) -> Result<Staged, String> {
+pub fn stage(family: Family, revision: &str, app: &Path, tools: &Tools) -> Result<Staged, String> {
     let (repo, group) = update_group(family, app)?;
     checked_revision(revision)?;
     storage::private_dir(&app.join("updates")).map_err(|e| e.to_string())?;
@@ -571,6 +578,7 @@ pub fn stage(family: Family, revision: &str, app: &Path) -> Result<Staged, Strin
             .map_err(|error| error.to_string())?;
     } else {
         curl(
+            tools,
             &format!("https://codeload.github.com/{repo}/tar.gz/{revision}"),
             128 * 1024 * 1024,
             Some(tmp.path()),

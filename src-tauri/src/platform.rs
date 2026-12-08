@@ -1,0 +1,136 @@
+//! Minimal platform boundary.
+//!
+//! Only operations that genuinely differ between Linux and Windows live here.
+//! The Linux release implements them with Unix and XDG conventions. Windows
+//! variants use the cheapest real implementation (Known Folders, PATH
+//! semantics) and unsupported operations return errors rather than panicking.
+
+use std::path::{Path, PathBuf};
+
+pub const APP_DIR: &str = "vi-launcher";
+pub const MOCK_APP_DIR: &str = "vi-launcher-mock";
+
+pub fn app_dir(mock: bool) -> &'static str {
+    if mock { MOCK_APP_DIR } else { APP_DIR }
+}
+
+/// Chooses an absolute configured directory or the platform fallback.
+pub fn resolve_dir(configured: Option<PathBuf>, fallback: impl FnOnce() -> PathBuf) -> PathBuf {
+    configured
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(fallback)
+}
+
+fn env_dir(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name).map(PathBuf::from)
+}
+
+pub fn config_home(home: &Path) -> PathBuf {
+    if cfg!(windows) {
+        resolve_dir(env_dir("APPDATA"), || home.join("AppData/Roaming"))
+    } else {
+        resolve_dir(env_dir("XDG_CONFIG_HOME"), || home.join(".config"))
+    }
+}
+
+pub fn data_home(home: &Path) -> PathBuf {
+    if cfg!(windows) {
+        resolve_dir(env_dir("LOCALAPPDATA"), || home.join("AppData/Local"))
+    } else {
+        resolve_dir(env_dir("XDG_DATA_HOME"), || home.join(".local/share"))
+    }
+}
+
+/// Per-user runtime directory for sockets and locks.
+pub fn runtime_dir(uid: u32) -> PathBuf {
+    resolve_dir(env_dir("XDG_RUNTIME_DIR"), || {
+        if cfg!(unix) {
+            PathBuf::from(format!("/run/user/{uid}"))
+        } else {
+            std::env::temp_dir()
+        }
+    })
+}
+
+#[cfg(unix)]
+pub fn current_uid() -> u32 {
+    unsafe { libc::geteuid() }
+}
+
+#[cfg(not(unix))]
+pub fn current_uid() -> u32 {
+    0
+}
+
+/// Executable file names to try for a command on this platform.
+pub fn executable_names(name: &str) -> Vec<String> {
+    if cfg!(windows) && Path::new(name).extension().is_none() {
+        vec![
+            format!("{name}.exe"),
+            format!("{name}.cmd"),
+            format!("{name}.bat"),
+            name.to_owned(),
+        ]
+    } else {
+        vec![name.to_owned()]
+    }
+}
+
+/// Conventional binary directories used when PATH is unset or incomplete.
+pub fn fallback_bin_dirs() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        env_dir("SystemRoot")
+            .map(|root| vec![root.join("System32")])
+            .unwrap_or_default()
+    } else {
+        ["/usr/local/bin", "/usr/bin", "/bin"]
+            .map(PathBuf::from)
+            .to_vec()
+    }
+}
+
+pub fn default_path() -> std::ffi::OsString {
+    std::env::join_paths(fallback_bin_dirs()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn configured_directories_must_be_absolute() {
+        let fallback = || PathBuf::from("/fallback");
+        assert_eq!(
+            resolve_dir(Some(PathBuf::from("/custom")), fallback),
+            PathBuf::from("/custom")
+        );
+        assert_eq!(
+            resolve_dir(Some(PathBuf::from("relative")), fallback),
+            PathBuf::from("/fallback")
+        );
+        assert_eq!(resolve_dir(None, fallback), PathBuf::from("/fallback"));
+    }
+
+    #[test]
+    fn platform_path_conventions_are_explicit() {
+        assert_eq!(executable_names("bash"), vec!["bash".to_owned()]);
+        assert!(!fallback_bin_dirs().is_empty());
+        let joined = std::env::join_paths(fallback_bin_dirs()).unwrap();
+        assert!(joined.to_string_lossy().contains(':') || cfg!(windows));
+    }
+
+    #[test]
+    fn runtime_dir_prefers_an_absolute_xdg_override() {
+        // The environment is not mutated here; resolve_dir carries the logic.
+        assert_eq!(
+            resolve_dir(Some(PathBuf::from("/tmp/runtime")), || PathBuf::from(
+                "/run/user/1000"
+            )),
+            PathBuf::from("/tmp/runtime")
+        );
+        assert_eq!(
+            resolve_dir(None, || PathBuf::from("/run/user/1000")),
+            PathBuf::from("/run/user/1000")
+        );
+    }
+}

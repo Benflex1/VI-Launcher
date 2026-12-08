@@ -1,12 +1,12 @@
-use crate::{adapters::Family, research, storage};
+use crate::{adapters::Family, research, storage, tools::Tools};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-fn sandbox() -> Command {
-    let mut command = Command::new("/usr/bin/bwrap");
-    command.env_clear().env("PATH", "/usr/bin").args([
+fn sandbox(tools: &Tools) -> Result<Command, String> {
+    let mut command = Command::new(tools.require("bwrap", "Running the offline build sandbox")?);
+    command.env_clear().env("PATH", tools.path_env()).args([
         "--unshare-all",
         "--die-with-parent",
         "--new-session",
@@ -44,11 +44,13 @@ fn sandbox() -> Command {
         "C.UTF-8",
     ]);
     command.stdin(Stdio::null());
-    command
+    Ok(command)
 }
 
-fn run(name: &str, command: Command, log: &File, limit: u32) -> Result<(), String> {
-    let mut timeout = Command::new("/usr/bin/systemd-run");
+fn run(tools: &Tools, name: &str, command: Command, log: &File, limit: u32) -> Result<(), String> {
+    let mut timeout = Command::new(tools.require("systemd-run", "Limiting the offline build")?);
+    let timeout_tool = tools.require("timeout", "Limiting the offline build")?;
+    let prlimit = tools.require("prlimit", "Limiting the offline build")?;
     let runtime = crate::session::runtime_dir();
     timeout.args([
         "--user",
@@ -66,23 +68,18 @@ fn run(name: &str, command: Command, log: &File, limit: u32) -> Result<(), Strin
         "-p",
         "CPUQuota=200%",
         "--",
-        "/usr/bin/timeout",
     ]);
+    timeout.arg(&timeout_tool);
     timeout
         .env_clear()
-        .env("PATH", "/usr/bin")
+        .env("PATH", tools.path_env())
         .env("XDG_RUNTIME_DIR", &runtime)
         .env(
             "DBUS_SESSION_BUS_ADDRESS",
             format!("unix:path={}/bus", runtime.display()),
         )
-        .args([
-            "--kill-after=8s",
-            &format!("{limit}s"),
-            "/usr/bin/prlimit",
-            "--fsize=536870912",
-            "--",
-        ]);
+        .args(["--kill-after=8s", &format!("{limit}s")]);
+    timeout.arg(prlimit).args(["--fsize=536870912", "--"]);
     timeout.arg(command.get_program()).args(command.get_args());
     let stdout = log.try_clone().map_err(|error| error.to_string())?;
     let stderr = log.try_clone().map_err(|error| error.to_string())?;
@@ -104,6 +101,7 @@ pub fn build(
     revision: &str,
     data: &Path,
     games: &Path,
+    tools: &Tools,
 ) -> Result<research::Candidate, String> {
     let (_, group) = research::update_group(family, data)?;
     let _lock =
@@ -122,7 +120,15 @@ pub fn build(
         .map_err(|error| error.to_string())?;
         publish(&output, &research::mock_executable())
     } else {
-        compile(family, games, &archive, &workspace, &output, log.as_file())
+        compile(
+            family,
+            games,
+            &archive,
+            &workspace,
+            &output,
+            log.as_file(),
+            tools,
+        )
     };
     log.persist(workspace.join("build.log"))
         .map_err(|error| error.to_string())?;
@@ -150,6 +156,7 @@ fn compile(
     workspace: &Path,
     output: &Path,
     log: &File,
+    tools: &Tools,
 ) -> Result<(), String> {
     let (pkg, cache_relative) = match family {
         Family::Cnf => ("larp", "cnf-eval/build"),
@@ -162,7 +169,7 @@ fn compile(
         .map_err(|_| "Offline Cargo registry is missing")?;
     let xwin = storage::checked_dir(&cache, Path::new("xwin-cache"))
         .map_err(|_| "Offline Windows SDK is missing")?;
-    let tools = storage::checked_dir(games, Path::new("cnf-eval/tools"))
+    let build_tools = storage::checked_dir(games, Path::new("cnf-eval/tools"))
         .map_err(|_| "Reviewed cargo-xwin and DXC tools are missing")?;
     let rustup = storage::checked_dir(games, Path::new("victory-xmem-build-97c995c/rustup"))
         .map_err(|_| "Pinned cross toolchain is missing")?;
@@ -173,7 +180,7 @@ fn compile(
     for path in [&source, &target, &home] {
         storage::private_dir(path).map_err(|error| error.to_string())?;
     }
-    let mut extract = sandbox();
+    let mut extract = sandbox(tools)?;
     extract
         .arg("--ro-bind")
         .arg(archive)
@@ -181,11 +188,9 @@ fn compile(
         .arg("--bind")
         .arg(&source)
         .arg("/src")
+        .args(["--chdir", "/src", "--"])
+        .arg(tools.require("bsdtar", "Extracting the source archive")?)
         .args([
-            "--chdir",
-            "/src",
-            "--",
-            "/usr/bin/bsdtar",
             "-xf",
             "/archive",
             "--strip-components",
@@ -193,10 +198,10 @@ fn compile(
             "--no-same-owner",
             "--no-same-permissions",
         ]);
-    run("Source extraction", extract, log, 90)?;
+    run(tools, "Source extraction", extract, log, 90)?;
     storage::regular_file(&source.join("Cargo.lock"))
         .map_err(|_| "Source archive does not contain a regular Cargo.lock")?;
-    let mut cargo = sandbox();
+    let mut cargo = sandbox(tools)?;
     cargo
         .arg("--ro-bind")
         .arg(&source)
@@ -214,7 +219,7 @@ fn compile(
         .arg(&xwin)
         .arg("/xwin")
         .arg("--ro-bind")
-        .arg(&tools)
+        .arg(&build_tools)
         .arg("/tools")
         .arg("--ro-bind")
         .arg(&rustup)
@@ -244,7 +249,9 @@ fn compile(
             "--chdir",
             "/src",
             "--",
-            "/usr/bin/cargo",
+        ])
+        .arg(tools.require("cargo", "Building the runtime")?)
+        .args([
             "xwin",
             "build",
             "--release",
@@ -257,7 +264,7 @@ fn compile(
             "-p",
             pkg,
         ]);
-    run("Offline cross-build", cargo, log, 600)?;
+    run(tools, "Offline cross-build", cargo, log, 600)?;
     let executable = storage::checked_dir(&target, Path::new("x86_64-pc-windows-msvc/release"))
         .map_err(|error| error.to_string())?
         .join(format!("{pkg}.exe"));

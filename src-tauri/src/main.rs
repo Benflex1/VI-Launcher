@@ -1,19 +1,31 @@
 mod adapters;
 mod builder;
+mod capabilities;
 mod coordination;
+mod execution;
+mod gpu;
 mod host;
+mod host_config;
 mod migration;
+mod paths;
+mod platform;
 mod preflight;
 mod research;
 mod session;
 mod sidecar;
 mod storage;
 mod telemetry;
+mod tools;
 mod tray;
 
 use adapters::{Adapter, Settings};
+use capabilities::{Capability, HostCapabilities};
+use execution::ExecutionMode;
+use gpu::GpuDevice;
+use host_config::HostConfig;
+use paths::AppPaths;
 use serde::{Deserialize, Serialize};
-use session::{Active, LaunchKind, Summary};
+use session::{Active, LaunchContext, LaunchKind, Summary};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,8 +35,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 use tauri::{Manager, State};
+use tools::Tools;
 
-type App = Arc<Mutex<Engine>>;
+pub(crate) type App = Arc<Mutex<Engine>>;
 type Result<T> = std::result::Result<T, String>;
 const PREFERENCES_VERSION: u32 = 1;
 const SNAPSHOT_LIMITS: [u32; 5] = [3, 5, 10, 20, 50];
@@ -62,7 +75,9 @@ struct Setup<'a> {
     prefs: &'a Preferences,
     runtimes: Vec<adapters::RuntimeView<'a>>,
     discovered: Vec<adapters::Discovered>,
-    health: Vec<(&'static str, bool)>,
+    health: Vec<Capability>,
+    gpu_name: Option<String>,
+    runtime_root: String,
     snapshot_limit: u32,
     snapshot_limits: [u32; 5],
     keep_awake: bool,
@@ -93,11 +108,15 @@ struct Profile {
     newest_save: Option<u64>,
 }
 
-struct Engine {
+pub(crate) struct Engine {
     home: PathBuf,
     games: PathBuf,
     data: PathBuf,
     mock: bool,
+    tools: Tools,
+    gpu: Option<GpuDevice>,
+    capabilities: HostCapabilities,
+    execution: ExecutionMode,
     adapters: Vec<Adapter>,
     prefs: Preferences,
     status: Status,
@@ -114,9 +133,22 @@ struct Engine {
 }
 
 impl Engine {
-    fn new(home: PathBuf, data: PathBuf, mock: bool) -> Result<Self> {
+    fn new(home: PathBuf, paths: AppPaths, mock: bool) -> Result<Self> {
+        let host = HostConfig::load(&paths.host_config())?;
+        let data = paths.data;
+        let tools = Tools::new(host.tools.clone());
+        let gpus = gpu::enumerate();
+        let gpu = gpu::select(&gpus, host.gpu.as_deref()).cloned();
+        let gpu_notice = host.gpu.as_ref().filter(|_| gpu.is_none()).map(|wanted| {
+            format!(
+                "The configured GPU '{wanted}' was not found. GPU memory readings are unavailable."
+            )
+        });
+        let capabilities = HostCapabilities::detect(&tools, &gpus, &home, host.proton.as_deref());
+        let execution = host.execution;
+        let runtime_root = host.runtime_root(&home);
         if mock {
-            storage::check_mock_root(&data, &home.join("Games")).map_err(err)?;
+            storage::check_mock_root(&data, &runtime_root).map_err(err)?;
         }
         storage::private_dir(&data).map_err(err)?;
         let instance = storage::lock(&data.join("instance.lock"))
@@ -143,7 +175,7 @@ impl Engine {
             write_mock_benchmarks(&fixture)?;
             fixture
         } else {
-            home.join("Games")
+            runtime_root
         };
         let preferences_path = data.join("preferences.json");
         let stored = storage::json::<Preferences>(&preferences_path);
@@ -168,6 +200,10 @@ impl Engine {
             games,
             data,
             mock,
+            tools,
+            gpu,
+            capabilities,
+            execution,
             adapters,
             prefs,
             active: None,
@@ -183,7 +219,7 @@ impl Engine {
                 history,
                 logs: vec![],
                 external: session::external_conflict(mock).map(str::to_owned),
-                notice: None,
+                notice: gpu_notice,
             },
         })
     }
@@ -333,8 +369,16 @@ impl Engine {
             .get(&adapter.id)
             .ok_or("Runtime settings are unavailable")?;
         let profile = adapter.profile.clone();
-        let mut active =
-            Active::spawn(adapter, settings, kind, &self.games, &self.home, &self.data)?;
+        let context = LaunchContext {
+            games: &self.games,
+            home: &self.home,
+            app: &self.data,
+            tools: &self.tools,
+            gpu: self.gpu.as_ref(),
+            capabilities: &self.capabilities,
+            execution: self.execution,
+        };
+        let mut active = Active::spawn(adapter, settings, kind, context)?;
         let gameplay = matches!(
             kind,
             LaunchKind::Play
@@ -345,6 +389,7 @@ impl Engine {
         let mut problems = vec![];
         if gameplay && !self.mock {
             let (holds, failed) = host::Holds::start(
+                &self.tools,
                 self.prefs.keep_awake.unwrap_or(true),
                 self.prefs.performance_profile,
             );
@@ -655,7 +700,7 @@ fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
+pub(crate) fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
     app.lock().map_err(|_| "Launcher state unavailable".into())
 }
 
@@ -672,17 +717,15 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             .map(|a| a.view(&state.games))
             .collect(),
         discovered: adapters::discover(&state.games),
-        health: if state.mock {
-            vec![("Synthetic adapter", true)]
-        } else {
-            session::host_checks()
-        },
+        health: state.capabilities.items().to_vec(),
+        gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
+        runtime_root: state.games.display().to_string(),
         snapshot_limit: state.prefs.snapshot_limit(),
         snapshot_limits: SNAPSHOT_LIMITS,
         keep_awake: state.prefs.keep_awake.unwrap_or(true),
-        keep_awake_available: host::keep_awake_available(),
+        keep_awake_available: host::keep_awake_available(&state.tools),
         performance_profile: state.prefs.performance_profile,
-        performance_available: host::performance_available(),
+        performance_available: host::performance_available(&state.tools),
     })
     .map_err(err)
 }
@@ -919,7 +962,7 @@ const CACHE_DETAILS_TTL: Duration = Duration::from_secs(300);
 
 #[tauri::command]
 async fn preflight(app: State<'_, App>) -> Result<Preflight> {
-    let (adapter, games, mock, memo) = {
+    let (adapter, games, mock, memo, gpu) = {
         let state = engine(app.inner())?;
         let adapter = state.adapter(&state.prefs.selected)?.clone();
         let memo = state
@@ -927,7 +970,13 @@ async fn preflight(app: State<'_, App>) -> Result<Preflight> {
             .get(&adapter.id)
             .filter(|(at, _)| at.elapsed() < CACHE_DETAILS_TTL)
             .map(|(_, details)| details.clone());
-        (adapter, state.games.clone(), state.mock, memo)
+        (
+            adapter,
+            state.games.clone(),
+            state.mock,
+            memo,
+            state.gpu.clone(),
+        )
     };
     let id = adapter.id.clone();
     let (checks, cache, fresh) = tauri::async_runtime::spawn_blocking(move || {
@@ -944,7 +993,7 @@ async fn preflight(app: State<'_, App>) -> Result<Preflight> {
             preflight::game_files(&games, mock),
             preflight::controller(devices.as_deref()),
             preflight::memory(meminfo.as_deref()),
-            preflight::video_memory(Path::new(session::MEMORY_DEVICE)),
+            preflight::video_memory(gpu.as_ref()),
             preflight::shader_cache(&adapter, status, cache.as_ref()),
         ];
         (checks, cache, fresh)
@@ -1271,8 +1320,11 @@ fn export_report(app: State<'_, App>, id: String) -> Result<String> {
 
 #[tauri::command]
 async fn check_updates(app: State<'_, App>, id: String) -> Result<research::Upstream> {
-    let family = engine(app.inner())?.adapter(&id)?.family;
-    tauri::async_runtime::spawn_blocking(move || research::check(family))
+    let (family, tools) = {
+        let state = engine(app.inner())?;
+        (state.adapter(&id)?.family, state.tools.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || research::check(family, &tools))
         .await
         .map_err(err)?
 }
@@ -1280,12 +1332,13 @@ async fn check_updates(app: State<'_, App>, id: String) -> Result<research::Upst
 fn update_context(
     app: &App,
     id: &str,
-) -> Result<(adapters::Family, PathBuf, PathBuf, OperationLease)> {
+) -> Result<(adapters::Family, PathBuf, PathBuf, Tools, OperationLease)> {
     let state = engine(app)?;
     Ok((
         state.adapter(id)?.family,
         state.data.clone(),
         state.games.clone(),
+        state.tools.clone(),
         state.exclusive()?,
     ))
 }
@@ -1296,10 +1349,10 @@ async fn download_source(
     id: String,
     revision: String,
 ) -> Result<research::Staged> {
-    let (family, data, _, lease) = update_context(app.inner(), &id)?;
+    let (family, data, _, tools, lease) = update_context(app.inner(), &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
-        research::stage(family, &revision, &data)
+        research::stage(family, &revision, &data, &tools)
     })
     .await
     .map_err(err)?
@@ -1317,7 +1370,7 @@ async fn prepare_workspace(
     id: String,
     revision: String,
 ) -> Result<research::Staged> {
-    let (family, data, _, lease) = update_context(app.inner(), &id)?;
+    let (family, data, _, _tools, lease) = update_context(app.inner(), &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
         research::prepare(family, &revision, &data)
@@ -1332,7 +1385,7 @@ async fn inspect_candidate(
     id: String,
     revision: String,
 ) -> Result<research::Candidate> {
-    let (family, data, games, lease) = update_context(app.inner(), &id)?;
+    let (family, data, games, _tools, lease) = update_context(app.inner(), &id)?;
     tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
         let mut candidate = research::validate_candidate(family, &revision, &data)?;
@@ -1354,11 +1407,11 @@ async fn build_candidate(
     id: String,
     revision: String,
 ) -> Result<research::Candidate> {
-    let (family, data, games, lease) = update_context(app.inner(), &id)?;
+    let (family, data, games, tools, lease) = update_context(app.inner(), &id)?;
     let short = revision.chars().take(9).collect::<String>();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
-        builder::build(family, &revision, &data, &games)
+        builder::build(family, &revision, &data, &games, &tools)
     })
     .await
     .map_err(err)?;
@@ -1393,7 +1446,11 @@ fn activate_candidate(
 
 fn run_mock_smoke() -> Result<()> {
     let root = tempfile::tempdir().map_err(err)?;
-    let mut state = Engine::new(root.path().to_owned(), root.path().join("mock"), true)?;
+    let mut state = Engine::new(
+        root.path().to_owned(),
+        AppPaths::from_roots(root.path().join("config"), root.path().join("mock")),
+        true,
+    )?;
     state.launch(LaunchKind::Play)?;
     if state.launch(LaunchKind::Play).is_ok() {
         return Err("Concurrent launch succeeded".into());
@@ -1482,7 +1539,11 @@ fn run_mock_smoke() -> Result<()> {
         }
     }
     drop(state);
-    let restored = Engine::new(root.path().to_owned(), root.path().join("mock"), true)?;
+    let restored = Engine::new(
+        root.path().to_owned(),
+        AppPaths::from_roots(root.path().join("config"), root.path().join("mock")),
+        true,
+    )?;
     if restored.status.history.len() != 3 {
         return Err("History did not persist".into());
     }
@@ -1528,24 +1589,26 @@ fn main() -> Result<()> {
     tauri::Builder::default()
         .setup(move |app| {
             let home = app.path().home_dir()?;
-            let base = app.path().data_dir()?;
-            let data = base.join(if mock {
-                "vi-launcher-mock"
-            } else {
-                "vi-launcher"
-            });
+            let paths = AppPaths::resolve(&home, mock);
             let app_state = Arc::new(Mutex::new(
-                Engine::new(home, data, mock).map_err(std::io::Error::other)?,
+                Engine::new(home, paths, mock).map_err(std::io::Error::other)?,
             ));
             let monitor = Arc::downgrade(&app_state);
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 while let Some(app_state) = monitor.upgrade() {
-                    let (delay, notifications) = if let Ok(mut state) = app_state.lock() {
-                        state.tick();
-                        let delay = if state.active.is_some() { 250 } else { 1000 };
-                        (delay, std::mem::take(&mut state.notifications))
-                    } else { (1000, vec![]) };
+                    let (delay, notifications, tools) =
+                        if let Ok(mut state) = app_state.lock() {
+                            state.tick();
+                            let delay = if state.active.is_some() { 250 } else { 1000 };
+                            (
+                                delay,
+                                std::mem::take(&mut state.notifications),
+                                state.tools.clone(),
+                            )
+                        } else {
+                            (1000, vec![], Tools::default())
+                        };
                     drop(app_state);
                     // The in-app message already covers a launcher the player is looking at.
                     let focused = handle
@@ -1554,7 +1617,7 @@ fn main() -> Result<()> {
                         .unwrap_or(false);
                     if !focused {
                         for (title, body) in notifications {
-                            tray::notify(&title, &body);
+                            tray::notify(&tools, &title, &body);
                         }
                     }
                     std::thread::sleep(Duration::from_millis(delay));
@@ -1625,6 +1688,14 @@ mod tests {
     use super::*;
     use adapters::Preset;
 
+    fn test_engine(home: &Path, data: PathBuf, mock: bool) -> Result<Engine> {
+        Engine::new(
+            home.to_owned(),
+            AppPaths::from_roots(home.join("config"), data),
+            mock,
+        )
+    }
+
     #[test]
     fn wrapper_references_find_top_level_games_folders() {
         let dir = tempfile::tempdir().unwrap();
@@ -1677,8 +1748,7 @@ mod tests {
     #[test]
     fn session_logs_persist_and_are_pruned_with_history() {
         let root = tempfile::tempdir().unwrap();
-        let mut engine =
-            Engine::new(root.path().to_owned(), root.path().join("mock"), true).unwrap();
+        let mut engine = test_engine(root.path(), root.path().join("mock"), true).unwrap();
         let logs = vec!["first".to_owned(), "second".to_owned()];
         engine
             .remember_session_with_log(
@@ -1795,7 +1865,7 @@ mod tests {
         let wrapper = games.join(&candidate.wrapper);
         fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
         fs::write(wrapper, b"fixture").unwrap();
-        let mut state = Engine::new(home.path().to_owned(), app.clone(), false).unwrap();
+        let mut state = test_engine(home.path(), app.clone(), false).unwrap();
         assert!(state.prefs.selected.is_empty());
         drop(state);
         fs::write(
@@ -1803,11 +1873,11 @@ mod tests {
             b"fixture",
         )
         .unwrap();
-        state = Engine::new(home.path().to_owned(), app.clone(), false).unwrap();
+        state = test_engine(home.path(), app.clone(), false).unwrap();
         assert_eq!(state.prefs.selected, "cnf-v117-amd");
         state.select(candidate.id.clone()).unwrap();
         drop(state);
-        state = Engine::new(home.path().to_owned(), app, false).unwrap();
+        state = test_engine(home.path(), app, false).unwrap();
         assert_eq!(state.prefs.selected, candidate.id);
         assert_eq!(state.prefs.previous.as_deref(), Some("cnf-v117-amd"));
         assert_eq!(state.prefs.settings[&candidate.id], candidate.defaults());
@@ -1872,6 +1942,33 @@ mod tests {
     }
 
     #[test]
+    fn configured_runtime_root_replaces_the_home_games_default() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let runtime = home.join("srv/runtimes");
+        fs::create_dir_all(runtime.join("cnf-eval/runtime")).unwrap();
+        fs::write(
+            runtime.join("cnf-eval/runtime/launch-cnf-v117.sh"),
+            b"fixture",
+        )
+        .unwrap();
+        fs::create_dir_all(home.join("config")).unwrap();
+        fs::write(
+            home.join("config/host.json"),
+            format!(r#"{{"runtimeRoot":"{}"}}"#, runtime.display()),
+        )
+        .unwrap();
+        let state = test_engine(home, home.join("data"), false).unwrap();
+        assert_eq!(state.games, runtime);
+        assert!(
+            state
+                .adapters
+                .iter()
+                .any(|adapter| adapter.id == "cnf-v117-amd")
+        );
+    }
+
+    #[test]
     fn mock_seeding_refuses_a_nested_link_into_runtime_data() {
         use std::os::unix::fs::symlink;
         let root = tempfile::tempdir().unwrap();
@@ -1882,7 +1979,7 @@ mod tests {
         fs::create_dir_all(&fixture).unwrap();
         symlink(&runtime, fixture.join("cnf-eval")).unwrap();
 
-        let result = Engine::new(root.path().to_owned(), data, true);
+        let result = test_engine(root.path(), data, true);
         assert!(result.is_err());
         assert_eq!(fs::read_dir(runtime).unwrap().count(), 0);
     }
@@ -1896,7 +1993,7 @@ mod tests {
         let alias = root.path().join("alias");
         symlink(&games, &alias).unwrap();
 
-        let result = Engine::new(root.path().to_owned(), alias.join("mock"), true);
+        let result = test_engine(root.path(), alias.join("mock"), true);
         assert!(result.is_err());
         assert_eq!(fs::read_dir(games).unwrap().count(), 0);
     }
@@ -1905,23 +2002,23 @@ mod tests {
     fn mock_preferences_are_persisted_without_runtime_files() {
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("app");
-        let state = Engine::new(root.path().to_owned(), app.clone(), true).unwrap();
+        let state = test_engine(root.path(), app.clone(), true).unwrap();
         assert_eq!(state.prefs.selected, "mock");
         assert!(!root.path().join("Games").exists());
         assert_eq!(
             state.profile("mock").unwrap(),
             app.join("fixture/mock-saves")
         );
-        assert!(Engine::new(root.path().to_owned(), app.clone(), true).is_err());
+        assert!(test_engine(root.path(), app.clone(), true).is_err());
         drop(state);
-        assert!(Engine::new(root.path().to_owned(), app, true).is_ok());
+        assert!(test_engine(root.path(), app, true).is_ok());
     }
 
     #[test]
     fn discovered_source_and_same_hash_from_unreviewed_commit_do_not_grant_trust() {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("app");
-        let mut state = Engine::new(root.path().to_owned(), data.clone(), true).unwrap();
+        let mut state = test_engine(root.path(), data.clone(), true).unwrap();
         assert!(
             adapters::discover(&state.games)
                 .iter()
@@ -1930,9 +2027,16 @@ mod tests {
         assert!(state.select("larp-amd".into()).is_err());
         let wrong_revision = "0436029000000000000000000000000000000002";
         let family = adapters::Family::Mock;
-        research::stage(family, wrong_revision, &data).unwrap();
+        research::stage(family, wrong_revision, &data, &Tools::default()).unwrap();
         research::prepare(family, wrong_revision, &data).unwrap();
-        let candidate = builder::build(family, wrong_revision, &data, &state.games).unwrap();
+        let candidate = builder::build(
+            family,
+            wrong_revision,
+            &data,
+            &state.games,
+            &Tools::default(),
+        )
+        .unwrap();
         assert!(
             state
                 .approve(family, wrong_revision, &candidate.sha256)
@@ -1945,12 +2049,13 @@ mod tests {
     fn synthetic_build_requires_approval_and_remains_rollbackable() {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("app");
-        let mut state = Engine::new(root.path().to_owned(), data.clone(), true).unwrap();
+        let mut state = test_engine(root.path(), data.clone(), true).unwrap();
         let rev = research::MOCK_REVISION;
         let family = adapters::Family::Mock;
-        research::stage(family, rev, &data).unwrap();
+        research::stage(family, rev, &data, &Tools::default()).unwrap();
         research::prepare(family, rev, &data).unwrap();
-        let candidate = builder::build(family, rev, &data, &state.games).unwrap();
+        let candidate =
+            builder::build(family, rev, &data, &state.games, &Tools::default()).unwrap();
         assert!(state.select("mock-candidate".into()).is_err());
         assert!(state.approve(family, rev, "wrong hash").is_err());
         state.approve(family, rev, &candidate.sha256).unwrap();
@@ -1959,7 +2064,7 @@ mod tests {
         assert_eq!(previous, "mock");
         state.select(previous).unwrap();
         drop(state);
-        let reopened = Engine::new(root.path().to_owned(), data, true).unwrap();
+        let reopened = test_engine(root.path(), data, true).unwrap();
         assert_eq!(reopened.prefs.selected, "mock");
         assert!(reopened.adapter("mock-candidate").is_ok());
     }

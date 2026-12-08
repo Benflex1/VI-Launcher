@@ -188,5 +188,6 @@
   },
   "experimental": true,
   "optIn": true,
-  "detailedTiming": true
+  "detailedTiming": true,
+  "requires": ["wayland", "audio", "systemd", "gpu", "ntsync", "bubblewrap", "proton"]
 }

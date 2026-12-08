@@ -191,5 +191,6 @@
   "cnfMemoryWatchdog": true,
   "fixedEnv": {
     "CNF_MEMORY_ORPHANS": "1"
-  }
+  },
+  "requires": ["wayland", "audio", "systemd", "gpu", "ntsync", "bubblewrap", "proton"]
 }

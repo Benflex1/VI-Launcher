@@ -20,6 +20,7 @@ export type Option = {
   advanced: boolean
   requiresFrameGeneration: boolean
 }
+export type Capability = { id: string; label: string; available: boolean; detail: string }
 export type Runtime = {
   id: string
   family: 'Cnf' | 'Victory' | 'Mock'
@@ -46,6 +47,7 @@ export type Runtime = {
   capture: boolean
   benchmark: boolean
   shaderPreparation: boolean
+  requires: string[]
 }
 export type Setup = {
   version: number
@@ -53,7 +55,9 @@ export type Setup = {
   prefs: { selected: string; previous: string | null; settings: Record<string, Settings> }
   runtimes: Runtime[]
   discovered: { name: string; kind: string; path: string }[]
-  health: [string, boolean][]
+  health: Capability[]
+  gpuName: string | null
+  runtimeRoot: string
   snapshotLimit: number
   snapshotLimits: number[]
   keepAwake: boolean

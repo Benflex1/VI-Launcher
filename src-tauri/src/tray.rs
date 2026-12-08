@@ -1,3 +1,4 @@
+use crate::tools::Tools;
 use std::process::Command;
 use tauri::{
     App, AppHandle, Manager,
@@ -41,8 +42,11 @@ pub fn setup(app: &App) {
     let _ = tray.build(app);
 }
 
-fn watcher() -> bool {
-    Command::new("/usr/bin/busctl")
+fn watcher(tools: &Tools) -> bool {
+    let Some(busctl) = tools.find("busctl") else {
+        return false;
+    };
+    Command::new(busctl)
         .args([
             "--user",
             "--timeout=1s",
@@ -59,11 +63,15 @@ fn watcher() -> bool {
 }
 
 #[tauri::command]
-pub fn minimize_launcher(app: AppHandle) -> Result<bool, String> {
+pub fn minimize_launcher(
+    app: AppHandle,
+    state: tauri::State<'_, crate::App>,
+) -> Result<bool, String> {
+    let tools = crate::engine(&state)?.tools.clone();
     let window = app
         .get_webview_window("main")
         .ok_or("Launcher window is unavailable")?;
-    let has_tray = app.tray_by_id("vi-tray").is_some() && watcher();
+    let has_tray = app.tray_by_id("vi-tray").is_some() && watcher(&tools);
     if has_tray {
         window.hide()
     } else {
@@ -96,8 +104,11 @@ pub fn window_control(app: AppHandle, action: &str) -> Result<(), String> {
 
 /// Sends a desktop notification through the freedesktop notification service.
 /// Arguments go straight to busctl without a shell, and failures are ignored.
-pub fn notify(title: &str, body: &str) {
-    let _ = Command::new("/usr/bin/busctl")
+pub fn notify(tools: &Tools, title: &str, body: &str) {
+    let Some(busctl) = tools.find("busctl") else {
+        return;
+    };
+    let _ = Command::new(busctl)
         .args([
             "--user",
             "--timeout=2s",

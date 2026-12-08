@@ -212,5 +212,6 @@
       "victory-amd/fidelityfx/amd_fidelityfx_upscaler_dx12.dll": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
       "victory-amd/fidelityfx/amd_fidelityfx_framegeneration_dx12.dll": "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6"
     }
-  }
+  },
+  "requires": ["wayland", "audio", "systemd", "gpu", "ntsync", "bubblewrap", "proton"]
 }

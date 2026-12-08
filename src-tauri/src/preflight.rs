@@ -110,10 +110,6 @@ pub fn controllers(devices: &str) -> Vec<String> {
     found
 }
 
-fn read_u64(path: &Path) -> Option<u64> {
-    fs::read_to_string(path).ok()?.trim().parse().ok()
-}
-
 pub fn game_files(games: &Path, mock: bool) -> Check {
     let (state, detail) = if mock {
         (State::Ok, "Synthetic runtime".to_owned())
@@ -179,17 +175,22 @@ pub fn memory(meminfo: Option<&str>) -> Check {
     }
 }
 
-pub fn video_memory(device: &Path) -> Check {
+pub fn video_memory(device: Option<&crate::gpu::GpuDevice>) -> Check {
     // Short allocation spikes are common, so the lowest of three readings is used.
-    let used = (0..3)
-        .filter_map(|sample| {
-            if sample > 0 {
-                std::thread::sleep(std::time::Duration::from_millis(150));
-            }
-            read_u64(&device.join("mem_info_vram_used"))
-        })
-        .min();
-    let total = read_u64(&device.join("mem_info_vram_total"));
+    let (used, total) = match device {
+        Some(device) => (
+            (0..3)
+                .filter_map(|sample| {
+                    if sample > 0 {
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                    }
+                    device.vram_used()
+                })
+                .min(),
+            device.vram_total(),
+        ),
+        None => (None, None),
+    };
     let (state, detail) = match (used, total) {
         (Some(used), Some(total)) if used > VRAM_IN_USE_WARNING => (
             State::Warn,
@@ -203,7 +204,10 @@ pub fn video_memory(device: &Path) -> Check {
             State::Ok,
             format!("{} of {} free", gib(total.saturating_sub(used)), gib(total)),
         ),
-        _ => (State::Warn, "Could not read GPU memory".to_owned()),
+        _ => (
+            State::Warn,
+            "GPU memory counters are unavailable for this device. Play is not blocked.".to_owned(),
+        ),
     };
     Check {
         id: "vram",
@@ -275,6 +279,18 @@ B: KEY=1f0000 0 0 0 0
         );
     }
 
+    fn gpu(path: &Path) -> crate::gpu::GpuDevice {
+        crate::gpu::GpuDevice {
+            id: "test".into(),
+            name: "Test GPU".into(),
+            vendor: crate::gpu::GpuVendor::Amd,
+            driver: Some("amdgpu".into()),
+            render_node: None,
+            device_path: Some(path.to_path_buf()),
+            vram_bytes: None,
+        }
+    }
+
     #[test]
     fn memory_and_video_memory_warn_at_their_thresholds() {
         assert_eq!(memory(Some("MemAvailable: 17488192 kB\n")).state, State::Ok);
@@ -290,12 +306,17 @@ B: KEY=1f0000 0 0 0 0
         )
         .unwrap();
         fs::write(dir.path().join("mem_info_vram_used"), (3 * GIB).to_string()).unwrap();
-        let check = video_memory(dir.path());
+        let device = gpu(dir.path());
+        let check = video_memory(Some(&device));
         assert_eq!(check.state, State::Ok);
         assert_eq!(check.detail, "21.0 GiB of 24.0 GiB free");
         fs::write(dir.path().join("mem_info_vram_used"), (6 * GIB).to_string()).unwrap();
-        assert_eq!(video_memory(dir.path()).state, State::Warn);
-        assert_eq!(video_memory(&dir.path().join("missing")).state, State::Warn);
+        assert_eq!(video_memory(Some(&device)).state, State::Warn);
+        assert_eq!(video_memory(None).state, State::Warn);
+        assert_eq!(
+            video_memory(Some(&gpu(&dir.path().join("missing")))).state,
+            State::Warn
+        );
     }
 
     #[test]

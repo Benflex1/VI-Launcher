@@ -6,49 +6,47 @@
 //! `--hold` mode, which exits as soon as the launcher process does, so a crash can never
 //! leave the screen inhibited or the performance profile on.
 
+use crate::tools::Tools;
 use std::os::unix::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-const KDE_INHIBIT: &str = "/usr/bin/kde-inhibit";
-const SYSTEMD_INHIBIT: &str = "/usr/bin/systemd-inhibit";
-const POWERPROFILESCTL: &str = "/usr/bin/powerprofilesctl";
 pub const HOLD_FLAG: &str = "--hold";
 
-pub fn keep_awake_available() -> bool {
-    Path::new(KDE_INHIBIT).is_file() || Path::new(SYSTEMD_INHIBIT).is_file()
+pub fn keep_awake_available(tools: &Tools) -> bool {
+    tools.find("kde-inhibit").is_some() || tools.find("systemd-inhibit").is_some()
 }
 
-pub fn performance_available() -> bool {
-    Path::new(POWERPROFILESCTL).is_file()
+pub fn performance_available(tools: &Tools) -> bool {
+    tools.find("powerprofilesctl").is_some()
 }
 
 /// The tool and arguments that keep the screen awake. KDE ignores logind idle inhibitors,
 /// so `kde-inhibit` comes first. It registers with the freedesktop ScreenSaver and
 /// PowerManagement services that PowerDevil honors.
-fn keep_awake_command() -> Option<(&'static str, Vec<&'static str>)> {
-    if Path::new(KDE_INHIBIT).is_file() {
-        Some((KDE_INHIBIT, vec!["--screenSaver", "--power"]))
-    } else if Path::new(SYSTEMD_INHIBIT).is_file() {
-        Some((
-            SYSTEMD_INHIBIT,
-            vec![
-                "--what=idle:sleep",
-                "--who=VI Launcher",
-                "--why=Game session",
-                "--mode=block",
-            ],
-        ))
+fn keep_awake_command(tools: &Tools) -> Option<(PathBuf, Vec<&'static str>)> {
+    if let Some(path) = tools.find("kde-inhibit") {
+        Some((path, vec!["--screenSaver", "--power"]))
     } else {
-        None
+        tools.find("systemd-inhibit").map(|path| {
+            (
+                path,
+                vec![
+                    "--what=idle:sleep",
+                    "--who=VI Launcher",
+                    "--why=Game session",
+                    "--mode=block",
+                ],
+            )
+        })
     }
 }
 
-fn performance_command() -> Option<(&'static str, Vec<&'static str>)> {
-    performance_available().then(|| {
+fn performance_command(tools: &Tools) -> Option<(PathBuf, Vec<&'static str>)> {
+    tools.find("powerprofilesctl").map(|path| {
         (
-            POWERPROFILESCTL,
+            path,
             vec![
                 "launch",
                 "--profile",
@@ -73,9 +71,9 @@ pub struct Holds {
 impl Holds {
     /// Starts the requested holds. Returns the holds plus a message for each one that could
     /// not start. A failed hold never prevents the session itself.
-    pub fn start(keep_awake: bool, performance: bool) -> (Self, Vec<String>) {
+    pub fn start(tools: &Tools, keep_awake: bool, performance: bool) -> (Self, Vec<String>) {
         match std::env::current_exe() {
-            Ok(helper) => Self::start_with(&helper, keep_awake, performance),
+            Ok(helper) => Self::start_with(tools, &helper, keep_awake, performance),
             Err(error) => (
                 Self::default(),
                 vec![format!("Could not start session holds: {error}")],
@@ -84,14 +82,23 @@ impl Holds {
     }
 
     /// `helper` is a launcher binary that understands `--hold`.
-    fn start_with(helper: &Path, keep_awake: bool, performance: bool) -> (Self, Vec<String>) {
+    fn start_with(
+        tools: &Tools,
+        helper: &Path,
+        keep_awake: bool,
+        performance: bool,
+    ) -> (Self, Vec<String>) {
         let mut holds = Self::default();
         let mut problems = vec![];
         let requests = [
-            (keep_awake, keep_awake_command(), "keep the screen awake"),
+            (
+                keep_awake,
+                keep_awake_command(tools),
+                "keep the screen awake",
+            ),
             (
                 performance,
-                performance_command(),
+                performance_command(tools),
                 "hold the performance power profile",
             ),
         ];
@@ -106,7 +113,7 @@ impl Holds {
                 ));
                 continue;
             };
-            match spawn_hold(helper, program, &args) {
+            match spawn_hold(helper, &program, &args) {
                 Ok(child) => started.push((index, child, purpose)),
                 Err(error) => problems.push(format!("Could not {purpose}: {error}")),
             }
@@ -140,7 +147,7 @@ impl Drop for Holds {
     }
 }
 
-fn spawn_hold(helper: &Path, program: &str, args: &[&str]) -> std::io::Result<Child> {
+fn spawn_hold(helper: &Path, program: &Path, args: &[&str]) -> std::io::Result<Child> {
     Command::new(program)
         .args(args)
         .arg(helper)
@@ -186,7 +193,7 @@ mod tests {
 
     #[test]
     fn hold_returns_when_the_watched_process_exits() {
-        let mut child = Command::new("/usr/bin/sleep").arg("0.3").spawn().unwrap();
+        let mut child = Command::new("sleep").arg("0.3").spawn().unwrap();
         let pid = child.id().to_string();
         let started = Instant::now();
         let waiter = std::thread::spawn(move || hold_until_exit(&pid));
@@ -203,15 +210,9 @@ mod tests {
     #[test]
     #[ignore]
     fn live_holds_apply_and_release() {
+        let tools = Tools::default();
         let read = |args: &[&str]| {
-            String::from_utf8(
-                Command::new("/usr/bin/busctl")
-                    .args(args)
-                    .output()
-                    .unwrap()
-                    .stdout,
-            )
-            .unwrap()
+            String::from_utf8(Command::new("busctl").args(args).output().unwrap().stdout).unwrap()
         };
         let inhibitions = || {
             read(&[
@@ -225,7 +226,7 @@ mod tests {
         };
         let profile = || {
             String::from_utf8(
-                Command::new(POWERPROFILESCTL)
+                Command::new("powerprofilesctl")
                     .arg("get")
                     .output()
                     .unwrap()
@@ -240,7 +241,7 @@ mod tests {
             .and_then(Path::parent)
             .unwrap()
             .join("vi-launcher");
-        let (holds, problems) = Holds::start_with(&helper, true, true);
+        let (holds, problems) = Holds::start_with(&tools, &helper, true, true);
         assert!(problems.is_empty(), "{problems:?}");
         assert!(holds.performance);
         // PowerDevil applies new inhibitions after a short delay.

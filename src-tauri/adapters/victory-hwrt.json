@@ -103,5 +103,6 @@
   "rayTracing": "Hardware RT",
   "experimental": true,
   "sharedSaveRisk": false,
-  "capture": false
+  "capture": false,
+  "requires": ["wayland", "audio", "systemd", "gpu", "ntsync", "bubblewrap", "proton"]
 }

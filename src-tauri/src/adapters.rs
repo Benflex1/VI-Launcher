@@ -299,6 +299,9 @@ pub struct Adapter {
     pub update_review: Option<UpdateReview>,
     #[serde(default)]
     pub cnf_memory_watchdog: bool,
+    /// Capability IDs this runtime needs before it can launch.
+    #[serde(default)]
+    pub requires: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -329,6 +332,7 @@ pub struct RuntimeView<'a> {
     pub capture: bool,
     pub benchmark: bool,
     pub shader_preparation: bool,
+    pub requires: &'a [String],
 }
 
 pub fn hash_file(path: &Path) -> io::Result<String> {
@@ -576,6 +580,7 @@ impl Adapter {
                     .is_some_and(|task| {
                         reviewed_script(&games.join(&task.wrapper), &task.hash).is_ok()
                     }),
+            requires: &self.requires,
         }
     }
 }

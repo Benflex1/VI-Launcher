@@ -200,7 +200,7 @@ function App() {
         {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
           onImported={history => setStatus(current => ({ ...current, history }))}
-          launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(([, ok]) => !ok))} onLaunch={launch} onStop={stop} run={run} />}
+          launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(cap => !cap.available && runtime?.requires.includes(cap.id)))} onLaunch={launch} onStop={stop} run={run} />}
       </>}
     </div></main>
     {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>

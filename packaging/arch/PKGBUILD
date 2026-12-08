@@ -1,5 +1,5 @@
 pkgname=vi-launcher
-pkgver=0.4.3
+pkgver=0.5.0_dev
 pkgrel=1
 pkgdesc='Desktop launcher for Xbox Series compatibility runtimes'
 arch=('x86_64')

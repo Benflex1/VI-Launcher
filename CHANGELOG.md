@@ -6,14 +6,31 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+Development version: `0.5.0-dev`.
+
 ### Added
 
+- Portable application paths through XDG directories (Known Folders on
+  Windows) and an optional `host.json` for runtime roots, GPU selection,
+  Proton, execution mode and tool overrides.
+- Executable discovery through PATH, platform conventions and user overrides.
+- Host capability detection with available/unavailable details for display,
+  audio, systemd, cgroup, Bubblewrap, ntsync, Proton, GPU, tray, power profile
+  and keep-awake.
+- Generic GPU enumeration for AMD, NVIDIA, Intel and multi-GPU systems, with
+  graceful handling of missing memory counters.
+- Per-runtime capability requirements and an execution policy that never
+  silently downgrades requested protection.
+- Standard execution without mandatory Bubblewrap, systemd scopes, Wayland,
+  ntsync or watchdogs.
 - v0.5 release-foundation work: single-source version management, CI, license
   and third-party notices, asset provenance register, and repository
   documentation.
 
 ### Changed
 
+- The runtime root is configurable instead of fixed to `~/Games`.
+- Session GPU metrics use the selected GPU device instead of a fixed AMD path.
 - Development-only desktop actions are no longer installed by production
   packaging.
 

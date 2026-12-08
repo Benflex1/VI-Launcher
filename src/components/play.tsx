@@ -24,7 +24,9 @@ interface Props {
 export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
-  const healthy = setup.health.every(([, ok]) => ok)
+  const required = new Set(runtime?.requires ?? [])
+  const missingRequired = setup.health.filter(cap => !cap.available && required.has(cap.id))
+  const healthy = missingRequired.length === 0
   const currentMode = runtime?.modes.find(mode => mode.id === settings?.mode)
   const optionLabel = (id: string) => {
     const option = runtime?.options.find(option => option.id === id)
@@ -40,7 +42,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
   const preflight = usePreflight(runtime?.id, Boolean(active))
   const [logOpen, setLogOpen] = useState(false)
   const blocking = preflight?.checks.find(check => check.state === 'Fail')
-  const issue = runtime?.launchIssue || status.external || (!setup.mock && !healthy && 'Host requirements need attention. See System below.') || blocking?.detail
+  const issue = runtime?.launchIssue || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. See System below.`) || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
 
   return <>
@@ -147,7 +149,9 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
           {setup.mock && <p>Not applied to synthetic sessions.</p>}
         </div>
         <details className="health"><summary>Host checks <ChevronRight size={14} /></summary>
-          {setup.health.map(([name, ok]) => <p key={name}>{ok ? <Check size={14} /> : <Square size={12} />}{name}<span>{ok ? 'Available' : 'Missing'}</span></p>)}
+          <p title="Selected GPU"><Cpu size={14} />{setup.gpuName ?? 'No GPU memory counters'}<span>GPU</span></p>
+          <p title={setup.runtimeRoot}><HardDrive size={14} />{setup.runtimeRoot}<span>Runtime folder</span></p>
+          {setup.health.map(cap => <p key={cap.id} title={cap.detail}>{cap.available ? <Check size={14} /> : <Square size={12} />}{cap.label}<span>{cap.available ? 'Available' : 'Missing'}{required.has(cap.id) ? ' · required' : ''}</span></p>)}
         </details>
       </section>
     </div>

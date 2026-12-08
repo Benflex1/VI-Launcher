@@ -1,6 +1,10 @@
 use crate::{
     adapters::{Adapter, Family, Settings, hash_file, reviewed_script},
+    capabilities::HostCapabilities,
+    execution::ExecutionMode,
+    gpu::GpuDevice,
     storage, telemetry,
+    tools::Tools,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -19,7 +23,6 @@ use std::time::{Duration, Instant};
 
 const MAX_LOGS: usize = 350;
 const MAX_LINE: u64 = 8192;
-pub const MEMORY_DEVICE: &str = "/sys/class/drm/renderD128/device";
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub enum LaunchKind {
@@ -392,7 +395,7 @@ fn read_output(
 }
 
 pub fn runtime_dir() -> PathBuf {
-    PathBuf::from(format!("/run/user/{}", unsafe { libc::geteuid() }))
+    crate::platform::runtime_dir(crate::platform::current_uid())
 }
 
 fn wayland() -> Option<String> {
@@ -405,12 +408,13 @@ fn wayland() -> Option<String> {
     .then_some(display)
 }
 
-fn systemctl() -> Command {
+fn systemctl(tools: &Tools) -> Result<Command, String> {
+    let program = tools.require("systemctl", "Managing the runtime scope")?;
     let dir = runtime_dir();
-    let mut command = Command::new("/usr/bin/systemctl");
+    let mut command = Command::new(program);
     command
         .env_clear()
-        .env("PATH", "/usr/bin")
+        .env("PATH", tools.path_env())
         .env("XDG_RUNTIME_DIR", &dir)
         .env(
             "DBUS_SESSION_BUS_ADDRESS",
@@ -420,32 +424,7 @@ fn systemctl() -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    command
-}
-
-pub fn host_checks() -> Vec<(&'static str, bool)> {
-    vec![
-        ("Wayland", wayland().is_some()),
-        (
-            "Audio",
-            storage::socket(&runtime_dir().join("pulse/native")),
-        ),
-        (
-            "systemd",
-            storage::socket(&runtime_dir().join("bus"))
-                && Path::new("/usr/bin/systemd-run").is_file(),
-        ),
-        (
-            "GPU / ntsync",
-            Path::new("/dev/dri/renderD128").exists() && Path::new("/dev/ntsync").exists(),
-        ),
-        ("Bubblewrap", Path::new("/usr/bin/bwrap").is_file()),
-        (
-            "Proton",
-            Path::new("/usr/share/steam/compatibilitytools.d/proton-cachyos-slr/files/bin/wine")
-                .is_file(),
-        ),
-    ]
+    Ok(command)
 }
 
 fn external_process(mock: bool) -> Option<&'static str> {
@@ -692,8 +671,9 @@ fn term_owned_game(pid: u32, scope: &Path) -> bool {
     }
 }
 
-fn term_scope(unit: &str) -> io::Result<()> {
-    let status = systemctl()
+fn term_scope(tools: &Tools, unit: &str) -> io::Result<()> {
+    let status = systemctl(tools)
+        .map_err(io::Error::other)?
         .args(["kill", "--kill-whom=all", "--signal=SIGTERM", unit])
         .status()?;
     if status.success() {
@@ -773,16 +753,20 @@ fn failure_reason(oom: bool, code: Option<i32>, signal: Option<i32>, logs: &[Str
     }
 }
 
-fn stop_scope(unit: &str, force: bool) -> io::Result<()> {
+fn stop_scope(tools: &Tools, unit: &str, force: bool) -> io::Result<()> {
     if force {
-        let status = systemctl()
+        let status = systemctl(tools)
+            .map_err(io::Error::other)?
             .args(["kill", "--kill-whom=all", "--signal=SIGKILL", unit])
             .status()?;
         if status.success() {
             return Ok(());
         }
     }
-    let status = systemctl().args(["--no-block", "stop", unit]).status()?;
+    let status = systemctl(tools)
+        .map_err(io::Error::other)?
+        .args(["--no-block", "stop", unit])
+        .status()?;
     if status.success() {
         Ok(())
     } else {
@@ -857,6 +841,18 @@ fn spawn_session(mut command: Command) -> io::Result<(Child, mpsc::Sender<()>)> 
     Ok((child, owner))
 }
 
+/// Host context resolved once by the engine and shared by a launch.
+#[derive(Clone, Copy)]
+pub struct LaunchContext<'a> {
+    pub games: &'a Path,
+    pub home: &'a Path,
+    pub app: &'a Path,
+    pub tools: &'a Tools,
+    pub gpu: Option<&'a GpuDevice>,
+    pub capabilities: &'a HostCapabilities,
+    pub execution: ExecutionMode,
+}
+
 pub struct Active {
     child: Child,
     _session_parent: mpsc::Sender<()>,
@@ -874,6 +870,8 @@ pub struct Active {
     sampled_at: Option<Instant>,
     host_swap_sample: Option<(u64, u64)>,
     scope: Option<(String, PathBuf)>,
+    tools: Tools,
+    gpu: Option<GpuDevice>,
     _wrapper: Option<tempfile::NamedTempFile>,
     _locks: RuntimeLease,
 }
@@ -883,10 +881,17 @@ impl Active {
         adapter: &Adapter,
         settings: &Settings,
         kind: LaunchKind,
-        games: &Path,
-        home: &Path,
-        app: &Path,
+        context: LaunchContext<'_>,
     ) -> Result<Self, String> {
+        let LaunchContext {
+            games,
+            home,
+            app,
+            tools,
+            gpu,
+            capabilities,
+            execution,
+        } = context;
         let mode = adapter.validate(settings)?;
         if kind == LaunchKind::DiagnosticPlay && !adapter.detailed_timing {
             return Err("This runtime does not support diagnostic gameplay".into());
@@ -936,19 +941,15 @@ impl Active {
             if let Some(error) = adapter.view(games).launch_issue {
                 return Err(error);
             }
-            let missing: Vec<_> = host_checks()
-                .into_iter()
-                .filter_map(|(name, ok)| (!ok).then_some(name))
-                .collect();
-            if !missing.is_empty() {
-                return Err(format!("Missing host requirements: {}", missing.join(", ")));
-            }
+            // Required capabilities come from the runtime manifest and the
+            // requested execution mode. Optional missing features never block.
+            crate::execution::plan(execution, &adapter.requires, capabilities)?;
             if !games.join("GTA6-Build/game_scarlett_master.exe").is_file()
                 || !games.join("GTA6-Build/shaders.rpf").is_file()
             {
                 return Err("The audited game mount is incomplete".into());
             }
-            let mut command = Command::new("/usr/bin/bash");
+            let mut command = Command::new(tools.require("bash", "Launching a runtime wrapper")?);
             let mut victory_record = false;
             let task = adapter.task(kind);
             let (script, hash) = match kind {
@@ -1018,18 +1019,23 @@ impl Active {
             let dir = runtime_dir();
             command
                 .env_clear()
-                .env("PATH", "/usr/bin")
+                .env("PATH", tools.path_env())
                 .env("LC_ALL", "C.UTF-8")
                 .env("HOME", home)
                 .env("XDG_RUNTIME_DIR", &dir)
                 .env(
                     "DBUS_SESSION_BUS_ADDRESS",
                     format!("unix:path={}/bus", dir.display()),
-                )
-                .env(
-                    "WAYLAND_DISPLAY",
-                    wayland().ok_or("Wayland socket is unavailable")?,
                 );
+            if let Some(display) = wayland() {
+                command.env("WAYLAND_DISPLAY", display);
+            }
+            if let Some(display) = std::env::var_os("DISPLAY") {
+                command.env("DISPLAY", display);
+            }
+            if let Some(authority) = std::env::var_os("XAUTHORITY") {
+                command.env("XAUTHORITY", authority);
+            }
             apply_launch_settings(&mut command, adapter, settings, mode, kind);
             if victory_record {
                 command
@@ -1114,6 +1120,8 @@ impl Active {
             sampled_at: None,
             host_swap_sample: None,
             scope: None,
+            tools: tools.clone(),
+            gpu: gpu.cloned(),
             _wrapper: wrapper,
             _locks: locks,
             summary: Summary {
@@ -1155,7 +1163,11 @@ impl Active {
                     && self.stopping.is_none_or(|t| t.elapsed() >= self.stop_grace)
                     && !self.scope_stop_sent
                 {
-                    stop_scope(unit, self.watchdog.is_some() && self.stopping.is_some())?;
+                    stop_scope(
+                        &self.tools,
+                        unit,
+                        self.watchdog.is_some() && self.stopping.is_some(),
+                    )?;
                     self.scope_stop_sent = true;
                 }
                 return Ok(false);
@@ -1202,11 +1214,15 @@ impl Active {
             self.summary.outcome = "Stopping".into();
             if let Some((unit, _)) = &self.scope {
                 if !self.scope_term_sent {
-                    term_scope(unit)?;
+                    term_scope(&self.tools, unit)?;
                     self.scope_term_sent = true;
                 }
                 if stopping.elapsed() >= self.stop_grace && !self.scope_stop_sent {
-                    stop_scope(unit, self.watchdog.is_some() && self.stopping.is_some())?;
+                    stop_scope(
+                        &self.tools,
+                        unit,
+                        self.watchdog.is_some() && self.stopping.is_some(),
+                    )?;
                     self.scope_stop_sent = true;
                 }
             } else if stopping.elapsed() >= self.stop_grace {
@@ -1235,11 +1251,12 @@ impl Active {
             metrics.host_swap_out_pages =
                 delta.and_then(|((_, now), (_, before))| now.checked_sub(before));
             self.host_swap_sample = swap;
-            let device = Path::new(MEMORY_DEVICE);
-            metrics.vram_bytes = memory_used(&device.join("mem_info_vram_used"));
-            metrics.gtt_bytes = memory_used(&device.join("mem_info_gtt_used"));
-            metrics.vram_total = memory_used(&device.join("mem_info_vram_total"));
-            metrics.gtt_total = memory_used(&device.join("mem_info_gtt_total"));
+            if let Some(device) = &self.gpu {
+                metrics.vram_bytes = device.vram_used();
+                metrics.gtt_bytes = device.gtt_used();
+                metrics.vram_total = device.vram_total();
+                metrics.gtt_total = device.gtt_total();
+            }
             metrics.peaks.record(
                 memory_used(&cgroup.join("memory.peak")).max(metrics.ram_bytes),
                 metrics.vram_bytes,
@@ -1358,7 +1375,7 @@ impl Active {
                     .game_pid()
                     .is_some_and(|pid| term_owned_game(pid, scope));
                 if !game_signaled {
-                    term_scope(unit).map_err(|e| e.to_string())?;
+                    term_scope(&self.tools, unit).map_err(|e| e.to_string())?;
                 }
                 self.scope_term_sent = true;
             }
@@ -1490,7 +1507,7 @@ mod tests {
         let adapter = crate::adapters::roster(false).remove(0);
         let settings = adapter.defaults();
         let mode = adapter.validate(&settings).unwrap();
-        let mut command = Command::new("/usr/bin/bash");
+        let mut command = Command::new("bash");
         apply_launch_settings(&mut command, &adapter, &settings, mode, LaunchKind::Play);
         assert_eq!(command.get_args().collect::<Vec<_>>(), ["1440p-fg-qual"]);
         let env: std::collections::BTreeMap<_, _> = command
@@ -1517,7 +1534,7 @@ mod tests {
         custom.preset = crate::adapters::Preset::Custom;
         custom.mode = "1440p-fsr-qual".into();
         custom.options.insert("fg-generator".into(), "mvfg".into());
-        let mut off = Command::new("/usr/bin/bash");
+        let mut off = Command::new("bash");
         let mode = adapter.validate(&custom).unwrap();
         apply_launch_settings(&mut off, &adapter, &custom, mode, LaunchKind::Play);
         assert_eq!(off.get_args().collect::<Vec<_>>(), ["1440p-fsr-qual"]);
@@ -1529,7 +1546,7 @@ mod tests {
         let roster = crate::adapters::roster(false);
         let stream = roster.iter().find(|a| a.id == "cnf-v118-stream").unwrap();
         let mut settings = stream.defaults();
-        let mut recommended = Command::new("/usr/bin/bash");
+        let mut recommended = Command::new("bash");
         apply_launch_settings(
             &mut recommended,
             stream,
@@ -1560,7 +1577,7 @@ mod tests {
         }
         settings.preset = crate::adapters::Preset::Custom;
         settings.options.insert("present-timing".into(), "0".into());
-        let mut diagnostic = Command::new("/usr/bin/bash");
+        let mut diagnostic = Command::new("bash");
         apply_launch_settings(
             &mut diagnostic,
             stream,
@@ -1592,7 +1609,7 @@ mod tests {
                 ),
                 ("1440p-fg-qual", "2560x1440", "Quality", "2×")
             );
-            let mut command = Command::new("/usr/bin/bash");
+            let mut command = Command::new("bash");
             apply_launch_settings(&mut command, candidate, &settings, mode, LaunchKind::Play);
             assert_eq!(command.get_args().collect::<Vec<_>>(), ["1440p-fg-qual"]);
             let env: std::collections::BTreeMap<_, _> = command
@@ -1615,7 +1632,7 @@ mod tests {
                 assert_eq!(env[key], value, "{key}");
             }
             assert!(candidate.recording.is_some() && candidate.opt_in && candidate.experimental);
-            let mut recording = Command::new("/usr/bin/bash");
+            let mut recording = Command::new("bash");
             apply_launch_settings(
                 &mut recording,
                 candidate,
@@ -1641,7 +1658,7 @@ mod tests {
                 other.id
             );
         }
-        let mut stable = Command::new("/usr/bin/bash");
+        let mut stable = Command::new("bash");
         let amd = roster.iter().find(|a| a.id == "cnf-v117-amd").unwrap();
         let defaults = amd.defaults();
         apply_launch_settings(
@@ -1657,7 +1674,7 @@ mod tests {
     #[test]
     fn parent_death_child_outlives_the_launch_request_thread() {
         let launch_request = thread::spawn(|| {
-            let mut command = Command::new("/usr/bin/sleep");
+            let mut command = Command::new("sleep");
             command.arg("0.2");
             // Model Bubblewrap's parent-death setting without a sandbox or game.
             unsafe {
@@ -1686,14 +1703,14 @@ mod tests {
     fn bubblewrap_scope_outlives_the_blocking_pool_timeout() {
         let (mut child, _owner) =
             tauri::async_runtime::block_on(tauri::async_runtime::spawn_blocking(|| {
-                let mut command = Command::new("/usr/bin/systemd-run");
+                let mut command = Command::new("systemd-run");
                 command
                     .args([
                         "--user",
                         "--scope",
                         "--collect",
                         "-q",
-                        "/usr/bin/bwrap",
+                        "bwrap",
                         "--unshare-all",
                         "--die-with-parent",
                         "--new-session",
@@ -1710,7 +1727,7 @@ mod tests {
                         "/proc",
                         "--dev",
                         "/dev",
-                        "/usr/bin/sleep",
+                        "sleep",
                         "12",
                     ])
                     .process_group(0);
@@ -1722,7 +1739,7 @@ mod tests {
 
     fn synthetic_session(app: &Path, script: &str) -> Active {
         let adapter = crate::adapters::roster(true).remove(0);
-        let mut command = Command::new("/usr/bin/bash");
+        let mut command = Command::new("bash");
         command
             .args(["-c", script])
             .current_dir(app)
@@ -1764,6 +1781,8 @@ mod tests {
             sampled_at: None,
             host_swap_sample: None,
             scope: None,
+            tools: Tools::default(),
+            gpu: None,
             _wrapper: None,
             _locks: idle_locks(app, true).unwrap(),
         }
@@ -1910,12 +1929,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("ready");
         let done = dir.path().join("graceful");
-        let mut unrelated = Command::new("/usr/bin/sleep")
+        let mut unrelated = Command::new("sleep")
             .arg("8")
             .process_group(0)
             .spawn()
             .unwrap();
-        let mut owned = Command::new("/usr/bin/bash")
+        let mut owned = Command::new("bash")
             .args([
                 "-c",
                 "trap 'touch \"$2\"; exit 0' TERM; touch \"$1\"; while :; do sleep .05; done",
