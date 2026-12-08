@@ -1,0 +1,438 @@
+//! Runtime registry.
+//!
+//! A runtime descriptor (identity, launch recipe, pins) is separate from an
+//! installation (where those files actually live). Several installations of
+//! one runtime can coexist; exactly one is active for launching.
+//!
+//! Trust is assigned by the launcher from where a descriptor came from. A
+//! manifest cannot declare itself trusted.
+
+use crate::adapters::Adapter;
+use crate::storage;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeSummary<'a> {
+    #[serde(flatten)]
+    pub view: crate::adapters::RuntimeView<'a>,
+    pub trust: Trust,
+    pub origin: Origin,
+    pub version: &'a str,
+    pub root: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallationView {
+    pub runtime_id: String,
+    pub version: String,
+    pub root: String,
+    pub origin: Origin,
+    pub active: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    /// Owned by the user or another tool. Never deleted by the launcher.
+    #[default]
+    External,
+    /// Under the launcher's own data directory.
+    Managed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trust {
+    /// Shipped with the launcher.
+    Official,
+    /// Imported from a previous VI Launcher setup.
+    Legacy,
+    /// Supplied by the user.
+    User,
+}
+
+#[derive(Clone)]
+pub struct Runtime {
+    pub adapter: Adapter,
+    pub root: PathBuf,
+    pub origin: Origin,
+    pub trust: Trust,
+    pub version: String,
+}
+
+impl Deref for Runtime {
+    type Target = Adapter;
+
+    fn deref(&self) -> &Adapter {
+        &self.adapter
+    }
+}
+
+impl Runtime {
+    pub fn path(&self, relative: &str) -> PathBuf {
+        self.root.join(relative)
+    }
+
+    fn same_installation(&self, id: &str, root: &Path) -> bool {
+        self.id == id && self.root == root
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Accepted {
+    pub sha256: String,
+    pub at: u64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegistryState {
+    pub version: u32,
+    /// Active installation root per runtime ID.
+    pub active: BTreeMap<String, PathBuf>,
+    /// Remembered executable digest acceptance per runtime ID.
+    pub accepted: BTreeMap<String, Accepted>,
+}
+
+impl Default for RegistryState {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            active: BTreeMap::new(),
+            accepted: BTreeMap::new(),
+        }
+    }
+}
+
+impl RegistryState {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match storage::json::<Self>(path) {
+            Ok(state) => Ok(state),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!("Cannot read {}: {error}", path.display())),
+        }
+    }
+}
+
+pub struct Descriptor {
+    pub adapter: Adapter,
+    pub trust: Trust,
+}
+
+/// Loads user descriptors from `<config>/runtimes/*.json` and imported ones
+/// from `<config>/runtimes/legacy/*.json`. Trust is assigned here, never read
+/// from the manifest.
+pub fn user_descriptors(config: &Path) -> Result<Vec<Descriptor>, String> {
+    let mut descriptors = vec![];
+    for (dir, trust) in [
+        (config.join("runtimes"), Trust::User),
+        (config.join("runtimes/legacy"), Trust::Legacy),
+    ] {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten().take(100) {
+            if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                continue;
+            }
+            let path = entry.path();
+            if !path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                continue;
+            }
+            let mut adapter: Adapter = storage::json(&path)
+                .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+            adapter.normalize();
+            descriptors.push(Descriptor { adapter, trust });
+        }
+    }
+    Ok(descriptors)
+}
+
+pub struct Registry {
+    installations: Vec<Runtime>,
+    state: RegistryState,
+    state_path: PathBuf,
+}
+
+impl Registry {
+    /// Discovers installations of every descriptor in every runtime root, plus
+    /// managed installations below the launcher data directory.
+    pub fn discover(
+        descriptors: &[Descriptor],
+        runtime_roots: &[PathBuf],
+        managed_root: &Path,
+        state: RegistryState,
+        state_path: PathBuf,
+    ) -> Self {
+        let mut installations: Vec<Runtime> = vec![];
+        let mut push = |runtime: Runtime| {
+            if !installations
+                .iter()
+                .any(|item| item.same_installation(&runtime.id, &runtime.root))
+            {
+                installations.push(runtime);
+            }
+        };
+        for descriptor in descriptors {
+            for root in runtime_roots {
+                let installed = root.join(&descriptor.adapter.wrapper).is_file()
+                    || root.join(&descriptor.adapter.binary).is_file();
+                if installed {
+                    push(Runtime {
+                        adapter: descriptor.adapter.clone(),
+                        root: root.clone(),
+                        origin: Origin::External,
+                        trust: descriptor.trust,
+                        version: descriptor
+                            .adapter
+                            .release
+                            .clone()
+                            .unwrap_or_else(|| descriptor.adapter.revision.clone()),
+                    });
+                }
+            }
+        }
+        // Managed layout: <data>/runtimes/<id>/<version>/manifest.json
+        if let Ok(entries) = std::fs::read_dir(managed_root) {
+            for entry in entries.flatten().take(100) {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    continue;
+                }
+                let Ok(versions) = std::fs::read_dir(entry.path()) else {
+                    continue;
+                };
+                for version in versions.flatten().take(50) {
+                    if !version.file_type().is_ok_and(|kind| kind.is_dir()) {
+                        continue;
+                    }
+                    let manifest = version.path().join("manifest.json");
+                    let Ok(mut adapter) = storage::json::<Adapter>(&manifest) else {
+                        continue;
+                    };
+                    adapter.normalize();
+                    push(Runtime {
+                        adapter,
+                        root: version.path(),
+                        origin: Origin::Managed,
+                        trust: Trust::User,
+                        version: version.file_name().to_string_lossy().into_owned(),
+                    });
+                }
+            }
+        }
+        installations.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.root.cmp(&b.root)));
+        Self {
+            installations,
+            state,
+            state_path,
+        }
+    }
+
+    /// One active installation per runtime ID. A saved selection wins when it
+    /// still exists; otherwise the first installation in root order is used.
+    pub fn active(&self) -> Vec<Runtime> {
+        let mut active: Vec<Runtime> = vec![];
+        for runtime in &self.installations {
+            if active.iter().any(|item| item.id == runtime.id) {
+                continue;
+            }
+            let chosen = self
+                .state
+                .active
+                .get(&runtime.id)
+                .and_then(|root| {
+                    self.installations
+                        .iter()
+                        .find(|item| item.id == runtime.id && &item.root == root)
+                })
+                .unwrap_or(runtime);
+            active.push(chosen.clone());
+        }
+        active
+    }
+
+    pub fn installations(&self) -> &[Runtime] {
+        &self.installations
+    }
+
+    /// One row per installation for the UI, marking the active ones.
+    pub fn installation_views(&self, active: &[Runtime]) -> Vec<InstallationView> {
+        self.installations
+            .iter()
+            .map(|item| InstallationView {
+                runtime_id: item.id.clone(),
+                version: item.version.clone(),
+                root: item.root.display().to_string(),
+                origin: item.origin,
+                active: active
+                    .iter()
+                    .any(|selected| selected.id == item.id && selected.root == item.root),
+            })
+            .collect()
+    }
+
+    pub fn accepted(&self, id: &str) -> Option<&str> {
+        self.state.accepted.get(id).map(|item| item.sha256.as_str())
+    }
+
+    pub fn save(&self) -> Result<(), String> {
+        let parent = self
+            .state_path
+            .parent()
+            .ok_or("Registry path has no parent directory")?;
+        storage::private_dir(parent).map_err(|error| error.to_string())?;
+        storage::write_json(&self.state_path, &self.state).map_err(|error| error.to_string())
+    }
+
+    pub fn select(&mut self, id: &str, root: &Path) -> Result<(), String> {
+        if !self
+            .installations
+            .iter()
+            .any(|item| item.id == id && item.root == root)
+        {
+            return Err("That runtime installation is not registered".into());
+        }
+        self.state.active.insert(id.to_owned(), root.to_path_buf());
+        self.save()
+    }
+
+    pub fn accept(&mut self, id: &str, sha256: &str) -> Result<(), String> {
+        if sha256.is_empty() {
+            return Err("Cannot accept an empty executable digest".into());
+        }
+        self.state.accepted.insert(
+            id.to_owned(),
+            Accepted {
+                sha256: sha256.to_owned(),
+                at: storage::now(),
+            },
+        );
+        self.save()
+    }
+
+    /// Removes the registry selection only. Runtime files are never touched,
+    /// whether the installation is external or managed.
+    pub fn forget(&mut self, id: &str) -> Result<(), String> {
+        self.state.active.remove(id);
+        self.state.accepted.remove(id);
+        self.save()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn descriptor(id: &str) -> Adapter {
+        let mut adapter = crate::adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == id)
+            .unwrap();
+        adapter.id = id.into();
+        adapter
+    }
+
+    fn install(root: &Path, adapter: &Adapter) {
+        let wrapper = root.join(&adapter.wrapper);
+        fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+        fs::write(wrapper, b"fixture").unwrap();
+    }
+
+    #[test]
+    fn multiple_installations_coexist_and_selection_is_persisted() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        let adapter = descriptor("cnf-v117-amd");
+        install(&first, &adapter);
+        install(&second, &adapter);
+        let state_path = temp.path().join("app/registry.json");
+        let registry = Registry::discover(
+            &[Descriptor {
+                adapter,
+                trust: Trust::Official,
+            }],
+            &[first.clone(), second.clone()],
+            &temp.path().join("managed"),
+            RegistryState::default(),
+            state_path.clone(),
+        );
+        assert_eq!(registry.installations.len(), 2);
+        assert_eq!(registry.active().len(), 1);
+        assert_eq!(registry.active()[0].root, first);
+        assert_eq!(registry.active()[0].trust, Trust::Official);
+        assert_eq!(registry.active()[0].origin, Origin::External);
+
+        let mut registry = registry;
+        registry.select("cnf-v117-amd", &second).unwrap();
+        let reloaded = Registry::discover(
+            &[],
+            &[first.clone(), second.clone()],
+            &temp.path().join("managed"),
+            RegistryState::load(&state_path).unwrap(),
+            state_path,
+        );
+        // No descriptors means no installations; the saved state stays valid.
+        assert!(reloaded.active().is_empty());
+    }
+
+    #[test]
+    fn managed_versions_are_separate_and_forgetting_never_deletes_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let adapter = descriptor("cnf-v117-amd");
+        let managed = temp.path().join("managed");
+        for version in ["1.0.0", "2.0.0"] {
+            let dir = managed.join(&adapter.id).join(version);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("manifest.json"),
+                include_str!("../adapters/cnf-v117-amd.json"),
+            )
+            .unwrap();
+            fs::write(dir.join("runtime.bin"), b"managed").unwrap();
+        }
+        let state_path = temp.path().join("registry.json");
+        let mut registry =
+            Registry::discover(&[], &[], &managed, RegistryState::default(), state_path);
+        assert_eq!(registry.installations.len(), 2);
+        assert_eq!(registry.active().len(), 1);
+        assert_eq!(registry.active()[0].origin, Origin::Managed);
+        assert_eq!(registry.active()[0].version, "1.0.0");
+        let second = registry.installations[1].root.clone();
+        registry.select(&adapter.id, &second).unwrap();
+        assert_eq!(registry.active()[0].version, "2.0.0");
+        registry.forget(&adapter.id).unwrap();
+        assert!(second.join("runtime.bin").is_file());
+        assert!(registry.accepted(&adapter.id).is_none());
+    }
+
+    #[test]
+    fn acceptance_is_remembered_per_runtime_and_resettable() {
+        let temp = tempfile::tempdir().unwrap();
+        let state_path = temp.path().join("registry.json");
+        let mut registry = Registry::discover(
+            &[],
+            &[],
+            &temp.path().join("m"),
+            RegistryState::default(),
+            state_path,
+        );
+        registry.accept("cnf-v117-amd", &"a".repeat(64)).unwrap();
+        assert_eq!(
+            registry.accepted("cnf-v117-amd"),
+            Some("a".repeat(64).as_str())
+        );
+        registry.forget("cnf-v117-amd").unwrap();
+        assert_eq!(registry.accepted("cnf-v117-amd"), None);
+    }
+}

@@ -7,6 +7,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 pub const CONTRACT_VERSION: u32 = 1;
+/// Highest manifest schema the loader understands. v1 manifests remain valid.
+pub const MANIFEST_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub enum Family {
@@ -85,6 +87,41 @@ pub struct Settings {
     pub preset: Preset,
     pub mode: String,
     pub options: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OptionGroup {
+    pub id: String,
+    pub label: String,
+    pub options: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SaveVersioning {
+    #[default]
+    Plain,
+    Numbered,
+}
+
+/// Describes how a runtime keeps its saves inside its save profile.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct SaveLayout {
+    /// Sub-directory below the save profile, e.g. a game's profile namespace.
+    pub namespace: Option<String>,
+    pub versioning: Option<SaveVersioning>,
+}
+
+impl SaveLayout {
+    pub fn namespace(&self) -> &str {
+        self.namespace.as_deref().unwrap_or("")
+    }
+
+    pub fn numbered(&self) -> bool {
+        self.versioning == Some(SaveVersioning::Numbered)
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -299,6 +336,23 @@ pub struct Adapter {
     pub update_review: Option<UpdateReview>,
     #[serde(default)]
     pub cnf_memory_watchdog: bool,
+    /// Human-readable runtime release, separate from the reviewed revision.
+    #[serde(default)]
+    pub release: Option<String>,
+    /// Named groups for the graphics page. Unknown option IDs are ignored.
+    #[serde(default)]
+    pub option_groups: Vec<OptionGroup>,
+    /// Game files that must exist below the configured game directory.
+    #[serde(default)]
+    pub required_files: Vec<String>,
+    #[serde(default)]
+    pub save_layout: SaveLayout,
+    /// Telemetry parser IDs. Unknown IDs fall back to the generic parser.
+    #[serde(default)]
+    pub telemetry: Vec<String>,
+    /// Launch behavior profile ID. Unknown IDs use the generic profile.
+    #[serde(default)]
+    pub launch_profile: String,
     /// Capability IDs this runtime needs before it can launch.
     #[serde(default)]
     pub requires: Vec<String>,
@@ -333,6 +387,12 @@ pub struct RuntimeView<'a> {
     pub benchmark: bool,
     pub shader_preparation: bool,
     pub requires: &'a [String],
+    pub option_groups: &'a [OptionGroup],
+    pub required_files: &'a [String],
+    /// The installed executable differs from the reviewed pin.
+    pub hash_mismatch: bool,
+    /// The user accepted this exact executable digest.
+    pub accepted: bool,
 }
 
 pub fn hash_file(path: &Path) -> io::Result<String> {
@@ -357,6 +417,37 @@ pub fn reviewed_script(path: &Path, expected: &str) -> Result<Vec<u8>, String> {
 }
 
 impl Adapter {
+    /// Fills v2 defaults. v1 manifests keep their historical behavior.
+    pub fn normalize(&mut self) {
+        if self.version < 2 {
+            if self.telemetry.is_empty() {
+                self.telemetry = vec!["cnf-v1".into()];
+            }
+            if self.launch_profile.is_empty() {
+                self.launch_profile = "cnf".into();
+            }
+            if self.save_layout.namespace.is_none() {
+                self.save_layout.namespace = Some("7952987A/saves".into());
+            }
+            if self.save_layout.versioning.is_none() {
+                self.save_layout.versioning = Some(SaveVersioning::Numbered);
+            }
+            if self.required_files.is_empty() {
+                self.required_files = vec![
+                    "GTA6-Build/game_scarlett_master.exe".into(),
+                    "GTA6-Build/shaders.rpf".into(),
+                ];
+            }
+        } else {
+            if self.launch_profile.is_empty() {
+                self.launch_profile = "generic".into();
+            }
+            if self.save_layout.versioning.is_none() {
+                self.save_layout.versioning = Some(SaveVersioning::Plain);
+            }
+        }
+    }
+
     /// Every runtime-relative path this adapter reads or writes.
     pub fn paths(&self) -> Vec<&str> {
         let mut paths = vec![
@@ -498,15 +589,20 @@ impl Adapter {
         }
     }
 
-    pub fn view(&self, games: &Path) -> RuntimeView<'_> {
+    pub fn view(&self, games: &Path, accepted_digest: Option<&str>) -> RuntimeView<'_> {
         let real = self.family != Family::Mock;
         let hash = real
             .then(|| hash_file(&games.join(&self.binary)).ok())
             .flatten();
         let cache = self.cache_status(games);
+        let hash_mismatch = real && hash.as_deref() != Some(&self.binary_hash);
+        let accepted = hash_mismatch
+            && hash
+                .as_deref()
+                .is_some_and(|actual| accepted_digest == Some(actual));
         let launch_issue = if !real {
             None
-        } else if hash.as_deref() != Some(&self.binary_hash) {
+        } else if hash_mismatch && !accepted {
             Some(if hash.is_none() {
                 "Runtime executable is missing".into()
             } else {
@@ -581,6 +677,10 @@ impl Adapter {
                         reviewed_script(&games.join(&task.wrapper), &task.hash).is_ok()
                     }),
             requires: &self.requires,
+            option_groups: &self.option_groups,
+            required_files: &self.required_files,
+            hash_mismatch,
+            accepted,
         }
     }
 }
@@ -596,8 +696,10 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
     let mut roster: Vec<Adapter> = manifests
         .iter()
         .map(|manifest| {
-            let adapter: Adapter = serde_json::from_str(manifest).expect("bundled adapter schema");
-            assert_eq!(adapter.version, CONTRACT_VERSION);
+            let mut adapter: Adapter =
+                serde_json::from_str(manifest).expect("bundled adapter schema");
+            assert!(adapter.version >= 1 && adapter.version <= MANIFEST_VERSION);
+            adapter.normalize();
             assert!(
                 adapter
                     .options
@@ -629,6 +731,14 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
         sample.binary_hash.clear();
         sample.recording = None;
         sample.cnf_memory_watchdog = false;
+        sample.requires.clear();
+        sample.required_files.clear();
+        sample.option_groups.clear();
+        sample.release = None;
+        sample.save_layout = SaveLayout {
+            namespace: Some(String::new()),
+            versioning: Some(SaveVersioning::Plain),
+        };
         let mut candidate = sample.clone();
         candidate.id = "mock-candidate".into();
         candidate.name = "CNF · Mock candidate".into();
@@ -816,5 +926,99 @@ mod tests {
         assert!(!recording.available(games.path()));
         fs::remove_file(sdk).unwrap();
         assert!(!recording.available(games.path()));
+    }
+
+    #[test]
+    fn manifest_v1_keeps_historical_defaults_and_v2_is_generic() {
+        let raw = include_str!("../adapters/cnf-v117-amd.json");
+        let v1 = raw.replacen("\"version\": 2,", "\"version\": 1,", 1);
+        let mut adapter: Adapter = serde_json::from_str(&v1).unwrap();
+        adapter.normalize();
+        assert_eq!(adapter.telemetry, ["cnf-v1"]);
+        assert_eq!(adapter.launch_profile, "cnf");
+        assert_eq!(adapter.save_layout.namespace(), "7952987A/saves");
+        assert!(adapter.save_layout.numbered());
+        assert_eq!(adapter.required_files.len(), 2);
+
+        let mut adapter: Adapter = serde_json::from_str(raw).unwrap();
+        adapter.normalize();
+        assert_eq!(adapter.version, 2);
+        assert_eq!(adapter.launch_profile, "cnf");
+        assert_eq!(adapter.save_layout.namespace(), "7952987A/saves");
+        assert!(adapter.save_layout.numbered());
+        assert!(!adapter.option_groups.is_empty());
+    }
+
+    #[test]
+    fn manifests_cannot_declare_their_own_trust() {
+        let raw = include_str!("../adapters/cnf-v117-amd.json");
+        let tampered = raw.replacen(
+            "\"version\": 2,",
+            "\"version\": 2,\n  \"trust\": \"official\",",
+            1,
+        );
+        assert!(serde_json::from_str::<Adapter>(&tampered).is_err());
+    }
+
+    #[test]
+    fn legacy_adapters_require_only_launch_contracts() {
+        let roster = roster(false);
+        for adapter in &roster {
+            assert!(
+                !adapter.requires.iter().any(|id| id == "audio"),
+                "{}",
+                adapter.id
+            );
+        }
+        let cnf = roster.iter().find(|a| a.id == "cnf-v117-amd").unwrap();
+        for id in [
+            "wayland",
+            "systemd",
+            "gpu",
+            "ntsync",
+            "bubblewrap",
+            "proton",
+        ] {
+            assert!(cnf.requires.iter().any(|item| item == id), "{id}");
+        }
+    }
+
+    #[test]
+    fn remembered_acceptance_clears_only_the_hash_mismatch() {
+        use sha2::{Digest, Sha256};
+        let root = tempfile::tempdir().unwrap();
+        let wrapper = root.path().join("wrap.sh");
+        fs::write(&wrapper, b"#!/usr/bin/bash\nexit 0\n").unwrap();
+        let wrapper_hash = format!("{:x}", Sha256::digest(fs::read(&wrapper).unwrap()));
+        fs::write(root.path().join("game.exe"), b"actual build").unwrap();
+        let actual = format!("{:x}", Sha256::digest(b"actual build"));
+        let raw = include_str!("../adapters/cnf-v117-amd.json")
+            .replace("cnf-eval/runtime/launch-cnf-v117.sh", "wrap.sh")
+            .replace(
+                "abe19e8dd44d289f35abc813f7eb682fa599b87ad8483aa1f41070c2183e80f1",
+                &wrapper_hash,
+            )
+            .replace("cnf-eval/runtime/app-cnf-v117-amd/larp-v117-amd.exe", "game.exe")
+            .replace("cnf-eval/runtime/state/cache-v117-amd", "cache")
+            .replace("cnf-eval/runtime/state/data", "saves")
+            .replace("\"profile\": \"cnf\"", "\"profile\": \"fixture\"")
+            .replace(
+                "\"requires\": [\"wayland\", \"systemd\", \"gpu\", \"ntsync\", \"bubblewrap\", \"proton\"]",
+                "\"requires\": []",
+            );
+        let mut adapter: Adapter = serde_json::from_str(&raw).unwrap();
+        adapter.normalize();
+        let view = adapter.view(root.path(), None);
+        assert!(view.hash_mismatch && !view.accepted);
+        assert!(view.launch_issue.unwrap().contains("hash"));
+        let view = adapter.view(root.path(), Some(&actual));
+        assert!(view.hash_mismatch && view.accepted);
+        assert_eq!(view.launch_issue, None);
+        assert!(
+            adapter
+                .view(root.path(), Some("wrong"))
+                .launch_issue
+                .is_some()
+        );
     }
 }

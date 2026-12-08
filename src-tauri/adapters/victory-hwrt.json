@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "victory-hwrt",
   "family": "Victory",
   "name": "VIctory-xmem · Hardware RT",
@@ -104,5 +104,17 @@
   "experimental": true,
   "sharedSaveRisk": false,
   "capture": false,
-  "requires": ["wayland", "audio", "systemd", "gpu", "ntsync", "bubblewrap", "proton"]
+  "requires": ["wayland", "systemd", "gpu", "ntsync", "bubblewrap", "proton"],
+  "release": "hwrt342-consolidated",
+  "optionGroups": [
+    { "id": "display", "label": "Display", "options": ["display", "fps"] },
+    { "id": "rendering", "label": "Rendering", "options": ["fg-generator", "console", "exposure"] }
+  ],
+  "requiredFiles": [
+    "GTA6-Build/game_scarlett_master.exe",
+    "GTA6-Build/shaders.rpf"
+  ],
+  "saveLayout": { "namespace": "7952987A/saves", "versioning": "plain" },
+  "telemetry": ["cnf-v1"],
+  "launchProfile": "generic"
 }

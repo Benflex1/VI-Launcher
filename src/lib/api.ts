@@ -21,6 +21,8 @@ export type Option = {
   requiresFrameGeneration: boolean
 }
 export type Capability = { id: string; label: string; available: boolean; detail: string }
+export type OptionGroup = { id: string; label: string; options: string[] }
+export type Installation = { runtimeId: string; version: string; root: string; origin: 'external' | 'managed'; active: boolean }
 export type Runtime = {
   id: string
   family: 'Cnf' | 'Victory' | 'Mock'
@@ -48,16 +50,26 @@ export type Runtime = {
   benchmark: boolean
   shaderPreparation: boolean
   requires: string[]
+  requiredFiles: string[]
+  optionGroups: OptionGroup[]
+  version: string
+  root: string
+  trust: 'official' | 'legacy' | 'user'
+  origin: 'external' | 'managed'
+  hashMismatch: boolean
+  accepted: boolean
 }
 export type Setup = {
   version: number
   mock: boolean
   prefs: { selected: string; previous: string | null; settings: Record<string, Settings> }
   runtimes: Runtime[]
+  installations: Installation[]
   discovered: { name: string; kind: string; path: string }[]
   health: Capability[]
   gpuName: string | null
   runtimeRoot: string
+  gameDirectory: string
   snapshotLimit: number
   snapshotLimits: number[]
   keepAwake: boolean
@@ -223,6 +235,9 @@ export const api = {
   minimize: () => invoke<boolean>('minimize_launcher'),
   window: (action: 'drag' | 'minimize' | 'maximize' | 'close') => invoke<void>('window_control', { action }),
   select: (id: string) => invoke<void>('select_runtime', { id }),
+  accept: (id: string) => invoke<void>('accept_runtime', { id }),
+  selectInstallation: (id: string, root: string) => invoke<void>('select_installation', { id, root }),
+  importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),
   rollback: () => invoke<void>('rollback_runtime'),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
   launch: (kind: Kind) => invoke<void>('launch', { kind }),

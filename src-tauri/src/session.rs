@@ -166,6 +166,7 @@ struct Stream {
     swap_in_window: Option<u64>,
     swap_out_window: Option<u64>,
     metrics: Metrics,
+    parser: telemetry::Parser,
 }
 
 impl Stream {
@@ -177,19 +178,23 @@ impl Stream {
             self.time_origin
                 .map_or(0, |time| elapsed_ms(time.elapsed()))
         };
-        if let Some(report) = telemetry::perf_report(&line) {
-            if let Some(fps) = report.real_fps
-                && report.draws.is_none_or(|draws| draws >= 500)
-            {
-                self.reported_fps_sum += fps;
-                self.reported_fps_count += 1;
+        if self.parser == telemetry::Parser::Cnf {
+            if let Some(report) = telemetry::perf_report(&line) {
+                if let Some(fps) = report.real_fps
+                    && report.draws.is_none_or(|draws| draws >= 500)
+                {
+                    self.reported_fps_sum += fps;
+                    self.reported_fps_count += 1;
+                }
+                self.report = Some((Instant::now(), report));
             }
-            self.report = Some((Instant::now(), report));
+            if let Some(memory) = telemetry::runtime_memory(&line, at_ms()) {
+                self.metrics.runtime_memory = Some(memory);
+            }
         }
-        if let Some(memory) = telemetry::runtime_memory(&line, at_ms()) {
-            self.metrics.runtime_memory = Some(memory);
-        }
-        let cnf_present = line.contains("larp_bench::present") && line.contains("present_timing");
+        let cnf_present = self.parser == telemetry::Parser::Cnf
+            && line.contains("larp_bench::present")
+            && line.contains("present_timing");
         let field = |key| telemetry::field(&line, key);
         let other_present = line.contains("present timing");
         let interval = (cnf_present || other_present)
@@ -789,10 +794,9 @@ fn apply_launch_settings(
         .recording
         .as_ref()
         .filter(|_| kind == LaunchKind::Record);
+    let profile = crate::runtime_profile::LaunchProfile::from_id(&adapter.launch_profile);
     command.envs(&adapter.fixed_env);
-    if adapter.cnf_memory_watchdog {
-        command.env("CNF_WATCHDOG", "0");
-    }
+    profile.session_env(&mut *command, adapter);
     if let Some(task) = adapter.task(kind) {
         command.args(&task.args);
         return;
@@ -809,9 +813,7 @@ fn apply_launch_settings(
             );
         }
     }
-    if kind == LaunchKind::DiagnosticPlay && adapter.detailed_timing {
-        command.env("CNF_PRESENT_TIMING", "1");
-    }
+    profile.diagnostic_env(&mut *command, adapter, kind);
 }
 
 fn spawn_session(mut command: Command) -> io::Result<(Child, mpsc::Sender<()>)> {
@@ -844,13 +846,16 @@ fn spawn_session(mut command: Command) -> io::Result<(Child, mpsc::Sender<()>)> 
 /// Host context resolved once by the engine and shared by a launch.
 #[derive(Clone, Copy)]
 pub struct LaunchContext<'a> {
-    pub games: &'a Path,
+    pub runtime_root: &'a Path,
+    pub game_directory: &'a Path,
     pub home: &'a Path,
     pub app: &'a Path,
     pub tools: &'a Tools,
     pub gpu: Option<&'a GpuDevice>,
     pub capabilities: &'a HostCapabilities,
     pub execution: ExecutionMode,
+    /// Executable digest the user accepted for this runtime, if any.
+    pub accepted: Option<&'a str>,
 }
 
 pub struct Active {
@@ -884,13 +889,15 @@ impl Active {
         context: LaunchContext<'_>,
     ) -> Result<Self, String> {
         let LaunchContext {
-            games,
+            runtime_root,
+            game_directory,
             home,
             app,
             tools,
             gpu,
             capabilities,
             execution,
+            accepted,
         } = context;
         let mode = adapter.validate(settings)?;
         if kind == LaunchKind::DiagnosticPlay && !adapter.detailed_timing {
@@ -938,16 +945,23 @@ impl Active {
             }
             command
         } else {
-            if let Some(error) = adapter.view(games).launch_issue {
+            if let Some(error) = adapter.view(runtime_root, accepted).launch_issue {
                 return Err(error);
             }
             // Required capabilities come from the runtime manifest and the
             // requested execution mode. Optional missing features never block.
             crate::execution::plan(execution, &adapter.requires, capabilities)?;
-            if !games.join("GTA6-Build/game_scarlett_master.exe").is_file()
-                || !games.join("GTA6-Build/shaders.rpf").is_file()
-            {
-                return Err("The audited game mount is incomplete".into());
+            let missing: Vec<&str> = adapter
+                .required_files
+                .iter()
+                .map(String::as_str)
+                .filter(|file| !game_directory.join(file).is_file())
+                .collect();
+            if !missing.is_empty() {
+                return Err(format!(
+                    "The game directory is incomplete. Missing: {}",
+                    missing.join(", ")
+                ));
             }
             let mut command = Command::new(tools.require("bash", "Launching a runtime wrapper")?);
             let mut victory_record = false;
@@ -972,13 +986,13 @@ impl Active {
                             "Recording wrapper does not support this graphics configuration".into(),
                         );
                     }
-                    if !rec.available(games) {
+                    if !rec.available(runtime_root) {
                         return Err(
                             "A reviewed recording wrapper, executable or dependency is missing or changed"
                                 .into(),
                         );
                     }
-                    let profile = storage::checked_dir(games, Path::new(&adapter.save_path))
+                    let profile = storage::checked_dir(runtime_root, Path::new(&adapter.save_path))
                         .map_err(|_| "Recording requires an initialized save profile")?;
                     storage::inventory(&profile)
                         .map_err(|error| format!("Recording save snapshot is unsafe: {error}"))?;
@@ -988,7 +1002,7 @@ impl Active {
                 }
                 LaunchKind::Capture => {
                     if !adapter.capture
-                        || !games
+                        || !runtime_root
                             .join("victory-xmem-build-97c995c/deps/mesa-inst-sqtt")
                             .is_dir()
                     {
@@ -1004,7 +1018,7 @@ impl Active {
                     (&task.wrapper, &task.hash)
                 }
             };
-            let code = reviewed_script(&games.join(script), hash)?;
+            let code = reviewed_script(&runtime_root.join(script), hash)?;
             let mut file = tempfile::Builder::new()
                 .prefix("audited-")
                 .tempfile_in(app)
@@ -1039,7 +1053,10 @@ impl Active {
             apply_launch_settings(&mut command, adapter, settings, mode, kind);
             if victory_record {
                 command
-                    .env("VICTORY_CHECKPOINT_SRC", games.join(&adapter.save_path))
+                    .env(
+                        "VICTORY_CHECKPOINT_SRC",
+                        runtime_root.join(&adapter.save_path),
+                    )
                     .env("VICTORY_RECORD_OUTPUT", &mode.output)
                     .env("VICTORY_RECORD_FSR", mode.quality.to_ascii_lowercase())
                     .env(
@@ -1054,11 +1071,18 @@ impl Active {
             if kind == LaunchKind::Capture {
                 command.env("VICTORY_EXP_CAPTURE", "1");
             }
-            if hash_file(&games.join(&adapter.binary)).ok().as_deref() != Some(&adapter.binary_hash)
+            if hash_file(&runtime_root.join(&adapter.binary))
+                .ok()
+                .as_deref()
+                != Some(&adapter.binary_hash)
             {
                 return Err("Runtime executable changed during preflight".into());
             }
-            if let Some(Err(error)) = adapter.shader_set.as_ref().map(|set| set.verify(games)) {
+            if let Some(Err(error)) = adapter
+                .shader_set
+                .as_ref()
+                .map(|set| set.verify(runtime_root))
+            {
                 return Err(format!("{error} (changed during preflight)"));
             }
             command
@@ -1072,7 +1096,7 @@ impl Active {
                 | LaunchKind::Capture
         ) {
             let relative = Path::new(&adapter.save_path);
-            match storage::checked_dir(games, relative) {
+            match storage::checked_dir(runtime_root, relative) {
                 Ok(profile) => {
                     storage::ensure_session_backup(app, &profile, &adapter.profile)
                         .map_err(|error| format!("Pre-session save backup failed: {error}"))?;
@@ -1092,8 +1116,14 @@ impl Active {
             .stderr(Stdio::piped());
         let (mut child, session_parent) = spawn_session(command).map_err(|e| e.to_string())?;
         let time_origin = Instant::now();
+        let parser = adapter
+            .telemetry
+            .iter()
+            .find_map(|id| telemetry::parser(id))
+            .unwrap_or_default();
         let stream = Arc::new(Mutex::new(Stream {
             time_origin: Some(time_origin),
+            parser,
             ..Stream::default()
         }));
         let readers = vec![
@@ -1869,7 +1899,10 @@ mod tests {
 
     #[test]
     fn runtime_messages_survive_a_flood_of_present_timing() {
-        let mut stream = Stream::default();
+        let mut stream = Stream {
+            parser: telemetry::Parser::Cnf,
+            ..Stream::default()
+        };
         stream.push("ERROR runtime: DXGI_ERROR_DEVICE_REMOVED".into());
         for n in 0..(MAX_LOGS * 3) {
             stream.push(format!(
@@ -1891,7 +1924,10 @@ mod tests {
 
     #[test]
     fn cnf_presents_do_not_imply_generated_fps() {
-        let mut stream = Stream::default();
+        let mut stream = Stream {
+            parser: telemetry::Parser::Cnf,
+            ..Stream::default()
+        };
         for n in 0..6 {
             stream.push(format!(
                 "INFO larp_bench::present: present_timing frame={n} interval_us=16000 draws=8"
@@ -1904,7 +1940,10 @@ mod tests {
 
     #[test]
     fn periodic_fps_fills_missing_present_rate_without_inventing_hitches() {
-        let mut stream = Stream::default();
+        let mut stream = Stream {
+            parser: telemetry::Parser::Cnf,
+            ..Stream::default()
+        };
         stream.push("INFO larp_gpu::host: 42.0 fps, 23.8 ms/frame (3.4 ms preparing: copies 0.1 ms 0.2 MB; 0.5 ms on the GPU)".into());
         let metrics = stream.live_metrics();
         assert_eq!(metrics.real_fps, Some(42.0));

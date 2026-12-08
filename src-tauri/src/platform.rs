@@ -21,6 +21,14 @@ pub fn resolve_dir(configured: Option<PathBuf>, fallback: impl FnOnce() -> PathB
         .unwrap_or_else(fallback)
 }
 
+pub fn home_dir() -> Option<PathBuf> {
+    if cfg!(windows) {
+        env_dir("USERPROFILE")
+    } else {
+        env_dir("HOME")
+    }
+}
+
 fn env_dir(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from)
 }

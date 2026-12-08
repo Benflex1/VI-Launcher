@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const ROOT: &str = "cnf-eval/runtime/state/logs";
 /// Runtimes whose standalone telemetry sidecar output can be read: adapter id, session
@@ -131,17 +131,16 @@ fn session_name(id: &str) -> Option<(&str, &str)> {
     .then_some((mode, stamp))
 }
 
-pub fn sources(games: &Path) -> Vec<Source> {
-    let Ok(root) = storage::checked_dir(games, Path::new(ROOT)) else {
-        return vec![];
-    };
-    let Ok(entries) = fs::read_dir(&root) else {
-        return vec![];
-    };
-    let mut entries: Vec<_> = entries
-        .flatten()
-        .take(2048)
-        .filter_map(|entry| {
+pub fn sources(roots: &[PathBuf]) -> Vec<Source> {
+    let mut entries = vec![];
+    for games in roots {
+        let Ok(root) = storage::checked_dir(games, Path::new(ROOT)) else {
+            continue;
+        };
+        let Ok(items) = fs::read_dir(&root) else {
+            continue;
+        };
+        entries.extend(items.flatten().take(2048).filter_map(|entry| {
             if !entry.file_type().ok()?.is_file() {
                 return None;
             }
@@ -158,8 +157,8 @@ pub fn sources(games: &Path) -> Vec<Source> {
                         .is_ok_and(|m| m.is_file()),
                 },
             ))
-        })
-        .collect();
+        }));
+    }
     entries.sort_unstable_by(|a, b| b.0.cmp(&a.0));
     entries
         .into_iter()
@@ -229,10 +228,14 @@ fn csv_trace(text: &str) -> io::Result<Trace> {
     Ok(trace)
 }
 
-pub fn read(games: &Path, id: &str) -> io::Result<Snapshot> {
+pub fn read(roots: &[PathBuf], id: &str) -> io::Result<Snapshot> {
     let (mode, _) =
         session_name(id).ok_or_else(|| io::Error::other("Unknown CNF telemetry source"))?;
-    let root = storage::checked_dir(games, Path::new(ROOT))?;
+    let root = roots
+        .iter()
+        .filter_map(|games| storage::checked_dir(games, Path::new(ROOT)).ok())
+        .find(|root| root.join(format!("{id}{CSV_SUFFIX}")).is_file())
+        .ok_or_else(|| io::Error::other("Unknown CNF telemetry source"))?;
     let file = storage::regular_file(&root.join(format!("{id}{CSV_SUFFIX}")))?;
     let modified = file
         .metadata()?
@@ -380,18 +383,18 @@ mod tests {
         fs::create_dir_all(&logs).unwrap();
         let csv = logs.join(format!("{ID}{CSV_SUFFIX}"));
         fs::write(&csv, format!("{CSV_HEADER}\r\n{ROW1}5.0,17000")).unwrap();
-        let snap = read(root.path(), ID).unwrap();
+        let snap = read(&[root.path().to_path_buf()], ID).unwrap();
         assert!(!snap.complete);
         assert_eq!(snap.trace.samples.len(), 1);
         assert_eq!(snap.metrics.vram_bytes, None);
         assert_eq!(snap.metrics.ram_bytes, None);
         fs::write(csv, format!("{CSV_HEADER}\n{ROW1}{ROW2}")).unwrap();
-        let snap = read(root.path(), ID).unwrap();
+        let snap = read(&[root.path().to_path_buf()], ID).unwrap();
         assert_eq!(snap.trace.samples[1].pss_bytes, Some(7000 * MIB));
         assert_eq!(snap.metrics.host_swap_in_pages, Some(35));
         assert_eq!(snap.metrics.host_psi_full, Some(0.43));
-        assert_eq!(sources(root.path())[0].id, ID);
-        assert!(read(root.path(), "../alternate").is_err());
+        assert_eq!(sources(&[root.path().to_path_buf()])[0].id, ID);
+        assert!(read(&[root.path().to_path_buf()], "../alternate").is_err());
     }
 
     #[test]
@@ -413,14 +416,17 @@ mod tests {
             )
             .unwrap();
         }
-        let found: Vec<_> = sources(root.path())
+        let found: Vec<_> = sources(&[root.path().to_path_buf()])
             .into_iter()
             .map(|s| (s.runtime, s.mode))
             .collect();
         assert!(found.contains(&("cnf-v123-amd".into(), "1080p-fg".into())));
         assert!(found.contains(&("cnf-v118-stream".into(), "1440p-fg-qual".into())));
         assert!(found.contains(&("cnf-v124-amd".into(), "1440p-fsr-qual".into())));
-        assert_eq!(read(root.path(), ID_V123).unwrap().mode, "1080p-fg");
+        assert_eq!(
+            read(&[root.path().to_path_buf()], ID_V123).unwrap().mode,
+            "1080p-fg"
+        );
         assert_eq!(runtime(ID_V124).unwrap().1, "CNF v1.2.4-amd · sidecar");
     }
 
@@ -447,7 +453,7 @@ mod tests {
             "csv_path": "/untrusted/reference/ignored", "log_path": "/untrusted/reference/ignored"
         });
         fs::write(&path, report.to_string()).unwrap();
-        let snap = read(root.path(), ID).unwrap();
+        let snap = read(&[root.path().to_path_buf()], ID).unwrap();
         assert!(snap.complete);
         assert_eq!(snap.metrics.peaks.vram_bytes, Some(18100 * MIB));
         assert_eq!(snap.metrics.real_fps, Some(58.2));
@@ -459,6 +465,6 @@ mod tests {
         assert_eq!(snap.metrics.sidecar.unwrap().max_prep_ms, Some(5.3));
         report["schema_version"] = 2.into();
         fs::write(path, report.to_string()).unwrap();
-        assert!(read(root.path(), ID).is_err());
+        assert!(read(&[root.path().to_path_buf()], ID).is_err());
     }
 }

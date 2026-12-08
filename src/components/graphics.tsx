@@ -45,8 +45,9 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
           </Select> : <span className="row-value">{display(mode[key])}</span>}
         </Row>
   }
-  const displayOptions = runtime.options.filter(option => ['display', 'fps'].includes(option.id))
-  const renderingOptions = runtime.options.filter(option => ['fg-generator', 'console', 'exposure'].includes(option.id))
+  const grouped = (id: string) => new Set(runtime.optionGroups.find(group => group.id === id)?.options ?? [])
+  const displayOptions = runtime.options.filter(option => grouped('display').has(option.id))
+  const renderingOptions = runtime.options.filter(option => grouped('rendering').has(option.id))
   const compatibilityOptions = runtime.options.filter(option => ![...displayOptions, ...renderingOptions].includes(option))
   const consoleProfile = runtime.options.find(option => option.id === 'console')
   const rayTracing = consoleProfile
@@ -89,7 +90,7 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
       </Row>}
     </section>
     {compatibilityOptions.length > 0 && <details className="panel advanced">
-      <summary>Memory and compatibility <ChevronDown size={16} /></summary>
+      <summary>{runtime.optionGroups.find(group => group.id === 'compatibility')?.label ?? 'Memory and compatibility'} <ChevronDown size={16} /></summary>
       <div className="setting-list">{runtime.retainedMipsMib != null && <Row title="Retained mip budget" description="Fixed for the reviewed streaming candidate.">
         <span className="row-value">{runtime.retainedMipsMib.toLocaleString()} MiB</span>
       </Row>}{compatibilityOptions.map(renderOption)}</div>

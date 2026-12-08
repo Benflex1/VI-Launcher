@@ -91,9 +91,23 @@ impl HostCapabilities {
         } else {
             "No graphical session detected"
         };
-        let audio = storage::socket(&runtime.join("pulse/native"))
-            || storage::socket(&runtime.join("pipewire-0"))
-            || Path::new("/dev/snd").exists();
+        let pulse = storage::socket(&runtime.join("pulse/native"));
+        let pipewire = storage::socket(&runtime.join("pipewire-0"));
+        let alsa = Path::new("/dev/snd").exists();
+        let audio_systems: Vec<&str> = [
+            ("PulseAudio", pulse),
+            ("PipeWire", pipewire),
+            ("ALSA", alsa),
+        ]
+        .into_iter()
+        .filter_map(|(name, present)| present.then_some(name))
+        .collect();
+        let audio = !audio_systems.is_empty();
+        let audio_detail = if audio {
+            format!("Available: {}", audio_systems.join(", "))
+        } else {
+            "No PulseAudio, PipeWire or ALSA device detected".to_owned()
+        };
         let systemd = storage::socket(&runtime.join("bus"))
             && tools.find("systemctl").is_some()
             && tools.find("systemd-run").is_some();
@@ -140,16 +154,7 @@ impl HostCapabilities {
                         "DISPLAY is not set"
                     },
                 ),
-                capability(
-                    AUDIO,
-                    "Audio",
-                    audio,
-                    if audio {
-                        "Audio device or session socket available"
-                    } else {
-                        "No PulseAudio, PipeWire or ALSA device detected"
-                    },
-                ),
+                capability(AUDIO, "Audio", audio, audio_detail),
                 capability(
                     SYSTEMD,
                     "systemd user session",

@@ -1,6 +1,23 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+/// Runtime log parser selected by a manifest's `telemetry` IDs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Parser {
+    #[default]
+    Generic,
+    Cnf,
+}
+
+/// Unknown IDs return `None` so the caller can fall back to the generic parser.
+pub fn parser(id: &str) -> Option<Parser> {
+    match id {
+        "generic" => Some(Parser::Generic),
+        "cnf-v1" => Some(Parser::Cnf),
+        _ => None,
+    }
+}
+
 const SAMPLE_LIMIT: usize = 1_440;
 const HITCH_LIMIT: usize = 240;
 pub const SAMPLE_PERIOD_MS: u64 = 5_000;

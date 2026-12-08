@@ -195,7 +195,10 @@ function App() {
           }, 'Graphics settings saved')} />}
         {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)} select={chooseRuntime}
           rollback={() => void run(async () => { await api.rollback(); await refreshSetup() }, 'Runtime selection restored')}
-          refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })} />}
+          refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
+          accept={id => void run(async () => { await api.accept(id); await refreshSetup() }, 'Build accepted')}
+          installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
+          importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')} />}
         {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} pending={pending} run={run} onActivate={refreshSetup} />}
         {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}

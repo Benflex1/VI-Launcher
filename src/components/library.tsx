@@ -4,10 +4,14 @@ import { api, type Backup, type BackupFile, type Candidate, type DiskUsage, type
 import { Button } from './ui/button'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, Row, Select, type Run } from './shared'
 
-export function RuntimesPage({ setup, pending, active, select, rollback, refresh }: {
+export function RuntimesPage({ setup, pending, active, select, rollback, refresh, accept, installation, importRuntime }: {
   setup: Setup; pending: boolean; active: boolean
   select: (id: string) => void; rollback: () => void; refresh: () => void
+  accept: (id: string) => void; installation: (id: string, root: string) => void
+  importRuntime: (folder: string, descriptor?: string) => void
 }) {
+  const [folder, setFolder] = useState('')
+  const [descriptor, setDescriptor] = useState('')
   return <>
     <Header title="Runtimes" description={`Adapter interface v${setup.version}`} actions={<>
       <Button variant="outline" disabled={pending || active || !setup.prefs.previous} onClick={rollback}><RotateCcw /> Roll back selection</Button>
@@ -21,6 +25,21 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
         </Row>)}
       </div>
     </details>}
+    <details className="panel advanced">
+      <summary>Import a runtime folder</summary>
+      <div className="setting-list">
+        <Row title="Runtime folder" description="An existing installation is used in place. Nothing in it is executed during import.">
+          <input className="text-input" aria-label="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={event => setFolder(event.target.value)} />
+        </Row>
+        <Row title="Descriptor (optional)" description="Defaults to vi-runtime.json inside the folder.">
+          <input className="text-input" aria-label="Descriptor path" placeholder="vi-runtime.json" value={descriptor} onChange={event => setDescriptor(event.target.value)} />
+        </Row>
+        <div className="actions">
+          <Button size="sm" variant="outline" disabled={pending || !folder.trim()}
+            onClick={() => importRuntime(folder.trim(), descriptor.trim() || undefined)}>Import runtime</Button>
+        </div>
+      </div>
+    </details>
     {!setup.runtimes.length && <Empty title="No installed builds" />}
     <div className="runtime-list">
       {setup.runtimes.map(runtime => {
@@ -32,6 +51,8 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
           </div>
           <p>{runtime.provenance}</p>
           <dl className="facts">
+            <div><dt>Version</dt><dd>{runtime.version}</dd></div>
+            <div><dt>Origin</dt><dd>{runtime.origin} · {runtime.trust}</dd></div>
             <div><dt>Revision</dt><dd>{runtime.revision}</dd></div>
             <div><dt>Cache compatibility</dt><dd>{runtime.cacheCompatibility} · {runtime.cache}</dd></div>
             <div><dt>Save profile</dt><dd>{runtime.profile}{runtime.experimental ? ' · Experimental build' : runtime.family === 'Cnf' ? ' · Stable fallback' : ''}</dd></div>
@@ -39,7 +60,19 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
             {runtime.expectedHash && runtime.expectedHash !== runtime.hash && <div className="fact-full"><dt>Expected SHA-256</dt><dd className="mono">{runtime.expectedHash}</dd></div>}
           </dl>
           {runtime.launchIssue && <Notice error>{runtime.launchIssue}</Notice>}
+          {runtime.hashMismatch && !runtime.accepted && <div className="actions">
+            <Button size="sm" variant="outline" disabled={pending || active} onClick={() => accept(runtime.id)}>Accept this build</Button>
+          </div>}
+          {runtime.accepted && <p className="panel-note"><ShieldCheck size={15} /> You accepted this executable digest for this runtime.</p>}
           {!runtime.launchIssue && runtime.family !== 'Mock' && <p className="panel-note"><ShieldCheck size={15} /> Wrapper and executable match reviewed hashes</p>}
+          {setup.installations.filter(item => item.runtimeId === runtime.id).length > 1 &&
+            <Row title="Installation" description="Several installations of this runtime were found. The active one is used for launching.">
+              <Select aria-label="Runtime installation" value={setup.installations.find(item => item.runtimeId === runtime.id && item.active)?.root} disabled={pending || active}
+                onChange={event => installation(runtime.id, event.target.value)}>
+                {setup.installations.filter(item => item.runtimeId === runtime.id).map(item =>
+                  <option key={item.root} value={item.root}>{item.version} · {item.origin} · {item.root}</option>)}
+              </Select>
+            </Row>}
         </article>
       })}
     </div>

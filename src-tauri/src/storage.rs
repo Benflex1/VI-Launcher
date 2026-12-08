@@ -287,7 +287,7 @@ pub fn backups(app: &Path) -> Vec<Backup> {
     items
 }
 
-fn tree_digest(path: &Path) -> io::Result<String> {
+pub(crate) fn tree_digest(path: &Path) -> io::Result<String> {
     use sha2::{Digest, Sha256};
     fn feed(path: &Path, hash: &mut Sha256, depth: u8) -> io::Result<()> {
         if depth > 24 || !fs::symlink_metadata(path)?.is_dir() {

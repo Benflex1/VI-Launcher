@@ -23,6 +23,17 @@ Development version: `0.5.0-dev`.
   silently downgrades requested protection.
 - Standard execution without mandatory Bubblewrap, systemd scopes, Wayland,
   ntsync or watchdogs.
+- Manifest v2 with backward-compatible v1 loading: runtime release, option
+  groups, required game files, save layouts, telemetry parsers and launch
+  profiles.
+- Runtime registry separating descriptor identity from installation location,
+  with multiple coexisting installations, managed/external origins and
+  launcher-assigned trust.
+- Configurable runtime roots and an independent game directory; in-place
+  runtime folder import that never executes imported files.
+- Remembered executable-digest acceptance for unverified runtime builds.
+- Non-destructive, idempotent legacy import (`--import-legacy`) for existing
+  preferences, history, backups, registry and host configuration.
 - v0.5 release-foundation work: single-source version management, CI, license
   and third-party notices, asset provenance register, and repository
   documentation.

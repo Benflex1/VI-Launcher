@@ -6,11 +6,14 @@ mod execution;
 mod gpu;
 mod host;
 mod host_config;
+mod importer;
 mod migration;
 mod paths;
 mod platform;
 mod preflight;
+mod registry;
 mod research;
+mod runtime_profile;
 mod session;
 mod sidecar;
 mod storage;
@@ -24,6 +27,7 @@ use execution::ExecutionMode;
 use gpu::GpuDevice;
 use host_config::HostConfig;
 use paths::AppPaths;
+use registry::{Origin, Registry, RegistryState, Runtime, Trust};
 use serde::{Deserialize, Serialize};
 use session::{Active, LaunchContext, LaunchKind, Summary};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -73,11 +77,13 @@ struct Setup<'a> {
     version: u32,
     mock: bool,
     prefs: &'a Preferences,
-    runtimes: Vec<adapters::RuntimeView<'a>>,
+    runtimes: Vec<registry::RuntimeSummary<'a>>,
+    installations: Vec<registry::InstallationView>,
     discovered: Vec<adapters::Discovered>,
     health: Vec<Capability>,
     gpu_name: Option<String>,
     runtime_root: String,
+    game_directory: String,
     snapshot_limit: u32,
     snapshot_limits: [u32; 5],
     keep_awake: bool,
@@ -110,14 +116,17 @@ struct Profile {
 
 pub(crate) struct Engine {
     home: PathBuf,
-    games: PathBuf,
+    game_directory: PathBuf,
+    runtime_roots: Vec<PathBuf>,
     data: PathBuf,
+    config: PathBuf,
     mock: bool,
     tools: Tools,
     gpu: Option<GpuDevice>,
     capabilities: HostCapabilities,
     execution: ExecutionMode,
-    adapters: Vec<Adapter>,
+    registry: Registry,
+    adapters: Vec<Runtime>,
     prefs: Preferences,
     status: Status,
     active: Option<Active>,
@@ -135,6 +144,7 @@ pub(crate) struct Engine {
 impl Engine {
     fn new(home: PathBuf, paths: AppPaths, mock: bool) -> Result<Self> {
         let host = HostConfig::load(&paths.host_config())?;
+        let config = paths.config;
         let data = paths.data;
         let tools = Tools::new(host.tools.clone());
         let gpus = gpu::enumerate();
@@ -146,15 +156,16 @@ impl Engine {
         });
         let capabilities = HostCapabilities::detect(&tools, &gpus, &home, host.proton.as_deref());
         let execution = host.execution;
-        let runtime_root = host.runtime_root(&home);
+        let mut runtime_roots = host.runtime_roots(&home);
+        let mut game_directory = host.game_directory(&home);
         if mock {
-            storage::check_mock_root(&data, &runtime_root).map_err(err)?;
+            storage::check_mock_root(&data, &runtime_roots[0]).map_err(err)?;
         }
         storage::private_dir(&data).map_err(err)?;
         let instance = storage::lock(&data.join("instance.lock"))
             .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
         storage::sweep_trash(&data.join("backups"));
-        let games = if mock {
+        if mock {
             let fixture = data.join("fixture");
             let save = fixture.join("mock-saves");
             storage::private_dir(&fixture).map_err(err)?;
@@ -173,10 +184,9 @@ impl Engine {
             }
             fs::create_dir_all(fixture.join("cnf-eval/src/larp-amd")).map_err(err)?;
             write_mock_benchmarks(&fixture)?;
-            fixture
-        } else {
-            runtime_root
-        };
+            runtime_roots = vec![fixture.clone()];
+            game_directory = fixture;
+        }
         let preferences_path = data.join("preferences.json");
         let stored = storage::json::<Preferences>(&preferences_path);
         let needs_migration = stored
@@ -190,20 +200,23 @@ impl Engine {
         if can_prune {
             prune_session_traces(&data, &history);
         }
-        let adapters = Self::detect(&games, mock, &mut prefs);
+        let (adapters, registry) = Self::detect(&runtime_roots, &config, &data, mock, &mut prefs)?;
         if needs_migration {
             storage::write_json(&preferences_path, &prefs)
                 .map_err(|error| format!("Cannot migrate launcher preferences: {error}"))?;
         }
         Ok(Self {
             home,
-            games,
+            game_directory,
+            runtime_roots,
             data,
+            config,
             mock,
             tools,
             gpu,
             capabilities,
             execution,
+            registry,
             adapters,
             prefs,
             active: None,
@@ -224,24 +237,65 @@ impl Engine {
         })
     }
 
-    fn detect(games: &Path, mock: bool, prefs: &mut Preferences) -> Vec<Adapter> {
-        let roster = adapters::roster(mock);
-        for adapter in &roster {
+    fn detect(
+        runtime_roots: &[PathBuf],
+        config: &Path,
+        data: &Path,
+        mock: bool,
+        prefs: &mut Preferences,
+    ) -> Result<(Vec<Runtime>, Registry)> {
+        let registry_path = data.join("registry.json");
+        let (adapters, registry) = if mock {
+            let root = data.join("fixture");
+            let roster: Vec<Runtime> = adapters::roster(true)
+                .into_iter()
+                .filter(|adapter| {
+                    adapter.id != "mock-candidate" || prefs.approved.contains(&adapter.id)
+                })
+                .map(|adapter| Runtime {
+                    version: adapter
+                        .release
+                        .clone()
+                        .unwrap_or_else(|| adapter.revision.clone()),
+                    adapter,
+                    root: root.clone(),
+                    origin: Origin::External,
+                    trust: Trust::Official,
+                })
+                .collect();
+            let registry = Registry::discover(
+                &[],
+                &[],
+                &data.join("runtimes"),
+                RegistryState::default(),
+                registry_path,
+            );
+            (roster, registry)
+        } else {
+            let mut descriptors: Vec<registry::Descriptor> = adapters::roster(false)
+                .into_iter()
+                .map(|adapter| registry::Descriptor {
+                    adapter,
+                    trust: Trust::Official,
+                })
+                .collect();
+            descriptors.extend(registry::user_descriptors(config)?);
+            let state = RegistryState::load(&registry_path)?;
+            let registry = Registry::discover(
+                &descriptors,
+                runtime_roots,
+                &data.join("runtimes"),
+                state,
+                registry_path,
+            );
+            (registry.active(), registry)
+        };
+        for adapter in &adapters {
             if let Some(current) = prefs.settings.get_mut(&adapter.id) {
                 adapter.reconcile_settings(current, prefs.version < PREFERENCES_VERSION);
             }
         }
         prefs.version = prefs.version.max(PREFERENCES_VERSION);
-        let adapters: Vec<_> = roster
-            .into_iter()
-            .filter(|adapter| {
-                if mock {
-                    adapter.id != "mock-candidate" || prefs.approved.contains(&adapter.id)
-                } else {
-                    games.join(&adapter.wrapper).is_file() || games.join(&adapter.binary).is_file()
-                }
-            })
-            .collect();
         for adapter in &adapters {
             prefs
                 .settings
@@ -254,10 +308,47 @@ impl Engine {
                 .find(|adapter| !adapter.opt_in)
                 .map_or_else(String::new, |adapter| adapter.id.clone());
         }
-        adapters
+        Ok((adapters, registry))
     }
 
-    fn adapter(&self, id: &str) -> Result<&Adapter> {
+    /// Re-runs discovery after descriptors or registry state changed.
+    /// Every runtime an update could activate, including staged opt-in builds
+    /// that are installed but not currently selected.
+    fn approval_candidates(&self) -> Vec<Runtime> {
+        if self.mock {
+            let root = self.data.join("fixture");
+            adapters::roster(true)
+                .into_iter()
+                .map(|adapter| Runtime {
+                    version: adapter
+                        .release
+                        .clone()
+                        .unwrap_or_else(|| adapter.revision.clone()),
+                    adapter,
+                    root: root.clone(),
+                    origin: Origin::External,
+                    trust: Trust::Official,
+                })
+                .collect()
+        } else {
+            self.registry.installations().to_vec()
+        }
+    }
+
+    fn refresh(&mut self) -> Result<()> {
+        let (adapters, registry) = Self::detect(
+            &self.runtime_roots,
+            &self.config,
+            &self.data,
+            self.mock,
+            &mut self.prefs,
+        )?;
+        self.adapters = adapters;
+        self.registry = registry;
+        Ok(())
+    }
+
+    fn adapter(&self, id: &str) -> Result<&Runtime> {
         self.adapters
             .iter()
             .find(|adapter| adapter.id == id)
@@ -270,7 +361,7 @@ impl Engine {
             .iter()
             .find(|adapter| adapter.profile == id)
             .ok_or("Unknown save profile")?;
-        storage::checked_dir(&self.games, Path::new(&adapter.save_path)).map_err(err)
+        storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).map_err(err)
     }
 
     fn tick(&mut self) {
@@ -296,7 +387,7 @@ impl Engine {
                     && active.summary.outcome == "Completed"
                 {
                     let result = self
-                        .games
+                        .game_directory
                         .join("victory-bench/runs")
                         .join(format!("{}-mock-measured", active.summary.id));
                     if let Err(error) = record_mock_benchmark(&result, &active.summary) {
@@ -370,13 +461,15 @@ impl Engine {
             .ok_or("Runtime settings are unavailable")?;
         let profile = adapter.profile.clone();
         let context = LaunchContext {
-            games: &self.games,
+            runtime_root: &adapter.root,
+            game_directory: &self.game_directory,
             home: &self.home,
             app: &self.data,
             tools: &self.tools,
             gpu: self.gpu.as_ref(),
             capabilities: &self.capabilities,
             execution: self.execution,
+            accepted: self.registry.accepted(&adapter.id),
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
         let gameplay = matches!(
@@ -434,10 +527,20 @@ impl Engine {
         if candidate.sha256 != confirmation {
             return Err("Approval must match the validated executable SHA-256".into());
         }
-        let matched = adapters::roster(self.mock).into_iter().find(|adapter| {
-            adapter.family == family && adapter.accepts_update(revision, &candidate.sha256) &&
-                (self.mock || adapter.view(&self.games).launch_issue.is_none())
-        }).ok_or("No installed audited adapter matches this executable. Review and register an adapter before activation.")?;
+        let candidates = self.approval_candidates();
+        let matched = candidates
+            .iter()
+            .find(|adapter| {
+                adapter.family == family
+                    && adapter.accepts_update(revision, &candidate.sha256)
+                    && (self.mock
+                        || adapter
+                            .view(&adapter.root, self.registry.accepted(&adapter.id))
+                            .launch_issue
+                            .is_none())
+            })
+            .cloned()
+            .ok_or("No installed audited adapter matches this executable. Review and register an adapter before activation.")?;
         let prior = self.prefs.clone();
         self.prefs.approved.insert(matched.id.clone());
         self.prefs
@@ -445,13 +548,16 @@ impl Engine {
             .entry(matched.id.clone())
             .or_insert_with(|| matched.defaults());
         if self.prefs.selected != matched.id {
-            self.prefs.previous = Some(std::mem::replace(&mut self.prefs.selected, matched.id));
+            self.prefs.previous = Some(std::mem::replace(
+                &mut self.prefs.selected,
+                matched.id.clone(),
+            ));
         }
         if let Err(error) = storage::write_json(&self.data.join("preferences.json"), &self.prefs) {
             self.prefs = prior;
             return Err(err(error));
         }
-        self.adapters = Self::detect(&self.games, self.mock, &mut self.prefs);
+        self.refresh()?;
         Ok(())
     }
 
@@ -577,16 +683,16 @@ fn session_trace(app: State<'_, App>, id: String) -> Result<Option<telemetry::Tr
 
 #[tauri::command]
 async fn cnf_telemetry_sources(app: State<'_, App>) -> Result<Vec<sidecar::Source>> {
-    let games = engine(&app)?.games.clone();
-    tauri::async_runtime::spawn_blocking(move || sidecar::sources(&games))
+    let roots = engine(&app)?.runtime_roots.clone();
+    tauri::async_runtime::spawn_blocking(move || sidecar::sources(&roots))
         .await
         .map_err(err)
 }
 
 #[tauri::command]
 async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidecar::Snapshot> {
-    let games = engine(&app)?.games.clone();
-    tauri::async_runtime::spawn_blocking(move || sidecar::read(&games, &id).map_err(err))
+    let roots = engine(&app)?.runtime_roots.clone();
+    tauri::async_runtime::spawn_blocking(move || sidecar::read(&roots, &id).map_err(err))
         .await
         .map_err(err)?
 }
@@ -595,9 +701,9 @@ async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidec
 async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Summary>> {
     let state = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let games = engine(&state)?.games.clone();
+        let roots = engine(&state)?.runtime_roots.clone();
         let source = id;
-        let snapshot = sidecar::read(&games, &source).map_err(err)?;
+        let snapshot = sidecar::read(&roots, &source).map_err(err)?;
         if !snapshot.complete || snapshot.trace.samples.is_empty() {
             return Err("The sidecar session needs a completed JSON report and CSV samples".into());
         }
@@ -714,12 +820,28 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
         runtimes: state
             .adapters
             .iter()
-            .map(|a| a.view(&state.games))
+            .map(|a| registry::RuntimeSummary {
+                view: a.view(&a.root, state.registry.accepted(&a.id)),
+                trust: a.trust,
+                origin: a.origin,
+                version: &a.version,
+                root: a.root.display().to_string(),
+            })
             .collect(),
-        discovered: adapters::discover(&state.games),
+        installations: state.registry.installation_views(&state.adapters),
+        discovered: state
+            .runtime_roots
+            .first()
+            .map(|root| adapters::discover(root))
+            .unwrap_or_default(),
         health: state.capabilities.items().to_vec(),
         gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
-        runtime_root: state.games.display().to_string(),
+        runtime_root: state
+            .runtime_roots
+            .first()
+            .map(|root| root.display().to_string())
+            .unwrap_or_default(),
+        game_directory: state.game_directory.display().to_string(),
         snapshot_limit: state.prefs.snapshot_limit(),
         snapshot_limits: SNAPSHOT_LIMITS,
         keep_awake: state.prefs.keep_awake.unwrap_or(true),
@@ -736,15 +858,7 @@ fn rescan_runtimes(app: State<'_, App>) -> Result<()> {
     if state.active.is_some() {
         return Err("Stop the session before rescanning runtimes".into());
     }
-    let Engine {
-        games,
-        mock,
-        prefs,
-        adapters,
-        ..
-    } = &mut *state;
-    *adapters = Engine::detect(games, *mock, prefs);
-    Ok(())
+    state.refresh()
 }
 
 #[tauri::command]
@@ -772,7 +886,11 @@ fn rollback_runtime(app: State<'_, App>) -> Result<()> {
         .previous
         .clone()
         .ok_or("There is no previous runtime selection")?;
-    if let Some(error) = state.adapter(&previous)?.view(&state.games).launch_issue {
+    let adapter = state.adapter(&previous)?;
+    if let Some(error) = adapter
+        .view(&adapter.root, state.registry.accepted(&adapter.id))
+        .launch_issue
+    {
         return Err(error);
     }
     state.select(previous)
@@ -813,11 +931,12 @@ fn stop(app: State<'_, App>) -> Result<()> {
 #[tauri::command]
 fn gpu_capture(app: State<'_, App>) -> Result<()> {
     let state = engine(&app)?;
+    let adapter = state.adapter(&state.prefs.selected)?;
     state
         .active
         .as_ref()
         .ok_or("There is no capture session")?
-        .trigger_capture(&state.games)
+        .trigger_capture(&adapter.root)
 }
 
 #[tauri::command]
@@ -840,7 +959,9 @@ fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<storage::Backup>)> {
                     .collect(),
                 isolated: a.profile == "victory-hwrt" || a.opt_in || state.mock,
                 available: path.is_some(),
-                newest_save: path.as_deref().and_then(migration::newest_save),
+                newest_save: path
+                    .as_deref()
+                    .and_then(|path| migration::newest_save(path, &a.save_layout)),
                 inventory: path.and_then(|path| storage::inventory(&path).ok()),
             }
         })
@@ -878,15 +999,24 @@ async fn create_backup(app: State<'_, App>, profile: String) -> Result<storage::
 
 /// Resolves a migration's two profiles. Only an isolated candidate may receive saves, so the
 /// stable profile can never be a migration target.
-fn migration_profiles(state: &Engine, source: &str, target: &str) -> Result<(PathBuf, PathBuf)> {
-    let receives = state
+fn migration_profiles(
+    state: &Engine,
+    source: &str,
+    target: &str,
+) -> Result<(PathBuf, PathBuf, adapters::SaveLayout)> {
+    let receiver = state
         .adapters
         .iter()
-        .any(|adapter| adapter.profile == target && adapter.opt_in);
-    if source == target || !receives {
+        .find(|adapter| adapter.profile == target && adapter.opt_in)
+        .ok_or("Saves can only be added to a different, isolated candidate profile")?;
+    if source == target {
         return Err("Saves can only be added to a different, isolated candidate profile".into());
     }
-    Ok((state.profile(source)?, state.profile(target)?))
+    Ok((
+        state.profile(source)?,
+        state.profile(target)?,
+        receiver.save_layout.clone(),
+    ))
 }
 
 #[tauri::command]
@@ -895,8 +1025,8 @@ async fn plan_save_migration(
     source: String,
     target: String,
 ) -> Result<migration::Plan> {
-    let (from, to) = migration_profiles(&*engine(app.inner())?, &source, &target)?;
-    tauri::async_runtime::spawn_blocking(move || migration::plan(&from, &to).map_err(err))
+    let (from, to, layout) = migration_profiles(&*engine(app.inner())?, &source, &target)?;
+    tauri::async_runtime::spawn_blocking(move || migration::plan(&from, &to, &layout).map_err(err))
         .await
         .map_err(err)?
 }
@@ -911,14 +1041,14 @@ async fn migrate_saves(
     if confirmation != target {
         return Err("Confirm the target profile before migrating".into());
     }
-    let (data, from, to, locks) = {
+    let (data, from, to, layout, locks) = {
         let state = engine(app.inner())?;
-        let (from, to) = migration_profiles(&state, &source, &target)?;
-        (state.data.clone(), from, to, state.exclusive()?)
+        let (from, to, layout) = migration_profiles(&state, &source, &target)?;
+        (state.data.clone(), from, to, layout, state.exclusive()?)
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _locks = locks;
-        migration::migrate(&data, &from, &to, &target).map_err(err)
+        migration::migrate(&data, &from, &to, &target, &layout).map_err(err)
     })
     .await
     .map_err(err)?
@@ -962,7 +1092,7 @@ const CACHE_DETAILS_TTL: Duration = Duration::from_secs(300);
 
 #[tauri::command]
 async fn preflight(app: State<'_, App>) -> Result<Preflight> {
-    let (adapter, games, mock, memo, gpu) = {
+    let (adapter, game_directory, mock, memo, gpu) = {
         let state = engine(app.inner())?;
         let adapter = state.adapter(&state.prefs.selected)?.clone();
         let memo = state
@@ -972,7 +1102,7 @@ async fn preflight(app: State<'_, App>) -> Result<Preflight> {
             .map(|(_, details)| details.clone());
         (
             adapter,
-            state.games.clone(),
+            state.game_directory.clone(),
             state.mock,
             memo,
             state.gpu.clone(),
@@ -983,14 +1113,14 @@ async fn preflight(app: State<'_, App>) -> Result<Preflight> {
         let fresh = memo.is_none();
         let cache = memo.unwrap_or_else(|| {
             (!mock)
-                .then(|| preflight::cache_details(&games.join(&adapter.cache_root)))
+                .then(|| preflight::cache_details(&adapter.root.join(&adapter.cache_root)))
                 .flatten()
         });
-        let status = adapter.cache_status(&games);
+        let status = adapter.cache_status(&adapter.root);
         let devices = fs::read_to_string("/proc/bus/input/devices").ok();
         let meminfo = fs::read_to_string("/proc/meminfo").ok();
         let checks = vec![
-            preflight::game_files(&games, mock),
+            preflight::game_files(&adapter, &game_directory, mock),
             preflight::controller(devices.as_deref()),
             preflight::memory(meminfo.as_deref()),
             preflight::video_memory(gpu.as_ref()),
@@ -1139,7 +1269,7 @@ fn top_folder(path: &str) -> Option<&str> {
 
 #[tauri::command]
 async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
-    let (data, games, mut uses) = {
+    let (data, roots, uses) = {
         let state = engine(app.inner())?;
         let mut uses: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         let mut tag = |folder: &str, label: String| {
@@ -1167,12 +1297,16 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
             let mut scripts = vec![adapter.wrapper.as_str()];
             scripts.extend(adapter.recording.iter().map(|rec| rec.wrapper.as_str()));
             for script in scripts {
-                for folder in wrapper_references(&state.games.join(script)) {
+                for folder in wrapper_references(&adapter.path(script)) {
                     tag(&folder, adapter.name.clone());
                 }
             }
         }
-        (state.data.clone(), state.games.clone(), uses)
+        let mut roots = state.runtime_roots.clone();
+        if !roots.contains(&state.game_directory) {
+            roots.push(state.game_directory.clone());
+        }
+        (state.data.clone(), roots, uses)
     };
     tauri::async_runtime::spawn_blocking(move || {
         let mut seen = HashSet::new();
@@ -1213,24 +1347,32 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
         ];
         let updates = research::staged_usage(&data, &mut seen);
         let mut folders = vec![];
-        for entry in fs::read_dir(&games).map_err(err)?.flatten() {
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+        let mut seen_paths = HashSet::new();
+        for root in &roots {
+            let Ok(entries) = fs::read_dir(root) else {
                 continue;
             };
-            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                continue;
+            for entry in entries.flatten() {
+                let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    || !seen_paths.insert(entry.path())
+                {
+                    continue;
+                }
+                let usage = storage::disk_usage(&entry.path(), &mut seen);
+                folders.push(FolderUsage {
+                    path: entry.path().display().to_string(),
+                    bytes: usage.bytes,
+                    complete: usage.complete,
+                    uses: uses
+                        .get(&name)
+                        .map(|set| set.iter().cloned().collect())
+                        .unwrap_or_default(),
+                    name,
+                });
             }
-            let usage = storage::disk_usage(&entry.path(), &mut seen);
-            folders.push(FolderUsage {
-                path: entry.path().display().to_string(),
-                bytes: usage.bytes,
-                complete: usage.complete,
-                uses: uses
-                    .remove(&name)
-                    .map(|set| set.into_iter().collect())
-                    .unwrap_or_default(),
-                name,
-            });
         }
         folders.sort_by_key(|a| std::cmp::Reverse(a.bytes));
         Ok(DiskUsage {
@@ -1238,7 +1380,11 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
             data_path: data.display().to_string(),
             launcher,
             updates,
-            games_path: games.display().to_string(),
+            games_path: roots
+                .iter()
+                .map(|root| root.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
             games: folders,
         })
     })
@@ -1263,7 +1409,11 @@ async fn delete_staged_update(app: State<'_, App>, group: String, revision: Stri
 #[tauri::command]
 fn saved_benchmarks(app: State<'_, App>) -> Result<Vec<research::Benchmark>> {
     let state = engine(&app)?;
-    Ok(research::benchmarks(&state.games))
+    Ok(state
+        .runtime_roots
+        .iter()
+        .flat_map(|root| research::benchmarks(root))
+        .collect())
 }
 
 #[tauri::command]
@@ -1271,7 +1421,11 @@ fn saved_artifacts(app: State<'_, App>) -> Result<Vec<research::Artifact>> {
     let state = engine(&app)?;
     let archived: BTreeSet<String> =
         storage::json(&state.data.join("recordings.json")).unwrap_or_default();
-    let mut items = research::artifacts(&state.games);
+    let mut items: Vec<_> = state
+        .runtime_roots
+        .iter()
+        .flat_map(|root| research::artifacts(root))
+        .collect();
     for item in &mut items {
         item.archived = archived.contains(&item.id);
     }
@@ -1281,10 +1435,11 @@ fn saved_artifacts(app: State<'_, App>) -> Result<Vec<research::Artifact>> {
 #[tauri::command]
 fn archive_recording(app: State<'_, App>, id: String, archived: bool) -> Result<()> {
     let state = engine(&app)?;
-    if !research::artifacts(&state.games)
-        .iter()
-        .any(|artifact| artifact.id == id)
-    {
+    if !state.runtime_roots.iter().any(|root| {
+        research::artifacts(root)
+            .iter()
+            .any(|artifact| artifact.id == id)
+    }) {
         return Err("Recording is unavailable".into());
     }
     let path = state.data.join("recordings.json");
@@ -1334,10 +1489,11 @@ fn update_context(
     id: &str,
 ) -> Result<(adapters::Family, PathBuf, PathBuf, Tools, OperationLease)> {
     let state = engine(app)?;
+    let adapter = state.adapter(id)?;
     Ok((
-        state.adapter(id)?.family,
+        adapter.family,
         state.data.clone(),
-        state.games.clone(),
+        adapter.root.clone(),
         state.tools.clone(),
         state.exclusive()?,
     ))
@@ -1393,7 +1549,7 @@ async fn inspect_candidate(
         candidate.eligible = adapters::roster(mock).into_iter().any(|adapter| {
             adapter.family == family
                 && adapter.accepts_update(&revision, &candidate.sha256)
-                && (mock || adapter.view(&games).launch_issue.is_none())
+                && (mock || adapter.view(&games, None).launch_issue.is_none())
         });
         Ok(candidate)
     })
@@ -1442,6 +1598,106 @@ fn activate_candidate(
     let mut state = engine(&app)?;
     let family = state.adapter(&id)?.family;
     state.approve(family, &revision, &confirmation)
+}
+
+#[tauri::command]
+fn accept_runtime(app: State<'_, App>, id: String) -> Result<()> {
+    let mut state = engine(&app)?;
+    let digest = {
+        let adapter = state.adapter(&id)?;
+        adapters::hash_file(&adapter.path(&adapter.binary))
+            .map_err(|error| format!("Cannot read the runtime executable: {error}"))?
+    };
+    state.registry.accept(&id, &digest)
+}
+
+#[tauri::command]
+fn import_runtime(
+    app: State<'_, App>,
+    folder: String,
+    descriptor: Option<String>,
+) -> Result<String> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the session before importing a runtime".into());
+    }
+    let folder = PathBuf::from(folder);
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err("Choose an absolute path to an existing runtime folder".into());
+    }
+    let descriptor_path = descriptor
+        .map(PathBuf::from)
+        .unwrap_or_else(|| folder.join("vi-runtime.json"));
+    let mut adapter: Adapter = storage::json(&descriptor_path)
+        .map_err(|error| format!("Cannot read {}: {error}", descriptor_path.display()))?;
+    adapter.normalize();
+    if !storage::id(&adapter.id) {
+        return Err("The runtime descriptor has an invalid ID".into());
+    }
+    for relative in adapter.paths() {
+        let path = Path::new(relative);
+        if path.is_absolute()
+            || path
+                .components()
+                .any(|component| !matches!(component, std::path::Component::Normal(_)))
+        {
+            return Err(format!("Unsafe runtime path: {relative}"));
+        }
+    }
+    if !folder.join(&adapter.wrapper).is_file() && !folder.join(&adapter.binary).is_file() {
+        return Err("The folder does not contain the descriptor's wrapper or executable".into());
+    }
+    // Copy the descriptor bytes unchanged; nothing in the folder is executed.
+    let descriptors = state.config.join("runtimes");
+    storage::private_dir(&descriptors).map_err(err)?;
+    let destination = descriptors.join(format!("{}.json", adapter.id));
+    let mut source = storage::regular_file(&descriptor_path).map_err(err)?;
+    let mut target = tempfile::NamedTempFile::new_in(&descriptors).map_err(err)?;
+    std::io::copy(&mut source, &mut target).map_err(err)?;
+    target.as_file().sync_all().map_err(err)?;
+    target.persist_noclobber(&destination).map_err(|error| {
+        format!(
+            "A descriptor for {} already exists: {}",
+            adapter.id, error.error
+        )
+    })?;
+    state.refresh()?;
+    state.registry.select(&adapter.id, &folder)?;
+    state.refresh()?;
+    Ok(adapter.id)
+}
+
+#[tauri::command]
+fn select_installation(app: State<'_, App>, id: String, root: String) -> Result<()> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the session before changing an installation".into());
+    }
+    state.registry.select(&id, Path::new(&root))?;
+    state.refresh()
+}
+
+#[tauri::command]
+fn forget_installation(app: State<'_, App>, id: String) -> Result<()> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the session before changing the registry".into());
+    }
+    state.registry.forget(&id)?;
+    state.refresh()
+}
+
+fn run_legacy_import(source: &Path) -> Result<()> {
+    let home = crate::platform::home_dir().ok_or("Cannot determine the home directory")?;
+    let paths = AppPaths::resolve(&home, false);
+    let host = HostConfig::load(&paths.host_config())?;
+    let roots = host.runtime_roots(&home);
+    let source_config = std::env::var_os("VI_LEGACY_CONFIG_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::platform::config_home(&home).join(crate::platform::APP_DIR));
+    let report = importer::import(source, &paths.data, &source_config, &paths.config, &roots)?;
+    println!("{}", serde_json::to_string_pretty(&report).map_err(err)?);
+    Ok(())
 }
 
 fn run_mock_smoke() -> Result<()> {
@@ -1579,6 +1835,13 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Some("--mock-smoke") => return run_mock_smoke(),
+        Some("--import-legacy") => {
+            let source = args
+                .next()
+                .ok_or("--import-legacy needs a source data directory")?;
+            run_legacy_import(Path::new(&source))?;
+            return Ok(());
+        }
         Some(host::HOLD_FLAG) => {
             host::hold_until_exit(&args.next().unwrap_or_default());
             return Ok(());
@@ -1650,6 +1913,10 @@ fn main() -> Result<()> {
             import_cnf_telemetry,
             select_runtime,
             rollback_runtime,
+            accept_runtime,
+            import_runtime,
+            select_installation,
+            forget_installation,
             save_settings,
             launch,
             stop,
@@ -1793,25 +2060,35 @@ mod tests {
             selected: "victory-final".into(),
             ..Preferences::default()
         };
-        let detected = Engine::detect(&games, false, &mut prefs);
+        let temp = tempfile::tempdir().unwrap();
+        let (detected, _) = Engine::detect(
+            std::slice::from_ref(&games),
+            temp.path(),
+            temp.path(),
+            false,
+            &mut prefs,
+        )
+        .unwrap();
+        let mut ids: Vec<_> = detected.iter().map(|a| a.id.as_str()).collect();
+        ids.sort_unstable();
         assert_eq!(
-            detected.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(),
+            ids,
             [
                 "cnf-v117-amd",
-                "victory-hwrt",
                 "cnf-v118-stream",
                 "cnf-v123-amd",
-                "cnf-v124-amd"
+                "cnf-v124-amd",
+                "victory-hwrt"
             ]
         );
         assert_eq!(prefs.selected, "cnf-v117-amd");
         for adapter in &detected {
-            let view = adapter.view(&games);
+            let view = adapter.view(&adapter.root, None);
             assert_eq!(view.hash.as_deref(), Some(view.expected_hash));
             assert_eq!(view.launch_issue, None);
             assert_eq!(view.cache, "Present");
             assert!(!view.shader_preparation && !view.capture && !view.benchmark);
-            let save = storage::checked_dir(&games, Path::new(&adapter.save_path)).unwrap();
+            let save = storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).unwrap();
             let inventory = storage::inventory(&save).unwrap();
             assert!(inventory.files > 0);
             println!(
@@ -1917,7 +2194,14 @@ mod tests {
         let migrate = |old: Settings| {
             let mut prefs = Preferences::default();
             prefs.settings.insert(adapter.id.clone(), old);
-            Engine::detect(games.path(), false, &mut prefs);
+            Engine::detect(
+                &[games.path().to_path_buf()],
+                games.path(),
+                games.path(),
+                false,
+                &mut prefs,
+            )
+            .unwrap();
             assert_eq!(prefs.version, PREFERENCES_VERSION);
             assert!(adapter.validate(&prefs.settings[&adapter.id]).is_ok());
             prefs.settings.remove(&adapter.id).unwrap()
@@ -1942,6 +2226,51 @@ mod tests {
     }
 
     #[test]
+    fn a_user_descriptor_registers_a_fixture_runtime_without_code_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let runtime = home.join("runtimes/fixture");
+        fs::create_dir_all(runtime.join("fixture-runtime")).unwrap();
+        fs::write(
+            runtime.join("fixture-runtime/wrap.sh"),
+            b"#!/bin/bash\nexit 0\n",
+        )
+        .unwrap();
+        let manifest = serde_json::json!({
+            "version": 2, "id": "fixture-runtime", "family": "Cnf", "name": "Fixture runtime",
+            "revision": "1.0", "provenance": "test fixture", "wrapper": "fixture-runtime/wrap.sh",
+            "wrapperHash": "", "binary": "fixture-runtime/game.exe", "binaryHash": "",
+            "cacheRoot": "fixture-runtime/cache", "cacheCompatibility": "fixture",
+            "profile": "fixture", "savePath": "fixture-runtime/saves",
+            "modes": [{"id": "default", "output": "1920x1080", "internal": "1280x720",
+                       "upscaler": "none", "quality": "Fixed", "frameGeneration": "Off"}],
+            "presets": {"Balanced": "default"},
+            "options": [], "marker": null, "rayTracing": null, "shaderSet": null,
+            "recording": null, "benchmark": null, "shaderPreparation": null, "updateReview": null
+        });
+        fs::create_dir_all(home.join("config/runtimes")).unwrap();
+        fs::write(
+            home.join("config/runtimes/fixture.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            home.join("config/host.json"),
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, runtime.display()),
+        )
+        .unwrap();
+        let state = test_engine(home, home.join("data"), false).unwrap();
+        let fixture = state
+            .adapters
+            .iter()
+            .find(|adapter| adapter.id == "fixture-runtime")
+            .unwrap();
+        assert_eq!(fixture.root, runtime);
+        assert_eq!(fixture.trust, Trust::User);
+        assert_eq!(fixture.origin, Origin::External);
+    }
+
+    #[test]
     fn configured_runtime_root_replaces_the_home_games_default() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
@@ -1952,14 +2281,21 @@ mod tests {
             b"fixture",
         )
         .unwrap();
+        let game = home.join("game-data");
+        fs::create_dir_all(&game).unwrap();
         fs::create_dir_all(home.join("config")).unwrap();
         fs::write(
             home.join("config/host.json"),
-            format!(r#"{{"runtimeRoot":"{}"}}"#, runtime.display()),
+            format!(
+                r#"{{"runtimeRoots":["{}"],"gameDirectory":"{}"}}"#,
+                runtime.display(),
+                game.display()
+            ),
         )
         .unwrap();
         let state = test_engine(home, home.join("data"), false).unwrap();
-        assert_eq!(state.games, runtime);
+        assert_eq!(state.runtime_roots, vec![runtime.clone()]);
+        assert_eq!(state.game_directory, game);
         assert!(
             state
                 .adapters
@@ -2020,7 +2356,7 @@ mod tests {
         let data = root.path().join("app");
         let mut state = test_engine(root.path(), data.clone(), true).unwrap();
         assert!(
-            adapters::discover(&state.games)
+            adapters::discover(&state.runtime_roots[0])
                 .iter()
                 .any(|item| item.name == "larp-amd")
         );
@@ -2033,7 +2369,7 @@ mod tests {
             family,
             wrong_revision,
             &data,
-            &state.games,
+            &state.runtime_roots[0],
             &Tools::default(),
         )
         .unwrap();
@@ -2054,8 +2390,14 @@ mod tests {
         let family = adapters::Family::Mock;
         research::stage(family, rev, &data, &Tools::default()).unwrap();
         research::prepare(family, rev, &data).unwrap();
-        let candidate =
-            builder::build(family, rev, &data, &state.games, &Tools::default()).unwrap();
+        let candidate = builder::build(
+            family,
+            rev,
+            &data,
+            &state.runtime_roots[0],
+            &Tools::default(),
+        )
+        .unwrap();
         assert!(state.select("mock-candidate".into()).is_err());
         assert!(state.approve(family, rev, "wrong hash").is_err());
         state.approve(family, rev, &candidate.sha256).unwrap();

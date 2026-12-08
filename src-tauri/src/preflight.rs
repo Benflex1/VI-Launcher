@@ -110,20 +110,30 @@ pub fn controllers(devices: &str) -> Vec<String> {
     found
 }
 
-pub fn game_files(games: &Path, mock: bool) -> Check {
+pub fn game_files(adapter: &Adapter, game_directory: &Path, mock: bool) -> Check {
     let (state, detail) = if mock {
         (State::Ok, "Synthetic runtime".to_owned())
+    } else if adapter.required_files.is_empty() {
+        (State::Ok, "No required game files declared".to_owned())
     } else {
-        let missing: Vec<_> = ["game_scarlett_master.exe", "shaders.rpf"]
-            .into_iter()
-            .filter(|file| !games.join("GTA6-Build").join(file).is_file())
+        let missing: Vec<_> = adapter
+            .required_files
+            .iter()
+            .filter(|file| !game_directory.join(file.as_str()).is_file())
             .collect();
         if missing.is_empty() {
-            (State::Ok, "GTA6-Build is in place".to_owned())
+            (State::Ok, "Required game files are in place".to_owned())
         } else {
             (
                 State::Fail,
-                format!("Missing from GTA6-Build: {}", missing.join(", ")),
+                format!(
+                    "Missing from the game directory: {}",
+                    missing
+                        .iter()
+                        .map(|file| file.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             )
         }
     };
@@ -321,15 +331,19 @@ B: KEY=1f0000 0 0 0 0
 
     #[test]
     fn game_files_fail_when_either_file_is_missing() {
+        let adapter = crate::adapters::roster(false).remove(0);
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("GTA6-Build")).unwrap();
         fs::write(dir.path().join("GTA6-Build/shaders.rpf"), b"x").unwrap();
-        let check = game_files(dir.path(), false);
+        let check = game_files(&adapter, dir.path(), false);
         assert_eq!(check.state, State::Fail);
         assert!(check.detail.contains("game_scarlett_master.exe"));
         fs::write(dir.path().join("GTA6-Build/game_scarlett_master.exe"), b"x").unwrap();
-        assert_eq!(game_files(dir.path(), false).state, State::Ok);
-        assert_eq!(game_files(&dir.path().join("none"), true).state, State::Ok);
+        assert_eq!(game_files(&adapter, dir.path(), false).state, State::Ok);
+        assert_eq!(
+            game_files(&adapter, &dir.path().join("none"), true).state,
+            State::Ok
+        );
     }
 
     #[test]

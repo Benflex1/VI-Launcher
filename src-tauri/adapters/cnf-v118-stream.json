@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "cnf-v118-stream",
   "family": "Cnf",
   "name": "CNF v1.1.8-stream",
@@ -189,5 +189,18 @@
   "experimental": true,
   "optIn": true,
   "detailedTiming": true,
-  "requires": ["wayland", "audio", "systemd", "gpu", "ntsync", "bubblewrap", "proton"]
+  "requires": ["wayland", "systemd", "gpu", "ntsync", "bubblewrap", "proton"],
+  "release": "1.1.8-stream",
+  "optionGroups": [
+    { "id": "display", "label": "Display", "options": ["display", "fps"] },
+    { "id": "rendering", "label": "Rendering", "options": ["fg-generator", "console", "exposure"] },
+    { "id": "compatibility", "label": "Memory and compatibility", "options": ["sparse", "alias", "stream-budget", "present-timing"] }
+  ],
+  "requiredFiles": [
+    "GTA6-Build/game_scarlett_master.exe",
+    "GTA6-Build/shaders.rpf"
+  ],
+  "saveLayout": { "namespace": "7952987A/saves", "versioning": "numbered" },
+  "telemetry": ["cnf-v1"],
+  "launchProfile": "cnf"
 }

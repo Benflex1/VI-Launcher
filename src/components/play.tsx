@@ -151,6 +151,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
         <details className="health"><summary>Host checks <ChevronRight size={14} /></summary>
           <p title="Selected GPU"><Cpu size={14} />{setup.gpuName ?? 'No GPU memory counters'}<span>GPU</span></p>
           <p title={setup.runtimeRoot}><HardDrive size={14} />{setup.runtimeRoot}<span>Runtime folder</span></p>
+          {setup.gameDirectory !== setup.runtimeRoot && <p title={setup.gameDirectory}><HardDrive size={14} />{setup.gameDirectory}<span>Game folder</span></p>}
           {setup.health.map(cap => <p key={cap.id} title={cap.detail}>{cap.available ? <Check size={14} /> : <Square size={12} />}{cap.label}<span>{cap.available ? 'Available' : 'Missing'}{required.has(cap.id) ? ' · required' : ''}</span></p>)}
         </details>
       </section>

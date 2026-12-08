@@ -11,8 +11,12 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostConfig {
-    /// Runtime installation root. Defaults to `~/Games` for compatibility.
+    /// Single runtime root kept for compatibility with the first host.json.
     pub runtime_root: Option<PathBuf>,
+    /// Ordered runtime installation roots. Falls back to `runtime_root` or `~/Games`.
+    pub runtime_roots: Vec<PathBuf>,
+    /// Where game files live, when different from the runtime roots.
+    pub game_directory: Option<PathBuf>,
     /// Proton/compatibility tool directory override.
     pub proton: Option<PathBuf>,
     /// Preferred GPU: PCI slot, render node name, vendor or a name fragment.
@@ -50,6 +54,12 @@ impl HostConfig {
         if let Some(root) = &self.runtime_root {
             absolute("runtimeRoot", root)?;
         }
+        for root in &self.runtime_roots {
+            absolute("runtimeRoots", root)?;
+        }
+        if let Some(game) = &self.game_directory {
+            absolute("gameDirectory", game)?;
+        }
         if let Some(proton) = &self.proton {
             absolute("proton", proton)?;
         }
@@ -59,10 +69,24 @@ impl HostConfig {
         Ok(())
     }
 
-    pub fn runtime_root(&self, home: &Path) -> PathBuf {
-        self.runtime_root
-            .clone()
-            .unwrap_or_else(|| home.join("Games"))
+    /// Ordered runtime roots. `runtimeRoot` is honored for older configs.
+    pub fn runtime_roots(&self, home: &Path) -> Vec<PathBuf> {
+        if !self.runtime_roots.is_empty() {
+            return self.runtime_roots.clone();
+        }
+        if let Some(root) = &self.runtime_root {
+            return vec![root.clone()];
+        }
+        vec![home.join("Games")]
+    }
+
+    pub fn game_directory(&self, home: &Path) -> PathBuf {
+        self.game_directory.clone().unwrap_or_else(|| {
+            self.runtime_roots(home)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| home.join("Games"))
+        })
     }
 }
 
@@ -81,7 +105,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = HostConfig::load(&dir.path().join(crate::paths::HOST_CONFIG)).unwrap();
         assert_eq!(
-            config.runtime_root(Path::new("/home/p")),
+            config.runtime_roots(Path::new("/home/p")),
+            vec![PathBuf::from("/home/p/Games")]
+        );
+        assert_eq!(
+            config.game_directory(Path::new("/home/p")),
             PathBuf::from("/home/p/Games")
         );
         assert!(config.tools.is_empty());
@@ -97,8 +125,8 @@ mod tests {
         );
         let config = HostConfig::load(&dir.path().join(crate::paths::HOST_CONFIG)).unwrap();
         assert_eq!(
-            config.runtime_root(Path::new("/home/p")),
-            PathBuf::from("/srv/games")
+            config.runtime_roots(Path::new("/home/p")),
+            vec![PathBuf::from("/srv/games")]
         );
         assert_eq!(config.execution, ExecutionMode::Managed);
         assert_eq!(config.tools["bwrap"], PathBuf::from("/opt/bwrap"));
