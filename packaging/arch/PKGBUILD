@@ -30,7 +30,9 @@ sha256sums=('88aa6cea0da90af28b54304df2f9700eaabbbca387282715db01b72fa2bf9401')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
-  # rustup is a makedepend; install the toolchain pinned by rust-toolchain.toml.
+  # rustup is a makedepend; install the toolchain pinned by rust-toolchain.toml
+  # and expose it for cargo, which makepkg may invoke outside the builder's shell.
+  export PATH="$HOME/.cargo/bin:$PATH"
   rustup toolchain install --profile minimal
   npm ci --no-audit --no-fund
   npm run tauri build -- --no-bundle
