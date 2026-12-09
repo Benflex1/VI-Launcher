@@ -4,6 +4,8 @@ version = "0.5.0-alpha.1"
 description = "Linux desktop launcher for compatibility runtimes"
 edition = "2024"
 license = "MPL-2.0"
+repository = "https://github.com/Benflex1/VI-Launcher"
+homepage = "https://github.com/Benflex1/VI-Launcher"
 rust-version = "1.98"
 
 [build-dependencies]

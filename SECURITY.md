@@ -7,9 +7,11 @@ development line; older packaged versions may not receive updates.
 
 ## Reporting a vulnerability
 
-Please report security issues privately, not in a public issue. Use the
-repository's private security advisory channel when one exists, or contact the
-maintainer through the private address listed in the repository profile.
+Please report security issues privately, not in a public issue. Use GitHub's
+private security advisory channel for this repository
+(https://github.com/Benflex1/VI-Launcher/security/advisories/new). If advisories
+are unavailable, open an issue asking for a private contact channel without
+disclosing details.
 
 Include the version or commit, your distribution and desktop session, the
 steps to reproduce, and the impact. You will get an acknowledgement and a

@@ -1,7 +1,9 @@
 # Third-party notices
 
 VI Launcher itself is licensed under the Mozilla Public License 2.0
-(`LICENSE`), pending owner approval before publication.
+(`LICENSE`). The project owner approved this license for the v0.5.0-alpha.1
+release. Project artwork and icons are AI-generated for this project by the
+owner and released under the same license; see `docs/ASSETS.md`.
 
 This file lists the direct third-party dependencies and their licenses. Exact
 versions are pinned in `src-tauri/Cargo.lock` and `package-lock.json`; the

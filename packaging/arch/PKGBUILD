@@ -1,9 +1,10 @@
-# Maintainer: VI Launcher maintainers
+# Maintainer: Benflex <83509294+Benflex1@users.noreply.github.com>
 # Release PKGBUILD. The source tarball is produced by
 # scripts/make-release-tarball.sh from the tagged commit and published next to
 # this package. packaging/arch is excluded from the tarball, so this checksum is
 # not circular.
 pkgname=vi-launcher
+url='https://github.com/Benflex1/VI-Launcher'
 pkgver=0.5.0_alpha.1
 pkgrel=1
 pkgdesc='Independent desktop launcher and runtime manager for compatibility runtimes'

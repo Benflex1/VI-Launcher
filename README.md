@@ -195,5 +195,6 @@ effect.
 ## License
 
 VI Launcher is licensed under the Mozilla Public License 2.0. See
-[LICENSE](LICENSE). The license choice is pending the owner's approval before
-publication.
+[LICENSE](LICENSE). The project owner approved this license for the
+v0.5.0-alpha.1 release. Project artwork and icons are covered by the same
+license; see [docs/ASSETS.md](docs/ASSETS.md).

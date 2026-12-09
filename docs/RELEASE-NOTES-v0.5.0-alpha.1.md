@@ -79,6 +79,7 @@ See [INSTALL.md](INSTALL.md). Verify `SHA256SUMS` before running any artifact.
 
 ## License
 
-MPL-2.0. Third-party notices and font licenses are included with the package.
-Artwork provenance and the final license choice require owner confirmation
-before publication.
+MPL-2.0, approved by the project owner for this release. Project artwork and
+icons are AI-generated for this project and released under the same license.
+Third-party notices and font licenses are included with the package; see
+`docs/ASSETS.md` and `THIRD-PARTY-NOTICES.md`.

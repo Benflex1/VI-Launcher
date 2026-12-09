@@ -3,6 +3,14 @@
   "version": "0.5.0-alpha.1",
   "private": true,
   "license": "MPL-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Benflex1/VI-Launcher.git"
+  },
+  "homepage": "https://github.com/Benflex1/VI-Launcher",
+  "bugs": {
+    "url": "https://github.com/Benflex1/VI-Launcher/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=22.12"
