@@ -64,7 +64,11 @@ jobs:
 
   appimage:
     name: AppImage
-    runs-on: ubuntu-24.04
+    # Build on the oldest supported LTS so the bundled WebKitGTK libraries do
+    # not require a newer glibc than the release baseline (Ubuntu 22.04 =
+    # glibc 2.35). Building on 24.04 produced an AppImage that failed on
+    # Debian 12 and Ubuntu 24.04 due to GLIBC_2.38+ symbols.
+    runs-on: ubuntu-22.04
     needs: verify
     steps:
       - uses: actions/checkout@v4

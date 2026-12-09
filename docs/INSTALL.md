@@ -14,9 +14,13 @@ chmod +x vi-launcher-0.5.0-alpha.1-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
-`--appimage-extract-and-run`. The AppImage bundles GTK/WebKit libraries but uses
-the host graphics driver, audio stack, desktop portal and WebKit data. It is not
-a self-contained runtime environment.
+`--appimage-extract-and-run`. The AppImage is built on Ubuntu 22.04 (glibc 2.35
+baseline) and bundles GTK/WebKit libraries, but it still needs the host's normal
+GTK 3 runtime dependencies: X11 or Wayland client libraries, OpenGL/EGL/GBM,
+fontconfig, freetype, harfbuzz, fribidi, expat, xcb and the graphics driver. It
+also uses the host audio stack, desktop portal and WebKit data. It is not a
+self-contained runtime environment and is not intended for a bare server or a
+slim container without a desktop graphics stack.
 
 Requirements: Linux x86_64 with a Wayland or X11 session, GTK 3 and WebKitGTK
 4.1 (bundled in the AppImage), `librsvg`, OpenSSL, and a runtime you install
