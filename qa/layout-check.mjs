@@ -90,50 +90,58 @@ function send(method, params = {}) {
 await send('Page.enable')
 await send('Runtime.enable')
 await send('Page.navigate', { url })
-await sleep(1200)
+await sleep(1000)
+await send('Runtime.evaluate', { expression: 'document.fonts && document.fonts.ready', awaitPromise: true })
 
 const results = []
 let failures = 0
 
+const measureExpr = `(() => {
+  const q = s => document.querySelector(s);
+  const rect = el => { const r = el.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}; };
+  const intersects = (a,b) => a.x < b.right - 0.5 && a.right > b.x + 0.5 && a.y < b.bottom - 0.5 && a.bottom > b.y + 0.5;
+  const topbar = rect(q('#topbar'));
+  const nav = rect(q('#nav'));
+  const end = rect(q('.topbar-end'));
+  const buttons = [...document.querySelectorAll('#nav > button')];
+  const rects = buttons.map(b => ({ text: b.textContent.trim(), ...rect(b) }));
+  const visible = rects.filter(b => b.w > 0 && b.h > 0);
+  const navEnds = buttons.map(b => ({ text: b.textContent.trim(), styles: getComputedStyle(b) }));
+  const overlap = intersects(nav, end) || visible.some(b => intersects(b, end));
+  const clipped = visible.some(b => b.right > nav.right + 1 || b.x < nav.x - 1 || b.y < topbar.y - 1 || b.bottom > topbar.bottom + 1);
+  const singleRow = visible.every(b => Math.abs(b.y - visible[0].y) < 1 && Math.abs(b.h - visible[0].h) < 1);
+  const docW = document.documentElement.scrollWidth;
+  const winW = window.innerWidth;
+  return { docW, winW, topbarH: topbar.h, nav, end, overlap, clipped, singleRow,
+    count: buttons.length, visibleCount: visible.length,
+    buttons: rects.map(b => ({ text: b.text, x: Math.round(b.x), right: Math.round(b.right), w: Math.round(b.w) })) };
+})()`
+
+async function measure() {
+  const { result } = await send('Runtime.evaluate', { returnByValue: true, expression: measureExpr })
+  return result.value
+}
+
 for (const { w, h, label } of widths) {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: false })
-  await sleep(500)
-  const { result } = await send('Runtime.evaluate', {
-    returnByValue: true,
-    expression: `(() => {
-      // Reset to all-inline full labels so measurement starts from layout's
-      // full-width decision, then run the responsive simulation.
-      document.querySelectorAll('#nav button:not(.nav-overflow-trigger)').forEach(b => { b.style.display=''; })
-      window.__layout && window.__layout();
-      const q = s => document.querySelector(s);
-      const rect = el => { const r = el.getBoundingClientRect(); return {x:r.x,y:r.y,w:r.width,h:r.height,right:r.right,bottom:r.bottom}; };
-      const topbar = rect(q('#topbar'));
-      const nav = rect(q('#nav'));
-      const end = rect(q('.topbar-end'));
-      const buttons = [...document.querySelectorAll('#nav button:not(.nav-overflow-trigger)')];
-      const visible = buttons.filter(b => b.style.display !== 'none').map(b => ({ text: b.textContent.trim(), ...rect(b) }));
-      const overflow = q('#overflow');
-      const overflowVisible = overflow && !overflow.hidden;
-      const docW = document.documentElement.scrollWidth;
-      const overlap = visible.some(b => b.right > end.x + 1 && b.x < end.right - 1 && b.bottom > end.y + 1 && b.y < end.bottom - 1) && end.w > 0;
-      const clipped = visible.some(b => b.right > nav.right + 1 || b.x < nav.x - 1);
-      const allReachable = buttons.length === 7;
-      return { width: ${w}, label: '${label}', docW, winW: window.innerWidth, topbar, nav, end,
-        visibleCount: visible.length, overflowVisible, overlap, clipped, allReachable,
-        visibleTitles: visible.map(v => v.text) };
-    })()`,
-  })
-  const m = result.value
+  await sleep(350)
+  const first = await measure()
+  await sleep(250)
+  const second = await measure()
+  const stable = JSON.stringify(first) === JSON.stringify(second)
+  const m = second
   const problems = []
   if (m.docW > m.winW + 1) problems.push(`horizontal overflow ${m.docW} > ${m.winW}`)
   if (m.overlap) problems.push('nav overlaps right cluster')
-  if (m.clipped) problems.push('nav item clipped outside nav bounds')
-  if (!m.allReachable) problems.push('expected 7 nav buttons')
-  if (m.visibleCount === 0 && !m.overflowVisible) problems.push('no reachable navigation')
+  if (m.clipped) problems.push('nav item clipped outside nav/header')
+  if (m.count !== 7) problems.push(`expected 7 nav buttons, got ${m.count}`)
+  if (m.visibleCount !== 7) problems.push(`only ${m.visibleCount}/7 nav items visible`)
+  if (!m.singleRow) problems.push('nav is not a single row')
+  if (!stable) problems.push('layout changed between measurements (oscillation)')
   const ok = problems.length === 0
   if (!ok) failures++
-  results.push({ ...m, problems, ok })
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label.padEnd(8)} ${w}px  visible=${m.visibleCount} overflow=${m.overflowVisible} docW=${m.docW}${problems.length ? '  -> ' + problems.join('; ') : ''}`)
+  results.push({ width: w, label, ...m, stable, problems, ok })
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label.padEnd(16)} ${w}px  nav=${Math.round(m.nav.w)} end=${Math.round(m.end.w)} visible=${m.visibleCount} stable=${stable} docW=${m.docW}${problems.length ? '  -> ' + problems.join('; ') : ''}`)
 }
 
 await send('Emulation.clearDeviceMetricsOverride')

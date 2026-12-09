@@ -793,76 +793,67 @@ kbd {
 
 /* ───────── Responsive ───────── */
 
-/* Reserve stable grid tracks: brand | nav | status+controls. The nav never
-   overlaps the right cluster; items compact to icons and then overflow. */
-.topbar { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; }
-nav { overflow: visible; }
-.topbar-end { flex-shrink: 0; }
+/* Single-row header, deterministic flex:
+   brand (shrinkable) | nav (never shrinks) | status + window controls (reserved).
+   There is no JS measurement, no overflow menu and no wrapping. Breakpoints
+   compact branding, spacing and status before the nav switches to icon-only,
+   and the thresholds are chosen so all seven pages always fit inline. */
+.topbar {
+  display: flex;
+  align-items: center;
+  grid-template-columns: none;
+  gap: clamp(12px, 1.6vw, 28px);
+  padding: 0 clamp(12px, 2vw, 32px);
+}
+.brand { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.brand > div { min-width: 0; }
+.brand strong, .brand span { overflow: hidden; text-overflow: ellipsis; }
+nav { flex: 0 0 auto; flex-wrap: nowrap; justify-content: flex-start; overflow: visible; }
+nav button { flex: 0 0 auto; }
+.topbar-end { flex: 0 0 auto; margin-left: auto; gap: 8px; }
+.window-controls { flex: 0 0 auto; }
+.tray-button { flex: 0 0 auto; }
 
-/* Icon-only compact navigation (driven by measured available width). */
-nav[data-compact="true"] button span {
-  position: absolute; width: 1px; height: 1px; overflow: hidden;
-  clip-path: inset(50%); white-space: nowrap;
-}
-nav[data-compact="true"] button { padding: 0 13px; }
-
-/* Overflow "more pages" menu */
-.nav-overflow { position: relative; display: flex; align-items: stretch; }
-.nav-overflow-trigger {
-  display: flex; align-items: center; justify-content: center;
-  width: 46px; padding: 0; color: var(--color-muted); position: relative;
-}
-.nav-overflow-trigger:hover, .nav-overflow-trigger.active { color: #fff; }
-.nav-overflow-trigger.active::after {
-  content: ''; position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px;
-  border-radius: 2px 2px 0 0; background: var(--vice-x);
-}
-.nav-overflow-menu {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 50;
-  min-width: 180px; padding: 6px; display: grid; gap: 2px;
-  background: var(--glass-strong); border: 1px solid var(--line-strong);
-  border-radius: var(--r-md); box-shadow: var(--shadow); backdrop-filter: var(--glass-blur);
-}
-.nav-overflow-menu button {
-  display: flex; align-items: center; gap: 10px; width: 100%;
-  padding: 9px 12px; border-radius: var(--r-sm); color: var(--color-muted);
-  font-size: 13px; font-weight: 600; white-space: nowrap; text-align: left;
-}
-.nav-overflow-menu button:hover, .nav-overflow-menu button.active {
-  color: #fff; background: #ffffff14;
-}
-.nav-overflow-menu button svg { flex-shrink: 0; }
-
-@media (max-width: 1280px) {
+/* Full labels -> tighter chrome -> icon-only before the nav could overflow. */
+@media (max-width: 1439px) {
   .host-chip > div { display: none; }
   .host-chip { gap: 0; }
-}
-@media (max-width: 1180px) {
   .live-chip span { display: none; }
-  .live-chip { padding: 0 9px; }
+  .topbar { gap: 18px; }
+  nav button { padding: 0 12px; }
+  nav button::after { left: 12px; right: 12px; }
 }
-@media (max-width: 1020px) {
+@media (max-width: 1279px) {
+  .brand span { display: none; }
+}
+@media (max-width: 1199px) {
+  .brand > div:last-child { display: none; }
   nav button { padding: 0 11px; }
   nav button::after { left: 11px; right: 11px; }
-  .brand span { display: none; }
+}
+@media (max-width: 1149px) {
+  /* Icon-only navigation; labels stay in the DOM for screen readers and the
+     existing title tooltips provide hover help. All seven remain inline. */
+  nav button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  nav button { padding: 0 13px; }
+}
+@media (max-width: 1020px) {
   .metrics-grid { grid-template-columns: repeat(3, 1fr); }
   .play-bottom { grid-template-columns: 1fr 1fr; }
   .stat-strip > div { padding-inline: 12px; }
   .stat-strip span { letter-spacing: .06em; }
   .stat-strip strong { font-size: clamp(18px, 2.4vw, 24px); }
 }
-@media (max-width: 900px) {
-  /* CSS fallback if measurement has not compacted yet: icon-only + tooltips. */
-  nav button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  nav button { padding: 0 13px; }
+@media (max-width: 899px) {
+  .live-chip { padding: 0 8px; }
+  .live-chip b { display: none; }
+  .topbar-end { gap: 6px; }
   .update-workflow { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .session-row { flex-wrap: wrap; }
   .session-row > div:nth-of-type(2) { flex-basis: 100%; }
 }
 @media (max-width: 780px) {
   body { min-width: 0; }
-  .brand > div:last-child { display: none; }
-  .live-chip { display: none; }
   .content { padding: 22px 16px 40px; gap: 16px; }
   .launch-field { padding: 14px; }
   .hero { min-height: 340px; }
@@ -875,6 +866,7 @@ nav[data-compact="true"] button { padding: 0 13px; }
   .launch-bar, .play-bottom, .update-workflow, .telemetry-charts { grid-template-columns: 1fr; }
   .launch-field + .launch-field { border-left: 0; border-top: 1px solid var(--line); }
   nav button { padding: 0 9px; }
+  .brand-mark { font-size: 24px; }
   .page-header { flex-wrap: wrap; }
   .setting-row .select-wrap { max-width: 45%; }
   .facts { grid-template-columns: 1fr; }

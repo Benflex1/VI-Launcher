@@ -9,7 +9,6 @@ import { RuntimesPage, SavesPage, UpdatesPage } from './components/library'
 import { DiagnosticsPage } from './components/diagnostics'
 import { SettingsPage } from './components/settings'
 import { OnboardingView } from './components/onboarding'
-import { OverflowMenu, useResponsiveNav } from './lib/responsiveNav'
 import { duration, Empty, Header, Notice, resolvePreset } from './components/shared'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/archivo/wdth.css'
@@ -117,8 +116,6 @@ function App() {
   const settings = runtime ? setup?.prefs.settings[runtime.id] : undefined
   useEffect(() => { setDraft(settings) }, [settings])
 
-  const { navRef, itemRefs, compact, visibleCount } = useResponsiveNav(pages)
-
   const run = async (action: () => Promise<void>, label?: string) => {
     if (busy.current) return
     busy.current = true
@@ -159,27 +156,19 @@ function App() {
         <div className="brand-mark" aria-hidden>VI</div>
         <div><strong>Launcher</strong><span>Xbox Series runtimes</span></div>
       </div>
-      <nav ref={navRef} aria-label="Launcher pages" data-compact={compact || undefined}>
-        {pages.slice(0, visibleCount).map(({ title, icon: Icon }, index) => (
+      <nav aria-label="Launcher pages">
+        {pages.map(({ title, icon: Icon }, index) => (
           <button
             key={title}
-            ref={el => { itemRefs.current[index] = el }}
             type="button"
             onClick={() => setPage(title)}
             title={`${title} · Alt+${index + 1}`}
             aria-keyshortcuts={`Alt+${index + 1}`}
             aria-current={page === title ? 'page' : undefined}
-            className={compact ? 'icon-only' : undefined}
           >
             <Icon size={17} strokeWidth={1.9} /><span>{title}</span>
           </button>
         ))}
-        <OverflowMenu
-          items={pages}
-          startIndex={visibleCount}
-          current={page}
-          onSelect={title => setPage(title as Page)}
-        />
       </nav>
       <div className="topbar-end">
         {status.active && <button type="button" className="live-chip" onClick={() => setPage(page === 'Play' ? 'Diagnostics' : 'Play')}
