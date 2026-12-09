@@ -1,8 +1,9 @@
 name: Release candidate
 
-# Builds release-candidate artifacts only. It does not create a GitHub release,
-# push tags or upload anywhere except the workflow artifact store. Publication is
-# a separate, owner-approved step.
+# Builds and verifies release artifacts. It does not create a GitHub release or
+# upload release assets; publication is a separate, owner-approved step using
+# the locally verified artifacts. No dependency on GitHub Actions artifact
+# storage.
 on:
   workflow_dispatch:
   push:
@@ -11,7 +12,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 env:
   CARGO_TERM_COLOR: always
@@ -60,12 +60,8 @@ jobs:
           version=$(node -p "require('../../package.json').version")
           name="vi-launcher-${version//-/_}.tar.gz"
           echo "$expected  ../../release-artifacts/$name" | sha256sum -c -
-      - uses: actions/upload-artifact@v4
-        with:
-          name: source-tarball
-          path: |
-            release-artifacts/vi-launcher-*.tar.gz
-            release-artifacts/vi-launcher-*.tar.gz.sha256
+      - name: Print source checksum
+        run: sha256sum release-artifacts/vi-launcher-*.tar.gz
 
   appimage:
     name: AppImage
@@ -93,10 +89,8 @@ jobs:
           cache-workspaces: src-tauri
       - run: npm ci
       - run: scripts/package-appimage.sh release-artifacts
-      - uses: actions/upload-artifact@v4
-        with:
-          name: appimage
-          path: release-artifacts/vi-launcher-*-x86_64.AppImage*
+      - name: Print AppImage checksum
+        run: sha256sum release-artifacts/vi-launcher-*-x86_64.AppImage
 
   arch:
     name: Arch package
@@ -132,28 +126,5 @@ jobs:
           cp packaging/arch/vi-launcher-*.pkg.tar.zst release-artifacts/
           cd release-artifacts
           sha256sum vi-launcher-*.pkg.tar.zst > SHA256SUMS-arch
-      - uses: actions/upload-artifact@v4
-        with:
-          name: arch-package
-          path: release-artifacts/vi-launcher-*.pkg.tar.zst*
-
-  checksums:
-    name: Aggregate checksums
-    runs-on: ubuntu-24.04
-    needs: [appimage, arch, source]
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-      - name: Write SHA256SUMS
-        run: |
-          mkdir -p release
-          find artifacts -type f \( -name '*.AppImage' -o -name '*.pkg.tar.zst' -o -name '*.tar.gz' \) -print0 \
-            | xargs -0 -I{} cp {} release/
-          cd release
-          sha256sum -- * > SHA256SUMS
-          cat SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-checksums
-          path: release/SHA256SUMS
+      - name: Print Arch package checksum
+        run: sha256sum release-artifacts/vi-launcher-*.pkg.tar.zst

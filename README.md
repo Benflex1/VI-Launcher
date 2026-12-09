@@ -1,170 +1,125 @@
 # VI Launcher
 
-**Source:** <https://github.com/Benflex1/VI-Launcher> (private until the owner
-approves publication).
+VI Launcher is an independent, Linux-native desktop launcher and runtime manager
+for Xbox Series compatibility runtimes. It never bundles, hosts or redistributes
+runtime binaries, game files or shaders. It manages runtimes you already have,
+that you import, or that you download from their own upstream projects.
 
-VI Launcher is an independent, Linux-native desktop launcher and runtime
-manager for game-compatibility runtimes. It never bundles, hosts or
-redistributes runtime binaries: it manages runtimes you already have, that you
-import, or that you download from their own upstream projects.
+**Release:** [v0.5.0-alpha.1 pre-release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.1)
 
-**Status:** v0.5.0-alpha.1 release candidate. The artifacts are prepared locally
-and are **not published**. Linux is the only supported platform today. Windows
-support is planned in the architecture but not released.
+**Status:** Linux-first alpha. Linux x86_64 is the supported platform today;
+Windows support is planned but not shipped. Runtime support is **import-first**:
+existing installations are imported in place, and upstream releases remain
+reference/Import-only unless a runtime provides a verified native install
+contract.
 
-## What it does
+![VI Launcher Play page](docs/screenshots/v0.5.0-alpha.1-play.png)
 
-- Discovers or imports installed runtimes and keeps each one's files,
-  settings and save profile separate.
-- Per-runtime graphics settings with presets, advanced options and a
-  recommendation based on the detected hardware.
-- Supervises game sessions: live FPS, frame time, memory and GPU telemetry,
-  graceful stop, optional memory watchdog and optional desktop holds
-  (screen awake, performance power profile).
-- Backs up saves before a session, restores atomically, migrates saves
-  additively between isolated profiles and manages backup retention.
-- Reads standalone telemetry sidecars and benchmark reports, and exports
-  privacy-safe session reports.
-- Guides runtime updates: check upstream, download, prepare, validate,
-  approve and roll back.
+![VI Launcher Runtimes page](docs/screenshots/v0.5.0-alpha.1-runtimes.png)
+
+*Screenshots use the built-in synthetic demo runtime; no game or runtime binary
+is included.*
+
+## Features
+
+- Discover or import installed runtimes, with multiple installations per
+  runtime and independent settings and save profiles.
+- Per-runtime graphics presets, advanced options and a hardware-aware
+  recommendation.
+- Supervised play with live FPS, frame time, memory and GPU telemetry, graceful
+  stop, optional memory watchdog and optional desktop holds.
+- Save backups before play, atomic restore with a pre-restore backup, additive
+  save migration and retention controls.
+- Standalone telemetry/benchmark import and privacy-safe session reports.
+- Upstream release browsing, verified downloads when upstream publishes
+  checksums, managed versioned installs only for verified native contracts, and
+  activation/rollback.
+- Arch package, portable AppImage and reproducible source tarball.
 
 Runtimes are provided by their own projects. VI Launcher does not include
 LarpCity, VIctory-xmem, Proton, Wine, game files or shaders.
 
-## Supported workflows
+## Runtime workflow: import first
 
-- **Import an existing runtime in place** from its folder. Nothing is moved or
-  executed during import; the launcher records a descriptor and can select the
-  installation.
-- **Use a built-in descriptor** when a reviewed CNF or VIctory-xmem layout
-  matches its integrity pins.
-- **Keep multiple installations** of a runtime with independent settings and
-  save profiles.
-- **Browse upstream releases** without automatic execution. Releases are shown
-  as Import-only unless the runtime has a verified native install contract; no
-  current runtime declares one.
-- **Download and install a managed version** only for a verified native
-  contract, with explicit user action, checksum verification when published,
-  activation and rollback.
-- **Play, record, benchmark and update** under the launcher's optional
-  supervision and shared coordination lock.
+1. **Import an existing runtime in place.** Nothing is moved or executed during
+   import; the launcher records a descriptor and selects the installation.
+2. **Use a built-in descriptor** when a reviewed CNF or VIctory-xmem layout
+   matches its integrity pins.
+3. **Browse upstream releases for reference.** Automatic install stays disabled
+   for runtimes without a verified native launch contract; those releases are
+   marked **Import-only**.
+4. **Play under launcher supervision**, with optional sandbox/scope execution
+   and the shared coordination lock.
 
-## Limitations
+An imported runtime is user-supplied code. Importing does not sandbox it; only
+launch builds you trust. Sandboxing is optional, and a requested sandbox that
+fails is reported rather than silently bypassed.
 
-- Linux x86_64 only. The Windows execution backend is not shipped.
-- An imported runtime is user-supplied code; importing does not sandbox it.
-  Sandboxing is optional and never silently downgraded.
-- The AppImage is portable but not a self-contained runtime environment.
-- VIctory Flatpak layouts are import-only.
-- Native upstream install is Import-only until a runtime's layout is verified.
-- Delta updates, launcher self-update, a remote catalogue and Windows execution
-  are out of scope for this alpha.
-- Artifacts are unsigned; verify the published SHA-256 checksums.
+## Install
+
+### AppImage
+
+```bash
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/vi-launcher-0.5.0-alpha.1-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+chmod +x vi-launcher-0.5.0-alpha.1-x86_64.AppImage
+./vi-launcher-0.5.0-alpha.1-x86_64.AppImage
+```
+
+The AppImage is built on Ubuntu 22.04 (glibc 2.35 baseline). It bundles
+GTK/WebKit libraries but still needs the host's normal GTK 3, X11/Wayland,
+OpenGL/EGL/GBM and graphics-stack libraries. It is not a self-contained
+runtime environment.
+
+### Arch Linux
+
+Download the release package and its checksums, then install:
+
+```bash
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+sudo pacman -U vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst
+```
+
+Optional dependencies include `libayatana-appindicator` (tray),
+`xdg-desktop-portal` plus `xdg-desktop-portal-kde`/`gtk` (native dialogs),
+`bubblewrap` (sandbox), `systemd` (scopes/notifications), `power-profiles-daemon`
+and `kde-inhibit` (gameplay holds), `curl` and `libarchive`.
+
+### Source
+
+The release source tarball and `SHA256SUMS` are published next to the binaries.
+See [docs/INSTALL.md](docs/INSTALL.md) for source builds and the pinned Rust
+1.98.1 / Node.js 22 toolchain.
 
 ## Requirements
 
 - Linux x86_64 with a Wayland or X11 session
 - WebKitGTK 4.1 and GTK 3
 - `librsvg` and OpenSSL
-- A runtime that you install yourself
+- A runtime that you install or import yourself
 
-Optional, depending on the features you enable:
+## Limitations
 
-- `libayatana-appindicator` for the system tray
-- `bubblewrap` for sandboxing
-- `systemd` (user session) for scope-based supervision and notifications
-- `power-profiles-daemon` or `kde-inhibit` for gameplay holds
-- `curl` and `libarchive` for upstream downloads and source builds
-- `xdg-desktop-portal` plus `xdg-desktop-portal-kde` or
-  `xdg-desktop-portal-gtk` for native file dialogs
+- Linux only in this alpha. The Windows execution backend is not shipped.
+- No runtime currently declares a verified native install contract, so upstream
+  releases are Import-only.
+- VIctory Flatpak layouts are import-only.
+- Delta updates, launcher self-update, a remote runtime catalogue and Windows
+  execution are out of scope for this alpha.
+- Artifacts are **unsigned**; verify the published SHA-256 checksums. Code
+  signing is an owner decision for a later release.
 
-## Install
+## Verification
 
-Release artifacts are versioned and checksummed. See
-[docs/INSTALL.md](docs/INSTALL.md) for the AppImage, Arch package, source build,
-dependencies and first-run steps.
-
-```bash
-sha256sum -c SHA256SUMS
-chmod +x vi-launcher-0.5.0-alpha.1-x86_64.AppImage
-./vi-launcher-0.5.0-alpha.1-x86_64.AppImage
-```
-
-## Build and install
-
-Build requirements: Rust 1.98.1 (pinned), Node.js 22.12+ and npm, `pkg-config`,
-plus the WebKitGTK 4.1/GTK 3 development packages.
-
-```bash
-npm ci
-npm run tauri build
-```
-
-On Arch, the release `packaging/arch/PKGBUILD` builds the launcher from the
-source tarball generated by `scripts/make-release-tarball.sh`. Place that tarball
-in `packaging/arch`, then:
-
-```bash
-cd packaging/arch
-BUILDDIR="$HOME/.cache/vi-launcher-build" makepkg -si
-```
-
-For a development build from the checkout, use the `npm run tauri build`
-command above.
-
-On other distributions, install the Tauri prerequisites for your distribution
-and use the build command above. Tauri writes packages below
-`src-tauri/target/release/bundle/`.
-
-To build only the portable AppImage:
-
-```bash
-npm run tauri build -- --bundles appimage
-```
-
-Release-candidate artifacts and checksums:
-
-```bash
-scripts/make-release-tarball.sh release-artifacts
-scripts/package-appimage.sh release-artifacts
-scripts/pin-arch-checksum.sh   # clean tagged commit only
-```
-
-The AppImage bundles the launcher and its GTK/WebKit libraries; it still uses
-the host's graphics drivers, audio stack and WebKit data. It is not a
-self-contained runtime environment.
-
-## Development
-
-```bash
-npm ci
-VI_LAUNCHER_MOCK=1 npm run tauri dev
-```
-
-Mock mode uses `${XDG_DATA_HOME:-~/.local/share}/vi-launcher-mock`, synthetic
-frame and memory readings, a private fixture save tree and a synthetic
-upstream. It rejects linked fixture entries and a data root that resolves into
-the real runtime or launcher data.
-
-## Checks
-
-```bash
-npm run check
-```
-
-This runs version consistency, the frontend build, `cargo fmt --check`, Clippy
-with warnings denied, the Rust tests and the synthetic runtime smoke test. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for individual commands.
-
-## Runtime content policy
-
-- Runtime binaries, wrappers, shaders and game data are never committed or
-  packaged.
-- Existing installations can be imported in place.
-- Releases may be downloaded from their original upstream project, on explicit
-  user action and within that project's terms.
-- Runtime manifests are metadata: launch recipes, options, telemetry parser
-  IDs, save layouts and integrity pins for files a user installed.
+Automated checks include the frontend production build, version consistency,
+rustfmt, Clippy with warnings denied, 127 Rust tests, save integrity/restore,
+transactional import, diagnostics redaction and a synthetic runtime smoke test.
+The released AppImage passed `--mock-smoke` on Debian 12, and the Arch package
+was installed and smoke-tested in a clean `archlinux:latest` container. The
+owner approved the final UI and functional QA for this alpha.
 
 ## Data, privacy and coordination
 
@@ -185,19 +140,22 @@ effect.
 
 ## Documentation
 
-- [Installation](docs/INSTALL.md)
+- [Installation and first run](docs/INSTALL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Release notes for v0.5.0-alpha.1](docs/RELEASE-NOTES-v0.5.0-alpha.1.md)
+- [Functional QA log](docs/v0.5.0-qa.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Runtime integration checklist](docs/RUNTIME-INTEGRATION.md)
-- [v0.5.0-alpha.1 release notes](docs/RELEASE-NOTES-v0.5.0-alpha.1.md)
-- [Release readiness and audit](docs/v0.5.0-release-readiness.md)
-- [Functional QA log](docs/v0.5.0-qa.md)
 - [Asset provenance](docs/ASSETS.md)
 - [Third-party notices](THIRD-PARTY-NOTICES.md)
 
-## License
+## License and independence
+
+VI Launcher is an independent project, not affiliated with or endorsed by
+Rockstar Games, Take-Two Interactive, Microsoft, or any runtime project. Game
+and console names are descriptive compatibility references only.
 
 VI Launcher is licensed under the Mozilla Public License 2.0. See
-[LICENSE](LICENSE). The project owner approved this license for the
-v0.5.0-alpha.1 release. Project artwork and icons are covered by the same
-license; see [docs/ASSETS.md](docs/ASSETS.md).
+[LICENSE](LICENSE). Project artwork and icons are AI-generated for this project
+by the owner and released under the same license; see
+[docs/ASSETS.md](docs/ASSETS.md).
