@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Header layout regression fixture</title>
+<link rel="stylesheet" href="../dist/assets/STYLESHEET" />
+<style>
+  /* Fixture-only: give the app shell a real viewport height and neutral body. */
+  html, body { margin: 0; height: 100%; background: #12001d; }
+  #root { height: 100vh; }
+  .shell { min-height: 100vh; }
+  main { height: calc(100vh - 56px); }
+</style>
+</head>
+<body>
+<div id="root">
+  <div class="shell" data-page="play">
+    <header class="topbar" id="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden>VI</div>
+        <div><strong>Launcher</strong><span>Xbox Series runtimes</span></div>
+      </div>
+      <nav id="nav" aria-label="Launcher pages">
+        <button type="button" title="Play"><svg width="17" height="17"></svg><span>Play</span></button>
+        <button type="button" title="Graphics"><svg width="17" height="17"></svg><span>Graphics</span></button>
+        <button type="button" title="Runtimes"><svg width="17" height="17"></svg><span>Runtimes</span></button>
+        <button type="button" title="Updates"><svg width="17" height="17"></svg><span>Updates</span></button>
+        <button type="button" title="Saves"><svg width="17" height="17"></svg><span>Saves</span></button>
+        <button type="button" title="Diagnostics"><svg width="17" height="17"></svg><span>Diagnostics</span></button>
+        <button type="button" title="Settings"><svg width="17" height="17"></svg><span>Settings</span></button>
+        <div class="nav-overflow" id="overflow" hidden>
+          <button type="button" class="nav-overflow-trigger" aria-label="More pages"><svg width="18" height="18"></svg></button>
+        </div>
+      </nav>
+      <div class="topbar-end">
+        <button type="button" class="live-chip"><i></i><b>Live</b><span>12:34</span></button>
+        <div class="host-chip"><svg width="15" height="15"></svg><div><strong>Linux desktop</strong><span>Audited sandbox wrappers</span></div></div>
+        <button type="button" class="tray-button" aria-label="Minimize launcher"><svg width="16" height="16"></svg></button>
+        <div class="window-controls">
+          <button type="button" aria-label="Minimize window"><svg width="14" height="14"></svg></button>
+          <button type="button" aria-label="Maximize window"><svg width="13" height="13"></svg></button>
+          <button type="button" class="window-close" aria-label="Close window"><svg width="14" height="14"></svg></button>
+        </div>
+      </div>
+    </header>
+    <main><div class="content"><section class="panel padded"><h1>Play</h1><p>Page content.</p></section></div></main>
+  </div>
+</div>
+<script>
+  // Faithful static mirror of src/lib/responsiveNav.tsx so the real production
+  // CSS states (data-compact, overflow menu) are exercised without React.
+  const nav = document.getElementById('nav')
+  const overflow = document.getElementById('overflow')
+  const buttons = [...nav.querySelectorAll('button:not(.nav-overflow-trigger)')]
+  const GAP = 2, ICON_W = 46, MORE_W = 46
+  function layout() {
+    const available = nav.clientWidth
+    // Reset to full-label, all-visible state and force reflow so measurements
+    // reflect intrinsic button widths rather than a previously compacted state.
+    delete nav.dataset.compact
+    buttons.forEach(b => { b.style.display = '' })
+    overflow.hidden = true
+    void nav.offsetWidth
+    const GAP = 2, ICON_W = 46, MORE_W = 46
+    const full = buttons.reduce((t, b) => t + b.offsetWidth + GAP, 0)
+    let compact = false, visible = buttons.length
+    if (full > available) {
+      compact = true
+      nav.dataset.compact = 'true'
+      const allIcons = buttons.length * ICON_W
+      if (allIcons > available) {
+        let used = MORE_W; visible = 0
+        for (let i = 0; i < buttons.length; i++) {
+          if (used + ICON_W > available) break
+          used += ICON_W; visible++
+        }
+        visible = Math.max(1, visible)
+      }
+    }
+    buttons.forEach((b, i) => { b.style.display = i < visible ? '' : 'none' })
+    overflow.hidden = visible >= buttons.length
+    window.__visibleCount = visible
+    window.__compact = compact
+  }
+  window.__layout = layout
+  new ResizeObserver(layout).observe(nav)
+  window.addEventListener('load', () => requestAnimationFrame(() => requestAnimationFrame(layout)))
+  document.fonts && document.fonts.ready.then(layout)
+  layout()
+</script>
+</body>
+</html>

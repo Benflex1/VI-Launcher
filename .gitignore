@@ -12,3 +12,7 @@ src-tauri/gen/
 # QA isolated fresh-user sandbox
 qa/fresh-home/
 fresh-home/
+
+# Generated layout test artifacts
+qa/layout-fixture.html
+qa/layout-results.json

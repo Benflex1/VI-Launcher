@@ -793,12 +793,45 @@ kbd {
 
 /* ───────── Responsive ───────── */
 
-/* Reserve stable grid tracks: brand | nav (scrollable) | status+controls.
-   The nav scrolls internally instead of overlapping the right cluster. */
+/* Reserve stable grid tracks: brand | nav | status+controls. The nav never
+   overlaps the right cluster; items compact to icons and then overflow. */
 .topbar { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; }
-nav { overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); }
-nav::-webkit-scrollbar { display: none; }
+nav { overflow: visible; }
 .topbar-end { flex-shrink: 0; }
+
+/* Icon-only compact navigation (driven by measured available width). */
+nav[data-compact="true"] button span {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+nav[data-compact="true"] button { padding: 0 13px; }
+
+/* Overflow "more pages" menu */
+.nav-overflow { position: relative; display: flex; align-items: stretch; }
+.nav-overflow-trigger {
+  display: flex; align-items: center; justify-content: center;
+  width: 46px; padding: 0; color: var(--color-muted); position: relative;
+}
+.nav-overflow-trigger:hover, .nav-overflow-trigger.active { color: #fff; }
+.nav-overflow-trigger.active::after {
+  content: ''; position: absolute; left: 12px; right: 12px; bottom: 0; height: 2px;
+  border-radius: 2px 2px 0 0; background: var(--vice-x);
+}
+.nav-overflow-menu {
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: 50;
+  min-width: 180px; padding: 6px; display: grid; gap: 2px;
+  background: var(--glass-strong); border: 1px solid var(--line-strong);
+  border-radius: var(--r-md); box-shadow: var(--shadow); backdrop-filter: var(--glass-blur);
+}
+.nav-overflow-menu button {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 9px 12px; border-radius: var(--r-sm); color: var(--color-muted);
+  font-size: 13px; font-weight: 600; white-space: nowrap; text-align: left;
+}
+.nav-overflow-menu button:hover, .nav-overflow-menu button.active {
+  color: #fff; background: #ffffff14;
+}
+.nav-overflow-menu button svg { flex-shrink: 0; }
 
 @media (max-width: 1280px) {
   .host-chip > div { display: none; }
@@ -819,7 +852,7 @@ nav::-webkit-scrollbar { display: none; }
   .stat-strip strong { font-size: clamp(18px, 2.4vw, 24px); }
 }
 @media (max-width: 900px) {
-  /* Icon-only navigation with tooltips; labels remain in the DOM for a11y. */
+  /* CSS fallback if measurement has not compacted yet: icon-only + tooltips. */
   nav button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   nav button { padding: 0 13px; }
   .update-workflow { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
