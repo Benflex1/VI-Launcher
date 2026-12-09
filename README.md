@@ -1,5 +1,8 @@
 # VI Launcher
 
+**Source:** <https://github.com/Benflex1/VI-Launcher> (private until the owner
+approves publication).
+
 VI Launcher is an independent, Linux-native desktop launcher and runtime
 manager for game-compatibility runtimes. It never bundles, hosts or
 redistributes runtime binaries: it manages runtimes you already have, that you

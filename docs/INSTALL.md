@@ -5,6 +5,8 @@ release artifacts are built from a tagged commit and published only after the
 owner approves publication. They never contain game runtimes, game files or
 shaders.
 
+Source: <https://github.com/Benflex1/VI-Launcher> (private until publication).
+
 ## AppImage (recommended for testing)
 
 ```bash
