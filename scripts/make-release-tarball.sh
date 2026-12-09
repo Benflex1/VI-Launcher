@@ -2,7 +2,8 @@
 # Builds a deterministic source tarball for a release from the committed tree.
 # The Arch distribution metadata (packaging/arch) and local QA fixtures are
 # excluded, so the PKGBUILD checksum does not depend on itself and no
-# development fixtures are redistributed.
+# development fixtures are redistributed. The git-archive commit/time metadata
+# is normalized so packaging-only commits do not change the tarball.
 #
 # Usage: scripts/make-release-tarball.sh [output-dir]
 set -euo pipefail
@@ -16,7 +17,8 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 TAR="$OUT/$NAME.tar"
 git -C "$ROOT" archive --format=tar --prefix="$NAME/" HEAD -- \
-  . ':(exclude)packaging/arch' ':(exclude)qa' > "$TAR"
+  . ':(exclude)packaging/arch' ':(exclude)qa' \
+  | python3 "$ROOT/scripts/normalize-git-archive.py" > "$TAR"
 gzip -9n -c "$TAR" > "$OUT/$NAME.tar.gz"
 rm -f "$TAR"
 (
