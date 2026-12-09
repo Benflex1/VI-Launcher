@@ -8,3 +8,7 @@ src-tauri/gen/
 /packaging/arch/*.pkg.tar.*
 /*.pkg.tar.*
 /*.AppImage
+
+# QA isolated fresh-user sandbox
+qa/fresh-home/
+fresh-home/

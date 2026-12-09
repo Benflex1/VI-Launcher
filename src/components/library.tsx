@@ -430,13 +430,22 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
         <summary><span><strong>{release.name || release.tag}</strong><small>{release.publishedAt.slice(0, 10)}{release.prerelease ? ' · Pre-release' : ''}</small></span><span>{release.assets.length} files</span></summary>
         <div className="setting-list">
           {release.notes && <p className="panel-note release-notes">{release.notes}</p>}
-          {release.assets.map(asset => <Row key={asset.url} title={asset.name}
-            description={`${(asset.size / 1024 / 1024).toFixed(1)} MiB · ${asset.digestUrl ? 'Upstream checksum available' : 'No upstream checksum; digest recorded locally'}`}>
-            <Button size="sm" variant="outline" disabled={pending || releaseBusy === asset.name}
-              onClick={() => installAsset(release, asset)}>{releaseBusy === asset.name ? 'Downloading…' : 'Download & install'}</Button>
-          </Row>)}
+          {release.assets.map(asset => {
+            // A clean managed install is only offered when the runtime declares
+            // a native preparation/launch contract. Without it the archive can
+            // be downloaded manually but is not presented as playable.
+            const nativeReady = Boolean(runtime?.nativeInstall)
+            return <Row key={asset.url} title={asset.name}
+              description={`${(asset.size / 1024 / 1024).toFixed(1)} MiB · ${asset.digestUrl ? 'Upstream checksum available' : 'No upstream checksum; digest recorded locally'}${nativeReady ? '' : ' · Native launch contract not verified for this runtime'}`}>
+              {nativeReady
+                ? <Button size="sm" variant="outline" disabled={pending || releaseBusy === asset.name}
+                    onClick={() => installAsset(release, asset)}>{releaseBusy === asset.name ? 'Downloading…' : 'Download & install'}</Button>
+                : <Button size="sm" variant="outline" disabled title="This release layout is not yet launch-verified; import an existing build instead">Import-only</Button>}
+            </Row>
+          })}
         </div>
       </details>)}
+      {!runtime?.nativeInstall && releases.length > 0 && <Notice>These upstream releases are shown for reference. A clean download is not yet launch-verified for this runtime, so automatic install is disabled. Use an existing imported build until the native layout is confirmed.</Notice>}
       <p className="panel-note">Downloads come only from the runtime's original upstream project. A checksum proves the file was not corrupted or altered in transit; it does not by itself prove the runtime is safe. Installed files are never executed during download or installation.</p>
     </section>}
     <section className="panel padded">

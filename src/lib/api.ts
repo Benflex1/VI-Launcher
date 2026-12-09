@@ -65,6 +65,8 @@ export type Runtime = {
   origin: 'external' | 'managed'
   hashMismatch: boolean
   accepted: boolean
+  distribution: 'legacy' | 'upstream'
+  nativeInstall: unknown | null
 }
 export type Setup = {
   version: number
