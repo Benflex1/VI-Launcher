@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { FolderOpen, HardDrive, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
 import { api, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
-import { Empty, Header, Notice, Row, Select, type Run } from './shared'
+import { Empty, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
 type Execution = 'standard' | 'managed' | 'sandboxed'
 
@@ -74,8 +74,9 @@ export function SettingsPage({ setup, pending, run, refresh }: {
       <div className="setting-list">
         {roots.map((root, i) => <Row key={i} title={root || `Folder ${i + 1}`} description={checks[root] ?? ' '}>
           <div className="wizard-path-row">
-            <input className="text-input" aria-label={`Runtime folder ${i + 1}`} value={root}
-              onChange={e => setRoots(current => current.map((value, j) => j === i ? e.target.value : value))} />
+            <PathField ariaLabel={`Runtime folder ${i + 1}`} value={root}
+              onChange={value => setRoots(current => current.map((old, j) => j === i ? value : old))}
+              disabled={pending} title="Select runtime folder" />
             <Button size="sm" variant="outline" disabled={pending} onClick={() => validateRoot(root)}><FolderOpen size={14} /> Check</Button>
             {roots.length > 1 && <Button size="sm" variant="ghost" aria-label="Remove folder"
               onClick={() => setRoots(current => current.filter((_, j) => j !== i))}><X size={14} /></Button>}
@@ -83,7 +84,8 @@ export function SettingsPage({ setup, pending, run, refresh }: {
         </Row>)}
         <Row title="Add folder" description="Another location where runtimes are installed.">
           <div className="wizard-path-row">
-            <input className="text-input" aria-label="New runtime folder" placeholder="/path/to/runtimes" value={newRoot} onChange={e => setNewRoot(e.target.value)} />
+            <PathField ariaLabel="New runtime folder" placeholder="/path/to/runtimes" value={newRoot}
+              onChange={setNewRoot} disabled={pending} title="Select runtime folder" />
             <Button size="sm" variant="outline" disabled={pending || !newRoot.trim()}
               onClick={() => { setRoots(current => [...current, newRoot.trim()]); setNewRoot('') }}><Plus size={14} /> Add</Button>
           </div>
@@ -95,7 +97,8 @@ export function SettingsPage({ setup, pending, run, refresh }: {
       <div className="section-title"><h2><HardDrive size={18} /> Game directory</h2></div>
       <Row title="Game files location" description="Where game files such as GTA6-Build live. Leave it equal to a runtime folder unless a runtime documents a separate layout.">
         <div className="wizard-path-row">
-          <input className="text-input" aria-label="Game directory" value={gameDir} onChange={e => setGameDir(e.target.value)} />
+          <PathField ariaLabel="Game directory" value={gameDir} onChange={setGameDir}
+            disabled={pending} title="Select game directory" />
           <Button size="sm" variant="outline" disabled={pending} onClick={validateGame}><HardDrive size={14} /> Validate</Button>
         </div>
       </Row>

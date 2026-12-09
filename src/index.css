@@ -781,10 +781,32 @@ kbd {
   font: 600 12px ui-monospace, monospace;
 }
 
+/* Path picker field */
+.path-field { display: flex; flex: 1 1 auto; min-width: 0; gap: 8px; align-items: center; }
+.path-field .text-input { flex: 1 1 auto; min-width: 0; }
+.path-field .btn, .path-field button { flex-shrink: 0; white-space: nowrap; }
+
+/* Integrated onboarding */
+.onboarding-content { max-width: 860px; margin: 0 auto; }
+.onboarding-content .wizard-steps { margin: 8px 0 20px; }
+.onboarding-content .wizard-body { display: grid; gap: 16px; }
+
 /* ───────── Responsive ───────── */
 
-@media (max-width: 1180px) {
+/* Reserve stable grid tracks: brand | nav (scrollable) | status+controls.
+   The nav scrolls internally instead of overlapping the right cluster. */
+.topbar { grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; }
+nav { overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); }
+nav::-webkit-scrollbar { display: none; }
+.topbar-end { flex-shrink: 0; }
+
+@media (max-width: 1280px) {
   .host-chip > div { display: none; }
+  .host-chip { gap: 0; }
+}
+@media (max-width: 1180px) {
+  .live-chip span { display: none; }
+  .live-chip { padding: 0 9px; }
 }
 @media (max-width: 1020px) {
   nav button { padding: 0 11px; }
@@ -797,7 +819,8 @@ kbd {
   .stat-strip strong { font-size: clamp(18px, 2.4vw, 24px); }
 }
 @media (max-width: 900px) {
-  nav button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* Icon-only navigation with tooltips; labels remain in the DOM for a11y. */
+  nav button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   nav button { padding: 0 13px; }
   .update-workflow { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .session-row { flex-wrap: wrap; }
@@ -806,12 +829,14 @@ kbd {
 @media (max-width: 780px) {
   body { min-width: 0; }
   .brand > div:last-child { display: none; }
-  .live-chip span { display: none; }
+  .live-chip { display: none; }
   .content { padding: 22px 16px 40px; gap: 16px; }
   .launch-field { padding: 14px; }
   .hero { min-height: 340px; }
   .metric-chart .frame-chart i { min-width: 1px; }
   .update-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .window-controls { padding-left: 4px; gap: 0; }
+  .topbar { gap: 10px; padding: 0 12px; }
 }
 @media (max-width: 560px) {
   .launch-bar, .play-bottom, .update-workflow, .telemetry-charts { grid-template-columns: 1fr; }
@@ -823,6 +848,8 @@ kbd {
   .flat-row { flex-wrap: wrap; }
   .log-panel > .section-title { flex-wrap: wrap; }
   .update-actions { justify-content: flex-start; }
+  .path-field { flex-wrap: wrap; }
+  .path-field .text-input { flex-basis: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition-duration: .001s !important; }

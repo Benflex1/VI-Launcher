@@ -2,7 +2,7 @@ import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, GitMer
 import { useEffect, useRef, useState } from 'react'
 import { api, type Backup, type BackupFile, type Candidate, type DiskUsage, type InstalledVersion, type MigrationPlan, type Profile, type ReleaseAsset, type ReleaseInfo, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
 import { Button } from './ui/button'
-import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, Row, Select, type Run } from './shared'
+import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
 export function RuntimesPage({ setup, pending, active, select, rollback, refresh, accept, installation, importRuntime }: {
   setup: Setup; pending: boolean; active: boolean
@@ -29,10 +29,12 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
       <summary>Import a runtime folder</summary>
       <div className="setting-list">
         <Row title="Runtime folder" description="An existing installation is used in place. Nothing in it is executed during import.">
-          <input className="text-input" aria-label="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={event => setFolder(event.target.value)} />
+          <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={setFolder}
+            disabled={pending} title="Select runtime folder" />
         </Row>
         <Row title="Descriptor (optional)" description="Defaults to vi-runtime.json inside the folder.">
-          <input className="text-input" aria-label="Descriptor path" placeholder="vi-runtime.json" value={descriptor} onChange={event => setDescriptor(event.target.value)} />
+          <PathField ariaLabel="Descriptor path" kind="manifest" placeholder="vi-runtime.json" value={descriptor} onChange={setDescriptor}
+            disabled={pending} title="Select runtime descriptor" />
         </Row>
         <div className="actions">
           <Button size="sm" variant="outline" disabled={pending || !folder.trim()}

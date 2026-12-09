@@ -8,7 +8,7 @@ import { GraphicsPage } from './components/graphics'
 import { RuntimesPage, SavesPage, UpdatesPage } from './components/library'
 import { DiagnosticsPage } from './components/diagnostics'
 import { SettingsPage } from './components/settings'
-import { OnboardingWizard } from './components/onboarding'
+import { OnboardingView } from './components/onboarding'
 import { duration, Empty, Header, Notice, resolvePreset } from './components/shared'
 import '@fontsource-variable/inter'
 import '@fontsource-variable/archivo/wdth.css'
@@ -180,8 +180,14 @@ function App() {
         </div>
       </div>
     </header>
-    <main ref={scroll}><div className="content" key={page}>
-      {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <>
+    <main ref={scroll}>
+      {setup?.needsSetup && !setup.mock ? (
+        <OnboardingView setup={setup} run={run} refresh={refreshSetup}
+          onClose={() => setPage('Play')} />
+      ) : (
+      <div className="content" key={page}>
+      {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
+      {setup && <>
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
           onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={() => launch('Play')} onDiagnosticPlay={() => launch('DiagnosticPlay')}
           onStop={stop} onPrepare={() => launch('PrepareShaders')}
@@ -209,8 +215,9 @@ function App() {
           launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(cap => !cap.available && runtime?.requires.includes(cap.id)))} onLaunch={launch} onStop={stop} run={run} />}
         {page === 'Settings' && <SettingsPage setup={setup} pending={pending} run={run} refresh={refreshSetup} />}
       </>}
-    </div></main>
-    {setup?.needsSetup && !setup.mock && <OnboardingWizard setup={setup} run={run} refresh={refreshSetup} onClose={() => void run(async () => { await api.completeSetup(); await refreshSetup() })} />}
+      </div>
+      )}
+    </main>
     {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>
       <Button aria-label="Dismiss message" variant="ghost" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
     </div>}

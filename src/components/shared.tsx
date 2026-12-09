@@ -1,8 +1,9 @@
-import { ChevronDown, CircleAlert, LoaderCircle, X } from 'lucide-react'
+import { ChevronDown, CircleAlert, FolderOpen, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
 import { api, type Preset, type Settings, type Runtime, type Session } from '@/lib/api'
+import { pickPath, type PickKind } from '@/lib/picker'
 
 export type Run = (action: () => Promise<void>, label?: string) => Promise<void>
 
@@ -50,6 +51,37 @@ export function Header({ title, description, actions }: { title: string; descrip
 export function Select({ className, children, ...props }: ComponentProps<'select'>) {
   return <span className={cn('select-wrap', className)}>
     <select {...props}>{children}</select><ChevronDown size={15} aria-hidden />
+  </span>
+}
+
+/** Text input with an optional native Browse button. Cancelling the dialog
+ * leaves the current value untouched; manual typing always remains available. */
+export function PathField({ value, onChange, kind = 'directory', placeholder, ariaLabel, disabled, title }: {
+  value: string
+  onChange: (value: string) => void
+  kind?: PickKind
+  placeholder?: string
+  ariaLabel: string
+  disabled?: boolean
+  title?: string
+}) {
+  const [picking, setPicking] = useState(false)
+  const browse = async () => {
+    setPicking(true)
+    try {
+      const chosen = await pickPath({ kind, current: value, title })
+      if (chosen) onChange(chosen)
+    } finally {
+      setPicking(false)
+    }
+  }
+  return <span className="path-field">
+    <input className="text-input" aria-label={ariaLabel} value={value} placeholder={placeholder}
+      disabled={disabled} onChange={event => onChange(event.target.value)} />
+    <Button type="button" size="sm" variant="outline" disabled={disabled || picking}
+      onClick={browse} title={`Browse for ${ariaLabel}`}>
+      <FolderOpen size={14} /> Browse
+    </Button>
   </span>
 }
 

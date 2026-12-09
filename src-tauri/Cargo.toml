@@ -19,6 +19,7 @@ tempfile = "3"
 tar = "0.4.46"
 flate2 = "1.1.11"
 zip = "9.9.0"
+tauri-plugin-dialog = "2.9.0"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

@@ -2394,6 +2394,7 @@ fn main() -> Result<()> {
     }
     let mock = std::env::var("VI_LAUNCHER_MOCK").as_deref() == Ok("1");
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
             let home = app.path().home_dir()?;
             let paths = AppPaths::resolve(&home, mock);
