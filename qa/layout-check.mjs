@@ -106,6 +106,13 @@ const measureExpr = `(() => {
   const buttons = [...document.querySelectorAll('#nav > button')];
   const rects = buttons.map(b => ({ text: b.textContent.trim(), ...rect(b) }));
   const visible = rects.filter(b => b.w > 0 && b.h > 0);
+  const labels = buttons.map(b => {
+    const span = b.querySelector('span');
+    const r = span ? span.getBoundingClientRect() : { width: 0, height: 0 };
+    const style = getComputedStyle(span || b);
+    return { text: b.textContent.trim(), w: r.width, h: r.height, clip: style.clipPath, position: style.position, fontSize: getComputedStyle(b).fontSize };
+  });
+  const labelsVisible = labels.filter(l => l.w > 1 && l.h > 1 && l.position !== 'absolute').length;
   const navEnds = buttons.map(b => ({ text: b.textContent.trim(), styles: getComputedStyle(b) }));
   const overlap = intersects(nav, end) || visible.some(b => intersects(b, end));
   const clipped = visible.some(b => b.right > nav.right + 1 || b.x < nav.x - 1 || b.y < topbar.y - 1 || b.bottom > topbar.bottom + 1);
@@ -113,7 +120,7 @@ const measureExpr = `(() => {
   const docW = document.documentElement.scrollWidth;
   const winW = window.innerWidth;
   return { docW, winW, topbarH: topbar.h, nav, end, overlap, clipped, singleRow,
-    count: buttons.length, visibleCount: visible.length,
+    count: buttons.length, visibleCount: visible.length, labelsVisible, labels,
     buttons: rects.map(b => ({ text: b.text, x: Math.round(b.x), right: Math.round(b.right), w: Math.round(b.w) })) };
 })()`
 
@@ -136,12 +143,13 @@ for (const { w, h, label } of widths) {
   if (m.clipped) problems.push('nav item clipped outside nav/header')
   if (m.count !== 7) problems.push(`expected 7 nav buttons, got ${m.count}`)
   if (m.visibleCount !== 7) problems.push(`only ${m.visibleCount}/7 nav items visible`)
+  if (m.labelsVisible !== 7) problems.push(`only ${m.labelsVisible}/7 nav labels visible`)
   if (!m.singleRow) problems.push('nav is not a single row')
   if (!stable) problems.push('layout changed between measurements (oscillation)')
   const ok = problems.length === 0
   if (!ok) failures++
   results.push({ width: w, label, ...m, stable, problems, ok })
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label.padEnd(16)} ${w}px  nav=${Math.round(m.nav.w)} end=${Math.round(m.end.w)} visible=${m.visibleCount} stable=${stable} docW=${m.docW}${problems.length ? '  -> ' + problems.join('; ') : ''}`)
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${label.padEnd(16)} ${w}px  nav=${Math.round(m.nav.w)} end=${Math.round(m.end.w)} visible=${m.visibleCount} labels=${m.labelsVisible} font=${m.labels[0].fontSize} stable=${stable} docW=${m.docW}${problems.length ? '  -> ' + problems.join('; ') : ''}`)
 }
 
 await send('Emulation.clearDeviceMetricsOverride')
