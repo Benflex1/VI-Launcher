@@ -67,6 +67,8 @@ sudo pacman -S --needed base-devel webkit2gtk-4.1 gtk3 \
 Clone and run in mock mode:
 
 ```bash
+git clone https://github.com/Benflex1/VI-Launcher.git
+cd VI-Launcher
 npm ci
 VI_LAUNCHER_MOCK=1 npm run tauri dev
 ```
@@ -106,8 +108,9 @@ or Bubblewrap and are run manually in a reserved test window.
 - Fix a small documentation inconsistency or broken link.
 - Add a focused regression test for a confirmed launcher bug.
 
-If you are unsure where to start, open a discussion or comment on an issue with
-the setup you can test.
+If you are unsure where to start, browse
+[good first issues](https://github.com/Benflex1/VI-Launcher/labels/good%20first%20issue),
+open a discussion, or comment on an issue with the setup you can test.
 
 ## Runtime descriptors
 
