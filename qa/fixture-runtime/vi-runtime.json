@@ -1,0 +1,28 @@
+{
+  "version": 2,
+  "id": "qa-fixture",
+  "family": "Cnf",
+  "name": "QA Fixture Runtime",
+  "revision": "fixture-1",
+  "provenance": "Controlled QA fixture; not a real runtime and not for play",
+  "wrapper": "run.sh",
+  "wrapperHash": "",
+  "binary": "game.bin",
+  "binaryHash": "",
+  "cacheRoot": "cache",
+  "cacheCompatibility": "qa-fixture",
+  "profile": "qa-fixture",
+  "savePath": "saves",
+  "modes": [
+    { "id": "default", "output": "1920x1080", "internal": "1280x720", "upscaler": "none", "quality": "Fixed", "frameGeneration": "Off" }
+  ],
+  "presets": { "Balanced": "default" },
+  "options": [],
+  "marker": null,
+  "rayTracing": null,
+  "shaderSet": null,
+  "recording": null,
+  "benchmark": null,
+  "shaderPreparation": null,
+  "updateReview": null
+}

@@ -353,6 +353,32 @@ impl Engine {
         }
     }
 
+    /// Ensures an imported runtime folder is discoverable. If no configured root
+    /// already contains it, the folder is added as a root and persisted. This
+    /// prevents a half-import where the descriptor is saved but the installation
+    /// cannot be selected.
+    fn ensure_runtime_root(&mut self, folder: &Path) -> Result<()> {
+        let canonical = fs::canonicalize(folder)
+            .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
+        let covered = self.runtime_roots.iter().any(|root| {
+            fs::canonicalize(root)
+                .is_ok_and(|canonical_root| canonical.starts_with(&canonical_root))
+        });
+        if covered {
+            return Ok(());
+        }
+        let mut roots = self.runtime_roots.clone();
+        roots.push(folder.to_path_buf());
+        let config = HostConfig::save(
+            &self.config.join(crate::paths::HOST_CONFIG),
+            roots,
+            Some(self.game_directory.clone()),
+            self.execution,
+        )?;
+        self.runtime_roots = config.runtime_roots(&self.home);
+        Ok(())
+    }
+
     fn refresh(&mut self) -> Result<()> {
         let (adapters, registry) = Self::detect(
             &self.runtime_roots,
@@ -606,6 +632,24 @@ impl Engine {
         if let Err(error) = storage::write_json(&self.data.join("preferences.json"), &self.prefs) {
             self.prefs.selected = old;
             self.prefs.previous = previous;
+            return Err(err(error));
+        }
+        Ok(())
+    }
+
+    /// Validates and persists graphics settings for a runtime.
+    fn save_settings(&mut self, id: &str, settings: Settings) -> Result<()> {
+        self.adapter(id)?.validate(&settings)?;
+        let previous = self.prefs.settings.insert(id.to_owned(), settings);
+        if let Err(error) = storage::write_json(&self.data.join("preferences.json"), &self.prefs) {
+            match previous {
+                Some(previous) => {
+                    self.prefs.settings.insert(id.to_owned(), previous);
+                }
+                None => {
+                    self.prefs.settings.remove(id);
+                }
+            }
             return Err(err(error));
         }
         Ok(())
@@ -1197,16 +1241,7 @@ fn rollback_runtime(app: State<'_, App>) -> Result<()> {
 
 #[tauri::command]
 fn save_settings(app: State<'_, App>, id: String, settings: Settings) -> Result<()> {
-    let mut state = engine(&app)?;
-    state.adapter(&id)?.validate(&settings)?;
-    let previous = state.prefs.settings.insert(id.clone(), settings);
-    if let Err(error) = storage::write_json(&state.data.join("preferences.json"), &state.prefs) {
-        if let Some(previous) = previous {
-            state.prefs.settings.insert(id, previous);
-        }
-        return Err(err(error));
-    }
-    Ok(())
+    engine(&app)?.save_settings(&id, settings)
 }
 
 #[tauri::command]
@@ -2195,6 +2230,16 @@ fn import_runtime(
     let descriptors = state.config.join("runtimes");
     storage::private_dir(&descriptors).map_err(err)?;
     let destination = descriptors.join(format!("{}.json", adapter.id));
+    if fs::symlink_metadata(&destination).is_ok() {
+        return Err(format!(
+            "A descriptor for {} already exists. Remove it from {} before importing again.",
+            adapter.id,
+            descriptors.display()
+        ));
+    }
+    // A runtime imported from outside the configured roots must become a root,
+    // otherwise discovery cannot select it and the import would be half-applied.
+    state.ensure_runtime_root(&folder)?;
     let mut source = storage::regular_file(&descriptor_path).map_err(err)?;
     let mut target = tempfile::NamedTempFile::new_in(&descriptors).map_err(err)?;
     std::io::copy(&mut source, &mut target).map_err(err)?;
@@ -2826,6 +2871,89 @@ mod tests {
         assert_eq!(fixture.root, runtime);
         assert_eq!(fixture.trust, Trust::User);
         assert_eq!(fixture.origin, Origin::External);
+    }
+
+    #[test]
+    fn imported_runtime_outside_configured_roots_becomes_discoverable() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let configured = home.join("Games");
+        let external = home.join("external-fixture");
+        fs::create_dir_all(&configured).unwrap();
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("wrap.sh"), b"#!/bin/bash\nexit 0\n").unwrap();
+        fs::write(external.join("game.exe"), b"MZ fixture").unwrap();
+
+        let manifest = serde_json::json!({
+            "version": 2, "id": "imported-runtime", "family": "Cnf", "name": "Imported",
+            "revision": "1.0", "provenance": "test fixture", "wrapper": "wrap.sh",
+            "wrapperHash": "", "binary": "game.exe", "binaryHash": "",
+            "cacheRoot": "cache", "cacheCompatibility": "fixture",
+            "profile": "imported", "savePath": "saves",
+            "modes": [{"id": "default", "output": "1920x1080", "internal": "1280x720",
+                       "upscaler": "none", "quality": "Fixed", "frameGeneration": "Off"}],
+            "presets": {"Balanced": "default"},
+            "options": [], "marker": null, "rayTracing": null, "shaderSet": null,
+            "recording": null, "benchmark": null, "shaderPreparation": null, "updateReview": null
+        });
+        fs::create_dir_all(home.join("config/runtimes")).unwrap();
+        fs::write(
+            home.join("config/runtimes/imported.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            home.join("config/host.json"),
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
+        )
+        .unwrap();
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        // Not discoverable before the folder is registered as a root.
+        assert!(
+            !state
+                .adapters
+                .iter()
+                .any(|adapter| adapter.id == "imported-runtime")
+        );
+
+        state.ensure_runtime_root(&external).unwrap();
+        state.refresh().unwrap();
+        let found = state
+            .adapters
+            .iter()
+            .find(|adapter| adapter.id == "imported-runtime")
+            .unwrap();
+        assert_eq!(found.root, external);
+        assert!(state.runtime_roots.iter().any(|root| root == &external));
+
+        // Registering the same folder again must not duplicate the root.
+        let before = state.runtime_roots.len();
+        state.ensure_runtime_root(&external).unwrap();
+        assert_eq!(state.runtime_roots.len(), before);
+    }
+
+    #[test]
+    fn selected_runtime_and_graphics_persist_across_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let mut state = test_engine(root.path(), data.clone(), true).unwrap();
+        let id = state.prefs.selected.clone();
+        assert_eq!(id, "mock");
+        let mut settings = state.prefs.settings[&id].clone();
+        settings.preset = Preset::Custom;
+        settings.options.insert("display".into(), "windowed".into());
+        state.save_settings(&id, settings.clone()).unwrap();
+        // Invalid settings are rejected and do not replace the saved value.
+        let mut invalid = settings.clone();
+        invalid.mode = "does-not-exist".into();
+        assert!(state.save_settings(&id, invalid).is_err());
+        assert_eq!(state.prefs.settings[&id], settings);
+        drop(state);
+
+        let reopened = test_engine(root.path(), data, true).unwrap();
+        assert_eq!(reopened.prefs.selected, id);
+        assert_eq!(reopened.prefs.settings[&id], settings);
     }
 
     #[test]
