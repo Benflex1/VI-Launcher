@@ -109,9 +109,11 @@ jobs:
       - name: Install build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            base-devel git nodejs npm rustup pkgconf python \
+            base-devel git nodejs npm rustup pkgconf python3 \
             webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg openssl
       - uses: actions/checkout@v4
+      - name: Trust the checkout inside the container
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Generate and verify the source tarball
         run: |
           scripts/make-release-tarball.sh release-artifacts

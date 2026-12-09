@@ -9,7 +9,10 @@ ownership and mtimes and drops commit/time pax metadata.
 import sys
 import tarfile
 
-source = tarfile.open(fileobj=sys.stdin.buffer, mode="r|")
+try:
+    source = tarfile.open(fileobj=sys.stdin.buffer, mode="r|")
+except tarfile.ReadError as error:
+    sys.exit(f"normalize-git-archive: input is not a tar stream ({error})")
 target = tarfile.open(fileobj=sys.stdout.buffer, mode="w|", format=tarfile.PAX_FORMAT)
 for member in source:
     member.mtime = 0
