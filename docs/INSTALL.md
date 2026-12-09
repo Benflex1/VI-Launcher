@@ -10,7 +10,9 @@ Source: <https://github.com/Benflex1/VI-Launcher>.
 ## AppImage (recommended for testing)
 
 ```bash
-sha256sum -c vi-launcher-0.5.0-alpha.1-x86_64.AppImage.sha256
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/vi-launcher-0.5.0-alpha.1-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
 chmod +x vi-launcher-0.5.0-alpha.1-x86_64.AppImage
 ./vi-launcher-0.5.0-alpha.1-x86_64.AppImage
 ```
@@ -33,15 +35,22 @@ path directly into the folder field.
 
 ## Arch Linux package
 
-The release source tarball and `PKGBUILD` are published together. Place the
-tarball next to the `PKGBUILD` in `packaging/arch`, then:
+The source tarball is a release asset; the `PKGBUILD` lives in the repository.
+Download both the tarball and `SHA256SUMS`, verify them, place the tarball in
+`packaging/arch`, then:
 
 ```bash
 cd packaging/arch
 makepkg -si
 ```
 
-Or install the built package with `pacman -U vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst`.
+Or install the published package directly:
+
+```bash
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst
+sha256sum -c SHA256SUMS --ignore-missing
+sudo pacman -U vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst
+```
 
 Hard dependencies: `webkit2gtk-4.1`, `gtk3`, `openssl`,
 `hicolor-icon-theme`. Optional dependencies: `libayatana-appindicator` (tray),
