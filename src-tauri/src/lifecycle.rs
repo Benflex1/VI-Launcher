@@ -241,7 +241,7 @@ fn safe_extract_zip(archive_path: &Path, dest: &Path) -> Result<u64, String> {
     }
     let mut total = 0u64;
     for index in 0..archive.len() {
-        let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
+        let entry = archive.by_index(index).map_err(|e| e.to_string())?;
         let raw_name: String = entry.name().map_err(|e| e.to_string())?.to_string();
         let relative = match entry.enclosed_name() {
             Some(path) => path.to_owned(),
@@ -278,7 +278,13 @@ fn safe_extract_zip(archive_path: &Path, dest: &Path) -> Result<u64, String> {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut out = File::create(&target).map_err(|e| e.to_string())?;
-        io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+        // Trust the declared size only as a budget; read one extra byte to
+        // detect an archive that lies about its uncompressed size.
+        let written = io::copy(&mut entry.take(size.saturating_add(1)), &mut out)
+            .map_err(|e| e.to_string())?;
+        if written != size {
+            return Err(format!("Truncated or oversized ZIP entry: {raw_name}"));
+        }
         out.sync_all().ok();
     }
     Ok(total)
@@ -327,7 +333,11 @@ fn safe_extract_targz_generic(archive_path: &Path, dest: &Path) -> Result<u64, S
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         let mut out = File::create(&target).map_err(|e| e.to_string())?;
-        io::copy(&mut entry.take(size.saturating_add(1)), &mut out).map_err(|e| e.to_string())?;
+        let written = io::copy(&mut entry.take(size.saturating_add(1)), &mut out)
+            .map_err(|e| e.to_string())?;
+        if written != size {
+            return Err(format!("Truncated or oversized entry: {}", path.display()));
+        }
         out.sync_all().ok();
     }
     Ok(total)

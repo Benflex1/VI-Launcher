@@ -1,0 +1,99 @@
+# Installation
+
+VI Launcher v0.5.0-alpha.1 is a pre-release Linux desktop application. The
+release artifacts are built from a tagged commit and published only after the
+owner approves publication. They never contain game runtimes, game files or
+shaders.
+
+## AppImage (recommended for testing)
+
+```bash
+sha256sum -c vi-launcher-0.5.0-alpha.1-x86_64.AppImage.sha256
+chmod +x vi-launcher-0.5.0-alpha.1-x86_64.AppImage
+./vi-launcher-0.5.0-alpha.1-x86_64.AppImage
+```
+
+If your distribution does not have FUSE 2 available, run the AppImage with
+`--appimage-extract-and-run`. The AppImage bundles GTK/WebKit libraries but uses
+the host graphics driver, audio stack, desktop portal and WebKit data. It is not
+a self-contained runtime environment.
+
+Requirements: Linux x86_64 with a Wayland or X11 session, GTK 3 and WebKitGTK
+4.1 (bundled in the AppImage), `librsvg`, OpenSSL, and a runtime you install
+yourself. For native file dialogs install `xdg-desktop-portal` plus the
+implementation for your desktop (`xdg-desktop-portal-kde` on Plasma,
+`xdg-desktop-portal-gtk` on GTK desktops). Without a portal you can type the
+path directly into the folder field.
+
+## Arch Linux package
+
+The release source tarball and `PKGBUILD` are published together. Place the
+tarball next to the `PKGBUILD` in `packaging/arch`, then:
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+Or install the built package with `pacman -U vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst`.
+
+Hard dependencies: `webkit2gtk-4.1`, `gtk3`, `openssl`,
+`hicolor-icon-theme`. Optional dependencies: `libayatana-appindicator` (tray),
+`xdg-desktop-portal` and a desktop implementation (native dialogs),
+`bubblewrap` (optional sandbox), `systemd` (scopes and
+notifications), `power-profiles-daemon` and `kde-inhibit` (gameplay holds),
+`curl` (upstream downloads), `libarchive` (offline source builds).
+
+## Build from source
+
+Requirements: Rust 1.98.1 (pinned by `rust-toolchain.toml`), Node.js 22.12+ and
+npm, `pkg-config`, plus the WebKitGTK 4.1/GTK 3 development packages. On Arch:
+
+```bash
+sudo pacman -S --needed base-devel nodejs npm rustup pkgconf \
+  webkit2gtk-4.1 gtk3 librsvg openssl
+rustup toolchain install
+npm ci
+npm run tauri build
+```
+
+Release-candidate artifacts can be produced reproducibly from a committed tree:
+
+```bash
+scripts/make-release-tarball.sh release-artifacts
+scripts/package-appimage.sh release-artifacts
+scripts/pin-arch-checksum.sh        # from a clean tagged commit
+```
+
+The source tarball is deterministic for a given commit. The AppImage is
+checksummed but not bit-for-bit reproducible because Tauri's bundler embeds
+tooling and timestamps; compare the published SHA-256 instead.
+
+## First run
+
+1. The setup screen detects available hardware, runtimes and dependencies. It
+   can be skipped and revisited in Settings.
+2. Add or confirm your runtime folder. Existing installations can be imported in
+   place; nothing is moved or executed during import.
+3. Select a runtime, review its graphics settings and choose Save.
+4. Play starts a supervised session. Saves are backed up before launch when the
+   runtime's save profile is configured.
+
+The launcher stores configuration in
+`${XDG_CONFIG_HOME:-~/.config}/vi-launcher` and data (settings, sessions,
+backups, reports) in `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`. Removing the
+application does not delete these directories; remove them manually only after
+backing up anything you want to keep.
+
+## Verification
+
+Every published artifact has a SHA-256 checksum in `SHA256SUMS`. Verify all
+downloaded files before running them:
+
+```bash
+sha256sum -c SHA256SUMS
+```
+
+The checksum proves the download was not corrupted or altered in transit. It
+does not by itself prove that a runtime downloaded from an upstream project is
+safe.

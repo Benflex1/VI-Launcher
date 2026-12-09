@@ -142,8 +142,10 @@ pub struct Descriptor {
 
 /// Loads user descriptors from `<config>/runtimes/*.json` and imported ones
 /// from `<config>/runtimes/legacy/*.json`. Trust is assigned here, never read
-/// from the manifest.
-pub fn user_descriptors(config: &Path) -> Result<Vec<Descriptor>, String> {
+/// from the manifest. Invalid, path-escaping or reserved-environment
+/// descriptors are skipped so one bad file cannot block startup or inject
+/// launcher-affecting variables.
+pub fn user_descriptors(config: &Path) -> Vec<Descriptor> {
     let mut descriptors = vec![];
     for (dir, trust) in [
         (config.join("runtimes"), Trust::User),
@@ -163,13 +165,17 @@ pub fn user_descriptors(config: &Path) -> Result<Vec<Descriptor>, String> {
             {
                 continue;
             }
-            let mut adapter: Adapter = storage::json(&path)
-                .map_err(|error| format!("Cannot read {}: {error}", path.display()))?;
+            let Ok(mut adapter) = storage::json::<Adapter>(&path) else {
+                continue;
+            };
             adapter.normalize();
+            if crate::adapters::validate_user_descriptor(&adapter).is_err() {
+                continue;
+            }
             descriptors.push(Descriptor { adapter, trust });
         }
     }
-    Ok(descriptors)
+    descriptors
 }
 
 pub struct Registry {
@@ -489,5 +495,45 @@ mod tests {
             accepted.wrapper_sha256.as_deref(),
             Some("c".repeat(64).as_str())
         );
+    }
+    #[test]
+    fn user_descriptors_skip_malformed_unsafe_and_reserved_environment() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("runtimes");
+        std::fs::create_dir_all(&dir).unwrap();
+        let valid = serde_json::json!({
+            "version": 2, "id": "valid-user", "family": "Cnf", "name": "Valid",
+            "revision": "1", "provenance": "test", "wrapper": "run.sh",
+            "wrapperHash": "", "binary": "game.exe", "binaryHash": "",
+            "cacheRoot": "cache", "cacheCompatibility": "x", "profile": "valid",
+            "savePath": "saves",
+            "modes": [{"id":"d","output":"1x1","internal":"1x1","upscaler":"n","quality":"Fixed","frameGeneration":"Off"}],
+            "presets": {"Balanced": "d"}, "options": [], "marker": null,
+            "rayTracing": null, "shaderSet": null, "recording": null,
+            "benchmark": null, "shaderPreparation": null, "updateReview": null
+        });
+        std::fs::write(dir.join("valid.json"), serde_json::to_vec(&valid).unwrap()).unwrap();
+        std::fs::write(dir.join("broken.json"), b"{ not json").unwrap();
+        let mut unsafe_path = valid.clone();
+        unsafe_path["id"] = "unsafe-path".into();
+        unsafe_path["wrapper"] = "../escape.sh".into();
+        std::fs::write(
+            dir.join("unsafe.json"),
+            serde_json::to_vec(&unsafe_path).unwrap(),
+        )
+        .unwrap();
+        let mut dangerous_env = valid.clone();
+        dangerous_env["id"] = "danger-env".into();
+        dangerous_env["fixedEnv"] = serde_json::json!({"LD_PRELOAD": "/tmp/evil.so"});
+        std::fs::write(
+            dir.join("danger.json"),
+            serde_json::to_vec(&dangerous_env).unwrap(),
+        )
+        .unwrap();
+
+        let descriptors = user_descriptors(temp.path());
+        assert_eq!(descriptors.len(), 1);
+        assert_eq!(descriptors[0].adapter.id, "valid-user");
+        assert_eq!(descriptors[0].trust, Trust::User);
     }
 }

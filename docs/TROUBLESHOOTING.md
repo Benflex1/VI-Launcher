@@ -1,0 +1,103 @@
+# Troubleshooting
+
+## The launcher starts but no runtimes are found
+
+- Open **Settings → Runtime folders** and confirm the folder that contains your
+  runtime is listed. Existing installations can be imported in place from
+  **Runtimes → Import a runtime folder**.
+- A built-in runtime is only offered when its expected layout and integrity pins
+  match. A modified or newer build can still be imported as a user runtime, but
+  the launcher treats it as unverified until you accept its wrapper digest.
+- Check that the folder is readable by your user. Do not move or edit a runtime
+  while the launcher is scanning.
+
+## Import fails
+
+- Choose an absolute path to an existing folder. The folder must contain the
+  wrapper or executable named by its `vi-runtime.json`.
+- A descriptor with `..`, absolute paths or a reserved environment variable
+  (for example `LD_PRELOAD`, `PATH` or `HOME`) is rejected. This is intentional:
+  runtime descriptors are data, not a way to change the launcher's environment.
+- If a different descriptor with the same runtime id already exists, remove the
+  old one from the configuration directory after confirming it is obsolete.
+  Re-importing the *same* descriptor is supported and adds a second
+  installation without duplicating settings.
+- A failed import is rolled back: no descriptor, runtime root or host setting
+  change is left behind.
+
+## Native file dialogs do not open
+
+The dialog plugin is built with the XDG desktop portal backend. Install
+`xdg-desktop-portal` and the implementation for your desktop
+(`xdg-desktop-portal-kde` on Plasma, `xdg-desktop-portal-gtk` on GTK desktops),
+then sign out and back in. As a fallback you can type the path directly into the
+folder field.
+
+## The window is blank or WebKit fails to start
+
+- Verify WebKitGTK 4.1 and GTK 3 are installed. The AppImage bundles its own
+  copies; a distribution package uses the system libraries.
+- Try `WEBKIT_DISABLE_COMPOSITING_MODE=1` if your driver has trouble with the
+  WebKit compositor. This is a diagnostic workaround, not a supported default.
+- Check that your session is Wayland or X11 and that the graphics driver is
+  loaded. The launcher does not need a game running to open.
+
+## Play does not start
+
+- Resolve the preflight warnings first. Missing game files, an unavailable
+  runtime wrapper, a held coordination lock or a failed integrity check stop the
+  launch.
+- If sandboxing is enabled, Bubblewrap must be installed and permitted. A
+  requested sandbox failure is reported; the launcher never retries unsandboxed
+  automatically.
+- If the systemd scope backend is enabled, a user systemd session is required.
+  Standard execution does not require systemd, Bubblewrap or Wayland.
+- Close terminal gameplay or benchmark commands that hold the shared
+  `/run/user/<uid>/vi-runtime.lock` lease.
+
+## Stop leaves a process
+
+Use **Stop** once and wait for the graceful timeout before taking other action.
+Do not kill the launcher while a session is running unless you have no
+alternative: the runtime may survive and keep the shared lock. If that happens,
+close the game through its own process and reopen the launcher; the launcher
+will not start a second session while the old lease is held. Report a
+reproducible orphan with the session log and the output of `ps -ef` for the
+runtime process.
+
+## Saves
+
+- Backups are created before a session and before a restore when the runtime's
+  save profile is configured.
+- Restore is refused while a session is active and rejects cross-profile or
+  tampered backups.
+- Never test restore or delete on the only copy of your progress. Use a
+  disposable profile.
+- If a restore is interrupted, keep the pre-restore backup and restart the
+  launcher; do not delete either copy until the game reads the restored saves.
+
+## Diagnostics and privacy
+
+Diagnostic previews and exports are generated only on request. They omit logs,
+local paths, usernames, hostnames, UIDs and save contents by default. Inspect the
+preview before saving. Do not attach raw logs or unredacted reports to a public
+issue.
+
+## Upstream releases show Import-only
+
+That is expected unless the runtime declares a verified native install contract.
+The UI shows the upstream release for reference and disables automatic install;
+use an existing imported build instead. A checksum published upstream proves
+transport integrity, not that the runtime is safe.
+
+## The tray icon is missing
+
+Install `libayatana-appindicator`. Tray support is optional; the launcher also
+has window controls and can be reopened from the application menu.
+
+## Where to find logs
+
+Session logs and reports are available from the launcher's Diagnostics and Play
+pages. The launcher does not send telemetry. Application data lives under
+`${XDG_DATA_HOME:-~/.local/share}/vi-launcher`; configuration lives under
+`${XDG_CONFIG_HOME:-~/.config}/vi-launcher`.

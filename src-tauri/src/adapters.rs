@@ -449,6 +449,111 @@ pub fn reviewed_script(path: &Path, expected: &str) -> Result<Vec<u8>, String> {
     Ok(script)
 }
 
+/// Environment variables a user-supplied descriptor must never set: they can
+/// affect the launcher's shell, dynamic loader or session before the runtime
+/// starts, and are outside a runtime's own configuration surface.
+pub fn dangerous_env(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "PATH"
+            | "HOME"
+            | "SHELL"
+            | "BASH_ENV"
+            | "ENV"
+            | "DISPLAY"
+            | "WAYLAND_DISPLAY"
+            | "XAUTHORITY"
+            | "DBUS_SESSION_BUS_ADDRESS"
+            | "XDG_RUNTIME_DIR"
+            | "XDG_CONFIG_HOME"
+            | "XDG_DATA_HOME"
+            | "XDG_CACHE_HOME"
+            | "XDG_STATE_HOME"
+            | "SSL_CERT_FILE"
+            | "SSL_CERT_DIR"
+    ) || upper.starts_with("LD_")
+        || upper.starts_with("DYLD_")
+        || upper.starts_with("BASH_FUNC_")
+        || upper.starts_with("PYTHON")
+        || upper.starts_with("NODE_")
+        || upper.starts_with("GIO_")
+}
+
+/// A descriptor path must stay inside its runtime root: relative, with only
+/// normal components (no absolute prefixes or `..`).
+pub fn safe_relative(relative: &str) -> bool {
+    use std::path::Component;
+    if relative.is_empty() {
+        return false;
+    }
+    let path = Path::new(relative);
+    !path.is_absolute()
+        && path
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+
+fn descriptor_paths(adapter: &Adapter) -> Vec<&str> {
+    let mut paths = vec![
+        adapter.wrapper.as_str(),
+        adapter.binary.as_str(),
+        adapter.cache_root.as_str(),
+        adapter.save_path.as_str(),
+    ];
+    if let Some(marker) = &adapter.marker {
+        paths.push(&marker.path);
+    }
+    if let Some(set) = &adapter.shader_set {
+        paths.push(&set.path);
+    }
+    if let Some(recording) = &adapter.recording {
+        paths.push(&recording.wrapper);
+        paths.extend(recording.binary.as_deref());
+        paths.extend(recording.required_files.keys().map(String::as_str));
+    }
+    for task in [&adapter.benchmark, &adapter.shader_preparation]
+        .into_iter()
+        .flatten()
+    {
+        paths.push(&task.wrapper);
+    }
+    paths.extend(adapter.required_files.iter().map(String::as_str));
+    if let Some(namespace) = adapter.save_layout.namespace.as_deref()
+        && !namespace.is_empty()
+    {
+        paths.push(namespace);
+    }
+    paths
+}
+
+/// Validates a user-supplied descriptor before it can be discovered or
+/// launched. Built-in reviewed descriptors are trusted by origin and are not
+/// subject to this check.
+pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
+    for relative in descriptor_paths(adapter) {
+        if !safe_relative(relative) {
+            return Err(format!("descriptor has an unsafe path: {relative}"));
+        }
+    }
+    for key in adapter.fixed_env.keys() {
+        if dangerous_env(key) {
+            return Err(format!(
+                "descriptor sets a reserved environment variable: {key}"
+            ));
+        }
+    }
+    for option in &adapter.options {
+        if dangerous_env(&option.env) {
+            return Err(format!(
+                "descriptor option sets a reserved environment variable: {}",
+                option.env
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Adapter {
     /// Fills v2 defaults. v1 manifests keep their historical behavior.
     pub fn normalize(&mut self) {

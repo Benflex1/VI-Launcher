@@ -6,7 +6,7 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
-Development version: `0.5.0-dev`.
+Release candidate: `0.5.0-alpha.1` (prepared locally, not published or tagged).
 
 ### Added
 
@@ -57,6 +57,23 @@ Development version: `0.5.0-dev`.
 - v0.5 release-foundation work: single-source version management, CI, license
   and third-party notices, asset provenance register, and repository
   documentation.
+- Transactional runtime import: a failed import rolls back its descriptor and
+  runtime-root changes, conflicting descriptors are rejected, and an identical
+  descriptor supports a second installation of the same runtime.
+- Reproducible source tarball, checksummed AppImage, release Arch package
+  metadata, release-candidate CI workflow, installation guide, troubleshooting
+  guide and release notes.
+
+### Security
+
+- User runtime descriptors with unsafe paths or reserved environment variables
+  are skipped at discovery and rejected at import, so one malformed file cannot
+  block startup or inject launcher-affecting variables.
+- ZIP and generic TAR.GZ extraction reject truncated or oversized entries
+  against the declared size budget.
+- Updated `serde_json` to 1.0.157 and `serde` to 1.0.230, clearing
+  RUSTSEC-2026-0649, -0650 and -0659 and yanked-crate warnings.
+- Bundled font license texts are included in the AppImage and Arch package.
 
 ### Changed
 

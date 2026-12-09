@@ -16,13 +16,11 @@ their own upstream projects, and are covered by those projects' licenses.
 
 | Crate | License |
 | --- | --- |
-| `tauri` | MIT |
-| `tauri-build` | Apache-2.0 OR MIT |
-| `serde` | MIT OR Apache-2.0 |
-| `serde_json` | MIT OR Apache-2.0 |
-| `sha2` | MIT OR Apache-2.0 |
-| `libc` | MIT OR Apache-2.0 |
-| `tempfile` | MIT OR Apache-2.0 |
+| `tauri`, `tauri-build` | Apache-2.0 OR MIT |
+| `tauri-plugin-dialog` | Apache-2.0 OR MIT |
+| `serde`, `serde_json` | MIT OR Apache-2.0 |
+| `sha2`, `libc`, `tempfile`, `flate2`, `tar` | MIT OR Apache-2.0 |
+| `zip` | MIT |
 
 ## Frontend dependencies
 
@@ -34,7 +32,9 @@ their own upstream projects, and are covered by those projects' licenses.
 | `clsx` | MIT |
 | `lucide-react` | ISC |
 | `tailwind-merge` | MIT |
-| `@tauri-apps/api` | Apache-2.0 OR MIT |
+| `@tauri-apps/api`, `@tauri-apps/plugin-dialog` | Apache-2.0 OR MIT |
+| `@fontsource-variable/inter`, `@fontsource-variable/archivo` | OFL-1.1 |
+| `@fontsource/yellowtail` | Apache-2.0 |
 | `vite`, `@vitejs/plugin-react` | MIT |
 | `tailwindcss`, `@tailwindcss/vite` | MIT |
 | `typescript` | Apache-2.0 |
@@ -50,7 +50,17 @@ The interface loads these fonts through Fontsource packages:
 | Archivo | OFL-1.1 | Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo) |
 | Yellowtail | Apache-2.0 | Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI) |
 
-OFL font licenses are available at https://openfontlicense.org.
+Full font license texts are kept in `licenses/` and shipped with the
+application. OFL font licenses are also available at
+https://openfontlicense.org.
+
+## System libraries
+
+The Linux packages link against system WebKitGTK, GTK 3, libsoup, OpenSSL and,
+optionally, libayatana-appindicator. These are not bundled by the Arch package
+and remain under their own distribution licenses. The AppImage bundles the GTK
+and WebKit runtime libraries it needs; their licenses are those of the
+corresponding upstream projects.
 
 ## Artwork and icons
 

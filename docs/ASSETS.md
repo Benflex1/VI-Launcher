@@ -15,9 +15,24 @@ register is intentionally explicit about what is still unknown.
 | Inter (via `@fontsource-variable/inter`) | Interface | The Inter Project Authors | OFL-1.1 | OK, notice in `THIRD-PARTY-NOTICES.md` |
 | Archivo (via `@fontsource-variable/archivo`) | Interface | The Archivo Project Authors | OFL-1.1 | OK, notice in `THIRD-PARTY-NOTICES.md` |
 | Yellowtail (via `@fontsource/yellowtail`) | Interface accent | Brian J. Bonislawsky, Astigmatic (AOETI) | Apache-2.0 | OK, notice in `THIRD-PARTY-NOTICES.md` |
+| `licenses/Inter-OFL-1.1.txt` | Bundled font license | The Inter Project Authors | OFL-1.1 | OK, copied from the installed package |
+| `licenses/Archivo-OFL-1.1.txt` | Bundled font license | The Archivo Project Authors | OFL-1.1 | OK, copied from the installed package |
+| `licenses/Yellowtail-Apache-2.0.txt` | Bundled font license | Brian J. Bonislawsky, Astigmatic (AOETI) | Apache-2.0 | OK, copied from the installed package |
 
 No third-party game artwork, logos or fonts are included. References to game or
 console titles in text are descriptive compatibility statements only.
+
+## Audit record (2026-12-09)
+
+- Image metadata and strings were checked for embedded author/copyright fields;
+  none were present in the WebP artwork or PNG icon.
+- UI screenshots were OCR-sampled for `/home/...`, usernames, UIDs and runtime
+  paths; none were found.
+- The font packages' own `LICENSE` files were verified and copied into
+  `licenses/` for distribution with the application.
+- The artwork and icon origin/license fields remain **unresolved**. Do not
+  replace them with a guessed license; the owner must confirm authorship and
+  license before publication.
 
 ## Rules
 

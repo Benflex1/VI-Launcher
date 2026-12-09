@@ -1,31 +1,46 @@
+# Maintainer: VI Launcher maintainers
+# Release PKGBUILD. The source tarball is produced by
+# scripts/make-release-tarball.sh from the tagged commit and published next to
+# this package. packaging/arch is excluded from the tarball, so this checksum is
+# not circular.
 pkgname=vi-launcher
-pkgver=0.5.0_dev
+pkgver=0.5.0_alpha.1
 pkgrel=1
-pkgdesc='Desktop launcher for Xbox Series compatibility runtimes'
+pkgdesc='Independent desktop launcher and runtime manager for compatibility runtimes'
 arch=('x86_64')
 license=('MPL-2.0')
-depends=('webkit2gtk-4.1' 'gtk3' 'libayatana-appindicator' 'librsvg' 'openssl' 'bubblewrap' 'systemd' 'util-linux' 'curl' 'libarchive')
+depends=('webkit2gtk-4.1' 'gtk3' 'openssl' 'hicolor-icon-theme')
+optdepends=(
+  'libayatana-appindicator: system tray icon'
+  'xdg-desktop-portal: native file dialogs'
+  'xdg-desktop-portal-kde: native file dialogs on KDE Plasma'
+  'xdg-desktop-portal-gtk: native file dialogs on GTK desktops'
+  'bubblewrap: optional sandboxed execution'
+  'systemd: managed execution scopes and desktop notifications'
+  'power-profiles-daemon: hold the performance power profile during play'
+  'kde-inhibit: keep the screen awake on KDE'
+  'curl: download runtime releases from upstream projects'
+  'libarchive: offline source build support'
+)
 makedepends=('base-devel' 'nodejs' 'npm' 'rustup' 'pkgconf')
 options=('!debug' '!lto')
-
-prepare() {
-  local project="$startdir/../.."
-  local staging="$srcdir/vi-launcher"
-  mkdir -p "$staging/src-tauri"
-  cp "$project"/{.gitignore,index.html,package.json,package-lock.json,rust-toolchain.toml,tsconfig.json,vite.config.ts} "$staging/"
-  cp -a "$project"/{src,public} "$staging/"
-  cp -a "$project/src-tauri"/{Cargo.toml,Cargo.lock,tauri.conf.json,build.rs,src,adapters,icons} "$staging/src-tauri/"
-}
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
 
 build() {
-  cd "$srcdir/vi-launcher"
+  cd "$srcdir/$pkgname-$pkgver"
   npm ci --no-audit --no-fund
   npm run tauri build -- --no-bundle
 }
 
 package() {
-  install -Dm755 "$srcdir/vi-launcher/src-tauri/target/release/vi-launcher" "$pkgdir/usr/bin/vi-launcher"
-  install -Dm644 "$startdir/../linux/vi-launcher.desktop" "$pkgdir/usr/share/applications/vi-launcher.desktop"
-  install -Dm644 "$startdir/../linux/vi-launcher.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/vi-launcher.svg"
-  install -Dm644 "$startdir/../../src-tauri/icons/icon.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/vi-launcher.png"
+  cd "$srcdir/$pkgname-$pkgver"
+  install -Dm755 src-tauri/target/release/vi-launcher "$pkgdir/usr/bin/vi-launcher"
+  install -Dm644 packaging/linux/vi-launcher.desktop "$pkgdir/usr/share/applications/vi-launcher.desktop"
+  install -Dm644 packaging/linux/vi-launcher.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/vi-launcher.svg"
+  install -Dm644 src-tauri/icons/icon.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/vi-launcher.png"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 THIRD-PARTY-NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.md"
+  install -d "$pkgdir/usr/share/licenses/$pkgname/licenses"
+  install -m644 licenses/* "$pkgdir/usr/share/licenses/$pkgname/licenses/"
 }

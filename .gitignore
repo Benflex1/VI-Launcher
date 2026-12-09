@@ -16,3 +16,6 @@ fresh-home/
 # Generated layout test artifacts
 qa/layout-fixture.html
 qa/layout-results.json
+
+# Generated release-candidate artifacts
+release-artifacts/

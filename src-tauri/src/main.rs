@@ -296,7 +296,7 @@ impl Engine {
                     trust: Trust::Official,
                 })
                 .collect();
-            descriptors.extend(registry::user_descriptors(config)?);
+            descriptors.extend(registry::user_descriptors(config));
             let state = RegistryState::load(&registry_path)?;
             let registry = Registry::discover(
                 &descriptors,
@@ -404,16 +404,7 @@ impl Engine {
         if !storage::id(&adapter.id) {
             return Err("The runtime descriptor has an invalid ID".into());
         }
-        for relative in adapter.paths() {
-            let path = Path::new(relative);
-            if path.is_absolute()
-                || path
-                    .components()
-                    .any(|component| !matches!(component, std::path::Component::Normal(_)))
-            {
-                return Err(format!("Unsafe runtime path: {relative}"));
-            }
-        }
+        adapters::validate_user_descriptor(&adapter)?;
         if !folder.join(&adapter.wrapper).is_file() && !folder.join(&adapter.binary).is_file() {
             return Err(
                 "The folder does not contain the descriptor's wrapper or executable".into(),
