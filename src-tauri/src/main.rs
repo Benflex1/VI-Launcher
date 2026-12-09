@@ -9,6 +9,7 @@ mod host_config;
 mod importer;
 mod lifecycle;
 mod migration;
+mod native;
 mod paths;
 mod platform;
 mod preflight;
@@ -276,6 +277,7 @@ impl Engine {
                     root: root.clone(),
                     origin: Origin::External,
                     trust: Trust::Official,
+                    distribution: native::Distribution::Legacy,
                 })
                 .collect();
             let registry = Registry::discover(
@@ -343,6 +345,7 @@ impl Engine {
                     root: root.clone(),
                     origin: Origin::External,
                     trust: Trust::Official,
+                    distribution: native::Distribution::Legacy,
                 })
                 .collect()
         } else {
@@ -852,6 +855,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
                 view: a.view(&a.root, &state.acceptance(a)),
                 trust: a.trust,
                 origin: a.origin,
+                distribution: a.distribution,
                 version: &a.version,
                 root: a.root.display().to_string(),
             })
@@ -1783,7 +1787,7 @@ async fn lifecycle_releases(
     app: State<'_, App>,
     id: String,
 ) -> Result<Vec<lifecycle::ReleaseInfo>> {
-    let (repo, tools) = {
+    let (repo, tools, contract, gpu_vendor) = {
         let state = engine(app.inner())?;
         let adapter = state.adapter(&id)?;
         let repo = adapter
@@ -1798,11 +1802,46 @@ async fn lifecycle_releases(
                     .map(|parts| parts.join("/"))
             })
             .ok_or("This runtime does not declare a GitHub Releases source")?;
-        (repo, state.tools.clone())
+        let vendor = state
+            .gpu
+            .as_ref()
+            .map(|gpu| match gpu.vendor {
+                gpu::GpuVendor::Amd => "amd",
+                gpu::GpuVendor::Nvidia => "nvidia",
+                gpu::GpuVendor::Intel => "intel",
+                gpu::GpuVendor::Other => "",
+            })
+            .unwrap_or("");
+        (
+            repo,
+            state.tools.clone(),
+            adapter.native_install.clone(),
+            vendor.to_owned(),
+        )
     };
-    tauri::async_runtime::spawn_blocking(move || lifecycle::fetch_releases(&tools, &repo))
-        .await
-        .map_err(err)?
+    let mut releases =
+        tauri::async_runtime::spawn_blocking(move || lifecycle::fetch_releases(&tools, &repo))
+            .await
+            .map_err(err)??;
+
+    // Only offer complete, platform/GPU-compatible fresh-install assets.
+    // Partial updates, other platforms and unsupported distributions are
+    // filtered out; the runtime remains import-only for those cases.
+    if let Some(contract) = &contract {
+        for release in &mut releases {
+            let assets = std::mem::take(&mut release.assets);
+            let platform = contract.platform_token.clone();
+            let selected = native::select_full_asset(
+                &assets,
+                platform.as_deref(),
+                Some(&gpu_vendor),
+                contract,
+            );
+            release.assets = selected.into_iter().cloned().collect();
+        }
+        releases.retain(|release| !release.assets.is_empty());
+    }
+    Ok(releases)
 }
 
 #[tauri::command]
@@ -1824,7 +1863,7 @@ async fn lifecycle_download(
     asset: lifecycle::ReleaseAsset,
     version: String,
 ) -> Result<lifecycle::InstalledVersion> {
-    let (tools, data, pinned_archive_digest) = {
+    let (tools, data, pinned_archive_digest, native_contracts) = {
         let state = engine(app.inner())?;
         if state.active.is_some() {
             return Err("Stop the running session before installing a runtime".into());
@@ -1836,7 +1875,17 @@ async fn lifecycle_download(
             .iter()
             .find(|runtime| runtime.id == id)
             .map(|runtime| runtime.binary_hash.clone());
-        (state.tools.clone(), state.data.clone(), pin)
+        let contracts: std::collections::BTreeMap<String, native::InstallContract> = state
+            .adapters
+            .iter()
+            .filter_map(|runtime| {
+                runtime
+                    .native_install
+                    .clone()
+                    .map(|contract| (runtime.id.clone(), contract))
+            })
+            .collect();
+        (state.tools.clone(), state.data.clone(), pin, contracts)
     };
     tauri::async_runtime::spawn_blocking(move || {
         let store = lifecycle::ManagedStore::new(&data);
@@ -1859,7 +1908,7 @@ async fn lifecycle_download(
         let name = asset.name.to_ascii_lowercase();
         let is_generic_archive =
             name.ends_with(".zip") || name.ends_with(".tar.gz") || name.ends_with(".tgz");
-        if is_generic_archive {
+        let installed = if is_generic_archive {
             // Real upstream FULL/UPDATE archives have no launcher package
             // manifest. Extract generically into a versioned managed store.
             store.install_upstream_archive(
@@ -1869,11 +1918,25 @@ async fn lifecycle_download(
                 upstream_digest.as_deref(),
                 provenance,
                 None,
-            )
+            )?
         } else {
             // Launcher package (.tar.gz with vi-package.json + adapter.json).
-            store.install_archive(&archive, upstream_digest.as_deref(), provenance)
+            store.install_archive(&archive, upstream_digest.as_deref(), provenance)?
+        };
+
+        // Descriptor-driven native preparation for clean upstream runtimes.
+        // This never executes an installer script: it validates the entry point,
+        // sets executable bits, creates persistent config/save dirs and writes
+        // the Ready marker. Failure removes only the new version directory;
+        // existing versions and saves are untouched.
+        if let Some(contract) = native_contracts.get(&id) {
+            let version_dir = installed.path.clone();
+            if let Err(error) = crate::native::finalize_installed(&version_dir, contract) {
+                let _ = fs::remove_dir_all(&version_dir);
+                return Err(format!("Installation preparation failed: {error}"));
+            }
         }
+        Ok(installed)
     })
     .await
     .map_err(err)?

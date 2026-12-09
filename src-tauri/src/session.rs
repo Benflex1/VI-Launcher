@@ -783,6 +783,61 @@ fn memory_used(path: &Path) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
+/// Builds the native launch command for a clean, prepared upstream managed
+/// installation. Returns `Ok(None)` for legacy customized adapters or an
+/// unprepared directory, leaving the reviewed-wrapper path unchanged.
+///
+/// The Ready marker (`install-ready.json`) is written only after safe
+/// extraction, entry-point validation, permission setup and persistent
+/// config/save directory creation succeed. No installer script is executed.
+fn prepared_native_command(
+    adapter: &Adapter,
+    runtime_root: &Path,
+    game_directory: &Path,
+    home: &Path,
+    tools: &Tools,
+    kind: LaunchKind,
+) -> Result<Option<Command>, String> {
+    if !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
+        return Ok(None);
+    }
+    let Some(contract) = adapter.native_install.as_ref() else {
+        return Ok(None);
+    };
+    let marker = runtime_root.join("install-ready.json");
+    if !marker.is_file() {
+        return Ok(None);
+    }
+    let prepared: crate::native::PreparedInstall =
+        crate::storage::json(&marker).map_err(|e| format!("Invalid installation marker: {e}"))?;
+
+    // Build through the shared, tested native command builder, then resolve
+    // the interpreter through PATH/overrides and add the live host session.
+    let mut command = crate::native::native_command(&prepared, contract, Some(game_directory))?;
+    if let Some(interpreter) = &contract.interpreter {
+        let program = tools
+            .find(interpreter)
+            .unwrap_or_else(|| PathBuf::from(interpreter));
+        command = Command::new(program);
+        command.arg(&prepared.entry_point);
+        command.current_dir(&prepared.root);
+        command.args(&contract.entry_args);
+        if let (Some(var), Some(dir)) = (&contract.game_dir_env, Some(game_directory)) {
+            command.env(var, dir);
+        }
+        if let Some(var) = &contract.save_dir_env {
+            command.env(var, &prepared.save_dir);
+        }
+        command.env("VI_CONFIG_DIR", &prepared.config_dir);
+        command.env("HOME", home);
+        command.env("PATH", tools.path_env());
+    }
+    for (key, value) in crate::native::native_host_environment() {
+        command.env(key, value);
+    }
+    Ok(Some(command))
+}
+
 /// Decides the host game-directory argument for a launch.
 ///
 /// Returns `None` when the configured directory equals the runtime root (the
@@ -988,6 +1043,12 @@ impl Active {
                     });
             }
             command
+        } else if let Some(native) =
+            prepared_native_command(adapter, runtime_root, game_directory, home, tools, kind)?
+        {
+            // Clean upstream managed installation: launch through the runtime's
+            // own prepared entry point, never the legacy ~/Games wrapper.
+            native
         } else {
             if let Some(error) = adapter.view(runtime_root, &acceptance).launch_issue {
                 return Err(error);

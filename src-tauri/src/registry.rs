@@ -21,6 +21,7 @@ pub struct RuntimeSummary<'a> {
     pub view: crate::adapters::RuntimeView<'a>,
     pub trust: Trust,
     pub origin: Origin,
+    pub distribution: crate::native::Distribution,
     pub version: &'a str,
     pub root: String,
 }
@@ -63,6 +64,8 @@ pub struct Runtime {
     pub origin: Origin,
     pub trust: Trust,
     pub version: String,
+    /// Legacy customized wrapper layout vs a clean upstream managed install.
+    pub distribution: crate::native::Distribution,
 }
 
 impl Deref for Runtime {
@@ -204,6 +207,7 @@ impl Registry {
                         root: root.clone(),
                         origin: Origin::External,
                         trust: descriptor.trust,
+                        distribution: crate::native::Distribution::Legacy,
                         version: descriptor
                             .adapter
                             .release
@@ -236,6 +240,7 @@ impl Registry {
                         root: version.path(),
                         origin: Origin::Managed,
                         trust: Trust::User,
+                        distribution: crate::native::Distribution::Upstream,
                         version: version.file_name().to_string_lossy().into_owned(),
                     });
                 }

@@ -51,6 +51,9 @@ Development version: `0.5.0-dev`.
 - Generic ZIP/TAR.GZ upstream archive extraction and managed versioned install
   without requiring a launcher package manifest; positional game-directory
   contract matching the audited CNF wrappers.
+- Clean upstream native install/launch path with declarative preparation,
+  FULL-asset/platform/GPU filtering, persistent save/config directories, Ready
+  validation and legacy/upstream distribution distinction.
 - v0.5 release-foundation work: single-source version management, CI, license
   and third-party notices, asset provenance register, and repository
   documentation.

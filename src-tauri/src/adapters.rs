@@ -381,6 +381,10 @@ pub struct Adapter {
     /// value is the game build folder (containing the executable).
     #[serde(default)]
     pub game_dir_arg: Option<GameDirArg>,
+    /// Clean upstream native install/launch contract. Absent for legacy
+    /// customized adapters, which stay on the reviewed-wrapper path.
+    #[serde(default)]
+    pub native_install: Option<crate::native::InstallContract>,
     /// Capability IDs this runtime needs before it can launch.
     #[serde(default)]
     pub requires: Vec<String>,
