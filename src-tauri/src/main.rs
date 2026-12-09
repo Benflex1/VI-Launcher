@@ -357,7 +357,7 @@ impl Engine {
     /// already contains it, the folder is added as a root and persisted. This
     /// prevents a half-import where the descriptor is saved but the installation
     /// cannot be selected.
-    fn ensure_runtime_root(&mut self, folder: &Path) -> Result<()> {
+    fn ensure_runtime_root(&mut self, folder: &Path) -> Result<bool> {
         let canonical = fs::canonicalize(folder)
             .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
         let covered = self.runtime_roots.iter().any(|root| {
@@ -365,7 +365,7 @@ impl Engine {
                 .is_ok_and(|canonical_root| canonical.starts_with(&canonical_root))
         });
         if covered {
-            return Ok(());
+            return Ok(false);
         }
         let mut roots = self.runtime_roots.clone();
         roots.push(folder.to_path_buf());
@@ -376,7 +376,143 @@ impl Engine {
             self.execution,
         )?;
         self.runtime_roots = config.runtime_roots(&self.home);
-        Ok(())
+        Ok(true)
+    }
+
+    /// Imports an existing runtime folder in place.
+    ///
+    /// The operation is transactional: if any later step fails (descriptor
+    /// write, discovery, installation selection), the descriptor created by
+    /// this import is removed and the previous runtime roots/host config are
+    /// restored. A folder outside the configured roots is registered as a root
+    /// first, so the runtime is selectable. Importing a second installation for
+    /// an already-known runtime is supported when its descriptor bytes match;
+    /// a different descriptor with the same id is rejected before any change.
+    fn import_runtime(&mut self, folder: &Path, descriptor: Option<&Path>) -> Result<String> {
+        if self.active.is_some() {
+            return Err("Stop the session before importing a runtime".into());
+        }
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err("Choose an absolute path to an existing runtime folder".into());
+        }
+        let descriptor_path = descriptor
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| folder.join("vi-runtime.json"));
+        let mut adapter: Adapter = storage::json(&descriptor_path)
+            .map_err(|error| format!("Cannot read {}: {error}", descriptor_path.display()))?;
+        adapter.normalize();
+        if !storage::id(&adapter.id) {
+            return Err("The runtime descriptor has an invalid ID".into());
+        }
+        for relative in adapter.paths() {
+            let path = Path::new(relative);
+            if path.is_absolute()
+                || path
+                    .components()
+                    .any(|component| !matches!(component, std::path::Component::Normal(_)))
+            {
+                return Err(format!("Unsafe runtime path: {relative}"));
+            }
+        }
+        if !folder.join(&adapter.wrapper).is_file() && !folder.join(&adapter.binary).is_file() {
+            return Err(
+                "The folder does not contain the descriptor's wrapper or executable".into(),
+            );
+        }
+
+        let descriptors = self.config.join("runtimes");
+        storage::private_dir(&descriptors).map_err(err)?;
+        let destination = descriptors.join(format!("{}.json", adapter.id));
+
+        // Bounded read of the descriptor bytes, used both for the copy and to
+        // recognise an identical descriptor from an earlier installation.
+        let file = storage::regular_file(&descriptor_path).map_err(err)?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(file, 2 * 1024 * 1024 + 1),
+            &mut bytes,
+        )
+        .map_err(err)?;
+        if bytes.len() > 2 * 1024 * 1024 {
+            return Err("The runtime descriptor is too large".into());
+        }
+        let shared = match fs::symlink_metadata(&destination) {
+            Ok(_) => {
+                let existing = fs::read(&destination).map_err(err)?;
+                if existing != bytes {
+                    return Err(format!(
+                        "A different descriptor named {} already exists. Remove it from {} before importing a conflicting runtime.",
+                        adapter.id,
+                        descriptors.display()
+                    ));
+                }
+                true
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(err(error)),
+        };
+
+        let host_path = self.config.join(crate::paths::HOST_CONFIG);
+        let host_before = fs::read(&host_path).ok();
+        let roots_before = self.runtime_roots.clone();
+        let game_before = self.game_directory.clone();
+        let execution_before = self.execution;
+        let root_changed = self.ensure_runtime_root(folder)?;
+
+        let result = (|| -> Result<String> {
+            if !shared {
+                let mut target = tempfile::NamedTempFile::new_in(&descriptors).map_err(err)?;
+                use std::io::Write;
+                target.write_all(&bytes).map_err(err)?;
+                target.as_file().sync_all().map_err(err)?;
+                match target.persist_noclobber(&destination) {
+                    Ok(_) => {}
+                    Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        // A concurrent import wrote the same or a different file.
+                        let existing = fs::read(&destination).map_err(err)?;
+                        if existing != bytes {
+                            return Err(format!(
+                                "A different descriptor named {} was created during import",
+                                adapter.id
+                            ));
+                        }
+                    }
+                    Err(error) => return Err(err(error.error)),
+                }
+            }
+            self.refresh()?;
+            self.registry.select(&adapter.id, folder)?;
+            self.refresh()?;
+            Ok(adapter.id.clone())
+        })();
+
+        match result {
+            Ok(id) => Ok(id),
+            Err(error) => {
+                // Roll back only what this import created.
+                if !shared {
+                    let same = fs::read(&destination).is_ok_and(|existing| existing == bytes);
+                    if same {
+                        let _ = fs::remove_file(&destination);
+                    }
+                }
+                if root_changed {
+                    match &host_before {
+                        Some(previous) => {
+                            let _ = fs::write(&host_path, previous);
+                        }
+                        None => {
+                            let _ = fs::remove_file(&host_path);
+                        }
+                    }
+                    self.runtime_roots = roots_before;
+                    self.game_directory = game_before;
+                    self.execution = execution_before;
+                }
+                let _ = self.refresh();
+                Err(error)
+            }
+        }
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -2196,64 +2332,9 @@ fn import_runtime(
     folder: String,
     descriptor: Option<String>,
 ) -> Result<String> {
-    let mut state = engine(&app)?;
-    if state.active.is_some() {
-        return Err("Stop the session before importing a runtime".into());
-    }
     let folder = PathBuf::from(folder);
-    if !folder.is_absolute() || !folder.is_dir() {
-        return Err("Choose an absolute path to an existing runtime folder".into());
-    }
-    let descriptor_path = descriptor
-        .map(PathBuf::from)
-        .unwrap_or_else(|| folder.join("vi-runtime.json"));
-    let mut adapter: Adapter = storage::json(&descriptor_path)
-        .map_err(|error| format!("Cannot read {}: {error}", descriptor_path.display()))?;
-    adapter.normalize();
-    if !storage::id(&adapter.id) {
-        return Err("The runtime descriptor has an invalid ID".into());
-    }
-    for relative in adapter.paths() {
-        let path = Path::new(relative);
-        if path.is_absolute()
-            || path
-                .components()
-                .any(|component| !matches!(component, std::path::Component::Normal(_)))
-        {
-            return Err(format!("Unsafe runtime path: {relative}"));
-        }
-    }
-    if !folder.join(&adapter.wrapper).is_file() && !folder.join(&adapter.binary).is_file() {
-        return Err("The folder does not contain the descriptor's wrapper or executable".into());
-    }
-    // Copy the descriptor bytes unchanged; nothing in the folder is executed.
-    let descriptors = state.config.join("runtimes");
-    storage::private_dir(&descriptors).map_err(err)?;
-    let destination = descriptors.join(format!("{}.json", adapter.id));
-    if fs::symlink_metadata(&destination).is_ok() {
-        return Err(format!(
-            "A descriptor for {} already exists. Remove it from {} before importing again.",
-            adapter.id,
-            descriptors.display()
-        ));
-    }
-    // A runtime imported from outside the configured roots must become a root,
-    // otherwise discovery cannot select it and the import would be half-applied.
-    state.ensure_runtime_root(&folder)?;
-    let mut source = storage::regular_file(&descriptor_path).map_err(err)?;
-    let mut target = tempfile::NamedTempFile::new_in(&descriptors).map_err(err)?;
-    std::io::copy(&mut source, &mut target).map_err(err)?;
-    target.as_file().sync_all().map_err(err)?;
-    target.persist_noclobber(&destination).map_err(|error| {
-        format!(
-            "A descriptor for {} already exists: {}",
-            adapter.id, error.error
-        )
-    })?;
-    state.refresh()?;
-    state.registry.select(&adapter.id, &folder)?;
-    state.refresh()?;
-    Ok(adapter.id)
+    let descriptor = descriptor.map(PathBuf::from);
+    engine(&app)?.import_runtime(&folder, descriptor.as_deref())
 }
 
 #[tauri::command]
@@ -2857,6 +2938,7 @@ mod tests {
             serde_json::to_vec(&manifest).unwrap(),
         )
         .unwrap();
+        fs::create_dir_all(home.join("config")).unwrap();
         fs::write(
             home.join("config/host.json"),
             format!(r#"{{"runtimeRoots":["{}"]}}"#, runtime.display()),
@@ -2873,35 +2955,36 @@ mod tests {
         assert_eq!(fixture.origin, Origin::External);
     }
 
-    #[test]
-    fn imported_runtime_outside_configured_roots_becomes_discoverable() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path();
-        let configured = home.join("Games");
-        let external = home.join("external-fixture");
-        fs::create_dir_all(&configured).unwrap();
-        fs::create_dir_all(&external).unwrap();
-        fs::write(external.join("wrap.sh"), b"#!/bin/bash\nexit 0\n").unwrap();
-        fs::write(external.join("game.exe"), b"MZ fixture").unwrap();
-
+    fn write_import_fixture(dir: &std::path::Path, id: &str, name: &str) -> Vec<u8> {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("wrap.sh"), b"#!/bin/bash\nexit 0\n").unwrap();
+        fs::write(dir.join("game.exe"), b"MZ fixture").unwrap();
         let manifest = serde_json::json!({
-            "version": 2, "id": "imported-runtime", "family": "Cnf", "name": "Imported",
+            "version": 2, "id": id, "family": "Cnf", "name": name,
             "revision": "1.0", "provenance": "test fixture", "wrapper": "wrap.sh",
             "wrapperHash": "", "binary": "game.exe", "binaryHash": "",
             "cacheRoot": "cache", "cacheCompatibility": "fixture",
-            "profile": "imported", "savePath": "saves",
+            "profile": id, "savePath": "saves",
             "modes": [{"id": "default", "output": "1920x1080", "internal": "1280x720",
                        "upscaler": "none", "quality": "Fixed", "frameGeneration": "Off"}],
             "presets": {"Balanced": "default"},
             "options": [], "marker": null, "rayTracing": null, "shaderSet": null,
             "recording": null, "benchmark": null, "shaderPreparation": null, "updateReview": null
         });
-        fs::create_dir_all(home.join("config/runtimes")).unwrap();
-        fs::write(
-            home.join("config/runtimes/imported.json"),
-            serde_json::to_vec(&manifest).unwrap(),
-        )
-        .unwrap();
+        let bytes = serde_json::to_vec_pretty(&manifest).unwrap();
+        fs::write(dir.join("vi-runtime.json"), &bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn import_outside_roots_registers_root_and_is_idempotent() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let configured = home.join("Games");
+        let external = home.join("external-fixture");
+        fs::create_dir_all(&configured).unwrap();
+        write_import_fixture(&external, "imported-runtime", "Imported");
+        fs::create_dir_all(home.join("config")).unwrap();
         fs::write(
             home.join("config/host.json"),
             format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
@@ -2909,28 +2992,115 @@ mod tests {
         .unwrap();
 
         let mut state = test_engine(home, home.join("data"), false).unwrap();
-        // Not discoverable before the folder is registered as a root.
-        assert!(
-            !state
-                .adapters
-                .iter()
-                .any(|adapter| adapter.id == "imported-runtime")
-        );
-
-        state.ensure_runtime_root(&external).unwrap();
-        state.refresh().unwrap();
+        state
+            .import_runtime(&external, None)
+            .expect("import succeeds");
         let found = state
             .adapters
             .iter()
             .find(|adapter| adapter.id == "imported-runtime")
-            .unwrap();
+            .expect("runtime discovered");
         assert_eq!(found.root, external);
         assert!(state.runtime_roots.iter().any(|root| root == &external));
+        assert!(home.join("config/runtimes/imported-runtime.json").is_file());
 
-        // Registering the same folder again must not duplicate the root.
+        // Re-importing the same folder shares the identical descriptor and does
+        // not duplicate the root.
         let before = state.runtime_roots.len();
-        state.ensure_runtime_root(&external).unwrap();
+        state
+            .import_runtime(&external, None)
+            .expect("re-import succeeds");
         assert_eq!(state.runtime_roots.len(), before);
+    }
+
+    #[test]
+    fn shared_descriptor_supports_multiple_installations() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let configured = home.join("Games");
+        let second = home.join("second-install");
+        fs::create_dir_all(&configured).unwrap();
+        write_import_fixture(&configured, "multi-runtime", "Multi");
+        write_import_fixture(&second, "multi-runtime", "Multi");
+        fs::create_dir_all(home.join("config")).unwrap();
+        fs::write(
+            home.join("config/host.json"),
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
+        )
+        .unwrap();
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        state.import_runtime(&configured, None).unwrap();
+        state.import_runtime(&second, None).unwrap();
+
+        let roots: Vec<_> = state
+            .registry
+            .installations()
+            .iter()
+            .filter(|runtime| runtime.id == "multi-runtime")
+            .map(|runtime| runtime.root.clone())
+            .collect();
+        assert!(roots.contains(&configured), "{roots:?}");
+        assert!(roots.contains(&second), "{roots:?}");
+        let active = state
+            .registry
+            .active()
+            .into_iter()
+            .find(|runtime| runtime.id == "multi-runtime")
+            .unwrap();
+        assert_eq!(active.root, second);
+    }
+
+    #[test]
+    fn conflicting_descriptor_is_rejected_without_side_effects() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let configured = home.join("Games");
+        let external = home.join("external-fixture");
+        fs::create_dir_all(&configured).unwrap();
+        write_import_fixture(&external, "conflict-runtime", "New name");
+        // A valid but different descriptor with the same id already exists.
+        let existing = home.join("existing-fixture");
+        let existing_bytes = write_import_fixture(&existing, "conflict-runtime", "Old name");
+        fs::create_dir_all(home.join("config/runtimes")).unwrap();
+        fs::write(
+            home.join("config/runtimes/conflict-runtime.json"),
+            existing_bytes,
+        )
+        .unwrap();
+        let host = home.join("config/host.json");
+        let host_before = format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display());
+        fs::write(&host, &host_before).unwrap();
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let error = state.import_runtime(&external, None).unwrap_err();
+        assert!(error.contains("different descriptor"), "{error}");
+        assert_eq!(fs::read_to_string(&host).unwrap(), host_before);
+        assert!(!state.runtime_roots.iter().any(|root| root == &external));
+    }
+
+    #[test]
+    fn failed_import_rolls_back_descriptor_and_root() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let configured = home.join("Games");
+        let external = home.join("external-fixture");
+        fs::create_dir_all(&configured).unwrap();
+        write_import_fixture(&external, "rollback-runtime", "Rollback");
+        fs::create_dir_all(home.join("config")).unwrap();
+        let host = home.join("config/host.json");
+        let host_before = format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display());
+        fs::write(&host, &host_before).unwrap();
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        // Force discovery to fail after the descriptor write and root change.
+        let registry = home.join("data/registry.json");
+        fs::create_dir_all(&registry).unwrap();
+        let error = state.import_runtime(&external, None).unwrap_err();
+        assert!(!error.is_empty());
+        assert!(!home.join("config/runtimes/rollback-runtime.json").exists());
+        assert_eq!(fs::read_to_string(&host).unwrap(), host_before);
+        assert!(!state.runtime_roots.iter().any(|root| root == &external));
     }
 
     #[test]
@@ -2969,6 +3139,7 @@ mod tests {
         .unwrap();
         let game = home.join("game-data");
         fs::create_dir_all(&game).unwrap();
+        fs::create_dir_all(home.join("config")).unwrap();
         fs::create_dir_all(home.join("config")).unwrap();
         fs::write(
             home.join("config/host.json"),
