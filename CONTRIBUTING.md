@@ -1,21 +1,48 @@
-# Contributing
+# Contributing to VI Launcher
 
-Thanks for helping improve VI Launcher.
+Thanks for helping improve VI Launcher. This is an independent, import-first
+Linux launcher; contributions of code, documentation, testing and runtime
+reports are all useful.
+
+## Ways to help
+
+- **Test the alpha** on your distribution, desktop session and GPU. Report
+  reproducible problems with the bug template.
+- **Report a runtime layout** with the runtime support template. Do not attach
+  runtime binaries, game files, shaders or unredacted logs.
+- **Improve docs** for installation, troubleshooting, accessibility or unusual
+  desktop setups.
+- **Contribute code** for focused fixes and features that fit the current
+  [roadmap](ROADMAP.md).
+- **Review** import, save, packaging and privacy changes. Independent review is
+  valuable even if you do not write code.
+
+Questions and early ideas are welcome in
+[GitHub Discussions](https://github.com/Benflex1/VI-Launcher/discussions).
 
 ## Ground rules
 
 - VI Launcher is an independent launcher. Do not commit runtime binaries,
-  game files, shader caches or anything else that would redistribute another
-  project's content.
+  game files, shader caches or anything that redistributes another project's
+  content.
 - Runtime descriptors are metadata only: launch recipes, option schemas,
   telemetry parser IDs, save layouts and integrity pins for files a user
   already installed.
+- Do not claim compatibility, performance or support that has not been
+  verified. Keep “Import-only” gating honest.
 - Never add an asset without recording its origin and license in
   [`docs/ASSETS.md`](docs/ASSETS.md).
-- Keep the standard execution path usable without Bubblewrap, systemd,
-  Wayland or a particular GPU vendor.
+- Keep the standard execution path usable without Bubblewrap, systemd, Wayland
+  or a particular GPU vendor.
+- Be respectful. Do not request or share game files, keys, SDK files or
+  pirated content.
 
-## Prerequisites
+Security issues should be reported privately as described in
+[SECURITY.md](SECURITY.md), not in a public issue.
+
+## Development setup
+
+Prerequisites:
 
 - Linux x86_64 (Windows is architecturally planned but not supported yet)
 - Rust 1.98.1 (pinned by `rust-toolchain.toml`)
@@ -37,15 +64,15 @@ sudo pacman -S --needed base-devel webkit2gtk-4.1 gtk3 \
   libayatana-appindicator librsvg openssl
 ```
 
-## Development
+Clone and run in mock mode:
 
 ```bash
 npm ci
 VI_LAUNCHER_MOCK=1 npm run tauri dev
 ```
 
-Mock mode uses `${XDG_DATA_HOME:-~/.local/share}/vi-launcher-mock` and never
-touches a real runtime installation.
+Mock mode uses `${XDG_DATA_HOME:-~/.local/share}/vi-launcher-mock` and does not
+touch a real runtime installation.
 
 ## Checks
 
@@ -65,30 +92,47 @@ cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke
+node qa/layout-check.mjs
 ```
 
 Tests marked `#[ignore]` require real runtime installations, a desktop session
 or Bubblewrap and are run manually in a reserved test window.
 
-## Versions and releases
+## Good first contributions
 
-`package.json` is the single source of version truth. Do not edit versions by
-hand:
+- Reproduce an issue on a different distribution or desktop session.
+- Improve one troubleshooting entry with a confirmed fix.
+- Add a runtime support report with a reproducible layout description.
+- Fix a small documentation inconsistency or broken link.
+- Add a focused regression test for a confirmed launcher bug.
 
-```bash
-npm run version:check
-npm run version:set -- 0.5.0-alpha.1
-```
+If you are unsure where to start, open a discussion or comment on an issue with
+the setup you can test.
 
-The script updates `package-lock.json`, `Cargo.toml`, `Cargo.lock`,
-`tauri.conf.json`, `PKGBUILD` and `.SRCINFO`. Arch package versions cannot
-contain a hyphen, so `0.5.0-alpha.1` is stored there as `0.5.0_alpha.1`.
+## Runtime descriptors
 
-Release notes live in [`CHANGELOG.md`](CHANGELOG.md). Nothing is published
-without the owner's approval.
+Read the [runtime integration checklist](docs/RUNTIME-INTEGRATION.md) before
+proposing a new or updated descriptor. A descriptor must describe a runtime the
+user installs themselves; it must not include or fetch restricted files.
+Integrity pins and compatibility statements need evidence from a reviewed
+layout.
+
+## Pull requests
+
+- Keep changes focused. Avoid unrelated refactors, redesigns or compatibility
+  experiments in a bug-fix PR.
+- Explain the user-facing problem and the verification you performed.
+- Add or update tests for behavior changes. Include the exact commands you ran.
+- UI changes should include screenshots at relevant window sizes and must keep
+  the seven navigation items visible and clickable.
+- Update documentation when behavior, installation or limitations change.
+- Do not edit version numbers or publish releases; releases are owner-managed.
+- Contributions are accepted under the Mozilla Public License 2.0. By
+  submitting a change you agree that it may be distributed under that license.
 
 ## License
 
-Contributions are accepted under the Mozilla Public License 2.0. By submitting a
-change you agree that it may be distributed under that license. The license
-choice is pending owner approval before publication.
+VI Launcher is licensed under the [Mozilla Public License 2.0](LICENSE). Project
+artwork and icons are released under the same license; see
+[`docs/ASSETS.md`](docs/ASSETS.md) and
+[`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).

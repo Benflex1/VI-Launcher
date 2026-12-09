@@ -1,0 +1,55 @@
+name: Feature request
+description: Suggest a focused improvement that fits the alpha scope.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        VI Launcher is an import-first runtime manager. Please check the
+        [roadmap](https://github.com/Benflex1/VI-Launcher/blob/master/ROADMAP.md)
+        and existing Discussions before proposing a feature.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or user need
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the smallest useful change, not a full redesign.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Runtime discovery or import
+        - Runtime updates or versions
+        - Graphics settings
+        - Save management
+        - Diagnostics or reports
+        - Packaging or installation
+        - Documentation
+        - Other
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I checked the roadmap and existing Discussions/issues.
+          required: true
+        - label: This does not require bundling game files or runtime binaries.
+          required: true
+        - label: This fits the current import-first alpha scope, or I explained why it should not wait.
+          required: true

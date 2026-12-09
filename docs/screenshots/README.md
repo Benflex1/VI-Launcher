@@ -17,3 +17,15 @@ Captured from the packaged Linux application in mock mode. The full window is 14
 | Compact | [Collapsed navigation and Play layout](11-compact.png) |
 
 Verification included the TypeScript/Vite production build, Rust formatting and Clippy, 15 automated Rust tests, Arch package assembly and desktop-entry validation, and the packaged binary’s synthetic smoke test. The native GUI flow exercised synthetic source download, build, validation, approval, activation and rollback, backup creation, live memory and frame telemetry, graceful Stop, and recording archiving. No game, shader warmup, GPU benchmark or real cross-build ran.
+
+
+## v0.5.0-alpha.1 presentation screenshots
+
+Captured offscreen from the packaged application using the built-in synthetic
+demo runtime. These are the images used in the public README and social preview.
+
+| Screen | Screenshot |
+| --- | --- |
+| Play | `v0.5.0-alpha.1-play.png` |
+| Graphics | `v0.5.0-alpha.1-graphics.png` |
+| Runtimes | `v0.5.0-alpha.1-runtimes.png` |

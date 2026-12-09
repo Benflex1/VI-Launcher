@@ -1,0 +1,87 @@
+name: Bug report
+description: Report a reproducible problem with the launcher, packaging or documentation.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing VI Launcher. Please search existing issues and
+        Discussions first. Do not attach game files, runtime binaries, shaders,
+        keys or unredacted logs and save contents.
+  - type: input
+    id: version
+    attributes:
+      label: VI Launcher version
+      description: The alpha version from the release page or the application.
+      placeholder: v0.5.0-alpha.1
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      placeholder: Arch Linux 2026.12 / Ubuntu 24.04 / Debian 12
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: Desktop session
+      options:
+        - Wayland
+        - X11
+        - Other / unsure
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop environment
+      placeholder: KDE Plasma 6 / GNOME 48 / other
+  - type: input
+    id: runtime
+    attributes:
+      label: Runtime involved
+      description: Runtime name and version, or "none" for launcher-only issues.
+      placeholder: CNF v1.2.4-amd / VIctory-xmem Hardware RT / none
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Use a synthetic or disposable profile where possible.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant redacted output
+      description: Paste only the lines needed to explain the problem. Remove home paths, usernames, hostnames and save contents. Do not attach runtime or game files.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I reproduced this on the latest alpha.
+          required: true
+        - label: I removed personal paths, usernames, hostnames and other private data.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true

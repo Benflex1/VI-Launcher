@@ -11,6 +11,7 @@ recorded here with its author, source and license before it is merged.
 | `src-tauri/icons/icon.png` | Application icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `packaging/linux/vi-launcher.svg` | Desktop icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `docs/screenshots/**` | Documentation | Screenshots of this application | Project documentation | OK (contains only the launcher UI) |
+| `docs/assets/social-preview.png` | Repository social preview | Composite of existing project artwork, icon and Play screenshot | MPL-2.0 | Created for this project from existing approved assets |
 | Inter (via `@fontsource-variable/inter`) | Interface | The Inter Project Authors | OFL-1.1 | OK, notice in `THIRD-PARTY-NOTICES.md` |
 | Archivo (via `@fontsource-variable/archivo`) | Interface | The Archivo Project Authors | OFL-1.1 | OK, notice in `THIRD-PARTY-NOTICES.md` |
 | Yellowtail (via `@fontsource/yellowtail`) | Interface accent | Brian J. Bonislawsky, Astigmatic (AOETI) | Apache-2.0 | OK, notice in `THIRD-PARTY-NOTICES.md` |

@@ -1,0 +1,99 @@
+name: Runtime support request
+description: Share a runtime layout or ask for help with a specific runtime installation.
+title: "[Runtime]: "
+labels: ["runtime-support"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        VI Launcher does not distribute runtimes, game files or keys. Describe
+        the layout using relative filenames only; do not paste your home path,
+        attach binaries, or upload saves/shaders. If this is a launcher bug,
+        use the bug report template instead.
+  - type: input
+    id: runtime
+    attributes:
+      label: Runtime name and version
+      placeholder: CNF v1.2.4-amd / VIctory-xmem Hardware RT
+    validations:
+      required: true
+  - type: input
+    id: upstream
+    attributes:
+      label: Upstream project URL
+      description: The original project the runtime came from, if public.
+  - type: dropdown
+    id: family
+    attributes:
+      label: Runtime family
+      options:
+        - CNF
+        - VIctory-xmem
+        - Other
+        - Unsure
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      placeholder: Arch Linux / Ubuntu 24.04 / Debian 12
+    validations:
+      required: true
+  - type: dropdown
+    id: session
+    attributes:
+      label: Desktop session
+      options:
+        - Wayland
+        - X11
+        - Other / unsure
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What works and what fails?
+      description: Describe import, selection, launch, telemetry or save behavior separately.
+    validations:
+      required: true
+  - type: textarea
+    id: layout
+    attributes:
+      label: Runtime folder layout
+      description: Relative names only, for example `run.sh`, `game.exe`, `cache/`, `saves/`. Do not include absolute paths or attach files.
+      placeholder: |
+        run.sh
+        game.exe
+        cache/
+        saves/
+    validations:
+      required: true
+  - type: dropdown
+    id: descriptor
+    attributes:
+      label: Descriptor status
+      options:
+        - Built-in descriptor matched
+        - Imported a user descriptor
+        - Imported the folder without a descriptor
+        - Unsure
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant redacted output
+      description: Remove home paths, usernames, hostnames, save contents and anything private. Do not attach runtime or game files.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I did not attach game files, runtime binaries, keys, shaders or unredacted saves.
+          required: true
+        - label: I removed personal paths, usernames, hostnames and other private data.
+          required: true
+        - label: I understand this request does not guarantee runtime support or a compatibility claim.
+          required: true
