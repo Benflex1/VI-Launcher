@@ -1,50 +1,121 @@
-# Roadmap
+# VI Launcher — Roadmap to v1.0
 
-Current release: **v0.5.0-alpha.1** (2026-12-09, pre-release).
+Baseline: v0.5.0-alpha.1 (9 December 2026). Draft roadmap, 10 December 2026.
 
-This is a direction document, not a promise of dates or features. Priorities can
-change as tester reports and runtime projects evolve.
+## Product goal
 
-## Now: alpha validation
+Make VI Launcher the easiest reliable Linux desktop launcher for supported, independently obtained compatibility runtimes. Users should be able to configure a game directory, select a runtime, apply sensible settings and launch a supervised session without needing to understand the underlying implementation.
 
-- Gather reports from more Linux distributions, desktop sessions and GPU
-  setups, especially Wayland and X11 differences.
-- Improve import diagnostics and documentation for unusual runtime layouts.
-- Validate save backup/restore on disposable real profiles.
-- Refine packaging and installation instructions based on tester feedback.
+The launcher manages runtimes, not their internals. No game files, proprietary assets or unauthorized runtime artifacts are distributed. Preserve the existing visual identity, privacy-first architecture, save isolation and fail-closed security controls. Linux x86_64 is the v1.0 scope; Windows is a separate post-v1.0 workstream.
 
-## Next: verified native install contracts
+## Priorities and tracking
 
-- Validate real upstream archive layouts against the declarative install
-  contract.
-- Enable automatic native installation only for runtimes whose layout,
-  integrity data and launch path have been verified.
-- Strengthen version activation/rollback and upgrade messaging.
-- Expand reviewed runtime descriptors only after an audit, never by guessing
-  checksums or compatibility.
+- P0: release blocker for its milestone; P1: planned improvement; P2: optional or deferred.
+- A task is complete only with implementation, appropriate tests and recorded acceptance evidence. An existing feature without real-world evidence is not automatically complete.
+- Each issue should identify its milestone, acceptance criteria, dependencies and test evidence. Version numbers are targets, not dates or promises.
+- The gates below are cumulative. An unsupported runtime or platform must fail clearly and safely; launcher stability does not imply game/runtime stability.
 
-## Platform work
+## 0.5.x — Portability and alpha hardening
 
-- **Windows:** planned in the architecture, not shipped and not scheduled for
-  this alpha.
-- **Flatpak:** VIctory Flatpak layouts are import-only; no Flatpak package is
-  published.
+Goal: eliminate assumptions from the original development environment and make the first external testing round useful.
 
-## Later / out of scope for this alpha
+| ID | Priority | Deliverable | Acceptance criteria |
+| --- | --- | --- | --- |
+| A01 | P0 | Correct release metadata | Existing alpha marked as a GitHub pre-release; future alpha/beta/RC tags automatically publish as pre-releases. |
+| A02 | P0 | Audit and isolate developer-specific layouts | Inventory hardcoded paths in adapters, sidecar, research, builder and session code; generic paths come from settings/descriptors or discovery. Exact reviewed legacy adapter paths may remain scoped to those layouts; internal workflows are hidden or isolated. No unrelated machine-specific defaults are needed for a fresh installation. |
+| A03 | P0 | Fresh-runtime import contract | Reproduce import and launch eligibility with a supported clean upstream layout and no pre-existing local descriptor. Provide safe guided descriptor creation or a maintained verified descriptor when appropriate. Unknown layouts remain untrusted; importing never executes code or upgrades trust. |
+| A04 | P0 | Safe data migration | Inventory manifest v2, registry, preferences, backups, history and host configuration schemas. Define supported versions, migrations and rollback behavior; test previous-release fixtures, interrupted migration and rejection of unsupported versions without data loss. |
+| A05 | P0 | External test infrastructure | Publish a pinned testing guide and report template, privacy-safe diagnostics, test matrix and known limitations. Begin collecting evidence immediately. |
+| A06 | P1 | Frontend regression tests | Test IPC contract/error handling, onboarding, import and Play/Stop UI states with mocks; add a packaged synthetic GUI smoke test where practical. |
+| A07 | P1 | CI and release security | Add scheduled Rust and npm dependency scans, review action permissions, and authenticate release artifacts with provenance attestations or signatures. |
+| A08 | P1 | Maintainability | Split large command/session modules incrementally where it enables isolated tests. Separate historical internal implementation logs from public docs without breaking links. |
 
-- Launcher self-update and delta updates.
-- A remote runtime catalogue.
-- Windows execution.
-- Changes to runtime binaries or compatibility-layer internals. VI Launcher
-  manages runtimes; it does not modify them.
+Gate to 0.6 beta: A01–A05 complete; core frontend regression and security checks in place; beta acceptance in the next section passed. No feature additions unrelated to these outcomes.
 
-## How to help
+## 0.6 — Public beta (import-first)
 
-- Test on your distribution and desktop session.
-- Report runtime layouts through the **Runtime support** issue template.
-- Improve documentation and troubleshooting notes.
-- Contribute code or review through [CONTRIBUTING.md](CONTRIBUTING.md) and
-  [Discussions](https://github.com/Benflex1/VI-Launcher/discussions).
+Goal: independent users can complete the supported core workflow reliably. Do not make managed downloads a beta dependency; clearly label them unavailable until verified. A simple optional launcher update notification is sufficient for beta.
 
-Feature requests are welcome, but alpha scope stays focused on reliable
-import-first runtime management.
+| ID | Priority | Deliverable | Acceptance criteria |
+| --- | --- | --- | --- |
+| B01 | P0 | First-run and preflight | Clean HOME/XDG install works from AppImage and Arch package; folder selection, permissions, missing dependencies and unsupported configurations give actionable feedback. No extra terminal configuration for supported already-installed runtimes. |
+| B02 | P0 | Real session acceptance | Test Play, normal Stop, startup cancellation, crash, launcher restart, remaining descendants, contention, watchdog dry-run and recovery using isolated test state. The launcher never stops unrelated processes or silently bypasses requested isolation. |
+| B03 | P0 | Real save safety | Verify backup, restore, migration, tamper rejection, interrupted operations and disk-full behavior on disposable real profiles. Original saves remain recoverable. |
+| B04 | P0 | External compatibility matrix | At least five independent testers, three distro families (Arch, Ubuntu-family, Fedora), AMD and NVIDIA, both Wayland and X11, KDE and GNOME represented across successful reports. Unsupported configurations documented. Intel exploratory; not a beta blocker unless advertised as supported. |
+| B05 | P0 | Beta release readiness | No open critical security, data loss or core workflow blockers. Previous-alpha upgrade test passes. Publish current installation guide, compatibility matrix, known issues and beta pre-release artifacts. |
+| B06 | P1 | Update notification | Opt-in or clearly disclosed version check against official release metadata; channel-aware comparison, useful changelog and no automatic execution. No usage telemetry. |
+| B07 | P1 | Support experience | Improve messages using tester reports; diagnostic export remains explicit, previewable and redacted. Document common failure and recovery paths. |
+
+Beta gate: independent testers complete install -> import -> configure -> Play -> Stop -> relaunch using supported layouts. Test evidence is linked, not inferred from downloads. At least one real authorized runtime is validated; installation remains import-first until the next milestone.
+
+## 0.7 — Runtime lifecycle
+
+Goal: users can safely maintain supported runtime versions without sacrificing working installations. Managed installation is enabled only for lawful, authorized, reviewed upstream artifacts; if no appropriate upstream contract exists, preserve import-first mode and document the limitation rather than weakening checks.
+
+| ID | Priority | Deliverable | Acceptance criteria |
+| --- | --- | --- | --- |
+| C01 | P0 | Declarative runtime contracts | Separate reviewed compatibility metadata from user imports; capability-aware adapters and explicit supported layouts. No changes to runtime internals. |
+| C02 | P0 | Verified lifecycle operations | For an eligible upstream source, demonstrate acquisition, integrity validation, safe staging, activation, real launch, rollback and repair end to end. Cancellation, low disk space, malformed archives and failed validation leave the working version unchanged. No automatic execution of downloaded content. |
+| C03 | P0 | Safe version coexistence | Independent version settings and saves; preserve profiles across update and removal. Explicit confirmation for destructive cleanup and clear disk usage. |
+| C04 | P1 | Compatibility catalogue UX | Clearly distinguish reviewed, user-supplied, import-only and unsupported builds; expose source provenance and release notes without misleading trust indicators. |
+| C05 | P1 | Adapter authoring and testing | Publish descriptor documentation and fixtures; contributors can add supported layouts without editing unrelated code. |
+
+Gate: at least one authorized install contract proven end to end before managed installation is enabled; rollback and repair tested with injected failures. Additional runtime coverage is based on demand and evidence, not number of names listed. If none qualifies, a documented import-first release with the lifecycle features disabled is acceptable, but must not be marketed as automatic installation.
+
+## 0.8 — Polish and distribution
+
+Goal: a non-technical user can maintain the launcher and understand its state.
+
+| ID | Priority | Deliverable | Acceptance criteria |
+| --- | --- | --- | --- |
+| D01 | P0 | Hardware-aware recommendations | Validate real GPU detection, VRAM/RAM thresholds and capability-specific presets on the supported matrix; unknown facts are labelled unknown, not invented. Unsupported metrics shown as unavailable. |
+| D02 | P0 | Authenticated update experience | AppImage update flow verifies signed artifacts/metadata, preserves data and supports recovery. Package-manager installations defer to their package manager. Manual update path remains documented. |
+| D03 | P0 | Packaging reliability | Validate AppImage on supported distro baselines, native dialogs, tray behavior, graphics dependencies and desktop integration. Arch package upgrades and clean uninstalls work without deleting user data. |
+| D04 | P1 | UX refinement | Preserve visual identity; improve onboarding, error recovery, accessibility, keyboard navigation and usability at different resolutions. Hide dev-only controls by default. |
+| D05 | P1 | Resource consumption | Record idle, minimized and monitoring resource baselines; diagnose leaks, excessive polling or UI jank. Set budgets from measurements. |
+| D06 | P1 | Release automation | Automate deterministic source/checksum pinning, tag/version checks, package smoke tests, attestations and changelog publication. |
+
+Gate: authenticated packages and upgrades validated on the declared platform matrix; no silent data loss or downgrade of security. Core workflows usable without consulting advanced settings.
+
+## 0.9 — Release candidate
+
+Goal: freeze feature scope and validate the release, not invent new requirements.
+
+| ID | Priority | Deliverable | Acceptance criteria |
+| --- | --- | --- | --- |
+| E01 | P0 | Complete acceptance matrix | Repeat packaged first-run, upgrades, supported runtime launches, save operations, isolation and failure scenarios across declared configurations. Close or explicitly scope unsupported combinations. |
+| E02 | P0 | Community validation | Aim for 20 independent testers overall, with evidence of success on supported configurations; include fresh users and upgrades. Record issues and retest blocker fixes. |
+| E03 | P0 | Security and recovery review | Review executable trust, archive extraction, filesystem boundaries, update authentication, diagnostics privacy, dependency advisories and destructive operations. No known unresolved critical/high-impact release blockers. |
+| E04 | P0 | Documentation and support | Publish installation, compatibility, runtime import, troubleshooting, backup/recovery, privacy, security reporting and contributor guides. Distinguish launcher support from upstream runtime support. |
+| E05 | P1 | Release regression | Test exact release artifacts, not just development builds. Complete a proposed two-week RC observation window without unresolved P0 issues; restart affected acceptance tests after material fixes. |
+
+Gate to 1.0: all P0 gates complete, no open critical security/data-loss/core-workflow defects, supported configurations documented and validated, rollback and recovery demonstrated, release notes and artifacts ready. Record a go/no-go decision with evidence and explicitly accepted limitations.
+
+## 1.0 — Stable Linux release
+
+Publish authenticated Linux artifacts and stable release notes, update public documentation and Portwatch description, and maintain a patch-release/security process. Stable refers to VI Launcher's supported workflows, not the stability or availability of external runtimes.
+
+## Post-1.0 / not release blockers
+
+Windows support, Flatpak distribution, localization, Steam Deck-specific polish, delta updates, remote catalogues, extra advanced diagnostics, new recording/benchmark features and mod management. Prioritize using actual community demand and supported upstream capabilities.
+
+## Testing evidence template
+
+- Launcher version and artifact; clean install or upgrade from version
+- Distribution/version, desktop, Wayland/X11, kernel, CPU, GPU/driver, RAM/VRAM
+- Runtime family/version and supported layout, without game files, executable uploads or private paths
+- Install / onboarding / import / settings / Play / Stop / relaunch results
+- Optional backup/restore test using disposable data; telemetry accuracy; isolation status
+- Expected vs actual behavior; redacted diagnostic report; blocker severity
+
+## Immediate execution order
+
+1. A01 release metadata; A05 recruit independent testers in parallel.
+2. A02/A03 audit portability and reproduce a clean supported import; fix findings before expanding support.
+3. A04 migration contract and tests before further persistent-schema changes.
+4. A06/A07 regression coverage and release trust; A08 incremental cleanup only as needed.
+5. B01–B05 validate beta workflows and collect independent evidence; B06/B07 improve feedback-driven usability.
+
+## Sources and assumptions
+
+Based on the public README, existing ROADMAP.md, docs/INSTALL.md, docs/v0.5.0-release-audit.md, docs/RUNTIME-INTEGRATION.md, CI workflow and release metadata, plus the supplied Claude assessment. This is a proposed plan, not a full implementation audit. The December 9 release metadata was checked and `prerelease` was false at review. Historical audit findings may have been superseded; reproduce each before changing code. Tester counts, milestone boundaries, RC observation window and supported-platform targets are proposed planning decisions, not observed results. No repository changes have been made.
