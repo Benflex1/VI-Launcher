@@ -87,6 +87,7 @@ impl Preferences {
 struct Setup<'a> {
     version: u32,
     mock: bool,
+    dev_tools: bool,
     prefs: &'a Preferences,
     runtimes: Vec<registry::RuntimeSummary<'a>>,
     installations: Vec<registry::InstallationView>,
@@ -138,6 +139,8 @@ pub(crate) struct Engine {
     data: PathBuf,
     config: PathBuf,
     mock: bool,
+    /// Developer research and build tooling is available only here.
+    dev: bool,
     tools: Tools,
     gpu: Option<GpuDevice>,
     capabilities: HostCapabilities,
@@ -160,6 +163,7 @@ pub(crate) struct Engine {
 
 impl Engine {
     fn new(home: PathBuf, paths: AppPaths, mock: bool) -> Result<Self> {
+        let dev = development_mode(mock);
         let host = HostConfig::load(&paths.host_config())?;
         let config = paths.config;
         let data = paths.data;
@@ -229,6 +233,7 @@ impl Engine {
             data,
             config,
             mock,
+            dev,
             tools,
             gpu,
             capabilities,
@@ -1107,6 +1112,29 @@ fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// Developer tooling stays available for the synthetic runtime and for an
+/// explicit local opt-in. A packaged build never exposes research paths or the
+/// source download/build pipeline by default.
+fn development_mode(mock: bool) -> bool {
+    mock || std::env::var_os("VI_LAUNCHER_DEV").is_some_and(|value| {
+        value
+            .to_str()
+            .is_some_and(|value| value == "1" || value == "true")
+    })
+}
+
+fn require_dev(state: &Engine) -> Result<()> {
+    if state.dev {
+        Ok(())
+    } else {
+        Err(
+            "This is part of the development runtime workflow and is disabled in release builds. \
+             Set VI_LAUNCHER_DEV=1 before starting VI Launcher to enable it."
+                .into(),
+        )
+    }
+}
+
 pub(crate) fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
     app.lock().map_err(|_| "Launcher state unavailable".into())
 }
@@ -1117,6 +1145,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
     serde_json::to_value(Setup {
         version: adapters::CONTRACT_VERSION,
         mock: state.mock,
+        dev_tools: state.dev,
         prefs: &state.prefs,
         runtimes: state
             .adapters
@@ -1131,7 +1160,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             })
             .collect(),
         installations: state.registry.installation_views(&state.adapters),
-        discovered: {
+        discovered: if state.dev {
             let mut seen = std::collections::BTreeSet::new();
             state
                 .runtime_roots
@@ -1139,6 +1168,8 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
                 .flat_map(|root| adapters::dev_discover_forks(root))
                 .filter(|item| seen.insert(item.path.clone()))
                 .collect::<Vec<_>>()
+        } else {
+            Vec::new()
         },
         health: state.capabilities.items().to_vec(),
         gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
@@ -1839,8 +1870,10 @@ struct DiskUsage {
     games: Vec<FolderUsage>,
 }
 
-/// Top-level `~/Games` folders a reviewed wrapper script mentions, such as `$HOME/Games/victory-amd`.
-fn wrapper_references(script: &Path) -> BTreeSet<String> {
+/// Top-level folders below a configured runtime root that a reviewed wrapper
+/// script mentions, such as `$HOME/Games/victory-amd`. Prefixes are derived
+/// from the configured roots instead of assuming one folder name.
+fn wrapper_references(script: &Path, home: &Path, roots: &[PathBuf]) -> BTreeSet<String> {
     let Ok(file) = storage::regular_file(script) else {
         return BTreeSet::new();
     };
@@ -1850,8 +1883,23 @@ fn wrapper_references(script: &Path) -> BTreeSet<String> {
     {
         return BTreeSet::new();
     }
+    let mut prefixes = vec![];
+    for root in roots {
+        let Ok(relative) = root.strip_prefix(home) else {
+            continue;
+        };
+        let relative = relative.to_string_lossy();
+        if relative.is_empty() {
+            continue;
+        }
+        prefixes.extend([
+            format!("$HOME/{relative}/"),
+            format!("${{HOME}}/{relative}/"),
+            format!("~/{relative}/"),
+        ]);
+    }
     let mut found = BTreeSet::new();
-    for prefix in ["$HOME/Games/", "${HOME}/Games/", "~/Games/"] {
+    for prefix in &prefixes {
         for (start, _) in text.match_indices(prefix) {
             let name: String = text[start + prefix.len()..]
                 .chars()
@@ -1880,18 +1928,20 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
         let mut tag = |folder: &str, label: String| {
             uses.entry(folder.to_owned()).or_default().insert(label);
         };
-        // Fixed launcher dependencies outside the adapter descriptors.
-        for (path, label) in [
-            ("GTA6-Build", "Game files"),
-            ("cnf-eval", "Offline build toolchain"),
-            ("victory-xmem-build-97c995c", "Offline build toolchain"),
-            ("victory-xmem-build-97c995c", "GPU capture tools"),
-            ("victory-bench", "Benchmark history"),
-            ("cnf-eval", "Benchmark history"),
-            ("cnf-eval", "Recordings"),
-            ("victory-xmem-runtime-97c995c-fg", "Recordings"),
-        ] {
-            tag(path, label.into());
+        // Developer research folders only. User installations are labelled from
+        // descriptor paths and wrapper references below.
+        if state.dev {
+            for (path, label) in [
+                ("cnf-eval", "Offline build toolchain"),
+                ("victory-xmem-build-97c995c", "Offline build toolchain"),
+                ("victory-xmem-build-97c995c", "GPU capture tools"),
+                ("victory-bench", "Benchmark history"),
+                ("cnf-eval", "Benchmark history"),
+                ("cnf-eval", "Recordings"),
+                ("victory-xmem-runtime-97c995c-fg", "Recordings"),
+            ] {
+                tag(path, label.into());
+            }
         }
         for adapter in &state.adapters {
             for path in adapter.paths() {
@@ -1902,7 +1952,9 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
             let mut scripts = vec![adapter.wrapper.as_str()];
             scripts.extend(adapter.recording.iter().map(|rec| rec.wrapper.as_str()));
             for script in scripts {
-                for folder in wrapper_references(&adapter.path(script)) {
+                for folder in
+                    wrapper_references(&adapter.path(script), &state.home, &state.runtime_roots)
+                {
                     tag(&folder, adapter.name.clone());
                 }
             }
@@ -2001,6 +2053,7 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
 async fn delete_staged_update(app: State<'_, App>, group: String, revision: String) -> Result<()> {
     let (data, lease) = {
         let state = engine(app.inner())?;
+        require_dev(&state)?;
         (state.data.clone(), state.exclusive()?)
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -2014,6 +2067,9 @@ async fn delete_staged_update(app: State<'_, App>, group: String, revision: Stri
 #[tauri::command]
 fn saved_benchmarks(app: State<'_, App>) -> Result<Vec<research::Benchmark>> {
     let state = engine(&app)?;
+    if !state.dev {
+        return Ok(Vec::new());
+    }
     Ok(state
         .runtime_roots
         .iter()
@@ -2024,6 +2080,9 @@ fn saved_benchmarks(app: State<'_, App>) -> Result<Vec<research::Benchmark>> {
 #[tauri::command]
 fn saved_artifacts(app: State<'_, App>) -> Result<Vec<research::Artifact>> {
     let state = engine(&app)?;
+    if !state.dev {
+        return Ok(Vec::new());
+    }
     let archived: BTreeSet<String> =
         storage::json(&state.data.join("recordings.json")).unwrap_or_default();
     let mut items: Vec<_> = state
@@ -2040,6 +2099,7 @@ fn saved_artifacts(app: State<'_, App>) -> Result<Vec<research::Artifact>> {
 #[tauri::command]
 fn archive_recording(app: State<'_, App>, id: String, archived: bool) -> Result<()> {
     let state = engine(&app)?;
+    require_dev(&state)?;
     if !state.runtime_roots.iter().any(|root| {
         research::artifacts(root)
             .iter()
@@ -2319,6 +2379,7 @@ fn update_context(
     id: &str,
 ) -> Result<(adapters::Family, PathBuf, PathBuf, Tools, OperationLease)> {
     let state = engine(app)?;
+    require_dev(&state)?;
     let adapter = state.adapter(id)?;
     Ok((
         adapter.family,
@@ -2347,6 +2408,7 @@ async fn download_source(
 #[tauri::command]
 fn staged_updates(app: State<'_, App>, id: String) -> Result<Vec<research::Staged>> {
     let state = engine(app.inner())?;
+    require_dev(&state)?;
     research::staged(state.adapter(&id)?.family, &state.data)
 }
 
@@ -2419,6 +2481,7 @@ async fn build_candidate(
 #[tauri::command]
 fn build_log(app: State<'_, App>, id: String, revision: String) -> Result<String> {
     let state = engine(&app)?;
+    require_dev(&state)?;
     builder::recent_log(state.adapter(&id)?.family, &revision, &state.data)
 }
 
@@ -2430,6 +2493,7 @@ fn activate_candidate(
     confirmation: String,
 ) -> Result<()> {
     let mut state = engine(&app)?;
+    require_dev(&state)?;
     let family = state.adapter(&id)?.family;
     state.approve(family, &revision, &confirmation)
 }
@@ -2771,16 +2835,27 @@ mod tests {
     }
 
     #[test]
-    fn wrapper_references_find_top_level_games_folders() {
+    fn wrapper_references_find_folders_below_configured_roots() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("launch.sh");
         fs::write(
             &script,
-            "SDK=\"$HOME/Games/victory-amd/fidelityfx\"\nGAME=${HOME}/Games/GTA6-Build\ncd ~/Games/victory-bench && x\n# $HOME/Games/../etc\n",
+            "SDK=\"$HOME/Games/victory-amd/fidelityfx\"\nGAME=${HOME}/Games/GTA6-Build\ncd ~/Games/victory-bench && x\n# $HOME/Games/../etc\n# $HOME/Library/ignored\n",
         )
         .unwrap();
-        let found: Vec<_> = wrapper_references(&script).into_iter().collect();
+        let home = Path::new("/home/player");
+        let roots = [home.join("Games")];
+        let found: Vec<_> = wrapper_references(&script, home, &roots)
+            .into_iter()
+            .collect();
         assert_eq!(found, ["GTA6-Build", "victory-amd", "victory-bench"]);
+        // Without a matching configured root, no wrapper reference is claimed.
+        assert!(
+            wrapper_references(&script, home, &[home.join("Elsewhere")])
+                .into_iter()
+                .next()
+                .is_none()
+        );
         assert_eq!(top_folder("cnf-eval/runtime/x.sh"), Some("cnf-eval"));
         assert_eq!(top_folder("/etc/passwd"), None);
     }
@@ -2817,6 +2892,15 @@ mod tests {
         );
         assert!(session_notification(&summary("a", LaunchKind::Play, "Completed")).is_none());
         assert!(session_notification(&summary("a", LaunchKind::Play, "Stopped")).is_none());
+    }
+
+    #[test]
+    fn synthetic_mode_enables_the_development_workflow() {
+        assert!(development_mode(true));
+        let root = tempfile::tempdir().unwrap();
+        let state = test_engine(root.path(), root.path().join("app"), true).unwrap();
+        assert!(state.dev);
+        assert!(require_dev(&state).is_ok());
     }
 
     #[test]
@@ -3128,6 +3212,7 @@ mod tests {
         let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
         let id = state.import_runtime(&selected, None).unwrap();
         assert_eq!(id, adapter.id);
+        assert_eq!(state.adapter(&adapter.id).unwrap().trust, Trust::Official);
         assert_eq!(
             state.adapter(&adapter.id).unwrap().root,
             fs::canonicalize(&library).unwrap()
