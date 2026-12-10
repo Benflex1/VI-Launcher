@@ -475,33 +475,22 @@ impl Engine {
                 layout::supported(&templates)
             )
         })?;
-        let host_path = self.config.join(crate::paths::HOST_CONFIG);
-        let host_before = fs::read(&host_path).ok();
-        let roots_before = self.runtime_roots.clone();
-        let game_before = self.game_directory.clone();
-        let execution_before = self.execution;
+        let snapshot = self.import_snapshot();
         let root_changed = self.ensure_runtime_root(&found.root)?;
         let result = (|| -> Result<String> {
             self.refresh()?;
             self.registry.select(&found.adapter_id, &found.root)?;
+            #[cfg(test)]
+            if IMPORT_FAULT.with(|fault| fault.get()) {
+                return Err("injected failure after the selection was saved".into());
+            }
             self.refresh()?;
             Ok(found.adapter_id.clone())
         })();
-        if result.is_err() && root_changed {
-            match &host_before {
-                Some(previous) => {
-                    let _ = fs::write(&host_path, previous);
-                }
-                None => {
-                    let _ = fs::remove_file(&host_path);
-                }
-            }
-            self.runtime_roots = roots_before;
-            self.game_directory = game_before;
-            self.execution = execution_before;
-            let _ = self.refresh();
+        match result {
+            Ok(id) => Ok(id),
+            Err(error) => Err(self.rollback_import(snapshot, root_changed, error)),
         }
-        result
     }
 
     /// Imports an existing runtime folder in place.
@@ -584,11 +573,7 @@ impl Engine {
             Err(error) => return Err(err(error)),
         };
 
-        let host_path = self.config.join(crate::paths::HOST_CONFIG);
-        let host_before = fs::read(&host_path).ok();
-        let roots_before = self.runtime_roots.clone();
-        let game_before = self.game_directory.clone();
-        let execution_before = self.execution;
+        let snapshot = self.import_snapshot();
         let root_changed = self.ensure_runtime_root(folder)?;
 
         let result = (|| -> Result<String> {
@@ -614,6 +599,10 @@ impl Engine {
             }
             self.refresh()?;
             self.registry.select(&adapter.id, folder)?;
+            #[cfg(test)]
+            if IMPORT_FAULT.with(|fault| fault.get()) {
+                return Err("injected failure after the selection was saved".into());
+            }
             self.refresh()?;
             Ok(adapter.id.clone())
         })();
@@ -628,22 +617,75 @@ impl Engine {
                         let _ = fs::remove_file(&destination);
                     }
                 }
-                if root_changed {
-                    match &host_before {
-                        Some(previous) => {
-                            let _ = fs::write(&host_path, previous);
-                        }
-                        None => {
-                            let _ = fs::remove_file(&host_path);
-                        }
-                    }
-                    self.runtime_roots = roots_before;
-                    self.game_directory = game_before;
-                    self.execution = execution_before;
-                }
-                let _ = self.refresh();
-                Err(error)
+                Err(self.rollback_import(snapshot, root_changed, error))
             }
+        }
+    }
+
+    /// Captures everything an import can change outside the descriptor: the
+    /// host configuration, the active-runtime pointer file and the in-memory
+    /// copies derived from them.
+    fn import_snapshot(&self) -> ImportSnapshot {
+        let read = |path: &Path| match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_file() => fs::read(path).ok().map(Some),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
+            // A directory, link or unreadable file is never overwritten.
+            _ => None,
+        };
+        let host_path = self.config.join(crate::paths::HOST_CONFIG);
+        let registry_path = self.data.join("registry.json");
+        ImportSnapshot {
+            host: read(&host_path),
+            registry: read(&registry_path),
+            host_path,
+            registry_path,
+            roots: self.runtime_roots.clone(),
+            game: self.game_directory.clone(),
+            execution: self.execution,
+        }
+    }
+
+    /// Restores the snapshot with atomic writes. A failed restore step is
+    /// reported in the returned message together with the file that needs
+    /// attention, instead of being ignored.
+    fn rollback_import(
+        &mut self,
+        snapshot: ImportSnapshot,
+        root_changed: bool,
+        error: String,
+    ) -> String {
+        let mut problems = Vec::new();
+        let mut restore = |path: &Path, previous: &Option<Option<Vec<u8>>>| {
+            let outcome = match previous {
+                Some(Some(bytes)) => storage::write_bytes(path, bytes),
+                Some(None) => match fs::remove_file(path) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+                    _ => Ok(()),
+                },
+                None => return,
+            };
+            if let Err(error) = outcome {
+                problems.push(format!("{}: {error}", path.display()));
+            }
+        };
+        if root_changed {
+            restore(&snapshot.host_path, &snapshot.host);
+            self.runtime_roots = snapshot.roots;
+            self.game_directory = snapshot.game;
+            self.execution = snapshot.execution;
+        }
+        restore(&snapshot.registry_path, &snapshot.registry);
+        if let Err(refresh) = self.refresh() {
+            problems.push(format!("reloading the restored state failed: {refresh}"));
+        }
+        if problems.is_empty() {
+            error
+        } else {
+            format!(
+                "{error}. The previous configuration could not be fully restored ({}). \
+                 Restart VI Launcher; if the runtime list looks wrong, check these files.",
+                problems.join("; ")
+            )
         }
     }
 
@@ -1226,6 +1268,23 @@ fn startup_failure_message(error: &str, data: &Path) -> String {
          Runtime installations, game files and saves were not modified.",
         migrations = data.join("migrations").display()
     )
+}
+
+struct ImportSnapshot {
+    host_path: PathBuf,
+    registry_path: PathBuf,
+    /// `None`: not a regular file, never touched. `Some(None)`: did not exist.
+    host: Option<Option<Vec<u8>>>,
+    registry: Option<Option<Vec<u8>>>,
+    roots: Vec<PathBuf>,
+    game: PathBuf,
+    execution: ExecutionMode,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Lets tests interrupt an import after the active pointer was saved.
+    static IMPORT_FAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 pub(crate) fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
@@ -3770,6 +3829,101 @@ mod tests {
         assert!(!home.join("config/runtimes/rollback-runtime.json").exists());
         assert_eq!(fs::read_to_string(&host).unwrap(), host_before);
         assert!(!state.runtime_roots.iter().any(|root| root == &external));
+    }
+
+    /// Runs `import` with the injected fault enabled and returns the error.
+    fn import_with_fault(
+        state: &mut Engine,
+        folder: &Path,
+        descriptor: Option<&Path>,
+    ) -> String {
+        IMPORT_FAULT.with(|fault| fault.set(true));
+        let result = state.import_runtime(folder, descriptor);
+        IMPORT_FAULT.with(|fault| fault.set(false));
+        result.unwrap_err()
+    }
+
+    #[test]
+    fn interrupted_descriptor_import_restores_host_registry_and_pointer() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let configured = home.join("Games");
+        let external = home.join("external-fixture");
+        fs::create_dir_all(&configured).unwrap();
+        write_import_fixture(&external, "pointer-runtime", "Pointer");
+        fs::create_dir_all(home.join("config")).unwrap();
+        let host = home.join("config/host.json");
+        fs::write(
+            &host,
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
+        )
+        .unwrap();
+        let registry = home.join("data/registry.json");
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        // Startup migration may normalise the file; compare against that state.
+        let host_text = fs::read_to_string(&host).unwrap();
+        // A pre-existing pointer for another runtime must survive untouched.
+        fs::write(
+            &registry,
+            r#"{"version":2,"active":{"other":"/somewhere"},"accepted":{}}"#,
+        )
+        .unwrap();
+        let registry_before = fs::read(&registry).unwrap();
+
+        let error = import_with_fault(&mut state, &external, None);
+        assert!(error.contains("injected"));
+        assert!(!error.contains("could not be fully restored"), "{error}");
+        assert_eq!(fs::read_to_string(&host).unwrap(), host_text);
+        assert_eq!(fs::read(&registry).unwrap(), registry_before);
+        assert!(
+            !home
+                .join("config/runtimes/pointer-runtime.json")
+                .exists()
+        );
+        assert!(!state.registry.state().active.contains_key("pointer-runtime"));
+        assert!(!state.runtime_roots.iter().any(|root| root == &external));
+    }
+
+    #[test]
+    fn interrupted_import_removes_a_pointer_file_that_did_not_exist() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("Library");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        assert!(!root.path().join("data/registry.json").exists());
+
+        let error = import_with_fault(&mut state, &library, None);
+        assert!(error.contains("injected"));
+        assert!(!root.path().join("data/registry.json").exists());
+        assert!(!home.join("config/host.json").exists());
+        assert!(state.registry.state().active.is_empty());
+        // The same folder imports normally afterwards.
+        assert_eq!(state.import_runtime(&library, None).unwrap(), adapter.id);
+    }
+
+    #[test]
+    fn a_rollback_that_cannot_restore_says_which_file_needs_attention() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        let mut snapshot = state.import_snapshot();
+        snapshot.registry = Some(Some(b"{\"version\":2}".to_vec()));
+        let data = state.data.clone();
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o500)).unwrap();
+        let message = state.rollback_import(snapshot, false, "boom".into());
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(message.starts_with("boom."), "{message}");
+        assert!(message.contains("could not be fully restored"), "{message}");
+        assert!(message.contains("registry.json"), "{message}");
     }
 
     #[test]
