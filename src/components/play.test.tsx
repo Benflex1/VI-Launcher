@@ -1,0 +1,99 @@
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { api } from '@/lib/api'
+import { PlayPage } from './play'
+import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
+
+function playPage(overrides: {
+  setup?: ReturnType<typeof makeSetup>
+  runtime?: typeof runtime
+  status?: ReturnType<typeof makeStatus>
+  onPlay?: () => void
+  onDiagnosticPlay?: () => void
+  onStop?: () => void
+} = {}) {
+  const setup = overrides.setup ?? makeSetup()
+  const selected = overrides.runtime ?? runtime
+  const settings = makeSettings()
+  const status = overrides.status ?? makeStatus()
+  return <PlayPage
+    setup={setup}
+    runtime={selected}
+    settings={settings}
+    status={status}
+    pending={false}
+    onRuntime={vi.fn()}
+    onPreset={vi.fn()}
+    onPlay={overrides.onPlay ?? vi.fn()}
+    onDiagnosticPlay={overrides.onDiagnosticPlay ?? vi.fn()}
+    onStop={overrides.onStop ?? vi.fn()}
+    onPrepare={vi.fn()}
+    onDiagnostics={vi.fn()}
+    onSessionOptions={vi.fn()}
+  />
+}
+
+describe('Play page session states', () => {
+  it('starts Play and Diagnostic Play from an idle state', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const onPlay = vi.fn()
+    const onDiagnosticPlay = vi.fn()
+    render(playPage({ onPlay, onDiagnosticPlay }))
+
+    await screen.findByText('Ready to play')
+    await userEvent.click(screen.getByRole('button', { name: 'Play' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Diagnostic Play' }))
+    expect(onPlay).toHaveBeenCalledOnce()
+    expect(onDiagnosticPlay).toHaveBeenCalledOnce()
+  })
+
+  it('shows Stop and live controls during a session', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const onStop = vi.fn()
+    render(playPage({
+      status: makeStatus({ active: makeSession({ outcome: 'Running' }), gamePid: 4321 }),
+      onStop,
+    }))
+
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(onStop).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Live diagnostics' })).toBeInTheDocument()
+  })
+
+  it('disables Play for an unsupported runtime and explains the issue', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    render(playPage({
+      runtime: { ...runtime, launchIssue: 'Runtime executable hash differs from the reviewed build.' },
+    }))
+
+    expect(screen.getByText(/hash differs from the reviewed build/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
+  })
+
+  it('disables Play when a required capability is missing', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    render(playPage({
+      setup: makeSetup({
+        health: [{ id: 'wayland', label: 'Wayland', available: false, detail: 'Wayland socket unavailable' }],
+      }),
+      runtime: { ...runtime, requires: ['wayland'] },
+    }))
+
+    expect(screen.getByText(/This runtime requires Wayland/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
+  })
+
+  it('keeps Play available when optional host metrics are missing', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight({
+      checks: [
+        { id: 'game', label: 'Game files', state: 'Ok', detail: 'Required game files are in place' },
+        { id: 'vram', label: 'GPU memory', state: 'Warn', detail: 'GPU memory counters are unavailable for this device. Play is not blocked.' },
+      ],
+    }))
+    render(playPage())
+
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled())
+  })
+})
