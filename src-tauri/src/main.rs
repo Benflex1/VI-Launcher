@@ -266,12 +266,17 @@ impl Engine {
     /// A process only counts as a runtime when it is rooted inside an
     /// installation, so common names such as `main` cannot block a launch.
     fn process_rules(&self) -> session::ProcessRules {
+        let home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
         let mut roots: Vec<PathBuf> = self
             .runtime_roots
             .iter()
             .chain(self.adapters.iter().map(|adapter| &adapter.root))
             .chain(std::iter::once(&self.game_directory))
             .filter_map(|root| fs::canonicalize(root).ok())
+            // A root that covers the whole filesystem or the user's home would
+            // make every process look like a runtime; discovery may still use
+            // it, but process ownership must stay specific.
+            .filter(|root| root != Path::new("/") && root != &home)
             .collect();
         roots.sort();
         roots.dedup();

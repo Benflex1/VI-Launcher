@@ -23,7 +23,14 @@ pub struct LayoutMatch {
 }
 
 fn installed_at(adapter: &Adapter, root: &Path) -> bool {
-    root.join(&adapter.wrapper).is_file() && root.join(&adapter.binary).is_file()
+    // Match the launch reader: a symlinked wrapper or executable is not a
+    // supported reviewed file, so it cannot make a folder look installed.
+    let regular = |relative: &str| {
+        root.join(relative)
+            .symlink_metadata()
+            .is_ok_and(|metadata| metadata.is_file())
+    };
+    regular(&adapter.wrapper) && regular(&adapter.binary)
 }
 
 fn score(adapter: &Adapter, root: &Path, folder: &Path) -> (u8, u8, usize) {
@@ -152,6 +159,20 @@ mod tests {
             "the user's home directory is never a runtime root"
         );
         assert!(detect(Path::new("/"), std::slice::from_ref(&adapter), None).is_none());
+    }
+
+    #[test]
+    fn symlinked_layout_files_are_not_recognized() {
+        let temp = tempfile::tempdir().unwrap();
+        let adapter = adapter("fixture", "runtime/launch.sh", "runtime/app/game.exe");
+        let source = temp.path().join("real");
+        install(&source, &adapter);
+        for relative in [&adapter.wrapper, &adapter.binary] {
+            let expected = temp.path().join(relative);
+            fs::create_dir_all(expected.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(source.join(relative), &expected).unwrap();
+        }
+        assert!(detect(temp.path(), std::slice::from_ref(&adapter), None).is_none());
     }
 
     #[test]
