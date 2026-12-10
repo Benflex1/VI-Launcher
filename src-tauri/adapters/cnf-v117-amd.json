@@ -244,5 +244,24 @@
   "launchProfile": "cnf",
   "gameDirArg": {
     "position": 2
-  }
+  },
+  "conflictProcesses": [
+    "vbench.py",
+    "mem-investigate.py",
+    "launch-cnf-v117.sh",
+    "launch-cnf-v118-stream.sh",
+    "launch-cnf-v123.sh",
+    "launch-cnf-v123-record.sh",
+    "launch-cnf-v124.sh",
+    "launch-cnf-v124-record.sh",
+    "launch-cnf-v116.sh",
+    "launch-cnf-record.sh",
+    "replay-cnf.py",
+    "openworld-suite.py",
+    "smoke-test.py",
+    "stability-test.py",
+    "run-ab-suites.sh",
+    "game_scarlett_master.exe"
+  ],
+  "gameProcess": "main"
 }

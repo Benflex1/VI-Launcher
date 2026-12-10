@@ -432,8 +432,32 @@ fn systemctl(tools: &Tools) -> Result<Command, String> {
     Ok(command)
 }
 
-fn external_process(mock: bool) -> Option<&'static str> {
-    if mock {
+/// Descriptor-provided process names and the roots they may belong to. Only a
+/// process whose working directory, executable or an absolute argument lies
+/// below one of these roots can count as an active runtime, so an unrelated
+/// program with a common name is never mistaken for the game.
+#[derive(Clone, Debug, Default)]
+pub struct ProcessRules {
+    pub conflict: Vec<String>,
+    pub game: Option<String>,
+    pub roots: Vec<PathBuf>,
+}
+
+fn owned_by(process: &Path, args: &[&str], rules: &ProcessRules) -> bool {
+    let within = |path: &Path| rules.roots.iter().any(|root| path.starts_with(root));
+    if fs::read_link(process.join("cwd")).is_ok_and(|path| within(&path)) {
+        return true;
+    }
+    if fs::read_link(process.join("exe")).is_ok_and(|path| within(&path)) {
+        return true;
+    }
+    args.iter()
+        .filter(|arg| arg.starts_with('/'))
+        .any(|arg| within(Path::new(arg)))
+}
+
+fn external_process(rules: &ProcessRules) -> Option<&'static str> {
+    if rules.conflict.is_empty() && rules.game.is_none() {
         return None;
     }
     let entries = fs::read_dir("/proc").ok()?;
@@ -447,57 +471,34 @@ fn external_process(mock: bool) -> Option<&'static str> {
         {
             continue;
         }
-        let proc = entry.path();
-        let comm = fs::read_to_string(proc.join("comm")).unwrap_or_default();
-        if comm.trim() == "main" {
-            return Some("A game process is active");
-        }
-        let command = fs::read(proc.join("cmdline")).unwrap_or_default();
-        let conflict = command
+        let process = entry.path();
+        let command = fs::read(process.join("cmdline")).unwrap_or_default();
+        let args: Vec<&str> = command
             .split(|b| *b == 0)
             .filter_map(|arg| std::str::from_utf8(arg).ok())
+            .collect();
+        if let Some(game) = &rules.game {
+            let comm = fs::read_to_string(process.join("comm")).unwrap_or_default();
+            if comm.trim() == game && owned_by(&process, &args, rules) {
+                return Some("A game process is active");
+            }
+        }
+        let conflict = args
+            .iter()
             .filter_map(|arg| arg.rsplit(['/', '\\']).next())
-            .any(|name| {
-                matches!(
-                    name,
-                    "vbench.py"
-                        | "mem-investigate.py"
-                        | "launch-cnf-v117.sh"
-                        | "launch-cnf-v118-stream.sh"
-                        | "launch-cnf-v123.sh"
-                        | "launch-cnf-v123-record.sh"
-                        | "launch-cnf-v124.sh"
-                        | "launch-cnf-v124-record.sh"
-                        | "launch-cnf-v116.sh"
-                        | "launch-cnf-record.sh"
-                        | "replay-cnf.py"
-                        | "openworld-suite.py"
-                        | "smoke-test.py"
-                        | "stability-test.py"
-                        | "run-ab-suites.sh"
-                        | "replay-97c995c.py"
-                        | "compare-97c995c.py"
-                        | "capture-97c995c.py"
-                        | "fg-compare-97c995c.py"
-                        | "fg-stability-97c995c.py"
-                        | "fg-tuning-97c995c.py"
-                        | "native-stability-97c995c.sh"
-                        | "game_scarlett_master.exe"
-                ) || (name.ends_with(".exe")
-                    && (name.starts_with("victory") || name.starts_with("larp")))
-            });
-        if conflict {
+            .any(|name| rules.conflict.iter().any(|declared| declared == name));
+        if conflict && owned_by(&process, &args, rules) {
             return Some("A runtime or benchmark is active");
         }
     }
     None
 }
 
-pub fn external_conflict(mock: bool) -> Option<&'static str> {
+pub fn external_conflict(mock: bool, rules: &ProcessRules) -> Option<&'static str> {
     if !mock && crate::coordination::acquire(&runtime_dir()).is_err() {
         return Some("A guarded runtime operation is active");
     }
-    external_process(mock)
+    if mock { None } else { external_process(rules) }
 }
 
 pub struct RuntimeLease {
@@ -505,7 +506,7 @@ pub struct RuntimeLease {
     legacy: Vec<(Family, storage::Lock)>,
 }
 
-pub fn idle_locks(app: &Path, mock: bool) -> Result<RuntimeLease, String> {
+pub fn idle_locks(app: &Path, mock: bool, rules: &ProcessRules) -> Result<RuntimeLease, String> {
     let lock_root = if mock {
         app.to_path_buf()
     } else {
@@ -520,7 +521,7 @@ pub fn idle_locks(app: &Path, mock: bool) -> Result<RuntimeLease, String> {
                 .map_err(|_| "A runtime lock is busy or unavailable")?;
             legacy.push((family, lock));
         }
-        if let Some(error) = external_process(false) {
+        if let Some(error) = external_process(rules) {
             return Err(error.into());
         }
     }
@@ -954,6 +955,8 @@ pub struct LaunchContext<'a> {
     pub acceptance: crate::registry::Acceptance<'a>,
     /// Whether the launcher memory watchdog is enabled for this session.
     pub watchdog: bool,
+    /// Descriptor-provided process names and the roots they may belong to.
+    pub processes: &'a ProcessRules,
 }
 
 pub struct Active {
@@ -975,6 +978,10 @@ pub struct Active {
     scope: Option<(String, PathBuf)>,
     tools: Tools,
     gpu: Option<GpuDevice>,
+    /// Descriptor-provided game process name, when the runtime declares one.
+    game_process: Option<String>,
+    /// Descriptor-provided capture output directory.
+    capture_output: Option<String>,
     _wrapper: Option<tempfile::NamedTempFile>,
     _locks: RuntimeLease,
 }
@@ -997,6 +1004,7 @@ impl Active {
             execution,
             acceptance,
             watchdog: watchdog_enabled,
+            processes,
         } = context;
         let mode = adapter.validate(settings)?;
         if kind == LaunchKind::DiagnosticPlay && !adapter.detailed_timing {
@@ -1004,7 +1012,7 @@ impl Active {
         }
         let mock = adapter.family == Family::Mock;
         let mut wrapper = None;
-        let mut locks = idle_locks(app, mock)?;
+        let mut locks = idle_locks(app, mock, processes)?;
         let started = storage::now();
         let session_id = format!(
             "{started}-{}",
@@ -1106,11 +1114,11 @@ impl Active {
                     (&rec.wrapper, &rec.hash)
                 }
                 LaunchKind::Capture => {
-                    if !adapter.capture
-                        || !runtime_root
-                            .join("victory-xmem-build-97c995c/deps/mesa-inst-sqtt")
-                            .is_dir()
-                    {
+                    let driver = adapter
+                        .capture_driver
+                        .as_deref()
+                        .ok_or("This runtime does not declare an audited GPU capture driver")?;
+                    if !adapter.capture || !runtime_root.join(driver).is_dir() {
                         return Err("The audited GPU capture driver is unavailable".into());
                     }
                     (&adapter.wrapper, &adapter.wrapper_hash)
@@ -1276,6 +1284,8 @@ impl Active {
             scope: None,
             tools: tools.clone(),
             gpu: gpu.cloned(),
+            game_process: adapter.game_process.clone(),
+            capture_output: adapter.capture_output.clone(),
             _wrapper: wrapper,
             _locks: locks,
             summary: Summary {
@@ -1492,12 +1502,13 @@ impl Active {
             return Some(self.child.id());
         }
         let (_, path) = self.scope.as_ref()?;
+        let process = self.game_process.as_deref()?;
         let pids = fs::read_to_string(path.join("cgroup.procs")).ok()?;
         pids.lines()
             .filter_map(|line| line.parse::<u32>().ok())
             .find(|pid| {
                 fs::read_to_string(format!("/proc/{pid}/comm"))
-                    .is_ok_and(|comm| comm.trim() == "main")
+                    .is_ok_and(|comm| comm.trim() == process)
             })
     }
 
@@ -1541,16 +1552,19 @@ impl Active {
         Ok(())
     }
 
-    pub fn trigger_capture(&self, games: &Path) -> Result<(), String> {
+    pub fn trigger_capture(&self, runtime_root: &Path) -> Result<(), String> {
         if self.summary.kind != LaunchKind::Capture
             || self.summary.outcome != "Running"
             || self.scope.is_none()
         {
             return Err("An armed GPU capture session must be running".into());
         }
+        let relative = self
+            .capture_output
+            .as_deref()
+            .ok_or("This runtime does not declare a capture output directory")?;
         let captures =
-            storage::checked_dir(games, Path::new("victory-xmem-runtime-97c995c-fg/captures"))
-                .map_err(|e| e.to_string())?;
+            storage::checked_dir(runtime_root, Path::new(relative)).map_err(|e| e.to_string())?;
         let current = fs::canonicalize(captures.join("current")).map_err(|e| e.to_string())?;
         if current.parent() != Some(&fs::canonicalize(captures).map_err(|e| e.to_string())?)
             || fs::metadata(&current).map_err(|e| e.to_string())?.mtime()
@@ -1973,9 +1987,34 @@ mod tests {
             scope: None,
             tools: Tools::default(),
             gpu: None,
+            game_process: None,
+            capture_output: None,
             _wrapper: None,
-            _locks: idle_locks(app, true).unwrap(),
+            _locks: idle_locks(app, true, &ProcessRules::default()).unwrap(),
         }
+    }
+
+    #[test]
+    fn process_rules_never_match_outside_declared_roots() {
+        let unrooted = ProcessRules {
+            conflict: vec!["bash".into()],
+            game: Some("main".into()),
+            roots: vec![],
+        };
+        assert!(!owned_by(
+            Path::new("/proc/self"),
+            &["/usr/bin/bash"],
+            &unrooted
+        ));
+        let rooted = ProcessRules {
+            roots: vec![PathBuf::from("/")],
+            ..ProcessRules::default()
+        };
+        assert!(owned_by(
+            Path::new("/proc/self"),
+            &["/usr/bin/bash"],
+            &rooted
+        ));
     }
 
     #[test]
@@ -1993,9 +2032,9 @@ mod tests {
                 .unwrap()
                 .contains("signal")
         );
-        assert!(idle_locks(root.path(), true).is_err());
+        assert!(idle_locks(root.path(), true, &ProcessRules::default()).is_err());
         drop(active);
-        assert!(idle_locks(root.path(), true).is_ok());
+        assert!(idle_locks(root.path(), true, &ProcessRules::default()).is_ok());
     }
 
     #[test]
