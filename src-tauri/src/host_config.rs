@@ -38,6 +38,37 @@ pub struct HostConfig {
     pub tools: BTreeMap<String, PathBuf>,
 }
 
+/// Explains a host.json that cannot be read: what is wrong, which part may
+/// come from a newer launcher, and the safe ways back to a working state.
+fn read_failure(path: &Path, error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let detail = error.to_string();
+    let reason = if error.kind() == ErrorKind::PermissionDenied {
+        "VI Launcher is not allowed to read it. Make it readable by your user \
+         (for example `chmod u+rw`), or move it away."
+            .to_owned()
+    } else if detail.contains("unknown field") {
+        format!(
+            "It contains a setting this launcher does not know ({detail}). \
+             It may have been written by a newer VI Launcher: update VI Launcher, \
+             or remove that setting."
+        )
+    } else if detail.contains("exceeds the size limit") {
+        "It is far larger than a configuration file should be. Move it away.".to_owned()
+    } else {
+        format!(
+            "It is not valid configuration ({detail}). Fix the line named in the message \
+             with a text editor, or move the file away."
+        )
+    };
+    format!(
+        "Cannot read {}. {reason} Moving the file away (for example renaming it to \
+         host.json.bak) returns VI Launcher to automatic detection; your runtime folders, \
+         game files and saves are not touched. The file was not changed.",
+        path.display()
+    )
+}
+
 impl HostConfig {
     pub fn load(path: &Path) -> Result<Self, String> {
         match crate::storage::json::<Self>(path) {
@@ -54,10 +85,7 @@ impl HostConfig {
                 Ok(config)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(format!(
-                "Cannot read {}: {error}. The file was not changed.",
-                path.display()
-            )),
+            Err(error) => Err(read_failure(path, &error)),
         }
     }
 
@@ -67,7 +95,9 @@ impl HostConfig {
                 Ok(())
             } else {
                 Err(format!(
-                    "{}: {name} must be an absolute path, got {}",
+                    "{}: {name} must be an absolute path starting with /, got {}. \
+                     Choose the folder again in Settings, or edit the file to use a full path. \
+                     The file was not changed.",
                     path.display(),
                     value.display()
                 ))
@@ -217,6 +247,49 @@ mod tests {
         );
         write(dir.path(), r#"{"unknownField":true}"#);
         assert!(HostConfig::load(&dir.path().join(crate::paths::HOST_CONFIG)).is_err());
+    }
+
+    #[test]
+    fn host_errors_explain_how_to_recover_without_touching_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::paths::HOST_CONFIG);
+        for (text, expected) in [
+            (r#"{"runtimeRoots": ["#, "not valid configuration"),
+            (r#"{"futureSetting": 1}"#, "newer VI Launcher"),
+            (
+                r#"{"runtimeRoot":"games"}"#,
+                "Choose the folder again in Settings",
+            ),
+        ] {
+            write(dir.path(), text);
+            let error = HostConfig::load(&path).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert!(error.contains("The file was not changed"), "{error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        }
+        // Moving the file away is the documented recovery and must work.
+        let error = {
+            write(dir.path(), "not json");
+            HostConfig::load(&path).unwrap_err()
+        };
+        assert!(error.contains("host.json.bak") && error.contains("saves are not touched"));
+        fs::rename(&path, dir.path().join("host.json.bak")).unwrap();
+        assert!(HostConfig::load(&path).is_ok());
+    }
+
+    #[test]
+    fn an_unreadable_host_file_names_the_permission_problem() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::paths::HOST_CONFIG);
+        write(dir.path(), "{}");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        let outcome = HostConfig::load(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        // Root can read anything; elsewhere the message must say why.
+        if let Err(error) = outcome {
+            assert!(error.contains("not allowed to read"), "{error}");
+        }
     }
 
     #[test]

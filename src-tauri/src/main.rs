@@ -1237,6 +1237,15 @@ fn require_dev(state: &Engine) -> Result<()> {
 /// in a native dialog and written to stderr. Runtime installations, game files
 /// and save profiles are outside this path and are never modified.
 fn startup_failure_message(error: &str, data: &Path) -> String {
+    // host.json problems are not data migration problems; their own text
+    // already names the file and the recovery.
+    if error.contains(crate::paths::HOST_CONFIG) && !error.to_ascii_lowercase().contains("migrat") {
+        return format!(
+            "VI Launcher could not read its host settings.\n\n{error}\n\n\
+             After fixing or moving the file, start VI Launcher again.\n\n\
+             Runtime installations, game files and saves were not modified."
+        );
+    }
     let migration = [
         "migration",
         "schema",
@@ -2037,6 +2046,13 @@ fn wrapper_references(script: &Path, home: &Path, roots: &[PathBuf]) -> BTreeSet
     }
     let mut prefixes = vec![];
     for root in roots {
+        // Absolute spelling works for any root, including installations under
+        // /opt, /mnt or another drive.
+        let literal = root.to_string_lossy();
+        let literal = literal.trim_end_matches('/');
+        if root.is_absolute() && !literal.is_empty() {
+            prefixes.push(format!("{literal}/"));
+        }
         let Ok(relative) = root.strip_prefix(home) else {
             continue;
         };
@@ -3033,6 +3049,18 @@ mod tests {
             .into_iter()
             .collect();
         assert_eq!(found, ["GTA6-Build", "victory-amd", "victory-bench"]);
+        // Installations outside HOME are labelled through their absolute path.
+        let outside = [PathBuf::from("/opt/games"), PathBuf::from("/mnt/data/")];
+        let absolute = dir.path().join("outside.sh");
+        fs::write(
+            &absolute,
+            "cd /opt/games/victory-amd && x\nY=\"/mnt/data/cnf-eval/runtime\"\n# /opt/gamesX/ignored/y\nZ=/opt/other/nope/a\n",
+        )
+        .unwrap();
+        let found: Vec<_> = wrapper_references(&absolute, home, &outside)
+            .into_iter()
+            .collect();
+        assert_eq!(found, ["cnf-eval", "victory-amd"]);
         // Without a matching configured root, no wrapper reference is claimed.
         assert!(
             wrapper_references(&script, home, &[home.join("Elsewhere")])
@@ -3100,6 +3128,13 @@ mod tests {
         assert!(message.contains("from-*-to-*"));
         assert!(message.contains("downgrading requires restoring"));
         assert!(message.contains("were not modified"));
+
+        let host = startup_failure_message(
+            "Cannot read /home/p/.config/vi-launcher/host.json. It is not valid configuration. The file was not changed.",
+            Path::new("/srv/launcher"),
+        );
+        assert!(host.contains("host settings") && host.contains("start VI Launcher again"));
+        assert!(!host.contains("pending.json"), "{host}");
 
         let generic = startup_failure_message(
             "Cannot acquire the launcher instance lock: busy",
