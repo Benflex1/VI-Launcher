@@ -494,7 +494,12 @@ export function UpdatesPage({ runtime, mock, devTools, pending, run, onActivate 
       </details>}
     </section>}
     <section className="panel padded">
-      <div className="section-title"><h2>Upstream commits</h2>{upstream && <span>{upstream.repo}</span>}</div>
+      <div className="section-title"><h2>Upstream commits</h2>{upstream && <span>{upstream.repo}</span>}
+        {!showDev && <div className="actions">
+          <Button size="sm" variant="outline" disabled={pending || !id}
+            onClick={() => void run(async () => { if (id) setUpstream(await api.check(id)) }, 'Upstream checked')}>Check upstream</Button>
+        </div>}
+      </div>
       {!upstream && <Empty title="No upstream check yet" />}
       {upstream?.changes.map(change => {
         const [title, ...body] = change.message.split('\n')

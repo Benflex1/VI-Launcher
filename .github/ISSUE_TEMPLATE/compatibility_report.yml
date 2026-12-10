@@ -1,0 +1,152 @@
+name: Compatibility report
+description: Record a pass or fail for one configuration on v0.5.0-alpha.2. This is the evidence the compatibility matrix is built from.
+title: "[Compat]: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing VI Launcher.
+
+        This report becomes a row in the [compatibility matrix](https://github.com/Benflex1/VI-Launcher/blob/master/docs/COMPATIBILITY-MATRIX.md).
+        Use **one issue per configuration**. Do not attach game files, runtime
+        binaries, keys, shaders, saves or unredacted logs. Read the
+        [testing guide](https://github.com/Benflex1/VI-Launcher/blob/master/docs/TESTING-GUIDE.md)
+        first; test with disposable state.
+  - type: input
+    id: version
+    attributes:
+      label: Launcher version and artifact
+      description: Exactly the version you tested, and which file you ran.
+      placeholder: v0.5.0-alpha.2 / AppImage (or Arch package, or source build)
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - AppImage
+        - Arch package
+        - Built from source
+        - Upgraded from v0.5.0-alpha.1
+        - Unsure
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Distribution and version
+      placeholder: Arch Linux / CachyOS / Ubuntu 24.04 / Debian 12 / Fedora 41
+    validations:
+      required: true
+  - type: input
+    id: kernel
+    attributes:
+      label: Kernel
+      placeholder: "6.12.9-arch1-1"
+  - type: dropdown
+    id: session
+    attributes:
+      label: Desktop session
+      options:
+        - Wayland
+        - X11
+        - Other / unsure
+    validations:
+      required: true
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop environment
+      placeholder: KDE Plasma 6 / GNOME 47 / Hyprland / Sway
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: CPU, GPU and driver, RAM
+      description: Model names only. No serial numbers or hostnames.
+      placeholder: "Ryzen 7 5800X / RX 7900 XTX (amdgpu 6.x) / 32 GB"
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: Runtime family and version
+      description: The compatibility runtime you imported, not the launcher.
+      placeholder: CNF v1.2.4-amd / VIctory-xmem Hardware RT
+    validations:
+      required: true
+  - type: dropdown
+    id: descriptor
+    attributes:
+      label: How was the runtime recognised?
+      options:
+        - Built-in descriptor matched the folder automatically
+        - Imported a user-supplied vi-runtime.json
+        - Imported the folder with no descriptor
+        - Not recognised, import failed
+        - Not tested
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Results by step
+      description: One line per step from the testing guide. "Not tested" is fine.
+      value: |
+        Install:
+        First launch / folder setup:
+        Import:
+        Graphics and saves:
+        Play:
+        Stop:
+        Relaunch:
+        Diagnostics:
+        Upgrade from alpha.1:
+    validations:
+      required: true
+  - type: textarea
+    id: telemetry
+    attributes:
+      label: Telemetry and isolation
+      description: Did live telemetry appear? Did Stop leave anything running? Was any unrelated process affected?
+      placeholder: FPS/frame-time/memory present; Stop left no processes; no unrelated process touched.
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected versus actual
+      description: What you expected, what happened instead, and how often it reproduces.
+    validations:
+      required: true
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      options:
+        - Blocker (data loss, will not start, crash, launch or stop failure)
+        - Major (a documented step fails, workaround exists)
+        - Minor (message, cosmetic or polish)
+        - No problem observed
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Relevant redacted output
+      description: Remove home paths, usernames, hostnames, save contents and anything private.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I tested with disposable or backed-up state and did not risk my real saves.
+          required: true
+        - label: I did not attach game files, runtime binaries, keys, shaders or unredacted saves.
+          required: true
+        - label: I removed personal paths, usernames, hostnames and other private data.
+          required: true
+        - label: I understand this alpha is import-first and does not manage runtimes or mods.
+          required: true

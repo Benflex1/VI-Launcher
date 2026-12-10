@@ -182,6 +182,9 @@ pub fn finalize_installed(
     for file in &contract.required_files {
         validate_entry_path(Path::new(file))?;
     }
+    if let Some(wrapper) = &contract.strip_top_level {
+        validate_entry_path(Path::new(wrapper))?;
+    }
 
     // Flatten a single wrapped top-level directory.
     let mut root = version_dir.to_path_buf();

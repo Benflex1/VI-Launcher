@@ -271,6 +271,16 @@ impl Registry {
                     let Ok(mut adapter) = storage::json::<Adapter>(&manifest) else {
                         continue;
                     };
+                    // Apply the same schema guards as user descriptors so a
+                    // manifest from a newer launcher is skipped, not
+                    // normalized by this build.
+                    if adapter.version == 0
+                        || adapter.version > crate::adapters::MANIFEST_VERSION
+                        || !storage::id(&adapter.id)
+                        || adapter.id != entry.file_name().to_string_lossy()
+                    {
+                        continue;
+                    }
                     adapter.normalize();
                     push(Runtime {
                         adapter,

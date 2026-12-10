@@ -4,6 +4,43 @@ Notable changes to VI Launcher. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 Semantic Versioning once it reaches a public release.
 
+## [0.5.0-alpha.2] - 2026-12-10
+
+Release-readiness fixes and external testing infrastructure. Linux x86_64;
+import-first runtime workflow; publication remains owner-approved.
+
+### Added
+
+- Release workflow retains the exact attested AppImage, Arch package, source
+  tarball and aggregate `SHA256SUMS` as GitHub Actions artifacts, and a final
+  job re-checks the hashes and verifies build provenance of the downloaded
+  files.
+- Pinned alpha testing guide, compatibility report issue template, compatibility
+  matrix, known limitations and tester recruitment announcement.
+- `.SRCINFO` checksum verification in the Arch pin check.
+
+### Changed
+
+- Benchmarks are developer-only: the Benchmarks tab and benchmark launches are
+  hidden unless `VI_LAUNCHER_DEV=1` (or mock mode). Standalone telemetry import
+  stays user-facing.
+- Release jobs have a concurrency group and timeouts; source-tarball rejection
+  uses `pipefail` and a strict glob; version checks cover `tauri.conf.json` and
+  `.SRCINFO`.
+
+### Fixed
+
+- Startup failures now show the recovery dialog and exit after acknowledgement
+  instead of deadlocking before the dialog can appear.
+- A user descriptor without a Recommended/Balanced preset is rejected at import
+  and no longer panics every later startup.
+- Importing a runtime keeps configured runtime roots that are currently
+  unmounted.
+- Descriptor `stripTopLevel` is validated against path traversal.
+- Managed `manifest.json` files are guarded like user descriptors (schema
+  version, ID and directory).
+- Upstream commit/release browsing is reachable in release builds again.
+
 ## [0.5.0-alpha.1] - 2026-12-09
 
 First public v0.5 alpha pre-release. Linux x86_64; import-first runtime workflow.

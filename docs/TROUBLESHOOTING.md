@@ -80,6 +80,18 @@ folder field.
 - Close terminal gameplay or benchmark commands that hold the launcher's shared
   runtime coordination lock (under `XDG_RUNTIME_DIR`, usually
   `/run/user/<uid>/vi-runtime.lock`).
+- If "A guarded runtime operation is active" appears with no session running, a
+  stale or foreign coordination directory is blocking the lease. The launcher
+  locks `$XDG_RUNTIME_DIR/vi-runtime.lock`, `/run/user/<uid>/vi-runtime.lock`
+  (when present) and `$TMPDIR/vi-launcher-<uid>/vi-runtime.lock`. Each directory
+  must be a real directory owned by you and not writable by others. If
+  `$TMPDIR/vi-launcher-<uid>` is owned by another local user the launcher fails
+  closed; remove that directory only after confirming it is not a legitimate
+  lock (a reboot also clears it), then retry.
+- "Cannot acquire the launcher instance lock" means another VI Launcher process
+  is still running (its lock lives at
+  `$XDG_DATA_HOME/vi-launcher/instance.lock`). Close it and retry. Do not delete
+  the lock file while a launcher is running.
 
 ## Stop leaves a process
 

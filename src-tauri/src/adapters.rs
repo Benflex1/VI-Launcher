@@ -557,9 +557,26 @@ fn descriptor_paths(adapter: &Adapter) -> Vec<&str> {
 /// launched. Built-in reviewed descriptors are trusted by origin and are not
 /// subject to this check.
 pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
+    if adapter.named_settings(Preset::Recommended).is_none()
+        && adapter.named_settings(Preset::Balanced).is_none()
+    {
+        return Err("descriptor defines neither a Recommended nor a Balanced preset".into());
+    }
     for relative in descriptor_paths(adapter) {
         if !safe_relative(relative) {
             return Err(format!("descriptor has an unsafe path: {relative}"));
+        }
+    }
+    if let Some(native) = &adapter.native_install {
+        let mut paths = vec![native.entry_point.as_str()];
+        paths.extend(native.required_files.iter().map(String::as_str));
+        paths.extend(native.persistent_dirs.iter().map(String::as_str));
+        paths.extend(native.strip_top_level.as_deref());
+        paths.extend(native.save_subpath.as_deref());
+        for relative in paths {
+            if !safe_relative(relative) {
+                return Err(format!("descriptor has an unsafe path: {relative}"));
+            }
         }
     }
     for key in adapter.fixed_env.keys() {
@@ -670,9 +687,20 @@ impl Adapter {
     }
 
     pub fn defaults(&self) -> Settings {
+        // Built-in descriptors always define a preset. A user descriptor is
+        // rejected at import without one, but a descriptor written by an
+        // earlier build may still exist; never panic on it.
         self.named_settings(Preset::Recommended)
             .or_else(|| self.named_settings(Preset::Balanced))
-            .expect("adapter must define a Balanced preset")
+            .unwrap_or_else(|| Settings {
+                preset: Preset::Balanced,
+                mode: String::new(),
+                options: self
+                    .options
+                    .iter()
+                    .map(|option| (option.id.clone(), option.default.clone()))
+                    .collect(),
+            })
     }
 
     pub fn named_settings(&self, preset: Preset) -> Option<Settings> {
@@ -1291,5 +1319,50 @@ mod tests {
             ..Default::default()
         };
         assert!(adapter.view(root.path(), &wrong).launch_issue.is_some());
+    }
+
+    #[test]
+    fn user_descriptors_without_a_recommended_or_balanced_preset_are_rejected() {
+        let mut adapter = roster(false).remove(0);
+        adapter.presets.clear();
+        assert_eq!(
+            validate_user_descriptor(&adapter).unwrap_err(),
+            "descriptor defines neither a Recommended nor a Balanced preset"
+        );
+        adapter
+            .presets
+            .insert("Quality".into(), adapter.modes[0].id.clone());
+        assert!(validate_user_descriptor(&adapter).is_err());
+        adapter
+            .presets
+            .insert("Balanced".into(), adapter.modes[0].id.clone());
+        assert!(validate_user_descriptor(&adapter).is_ok());
+    }
+
+    #[test]
+    fn descriptor_defaults_never_panic_without_presets() {
+        // A descriptor written by an earlier build may still exist on disk;
+        // loading it must not abort every startup.
+        let mut adapter = roster(false).remove(0);
+        adapter.presets.clear();
+        let defaults = adapter.defaults();
+        assert_eq!(defaults.preset, Preset::Balanced);
+        assert!(defaults.mode.is_empty());
+        assert_eq!(defaults.options.len(), adapter.options.len());
+    }
+
+    #[test]
+    fn user_descriptors_reject_an_unsafe_native_strip_top_level() {
+        let mut adapter = roster(false).remove(0);
+        adapter.native_install = Some(crate::native::InstallContract {
+            entry_point: "run.sh".into(),
+            strip_top_level: Some("../escape".into()),
+            ..Default::default()
+        });
+        assert!(
+            validate_user_descriptor(&adapter)
+                .unwrap_err()
+                .contains("unsafe path")
+        );
     }
 }

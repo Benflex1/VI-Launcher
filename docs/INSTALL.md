@@ -1,8 +1,8 @@
 # Installation
 
-VI Launcher v0.5.0-alpha.1 is a pre-release Linux desktop application. The
+VI Launcher v0.5.0-alpha.2 is a pre-release Linux desktop application. The
 release artifacts are built from the tagged commit and published on the
-[GitHub pre-release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.1).
+[GitHub pre-release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.2).
 They never contain game runtimes, game files or shaders.
 
 Source: <https://github.com/Benflex1/VI-Launcher>.
@@ -10,11 +10,11 @@ Source: <https://github.com/Benflex1/VI-Launcher>.
 ## AppImage (recommended for testing)
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/vi-launcher-0.5.0-alpha.1-x86_64.AppImage
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/SHA256SUMS
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.2/vi-launcher-0.5.0-alpha.2-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.2/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.5.0-alpha.1-x86_64.AppImage
-./vi-launcher-0.5.0-alpha.1-x86_64.AppImage
+chmod +x vi-launcher-0.5.0-alpha.2-x86_64.AppImage
+./vi-launcher-0.5.0-alpha.2-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
@@ -47,9 +47,9 @@ makepkg -si
 Or install the published package directly:
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.2/vi-launcher-0.5.0_alpha.2-1-x86_64.pkg.tar.zst
 sha256sum -c SHA256SUMS --ignore-missing
-sudo pacman -U vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst
+sudo pacman -U vi-launcher-0.5.0_alpha.2-1-x86_64.pkg.tar.zst
 ```
 
 Hard dependencies: `webkit2gtk-4.1`, `gtk3`, `openssl`,
@@ -139,6 +139,7 @@ attestations. After downloading an attested release, verify it with:
 gh attestation verify <artifact> --repo Benflex1/VI-Launcher
 ```
 
-The v0.5.0-alpha.1 artifacts predate attestations; use their published SHA-256
+The v0.5.0-alpha.2 artifacts are attested by the release workflow. Older
+v0.5.0-alpha.1 artifacts predate attestations; use their published SHA-256
 checksums. See [RELEASE-SECURITY.md](RELEASE-SECURITY.md) for the release
 workflow, dependency audits and remaining limitations.

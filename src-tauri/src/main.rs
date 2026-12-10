@@ -437,10 +437,13 @@ impl Engine {
         if covered {
             return Ok(false);
         }
+        // Keep a configured root that is missing right now (an unmounted
+        // drive or share): only the implicit default is dropped when absent.
+        let implicit_default = self.home.join("Games");
         let mut roots: Vec<PathBuf> = self
             .runtime_roots
             .iter()
-            .filter(|root| root.is_dir())
+            .filter(|root| root.is_dir() || root.as_path() != implicit_default.as_path())
             .cloned()
             .collect();
         roots.push(folder.to_path_buf());
@@ -772,6 +775,11 @@ impl Engine {
 
     fn launch(&mut self, kind: LaunchKind) -> Result<()> {
         self.tick();
+        if kind == LaunchKind::Benchmark {
+            // Research benchmarks are developer tooling; saved benchmark
+            // results are already hidden from release builds.
+            require_dev(self)?;
+        }
         if self.active.is_some() {
             return Err("A launcher session is already running".into());
         }
@@ -2810,19 +2818,22 @@ fn main() -> Result<()> {
                     let message = startup_failure_message(&error, &data_root);
                     eprintln!("{message}");
                     let handle = app.handle().clone();
-                    // A native dialog runs off the main thread; wait for the
-                    // user to acknowledge before the process exits.
-                    let _ = std::thread::spawn(move || {
-                        use tauri_plugin_dialog::DialogExt;
-                        handle
-                            .dialog()
-                            .message(message)
-                            .title("VI Launcher cannot start")
-                            .kind(tauri_plugin_dialog::MessageDialogKind::Error)
-                            .blocking_show();
-                    })
-                    .join();
-                    return Err(std::io::Error::other(error).into());
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                    // The dialog is dispatched through the event loop, so
+                    // setup must return successfully and leave through the
+                    // dialog's acknowledgement. Blocking here (or returning
+                    // Err, which Tauri panics on) deadlocks before the message
+                    // can be shown.
+                    use tauri_plugin_dialog::DialogExt;
+                    handle
+                        .dialog()
+                        .message(message)
+                        .title("VI Launcher cannot start")
+                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                        .show(move |_| std::process::exit(1));
+                    return Ok(());
                 }
             };
             let app_state = Arc::new(Mutex::new(engine));
@@ -3556,6 +3567,45 @@ mod tests {
         assert_eq!(
             state.adapter(&adapter.id).unwrap().root,
             fs::canonicalize(&library).unwrap()
+        );
+    }
+
+    #[test]
+    fn import_keeps_a_configured_root_that_is_currently_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("library/Reviewed");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        let game = root.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        let missing = root.path().join("unmounted-drive");
+        fs::create_dir_all(home.join("config")).unwrap();
+        let host = format!(
+            r#"{{"runtimeRoots":["{}"],"gameDirectory":"{}","execution":"standard"}}"#,
+            missing.display(),
+            game.display()
+        );
+        fs::write(home.join("config/host.json"), &host).unwrap();
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        state.import_runtime(&library, None).unwrap();
+        let loaded = HostConfig::load(&home.join("config/host.json")).unwrap();
+        // An unmounted configured root is not a reason to forget it.
+        assert!(
+            loaded.runtime_roots.contains(&missing),
+            "{:?}",
+            loaded.runtime_roots
+        );
+        assert!(state.runtime_roots.contains(&missing));
+        assert!(
+            state
+                .runtime_roots
+                .contains(&fs::canonicalize(&library).unwrap())
         );
     }
 
