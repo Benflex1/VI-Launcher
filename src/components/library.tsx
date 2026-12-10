@@ -1,7 +1,8 @@
 import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, GitMerge, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type Backup, type BackupFile, type Candidate, type DiskUsage, type InstalledVersion, type MigrationPlan, type Profile, type ReleaseAsset, type ReleaseInfo, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
+import { api, type LauncherUpdate, type Backup, type BackupFile, type Candidate, type DiskUsage, type InstalledVersion, type MigrationPlan, type Profile, type ReleaseAsset, type ReleaseInfo, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
 import { Button } from './ui/button'
+import { LauncherUpdates } from './launcher-updates'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
 export function RuntimesPage({ setup, pending, active, select, rollback, refresh, accept, installation, importRuntime }: {
@@ -323,8 +324,10 @@ function DiskUsagePanel({ pending, running, run }: { pending: boolean; running: 
   </section>
 }
 
-export function UpdatesPage({ runtime, mock, devTools, pending, run, onActivate }: {
+export function UpdatesPage({ runtime, mock, devTools, pending, run, onActivate, launcherUpdate, onLauncherUpdate }: {
   runtime?: Runtime; mock: boolean; devTools: boolean; pending: boolean; run: Run; onActivate: () => Promise<void>
+  /** Launcher self-update notification state, owned by the application shell. */
+  launcherUpdate?: LauncherUpdate | null; onLauncherUpdate?: (update: LauncherUpdate) => void
 }) {
   // Source download and the offline build/approval pipeline are developer
   // tooling. Upstream release browsing stays available without them.
@@ -417,6 +420,7 @@ export function UpdatesPage({ runtime, mock, devTools, pending, run, onActivate 
   return <>
     <Header title="Updates" description={runtime?.name} />
     {problem && <Notice error>{problem}</Notice>}
+    {onLauncherUpdate && <LauncherUpdates update={launcherUpdate ?? null} onUpdate={onLauncherUpdate} run={run} pending={pending} mock={mock} />}
     {!mock && <section className="panel padded">
       <div className="section-title">
         <h2><Download size={18} /> Releases</h2>

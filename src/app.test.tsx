@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from './app'
 import { api } from './lib/api'
-import { alternateRuntime, makePreflight, makeSession, makeSetup, makeStatus, runtime } from './test/fixtures'
+import { alternateRuntime, makeLauncherUpdate, makePreflight, makeSession, makeSetup, makeStatus, newerRelease, runtime } from './test/fixtures'
 
 function prepare() {
   vi.spyOn(api, 'status').mockResolvedValue(makeStatus())
@@ -104,5 +104,55 @@ describe('Application shell', () => {
     expect(await screen.findByText('Upstream commits')).toBeInTheDocument()
     expect(screen.queryByText('Runtime update')).not.toBeInTheDocument()
     expect(staged).not.toHaveBeenCalled()
+  })
+
+  describe('launcher update notifications', () => {
+    const availableUpdate = (overrides = {}) =>
+      makeLauncherUpdate({ status: 'available', available: newerRelease, ...overrides })
+
+    it('makes no update request when automatic checks are off', async () => {
+      prepare()
+      vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+      vi.spyOn(api, 'launcherUpdate').mockResolvedValue(makeLauncherUpdate())
+      const check = vi.spyOn(api, 'checkLauncherUpdate')
+      render(<App />)
+      await screen.findByText('Ready to play')
+      await waitFor(() => expect(api.launcherUpdate).toHaveBeenCalled())
+      expect(check).not.toHaveBeenCalled()
+      expect(screen.queryByRole('button', { name: /is available/ })).not.toBeInTheDocument()
+    })
+
+    it('checks once at startup, and only when the user opted in', async () => {
+      prepare()
+      vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+      vi.spyOn(api, 'launcherUpdate').mockResolvedValue(makeLauncherUpdate({ autoCheck: true }))
+      const check = vi.spyOn(api, 'checkLauncherUpdate').mockResolvedValue(availableUpdate({ autoCheck: true }))
+      render(<App />)
+      await screen.findByText('Ready to play')
+      const chip = await screen.findByRole('button', { name: /0.6.0-beta.1 is available/ })
+      expect(check).toHaveBeenCalledTimes(1)
+      expect(check).toHaveBeenCalledWith(true)
+      await userEvent.click(chip)
+      expect(await screen.findByLabelText('Available launcher update')).toBeInTheDocument()
+    })
+
+    it('stays quiet in the header for a dismissed version', async () => {
+      prepare()
+      vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+      vi.spyOn(api, 'launcherUpdate').mockResolvedValue(availableUpdate({ hidden: 'dismissed' }))
+      render(<App />)
+      await screen.findByText('Ready to play')
+      await waitFor(() => expect(api.launcherUpdate).toHaveBeenCalled())
+      expect(screen.queryByRole('button', { name: /is available/ })).not.toBeInTheDocument()
+    })
+
+    it('keeps working when the update service fails', async () => {
+      prepare()
+      vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+      vi.spyOn(api, 'launcherUpdate').mockRejectedValue('backend unavailable')
+      render(<App />)
+      expect(await screen.findByText('Ready to play')).toBeInTheDocument()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
   })
 })

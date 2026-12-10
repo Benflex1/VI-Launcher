@@ -1,6 +1,6 @@
-import { Activity, Boxes, Download, Gamepad2, HardDrive, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
+import { Activity, ArrowUpCircle, Boxes, Download, Gamepad2, HardDrive, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type Kind, type Preset, type Settings, type Setup, type Status } from '@/lib/api'
+import { api, type Kind, type LauncherUpdate, type Preset, type Settings, type Setup, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { PlayPage } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
@@ -34,6 +34,7 @@ export function App() {
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState<{ text: string; error: boolean }>()
   const [loadError, setLoadError] = useState('')
+  const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdate | null>(null)
   const busy = useRef(false)
   const scroll = useRef<HTMLElement>(null)
   const wasPreparing = useRef(false)
@@ -50,6 +51,20 @@ export function App() {
     setSetup(data)
   }, [])
   useEffect(() => { void refreshSetup().catch(error => setLoadError(String(error))) }, [refreshSetup])
+  // Update notification state is read locally. The network is contacted only
+  // when the user opted in to automatic checks (the backend enforces the
+  // daily limit); failures never interrupt the launcher.
+  useEffect(() => {
+    let canceled = false
+    api.launcherUpdate().then(async view => {
+      if (canceled) return
+      setLauncherUpdate(view)
+      if (!view.autoCheck) return
+      const checked = await api.checkLauncherUpdate(true)
+      if (!canceled) setLauncherUpdate(checked)
+    }).catch(() => undefined)
+    return () => { canceled = true }
+  }, [])
   useEffect(() => {
     let canceled = false
     let timer: ReturnType<typeof setTimeout>
@@ -171,6 +186,11 @@ export function App() {
           title={status.active.runtime}>
           <i /><b>Live</b><span>{duration(status.active.seconds)}</span>
         </button>}
+        {launcherUpdate?.available && !launcherUpdate.hidden && <button type="button" className="update-chip" onClick={() => setPage('Updates')}
+          aria-label={`VI Launcher ${launcherUpdate.available.version} is available. Open Updates`}
+          title={`VI Launcher ${launcherUpdate.available.version} is available`}>
+          <ArrowUpCircle size={15} /><b>Update</b><span>{launcherUpdate.available.version}</span>
+        </button>}
         <div className="host-chip" title={setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}>
           <ShieldCheck size={15} /><div><strong>{setup?.mock ? 'Development mode' : 'Linux desktop'}</strong>
             <span>{setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}</span></div>
@@ -212,7 +232,8 @@ export function App() {
           accept={id => void run(async () => { await api.accept(id); await refreshSetup() }, 'Build accepted')}
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
           importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')} />}
-        {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} devTools={setup.devTools} pending={pending} run={run} onActivate={refreshSetup} />}
+        {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} devTools={setup.devTools} pending={pending} run={run} onActivate={refreshSetup}
+          launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} />}
         {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
           devTools={setup.devTools}

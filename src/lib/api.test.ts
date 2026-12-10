@@ -38,6 +38,23 @@ describe('Tauri IPC contract', () => {
     expect(invoke).toHaveBeenNthCalledWith(3, 'delete_backup', { id: '100-fixture', confirmation: '100-fixture' })
   })
 
+  it('maps update notification calls to their commands without extra data', async () => {
+    await api.launcherUpdate()
+    await api.checkLauncherUpdate(true)
+    await api.launcherUpdateSettings(true, 'stable')
+    await api.dismissLauncherUpdate('0.6.0', true)
+    await api.openReleaseLink('https://github.com/Benflex1/VI-Launcher/releases/tag/v0.6.0')
+    await api.createDirectory('/home/p/Games')
+    expect(invoke.mock.calls).toEqual([
+      ['launcher_update_view'],
+      ['launcher_update_check', { automatic: true }],
+      ['launcher_update_settings', { autoCheck: true, channel: 'stable' }],
+      ['launcher_update_dismiss', { version: '0.6.0', remindLater: true }],
+      ['open_release_link', { url: 'https://github.com/Benflex1/VI-Launcher/releases/tag/v0.6.0' }],
+      ['create_directory', { path: '/home/p/Games' }],
+    ])
+  })
+
   it('propagates backend errors instead of hiding them', async () => {
     invoke.mockRejectedValueOnce('Launcher data could not be migrated')
     await expect(api.setup()).rejects.toBe('Launcher data could not be migrated')
