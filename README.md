@@ -95,7 +95,7 @@ No runtime currently declares a verified native install contract in this alpha, 
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
-- Artifacts are **unsigned**; verify the published SHA-256 checksums.
+- The v0.5.0-alpha.1 artifacts are **unsigned**; verify the published SHA-256 checksums. Future artifacts built by the release workflow carry GitHub build-provenance attestations; see [release security](docs/RELEASE-SECURITY.md).
 - Delta updates, launcher self-update, a remote runtime catalogue and Windows execution are out of scope for this alpha.
 
 See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.5.0-alpha.1.md) for this build.
@@ -118,6 +118,8 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 - [Release notes](docs/RELEASE-NOTES-v0.5.0-alpha.1.md)
 - [Roadmap](ROADMAP.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Frontend regression testing](docs/FRONTEND-TESTING.md)
+- [Release security and artifact authenticity](docs/RELEASE-SECURITY.md)
 - [Persistent data and migration contract](docs/DATA-MIGRATION.md)
 - [Runtime integration checklist](docs/RUNTIME-INTEGRATION.md)
 - [Asset provenance](docs/ASSETS.md)

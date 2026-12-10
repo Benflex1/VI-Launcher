@@ -81,14 +81,17 @@ deleted automatically.
 
 ## Recovery and rollback
 
-- Startup errors name the affected file and state that it was not changed.
+- Startup errors name the affected file and state that it was not changed. A
+  native dialog and stderr both include the backup location and recovery steps.
 - If automatic recovery also fails, the error names the backup directory. Do not
   delete `migrations/` or its journal.
 - To recover manually, copy the backed-up document bytes back into place and
   remove `migrations/pending.json` only after verifying the files.
-- To downgrade to v0.5.0-alpha.1, restore the pre-migration documents from
-  `migrations/from-1-to-2-*/`. Newer session and host documents carry schema
-  numbers that older releases do not read.
+- **Downgrading is not supported in place.** Once upgraded, session history and
+  host configuration use schema 2, which v0.5.0-alpha.1 does not read. To return
+  to an older release, restore the pre-migration documents from
+  `migrations/from-1-to-2-*/` while the older launcher is closed. Keep the
+  backup until the older build starts successfully.
 - Migrations never delete save backups, session traces, reports, recordings,
   runtime descriptors or runtime installations.
 

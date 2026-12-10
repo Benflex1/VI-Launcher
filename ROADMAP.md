@@ -19,21 +19,23 @@ The launcher manages runtimes and optional user-supplied mods, not runtime inter
 
 Goal: eliminate assumptions from the original development environment and make the first external testing round useful.
 
-Status: A02–A04 are implemented with regression tests on branch
+Status: A02–A04 and A06–A07 are implemented with regression tests on branch
 `v0.5.x-portability`; see
-[docs/v0.5.x-portability-audit.md](docs/v0.5.x-portability-audit.md) and
-[docs/DATA-MIGRATION.md](docs/DATA-MIGRATION.md) for findings, contracts and
-remaining manual evidence. The other rows are unchanged plans.
+[docs/v0.5.x-portability-audit.md](docs/v0.5.x-portability-audit.md),
+[docs/DATA-MIGRATION.md](docs/DATA-MIGRATION.md),
+[docs/FRONTEND-TESTING.md](docs/FRONTEND-TESTING.md) and
+[docs/RELEASE-SECURITY.md](docs/RELEASE-SECURITY.md) for contracts and remaining
+evidence. The other rows are unchanged plans.
 
 | ID | Priority | Deliverable | Acceptance criteria | Status (2026-12-10) |
 | --- | --- | --- | --- | --- |
-| A01 | P0 | Correct release metadata | Existing alpha marked as a GitHub pre-release; future alpha/beta/RC tags automatically publish as pre-releases. | Not verified in this branch. |
+| A01 | P0 | Correct release metadata | Existing alpha marked as a GitHub pre-release; future alpha/beta/RC tags automatically publish as pre-releases. | v0.5.0-alpha.1 corrected to pre-release on 2026-12-10. Release workflow now validates tag/version and release-metadata workflow corrects the pre-release flag. Hosted validation pending. |
 | A02 | P0 | Audit and isolate developer-specific layouts | Inventory hardcoded paths in adapters, sidecar, research, builder and session code; generic paths come from settings/descriptors or discovery. Exact reviewed legacy adapter paths may remain scoped to those layouts; internal workflows are hidden or isolated. No unrelated machine-specific defaults are needed for a fresh installation. | Implemented with tests: process, capture, telemetry and research paths are descriptor-driven or development-only. External evidence pending. |
 | A03 | P0 | Fresh-runtime import contract | Reproduce import and launch eligibility with a supported clean upstream layout and no pre-existing local descriptor. Provide safe guided descriptor creation or a maintained verified descriptor when appropriate. Unknown layouts remain untrusted; importing never executes code or upgrades trust. | Implemented with tests: supported layouts are recognised from the nearest root; unknown layouts still need a descriptor and stay untrusted. External evidence pending. |
 | A04 | P0 | Safe data migration | Inventory manifest v2, registry, preferences, backups, history and host configuration schemas. Define supported versions, migrations and rollback behavior; test previous-release fixtures, interrupted migration and rejection of unsupported versions without data loss. | Implemented with tests: versioned dataset/document contracts, atomic backups and journal recovery, v0.5.0-alpha.1 fixtures, malformed/newer rejection and idempotence. External upgrade evidence pending. |
 | A05 | P0 | External test infrastructure | Publish a pinned testing guide and report template, privacy-safe diagnostics, test matrix and known limitations. Begin collecting evidence immediately. | Not started. |
-| A06 | P1 | Frontend regression tests | Test IPC contract/error handling, onboarding, import and Play/Stop UI states with mocks; add a packaged synthetic GUI smoke test where practical. | Not started. |
-| A07 | P1 | CI and release security | Add scheduled Rust and npm dependency scans, review action permissions, and authenticate release artifacts with provenance attestations or signatures. | Not started. |
+| A06 | P1 | Frontend regression tests | Test IPC contract/error handling, onboarding, import and Play/Stop UI states with mocks; add a packaged synthetic GUI smoke test where practical. | Implemented: Vitest + React Testing Library suite for IPC, onboarding, import/selection, graphics, Play/Stop, capabilities, migration errors, dev-only UI and destructive confirmations; integrated into `npm run check` and CI. Packaged GUI automation documented as impractical. |
+| A07 | P1 | CI and release security | Add scheduled Rust and npm dependency scans, review action permissions, and authenticate release artifacts with provenance attestations or signatures. | Implemented: scheduled and PR dependency audits, SHA-pinned actions with least-privilege permissions, release tag/version guard, GitHub provenance attestations, pre-release metadata workflow and verification docs. Hosted CI evidence pending. |
 | A08 | P1 | Maintainability | Split large command/session modules incrementally where it enables isolated tests. Separate historical internal implementation logs from public docs without breaking links. | Partial: developer research and build workflows are isolated behind development mode. No module split. |
 
 Gate to 0.6 beta: A01–A05 complete; core frontend regression and security checks in place; beta acceptance in the next section passed. No feature additions unrelated to these outcomes.
@@ -136,7 +138,7 @@ Windows support, Flatpak distribution, localization, Steam Deck-specific polish,
 1. A01 release metadata; A05 recruit independent testers in parallel.
 2. A02/A03 audit portability and reproduce a clean supported import; fix findings before expanding support. (Implementation and automated tests are in place; real-installation evidence is still required.)
 3. A04 migration contract and tests before further persistent-schema changes. (Implemented; external upgrade evidence pending.)
-4. A06/A07 regression coverage and release trust; A08 incremental cleanup only as needed.
+4. A06/A07 regression coverage and release trust; A08 incremental cleanup only as needed. (A06/A07 implemented; hosted CI and approval evidence pending.)
 5. B01–B05 validate beta workflows and collect independent evidence; B06/B07 improve feedback-driven usability.
 6. C01–C05 establish runtime lifecycle contracts and safe version management.
 7. M01–M07 implement and validate core mod management before final polish and release-candidate testing.

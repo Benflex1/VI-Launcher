@@ -109,9 +109,15 @@ history, runtime registry, archived-recording IDs, managed-version pointers and
 `host.json`, then upgrades them to the current schema. Original bytes are copied
 to `vi-launcher/migrations/from-<old>-to-<new>-<timestamp>/` first, and an
 interrupted upgrade is recovered from `migrations/pending.json` on the next
-start. Malformed data or data written by a newer launcher stops startup without
-changing anything. See [DATA-MIGRATION.md](DATA-MIGRATION.md) for the contract
-and recovery steps.
+start. Malformed data or data written by a newer launcher stops startup with a
+native dialog and stderr message without changing anything. If the message says
+the data belongs to a newer launcher, update instead of downgrading.
+
+**Downgrading is not supported in place.** After an upgrade, v0.5.0-alpha.1
+cannot read the schema-2 session history or host configuration. To downgrade,
+close the newer launcher and restore the pre-migration documents from
+`migrations/from-1-to-2-*/`. See [DATA-MIGRATION.md](DATA-MIGRATION.md) for the
+contract and recovery steps.
 
 ## Verification
 
@@ -125,3 +131,14 @@ sha256sum -c SHA256SUMS
 The checksum proves the download was not corrupted or altered in transit. It
 does not by itself prove that a runtime downloaded from an upstream project is
 safe.
+
+Artifacts produced by the release workflow also have GitHub build-provenance
+attestations. After downloading an attested release, verify it with:
+
+```bash
+gh attestation verify <artifact> --repo Benflex1/VI-Launcher
+```
+
+The v0.5.0-alpha.1 artifacts predate attestations; use their published SHA-256
+checksums. See [RELEASE-SECURITY.md](RELEASE-SECURITY.md) for the release
+workflow, dependency audits and remaining limitations.
