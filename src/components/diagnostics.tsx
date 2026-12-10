@@ -1,4 +1,4 @@
-import { Activity, Camera, CircleDot, Download, FileText, Radio, RefreshCw, Square, Terminal, X } from 'lucide-react'
+import { Activity, Camera, CircleDot, Copy, Download, FileText, Radio, RefreshCw, Square, Terminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, type Artifact, type Benchmark, type CnfSnapshot, type CnfSource, type Kind, type Metrics, type Runtime, type RuntimeMemory, type SessionTrace, type Settings, type Status, type Session } from '@/lib/api'
 import { Button } from './ui/button'
@@ -386,6 +386,12 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
   const [timeline, setTimeline] = useState<{id: string; trace: SessionTrace}>()
   const [log, setLog] = useState<Session | null>(null)
   const [preview, setPreview] = useState<{ session: Session; text: string } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const previewRef = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = previewRef.current
+    if (preview && dialog && !dialog.open) dialog.showModal()
+  }, [preview])
   const selected = history.filter(session => comparison.includes(session.id)).sort((x, y) => x.started - y.started)
   return <section className="panel padded">
     <div className="section-title"><h2><FileText size={18} /> Session history</h2><span>Select two sessions to compare</span></div>
@@ -415,14 +421,19 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
     </div>{timeline?.id === session.id && <SessionTimeline key={session.id} metrics={session.metrics} trace={timeline.trace} />}</div>)}
     {!history.length && <Empty title="No completed sessions" />}
     {log && <SessionLogDialog session={log} onClose={() => setLog(null)} />}
-    {preview && <dialog className="confirm-dialog log-dialog" open aria-label="Diagnostic report preview" onClose={() => setPreview(null)}>
+    {preview && <dialog ref={previewRef} className="confirm-dialog log-dialog" aria-label="Diagnostic report preview" onClose={() => setPreview(null)}>
       <div className="section-title"><h2>Report preview</h2>
-        <Button variant="ghost" size="icon" aria-label="Close preview" onClick={() => setPreview(null)}><X /></Button>
+        <Button variant="ghost" size="icon" aria-label="Close preview" onClick={() => previewRef.current?.close()}><X /></Button>
       </div>
-      <p className="panel-note">Paths, your home folder, user ID and runtime roots are redacted. Logs, environment and save contents are never included. Review before saving.</p>
+      <p className="panel-note">Your home folder, configured runtime roots, username, hostname and user ID are redacted. Absolute paths outside those roots are not changed, so review them before sharing. Logs, environment variables and save contents are never included.</p>
       <pre tabIndex={0}>{preview.text}</pre>
+      <p className="panel-note">The report is saved as <code>reports/session-{preview.session.id}.json</code> in VI Launcher's data directory. Copy it here to attach it to an issue.</p>
       <div className="actions">
-        <Button variant="outline" onClick={() => setPreview(null)}>Cancel</Button>
+        <Button variant="outline" onClick={() => {
+          if (!navigator.clipboard) { setCopied(false); return }
+          void navigator.clipboard.writeText(preview.text).then(() => setCopied(true)).catch(() => setCopied(false))
+        }}><Copy /> {copied ? 'Copied' : 'Copy report'}</Button>
+        <Button variant="outline" onClick={() => previewRef.current?.close()}>Cancel</Button>
         <Button disabled={pending} onClick={() => void run(async () => {
           const path = await api.export(preview.session.id)
           setExported(path)

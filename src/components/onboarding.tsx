@@ -240,7 +240,7 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
           {selected ? <>Press <strong>Play</strong> on the Play page. Settings and saves are kept; folders and execution options can change later in Settings.</>
             : <>Add a runtime from the Runtimes page when you have one installed. Everything else is ready.</>}
         </Empty>
-        <p className="panel-note"><ShieldCheck size={14} /> Sandboxing, memory watchdogs and diagnostics stay optional and are off unless a runtime requires them or you enable them.</p>
+        <p className="panel-note"><ShieldCheck size={14} /> Sandboxing stays optional and is off unless you enable it. Memory watchdogs run for runtimes that define them and can be turned off in Settings; diagnostics only run when you request them.</p>
         <div className="actions wizard-footer">
           <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
           <Button disabled={busy} onClick={finish}><Check /> Finish</Button>
