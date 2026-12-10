@@ -5,13 +5,14 @@ pub const LOCK_NAME: &str = "vi-runtime.lock";
 
 /// Locks held for one coordination lease.
 ///
-/// The primary lock lives in the resolved session runtime directory, so terminal
-/// workflows using the documented path contend with it. The stable per-user lock
-/// is always taken as well, so two launcher processes cannot bypass mutual
-/// exclusion just because one inherited `XDG_RUNTIME_DIR` and the other did not.
+/// A new launcher takes every legacy lock location it can resolve: the current
+/// session runtime directory, `/run/user/<uid>` when it exists, and the stable
+/// private fallback. Older releases lock exactly one of these paths, so they
+/// contend with a new launcher instead of bypassing it. New launchers also
+/// contend with each other even if their environments resolve different session
+/// directories.
 pub struct Lease {
-    _primary: crate::storage::Lock,
-    _stable: Option<crate::storage::Lock>,
+    _locks: Vec<crate::storage::Lock>,
 }
 
 fn uid() -> u32 {
@@ -20,6 +21,10 @@ fn uid() -> u32 {
 
 fn stable_root() -> PathBuf {
     std::env::temp_dir().join(format!("vi-launcher-{}", uid()))
+}
+
+fn logind_root() -> PathBuf {
+    PathBuf::from(format!("/run/user/{}", uid()))
 }
 
 /// Validates a coordination directory instead of trusting whatever exists at a
@@ -46,35 +51,41 @@ fn ensure_directory(directory: &Path) -> io::Result<()> {
     }
 }
 
-fn lock_at(directory: &Path) -> io::Result<crate::storage::Lock> {
-    ensure_directory(directory)?;
-    crate::storage::lock(&directory.join(LOCK_NAME))
+fn acquire_directories(directories: &[PathBuf]) -> io::Result<Lease> {
+    let mut resolved = Vec::with_capacity(directories.len());
+    for directory in directories {
+        ensure_directory(directory)?;
+        resolved.push(std::fs::canonicalize(directory).unwrap_or_else(|_| directory.to_path_buf()));
+    }
+    // Deterministic order and no duplicate lock on the same inode.
+    resolved.sort();
+    resolved.dedup();
+    let mut locks = Vec::with_capacity(resolved.len());
+    for directory in resolved {
+        locks.push(crate::storage::lock(&directory.join(LOCK_NAME))?);
+    }
+    Ok(Lease { _locks: locks })
 }
 
-fn same_directory(left: &Path, right: &Path) -> bool {
-    std::fs::canonicalize(left)
-        .ok()
-        .zip(std::fs::canonicalize(right).ok())
-        .is_some_and(|(left, right)| left == right)
-}
-
-/// Acquires the session lock and the stable per-user lock.
+/// Acquires the session lock, the conventional logind lock when present, and
+/// the stable per-user fallback.
 pub fn acquire(runtime: &Path) -> io::Result<Lease> {
-    acquire_with(runtime, Some(&stable_root()))
+    let mut directories = vec![runtime.to_path_buf(), stable_root()];
+    let logind = logind_root();
+    if logind.is_dir() {
+        directories.push(logind);
+    }
+    acquire_directories(&directories)
 }
 
 /// `stable: None` is used by synthetic sessions and isolated tests that must not
 /// touch the invoking user's real coordination namespace.
 pub(crate) fn acquire_with(runtime: &Path, stable: Option<&Path>) -> io::Result<Lease> {
-    let primary = lock_at(runtime)?;
-    let stable = match stable {
-        Some(directory) if !same_directory(runtime, directory) => Some(lock_at(directory)?),
-        _ => None,
-    };
-    Ok(Lease {
-        _primary: primary,
-        _stable: stable,
-    })
+    let mut directories = vec![runtime.to_path_buf()];
+    if let Some(stable) = stable {
+        directories.push(stable.to_path_buf());
+    }
+    acquire_directories(&directories)
 }
 
 #[cfg(test)]
@@ -129,6 +140,29 @@ mod tests {
         );
         drop(lease);
         assert!(acquire_with(&second, Some(&stable)).is_ok());
+    }
+
+    #[test]
+    fn every_legacy_directory_contends_with_the_combined_lease() {
+        let root = tempfile::tempdir().unwrap();
+        let directories = [
+            root.path().join("xdg"),
+            root.path().join("logind"),
+            root.path().join("stable"),
+        ];
+        let lease = acquire_directories(&directories).unwrap();
+        // A legacy release locks exactly one of these paths. Each must be
+        // unavailable while the new launcher holds the combined lease.
+        for directory in &directories {
+            let Err(error) = crate::storage::lock(&directory.join(LOCK_NAME)) else {
+                panic!("legacy path must be locked: {}", directory.display());
+            };
+            assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        }
+        drop(lease);
+        for directory in &directories {
+            assert!(crate::storage::lock(&directory.join(LOCK_NAME)).is_ok());
+        }
     }
 
     #[test]

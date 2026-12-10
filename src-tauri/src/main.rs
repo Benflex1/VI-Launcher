@@ -1183,6 +1183,24 @@ fn require_dev(state: &Engine) -> Result<()> {
     }
 }
 
+/// Actionable startup text for data loading or migration failures. It is shown
+/// in a native dialog and written to stderr. Runtime installations, game files
+/// and save profiles are outside this path and are never modified.
+fn startup_failure_message(error: &str, data: &Path) -> String {
+    format!(
+        "VI Launcher stopped while preparing its saved data.\n\n\
+         {error}\n\n\
+         Recovery:\n\
+         - Do not delete {migrations} or its pending.json journal.\n\
+         - The original bytes of migrated documents are in the latest from-*-to-* backup.\n\
+         - Repair the named file, or restore it from that backup, then start VI Launcher again.\n\
+         - If the error says the data was written by a newer VI Launcher, update VI Launcher. \
+         Older releases do not read newer data; downgrading requires restoring the pre-migration backup.\n\n\
+         Runtime installations, game files and saves were not modified.",
+        migrations = data.join("migrations").display()
+    )
+}
+
 pub(crate) fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
     app.lock().map_err(|_| "Launcher state unavailable".into())
 }
@@ -2766,9 +2784,29 @@ fn main() -> Result<()> {
         .setup(move |app| {
             let home = app.path().home_dir()?;
             let paths = AppPaths::resolve(&home, mock);
-            let app_state = Arc::new(Mutex::new(
-                Engine::new(home, paths, mock).map_err(std::io::Error::other)?,
-            ));
+            let data_root = paths.data.clone();
+            let engine = match Engine::new(home, paths, mock) {
+                Ok(engine) => engine,
+                Err(error) => {
+                    let message = startup_failure_message(&error, &data_root);
+                    eprintln!("{message}");
+                    let handle = app.handle().clone();
+                    // A native dialog runs off the main thread; wait for the
+                    // user to acknowledge before the process exits.
+                    let _ = std::thread::spawn(move || {
+                        use tauri_plugin_dialog::DialogExt;
+                        handle
+                            .dialog()
+                            .message(message)
+                            .title("VI Launcher cannot start")
+                            .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                            .blocking_show();
+                    })
+                    .join();
+                    return Err(std::io::Error::other(error).into());
+                }
+            };
+            let app_state = Arc::new(Mutex::new(engine));
             let monitor = Arc::downgrade(&app_state);
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -2957,6 +2995,20 @@ mod tests {
         let state = test_engine(root.path(), root.path().join("app"), true).unwrap();
         assert!(state.dev);
         assert!(require_dev(&state).is_ok());
+    }
+
+    #[test]
+    fn startup_failure_message_includes_recovery_and_downgrade_guidance() {
+        let message = startup_failure_message(
+            "preferences.json uses schema 3; this launcher supports up to 2.",
+            Path::new("/srv/launcher"),
+        );
+        assert!(message.contains("schema 3"));
+        assert!(message.contains("/srv/launcher/migrations"));
+        assert!(message.contains("pending.json"));
+        assert!(message.contains("from-*-to-*"));
+        assert!(message.contains("downgrading requires restoring"));
+        assert!(message.contains("were not modified"));
     }
 
     #[test]
