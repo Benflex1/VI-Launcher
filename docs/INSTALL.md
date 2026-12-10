@@ -102,6 +102,17 @@ backups, reports) in `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`. Removing th
 application does not delete these directories; remove them manually only after
 backing up anything you want to keep.
 
+## Updating from an earlier alpha
+
+On first start, the launcher validates its existing preferences, session
+history, runtime registry, archived-recording IDs, managed-version pointers and
+`host.json`, then upgrades them to the current schema. Original bytes are copied
+to `vi-launcher/migrations/from-<old>-to-<new>-<timestamp>/` first, and an
+interrupted upgrade is recovered from `migrations/pending.json` on the next
+start. Malformed data or data written by a newer launcher stops startup without
+changing anything. See [DATA-MIGRATION.md](DATA-MIGRATION.md) for the contract
+and recovery steps.
+
 ## Verification
 
 Every published artifact has a SHA-256 checksum in `SHA256SUMS`. Verify all
