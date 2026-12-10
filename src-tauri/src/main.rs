@@ -2298,14 +2298,7 @@ async fn lifecycle_releases(
         let repo = adapter
             .upstream
             .as_deref()
-            .and_then(|url| {
-                url.trim_start_matches("https://github.com/")
-                    .split('/')
-                    .take(2)
-                    .collect::<Vec<_>>()
-                    .get(..2)
-                    .map(|parts| parts.join("/"))
-            })
+            .and_then(lifecycle::github_repo)
             .ok_or("This runtime does not declare a GitHub Releases source")?;
         let vendor = state
             .gpu
@@ -2373,6 +2366,15 @@ async fn lifecycle_download(
         if state.active.is_some() {
             return Err("Stop the running session before installing a runtime".into());
         }
+        // The webview only names the runtime. The source repository comes from
+        // the runtime descriptor and the asset must be one of its release files.
+        let repo = state
+            .adapter(&id)?
+            .upstream
+            .as_deref()
+            .and_then(lifecycle::github_repo)
+            .ok_or("This runtime does not declare a GitHub Releases source")?;
+        lifecycle::validate_download_source(&repo, &asset)?;
         // A bundled adapter may pin an archive digest; otherwise there is no
         // launcher-side pin and provenance comes from the upstream checksum.
         let pin = state

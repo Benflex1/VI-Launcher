@@ -163,6 +163,82 @@ pub fn parse_github_releases(json_text: &str) -> Result<Vec<ReleaseInfo>, String
     Ok(releases)
 }
 
+/// Extracts `owner/repo` from a declared GitHub project URL. Only plain
+/// `https://github.com/<owner>/<repo>[/...]` URLs qualify.
+pub fn github_repo(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://github.com/")?;
+    let mut parts = rest.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (valid(owner) && valid(name)).then(|| format!("{owner}/{name}"))
+}
+
+fn download_segment(segment: &str) -> bool {
+    !segment.is_empty()
+        && segment != "."
+        && segment != ".."
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '+'))
+}
+
+/// Splits a release download URL into (tag, file name) after proving it points
+/// at `https://github.com/<repo>/releases/download/<tag>/<file>` exactly:
+/// no credentials, ports, query, fragment, encoded or dotted path segments.
+fn release_download_parts<'a>(repo: &str, url: &'a str) -> Result<(&'a str, &'a str), String> {
+    let prefix = format!("https://github.com/{repo}/releases/download/");
+    let matches_prefix = url.len() > prefix.len()
+        && url.is_char_boundary(prefix.len())
+        && url[..prefix.len()].eq_ignore_ascii_case(&prefix);
+    if !matches_prefix {
+        return Err(format!(
+            "Refusing to download {url}: it is not a release asset of the runtime's declared project ({repo})"
+        ));
+    }
+    let tail = &url[prefix.len()..];
+    let mut segments = tail.split('/');
+    match (segments.next(), segments.next(), segments.next()) {
+        (Some(tag), Some(file), None) if download_segment(tag) && download_segment(file) => {
+            Ok((tag, file))
+        }
+        _ => Err("Refusing to download an asset URL with an unexpected shape".into()),
+    }
+}
+
+/// Independently validates a webview-supplied asset against the repository the
+/// runtime descriptor declares. The asset and its optional checksum must be
+/// files of one release of that repository; the checksum must belong to the
+/// asset. Nothing the webview sends can redirect a download to another host
+/// or repository.
+pub fn validate_download_source(repo: &str, asset: &ReleaseAsset) -> Result<(), String> {
+    let (tag, file) = release_download_parts(repo, &asset.url)?;
+    if file != asset.name {
+        return Err("Refusing to download: the asset name does not match its URL".into());
+    }
+    if let Some(digest) = &asset.digest_url {
+        let (digest_tag, digest_file) = release_download_parts(repo, digest)?;
+        let lower = digest_file.to_ascii_lowercase();
+        let own = format!("{}.", asset.name.to_ascii_lowercase());
+        if digest_tag != tag
+            || !(lower.starts_with(&own)
+                && (lower.ends_with(".sha256") || lower.ends_with(".sha256sum")))
+        {
+            return Err(
+                "Refusing to use a checksum that does not belong to this asset's release".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn fetch_releases(tools: &Tools, repo: &str) -> Result<Vec<ReleaseInfo>, String> {
     if !repo
         .chars()
@@ -858,6 +934,100 @@ impl ActivePointers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn asset(url: &str, digest: Option<&str>) -> ReleaseAsset {
+        ReleaseAsset {
+            name: url.rsplit('/').next().unwrap().into(),
+            url: url.into(),
+            size: 1,
+            digest_url: digest.map(str::to_owned),
+        }
+    }
+
+    const REPO: &str = "owner/runtime";
+
+    #[test]
+    fn declared_repositories_are_parsed_strictly() {
+        assert_eq!(
+            github_repo("https://github.com/owner/runtime"),
+            Some("owner/runtime".into())
+        );
+        assert_eq!(
+            github_repo("https://github.com/owner/runtime.git/tree/main"),
+            Some("owner/runtime".into())
+        );
+        for bad in [
+            "http://github.com/owner/runtime",
+            "https://github.com.evil.test/owner/runtime",
+            "https://github.com/owner",
+            "https://github.com/../runtime",
+            "https://evil@github.com/owner/runtime",
+            "ftp://github.com/owner/runtime",
+        ] {
+            assert_eq!(github_repo(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_genuine_release_asset_and_checksum_are_accepted() {
+        let a = asset(
+            "https://github.com/owner/runtime/releases/download/v1.2.3/runtime-linux.tar.gz",
+            Some("https://github.com/owner/runtime/releases/download/v1.2.3/runtime-linux.tar.gz.sha256"),
+        );
+        assert!(validate_download_source(REPO, &a).is_ok());
+        // GitHub treats repository names case-insensitively.
+        assert!(validate_download_source("Owner/Runtime", &a).is_ok());
+    }
+
+    #[test]
+    fn webview_supplied_urls_outside_the_declared_repository_are_refused() {
+        let tag = "v1";
+        for url in [
+            "http://github.com/owner/runtime/releases/download/v1/a.tar.gz",
+            "https://github.com/other/runtime/releases/download/v1/a.tar.gz",
+            "https://github.com/owner/runtime-evil/releases/download/v1/a.tar.gz",
+            "https://github.com.evil.test/owner/runtime/releases/download/v1/a.tar.gz",
+            "https://evil.test/https://github.com/owner/runtime/releases/download/v1/a.tar.gz",
+            "https://user@github.com/owner/runtime/releases/download/v1/a.tar.gz",
+            "https://github.com:444/owner/runtime/releases/download/v1/a.tar.gz",
+            "https://github.com/owner/runtime/releases/download/v1/a.tar.gz?x=1",
+            "https://github.com/owner/runtime/releases/download/v1/a.tar.gz#frag",
+            "https://github.com/owner/runtime/releases/download/v1/../a.tar.gz",
+            "https://github.com/owner/runtime/releases/download/%2e%2e/a.tar.gz",
+            "https://github.com/owner/runtime/releases/download/v1/sub/a.tar.gz",
+            "https://github.com/owner/runtime/archive/v1.tar.gz",
+            "file:///etc/passwd",
+            "https://github.com/owner/runtime/releases/download/",
+            "",
+        ] {
+            let a = ReleaseAsset {
+                name: "a.tar.gz".into(),
+                url: url.into(),
+                size: 1,
+                digest_url: None,
+            };
+            assert!(validate_download_source(REPO, &a).is_err(), "{url} ({tag})");
+        }
+    }
+
+    #[test]
+    fn a_mismatched_name_or_foreign_checksum_is_refused() {
+        let url = "https://github.com/owner/runtime/releases/download/v1/a.tar.gz";
+        let mut named = asset(url, None);
+        named.name = "b.tar.gz".into();
+        assert!(validate_download_source(REPO, &named).is_err());
+        for digest in [
+            "https://github.com/owner/runtime/releases/download/v2/a.tar.gz.sha256",
+            "https://github.com/owner/runtime/releases/download/v1/other.tar.gz.sha256",
+            "https://github.com/owner/runtime/releases/download/v1/a.tar.gz.exe",
+            "https://evil.test/a.tar.gz.sha256",
+        ] {
+            assert!(
+                validate_download_source(REPO, &asset(url, Some(digest))).is_err(),
+                "{digest}"
+            );
+        }
+    }
     use flate2::Compression;
     use flate2::write::GzEncoder;
     use std::io::Write;
