@@ -57,8 +57,9 @@ folder field.
   automatically.
 - If the systemd scope backend is enabled, a user systemd session is required.
   Standard execution does not require systemd, Bubblewrap or Wayland.
-- Close terminal gameplay or benchmark commands that hold the shared
-  `/run/user/<uid>/vi-runtime.lock` lease.
+- Close terminal gameplay or benchmark commands that hold the launcher's shared
+  runtime coordination lock (under `XDG_RUNTIME_DIR`, usually
+  `/run/user/<uid>/vi-runtime.lock`).
 
 ## Stop leaves a process
 
