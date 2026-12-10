@@ -257,9 +257,14 @@ pub fn inventory(source: &Path) -> io::Result<Inventory> {
     Ok(stats)
 }
 
+/// Current save-backup metadata schema. Older metadata omits the version.
+pub const BACKUP_VERSION: u32 = 1;
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Backup {
+    #[serde(default = "legacy_backup_version")]
+    pub version: u32,
     pub id: String,
     pub profile: String,
     pub created: u64,
@@ -267,6 +272,21 @@ pub struct Backup {
     pub inventory: Inventory,
     #[serde(default)]
     pub digest: Option<String>,
+}
+
+fn legacy_backup_version() -> u32 {
+    1
+}
+
+fn read_backup(base: &Path) -> io::Result<Backup> {
+    let backup: Backup = json(&base.join("metadata.json"))?;
+    if backup.version > BACKUP_VERSION {
+        return Err(io::Error::other(format!(
+            "Backup {} uses metadata schema {}; this launcher supports up to {}. The backup was not changed.",
+            backup.id, backup.version, BACKUP_VERSION
+        )));
+    }
+    Ok(backup)
 }
 
 pub fn backups(app: &Path) -> Vec<Backup> {
@@ -279,7 +299,7 @@ pub fn backups(app: &Path) -> Vec<Backup> {
             if !entry.file_type().ok()?.is_dir() {
                 return None;
             }
-            let backup: Backup = json(&entry.path().join("metadata.json")).ok()?;
+            let backup = read_backup(&entry.path()).ok()?;
             (entry.file_name().to_str()? == backup.id && id(&backup.id)).then_some(backup)
         })
         .collect();
@@ -357,6 +377,7 @@ pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Res
         .trim_start_matches(".stage-");
     let id = format!("{created}-{suffix}");
     let metadata = Backup {
+        version: BACKUP_VERSION,
         id,
         profile: profile.into(),
         created,
@@ -414,7 +435,7 @@ pub fn delete_backup(app: &Path, key: &str) -> io::Result<Backup> {
     }
     let root = checked_dir(app, Path::new("backups"))?;
     let base = checked_dir(&root, Path::new(key))?;
-    let metadata: Backup = json(&base.join("metadata.json"))?;
+    let metadata = read_backup(&base)?;
     if metadata.id != key {
         return Err(io::Error::other(
             "Backup metadata does not match the selected snapshot",
@@ -494,7 +515,7 @@ pub fn inspect_backup(app: &Path, key: &str) -> io::Result<Vec<BackupFile>> {
         return Err(io::Error::other("Invalid backup ID"));
     }
     let base = checked_dir(app, &Path::new("backups").join(key))?;
-    let metadata: Backup = json(&base.join("metadata.json"))?;
+    let metadata = read_backup(&base)?;
     if metadata.id != key {
         return Err(io::Error::other(
             "Backup metadata does not match the selected snapshot",
@@ -539,7 +560,7 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
         return Err(io::Error::other("Invalid backup ID"));
     }
     let source = checked_dir(app, &Path::new("backups").join(key))?;
-    let metadata: Backup = json(&source.join("metadata.json"))?;
+    let metadata = read_backup(&source)?;
     if metadata.profile != profile || metadata.id != key {
         return Err(io::Error::other("Backup belongs to a different profile"));
     }
@@ -744,6 +765,36 @@ mod tests {
         sweep_trash(&app.join("backups"));
         assert!(!leftover.exists());
         assert!(app.join("backups/1-link").exists());
+    }
+
+    #[test]
+    fn newer_backup_metadata_is_skipped_and_never_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let backup = app.join("backups/100-fixture");
+        fs::create_dir_all(backup.join("data/slot")).unwrap();
+        fs::write(backup.join("data/slot/save"), b"progress").unwrap();
+        let metadata = format!(
+            r#"{{"version":{},"id":"100-fixture","profile":"cnf","created":1,"reason":"Before session","inventory":{{"files":1,"bytes":8}},"digest":null}}"#,
+            BACKUP_VERSION + 1
+        );
+        fs::write(backup.join("metadata.json"), &metadata).unwrap();
+        let target = dir.path().join("saves");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("live"), b"live").unwrap();
+
+        assert!(backups(&app).is_empty());
+        assert!(inspect_backup(&app, "100-fixture").is_err());
+        assert!(restore(&app, &target, "cnf", "100-fixture").is_err());
+        assert_eq!(
+            fs::read_to_string(backup.join("metadata.json")).unwrap(),
+            metadata
+        );
+        assert_eq!(
+            fs::read(backup.join("data/slot/save")).unwrap(),
+            b"progress"
+        );
+        assert_eq!(fs::read(target.join("live")).unwrap(), b"live");
     }
 
     #[test]

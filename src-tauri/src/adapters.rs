@@ -271,7 +271,10 @@ pub struct Discovered {
     pub path: String,
 }
 
-pub fn discover(games: &Path) -> Vec<Discovered> {
+/// Developer-only inventory of historical CNF evaluation checkouts. The paths
+/// describe the original research machine and are never required for a user
+/// installation; the GUI exposes this list only in development mode.
+pub fn dev_discover_forks(games: &Path) -> Vec<Discovered> {
     let folders = [
         ("cnf-eval/src", "larp-", "Source checkout"),
         ("cnf-eval/runtime", "app-cnf-v", "Staged runtime"),
@@ -388,6 +391,26 @@ pub struct Adapter {
     /// Capability IDs this runtime needs before it can launch.
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Legacy entry-point names that indicate this runtime family is already
+    /// running outside the launcher. Matched against command-line basenames.
+    #[serde(default)]
+    pub conflict_processes: Vec<String>,
+    /// Fixed process name of the launched game inside the verified scope, when
+    /// the runtime uses one. Absent means Stop relies on the scope alone.
+    #[serde(default)]
+    pub game_process: Option<String>,
+    /// Runtime-relative directory holding standalone telemetry writer output.
+    #[serde(default)]
+    pub telemetry_root: Option<String>,
+    /// Filename prefix of standalone telemetry sessions.
+    #[serde(default)]
+    pub telemetry_prefix: Option<String>,
+    /// Runtime-relative audited GPU capture driver directory.
+    #[serde(default)]
+    pub capture_driver: Option<String>,
+    /// Runtime-relative directory receiving audited GPU captures.
+    #[serde(default)]
+    pub capture_output: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -519,6 +542,9 @@ fn descriptor_paths(adapter: &Adapter) -> Vec<&str> {
         paths.push(&task.wrapper);
     }
     paths.extend(adapter.required_files.iter().map(String::as_str));
+    paths.extend(adapter.telemetry_root.as_deref());
+    paths.extend(adapter.capture_driver.as_deref());
+    paths.extend(adapter.capture_output.as_deref());
     if let Some(namespace) = adapter.save_layout.namespace.as_deref()
         && !namespace.is_empty()
     {
@@ -531,9 +557,26 @@ fn descriptor_paths(adapter: &Adapter) -> Vec<&str> {
 /// launched. Built-in reviewed descriptors are trusted by origin and are not
 /// subject to this check.
 pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
+    if adapter.named_settings(Preset::Recommended).is_none()
+        && adapter.named_settings(Preset::Balanced).is_none()
+    {
+        return Err("descriptor defines neither a Recommended nor a Balanced preset".into());
+    }
     for relative in descriptor_paths(adapter) {
         if !safe_relative(relative) {
             return Err(format!("descriptor has an unsafe path: {relative}"));
+        }
+    }
+    if let Some(native) = &adapter.native_install {
+        let mut paths = vec![native.entry_point.as_str()];
+        paths.extend(native.required_files.iter().map(String::as_str));
+        paths.extend(native.persistent_dirs.iter().map(String::as_str));
+        paths.extend(native.strip_top_level.as_deref());
+        paths.extend(native.save_subpath.as_deref());
+        for relative in paths {
+            if !safe_relative(relative) {
+                return Err(format!("descriptor has an unsafe path: {relative}"));
+            }
         }
     }
     for key in adapter.fixed_env.keys() {
@@ -555,26 +598,37 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
 }
 
 impl Adapter {
-    /// Fills v2 defaults. v1 manifests keep their historical behavior.
+    /// Fills v2 defaults. v1 CNF manifests keep the historical CNF behavior;
+    /// other v1 families receive generic defaults instead of inheriting CNF's
+    /// save namespace, game files and telemetry parser.
     pub fn normalize(&mut self) {
         if self.version < 2 {
-            if self.telemetry.is_empty() {
-                self.telemetry = vec!["cnf-v1".into()];
-            }
-            if self.launch_profile.is_empty() {
-                self.launch_profile = "cnf".into();
-            }
-            if self.save_layout.namespace.is_none() {
-                self.save_layout.namespace = Some("7952987A/saves".into());
-            }
-            if self.save_layout.versioning.is_none() {
-                self.save_layout.versioning = Some(SaveVersioning::Numbered);
-            }
-            if self.required_files.is_empty() {
-                self.required_files = vec![
-                    "GTA6-Build/game_scarlett_master.exe".into(),
-                    "GTA6-Build/shaders.rpf".into(),
-                ];
+            if self.family == Family::Cnf {
+                if self.telemetry.is_empty() {
+                    self.telemetry = vec!["cnf-v1".into()];
+                }
+                if self.launch_profile.is_empty() {
+                    self.launch_profile = "cnf".into();
+                }
+                if self.save_layout.namespace.is_none() {
+                    self.save_layout.namespace = Some("7952987A/saves".into());
+                }
+                if self.save_layout.versioning.is_none() {
+                    self.save_layout.versioning = Some(SaveVersioning::Numbered);
+                }
+                if self.required_files.is_empty() {
+                    self.required_files = vec![
+                        "GTA6-Build/game_scarlett_master.exe".into(),
+                        "GTA6-Build/shaders.rpf".into(),
+                    ];
+                }
+            } else {
+                if self.launch_profile.is_empty() {
+                    self.launch_profile = "generic".into();
+                }
+                if self.save_layout.versioning.is_none() {
+                    self.save_layout.versioning = Some(SaveVersioning::Plain);
+                }
             }
         } else {
             if self.launch_profile.is_empty() {
@@ -606,6 +660,11 @@ impl Adapter {
                 .flatten()
                 .map(|task| task.wrapper.as_str()),
         );
+        paths.extend(self.required_files.iter().map(String::as_str));
+        paths.extend(self.shader_set.iter().map(|set| set.path.as_str()));
+        paths.extend(self.telemetry_root.as_deref());
+        paths.extend(self.capture_driver.as_deref());
+        paths.extend(self.capture_output.as_deref());
         paths
     }
 
@@ -628,9 +687,20 @@ impl Adapter {
     }
 
     pub fn defaults(&self) -> Settings {
+        // Built-in descriptors always define a preset. A user descriptor is
+        // rejected at import without one, but a descriptor written by an
+        // earlier build may still exist; never panic on it.
         self.named_settings(Preset::Recommended)
             .or_else(|| self.named_settings(Preset::Balanced))
-            .expect("adapter must define a Balanced preset")
+            .unwrap_or_else(|| Settings {
+                preset: Preset::Balanced,
+                mode: String::new(),
+                options: self
+                    .options
+                    .iter()
+                    .map(|option| (option.id.clone(), option.default.clone()))
+                    .collect(),
+            })
     }
 
     pub fn named_settings(&self, preset: Preset) -> Option<Settings> {
@@ -840,9 +910,10 @@ impl Adapter {
             recording_unsupported_options: recording.map_or(&[], |rec| &rec.unsupported_options),
             capture: self.capture
                 && real
-                && games
-                    .join("victory-xmem-build-97c995c/deps/mesa-inst-sqtt")
-                    .is_dir(),
+                && self
+                    .capture_driver
+                    .as_ref()
+                    .is_some_and(|driver| games.join(driver).is_dir()),
             benchmark: !real
                 || self
                     .task(crate::session::LaunchKind::Benchmark)
@@ -1052,6 +1123,35 @@ mod tests {
     }
 
     #[test]
+    fn runtime_layouts_process_names_and_telemetry_sources_are_declared() {
+        let roster = roster(false);
+        let sidecar: Vec<_> = roster
+            .iter()
+            .filter(|adapter| adapter.telemetry_root.is_some())
+            .map(|adapter| adapter.id.as_str())
+            .collect();
+        assert_eq!(sidecar, ["cnf-v118-stream", "cnf-v123-amd", "cnf-v124-amd"]);
+        assert!(
+            roster
+                .iter()
+                .filter(|adapter| adapter.telemetry_root.is_some())
+                .all(|adapter| adapter.telemetry_prefix.is_some())
+        );
+        assert!(roster.iter().all(|adapter| {
+            !adapter.conflict_processes.is_empty()
+                && adapter
+                    .conflict_processes
+                    .iter()
+                    .all(|name| !name.is_empty() && !name.contains('/'))
+        }));
+        assert!(
+            roster
+                .iter()
+                .all(|adapter| adapter.game_process.as_deref() == Some("main"))
+        );
+    }
+
+    #[test]
     fn shader_set_rejects_any_changed_added_removed_or_linked_file() {
         let games = tempfile::tempdir().unwrap();
         let root = games.path().join("shaders");
@@ -1126,6 +1226,23 @@ mod tests {
         assert_eq!(adapter.save_layout.namespace(), "7952987A/saves");
         assert!(adapter.save_layout.numbered());
         assert!(!adapter.option_groups.is_empty());
+
+        // A v1 non-CNF manifest must not inherit CNF's game files, saves or parser.
+        let mut value: serde_json::Value =
+            serde_json::from_str(include_str!("../adapters/victory-hwrt.json")).unwrap();
+        value["version"] = 1.into();
+        value["telemetry"] = serde_json::json!([]);
+        value["launchProfile"] = "".into();
+        let object = value.as_object_mut().unwrap();
+        object.remove("requiredFiles");
+        object.remove("saveLayout");
+        let mut adapter: Adapter = serde_json::from_value(value).unwrap();
+        adapter.normalize();
+        assert_eq!(adapter.launch_profile, "generic");
+        assert!(adapter.telemetry.is_empty());
+        assert!(adapter.required_files.is_empty());
+        assert_eq!(adapter.save_layout.namespace(), "");
+        assert!(!adapter.save_layout.numbered());
     }
 
     #[test]
@@ -1202,5 +1319,50 @@ mod tests {
             ..Default::default()
         };
         assert!(adapter.view(root.path(), &wrong).launch_issue.is_some());
+    }
+
+    #[test]
+    fn user_descriptors_without_a_recommended_or_balanced_preset_are_rejected() {
+        let mut adapter = roster(false).remove(0);
+        adapter.presets.clear();
+        assert_eq!(
+            validate_user_descriptor(&adapter).unwrap_err(),
+            "descriptor defines neither a Recommended nor a Balanced preset"
+        );
+        adapter
+            .presets
+            .insert("Quality".into(), adapter.modes[0].id.clone());
+        assert!(validate_user_descriptor(&adapter).is_err());
+        adapter
+            .presets
+            .insert("Balanced".into(), adapter.modes[0].id.clone());
+        assert!(validate_user_descriptor(&adapter).is_ok());
+    }
+
+    #[test]
+    fn descriptor_defaults_never_panic_without_presets() {
+        // A descriptor written by an earlier build may still exist on disk;
+        // loading it must not abort every startup.
+        let mut adapter = roster(false).remove(0);
+        adapter.presets.clear();
+        let defaults = adapter.defaults();
+        assert_eq!(defaults.preset, Preset::Balanced);
+        assert!(defaults.mode.is_empty());
+        assert_eq!(defaults.options.len(), adapter.options.len());
+    }
+
+    #[test]
+    fn user_descriptors_reject_an_unsafe_native_strip_top_level() {
+        let mut adapter = roster(false).remove(0);
+        adapter.native_install = Some(crate::native::InstallContract {
+            entry_point: "run.sh".into(),
+            strip_top_level: Some("../escape".into()),
+            ..Default::default()
+        });
+        assert!(
+            validate_user_descriptor(&adapter)
+                .unwrap_err()
+                .contains("unsafe path")
+        );
     }
 }

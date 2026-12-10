@@ -1,8 +1,8 @@
 # Installation
 
-VI Launcher v0.5.0-alpha.1 is a pre-release Linux desktop application. The
+VI Launcher v0.5.0-alpha.2 is a pre-release Linux desktop application. The
 release artifacts are built from the tagged commit and published on the
-[GitHub pre-release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.1).
+[GitHub pre-release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.2).
 They never contain game runtimes, game files or shaders.
 
 Source: <https://github.com/Benflex1/VI-Launcher>.
@@ -10,11 +10,11 @@ Source: <https://github.com/Benflex1/VI-Launcher>.
 ## AppImage (recommended for testing)
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/vi-launcher-0.5.0-alpha.1-x86_64.AppImage
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/SHA256SUMS
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.2/vi-launcher-0.5.0-alpha.2-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.2/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.5.0-alpha.1-x86_64.AppImage
-./vi-launcher-0.5.0-alpha.1-x86_64.AppImage
+chmod +x vi-launcher-0.5.0-alpha.2-x86_64.AppImage
+./vi-launcher-0.5.0-alpha.2-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
@@ -47,9 +47,9 @@ makepkg -si
 Or install the published package directly:
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.1/vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.2/vi-launcher-0.5.0_alpha.2-1-x86_64.pkg.tar.zst
 sha256sum -c SHA256SUMS --ignore-missing
-sudo pacman -U vi-launcher-0.5.0_alpha.1-1-x86_64.pkg.tar.zst
+sudo pacman -U vi-launcher-0.5.0_alpha.2-1-x86_64.pkg.tar.zst
 ```
 
 Hard dependencies: `webkit2gtk-4.1`, `gtk3`, `openssl`,
@@ -89,7 +89,9 @@ tooling and timestamps; compare the published SHA-256 instead.
 1. The setup screen detects available hardware, runtimes and dependencies. It
    can be skipped and revisited in Settings.
 2. Add or confirm your runtime folder. Existing installations can be imported in
-   place; nothing is moved or executed during import.
+   place; nothing is moved or executed during import. Supported reviewed layouts
+   are recognised from the selected folder or its installation root. For any
+   other build, place a `vi-runtime.json` descriptor in the folder and select it.
 3. Select a runtime, review its graphics settings and choose Save.
 4. Play starts a supervised session. Saves are backed up before launch when the
    runtime's save profile is configured.
@@ -99,6 +101,23 @@ The launcher stores configuration in
 backups, reports) in `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`. Removing the
 application does not delete these directories; remove them manually only after
 backing up anything you want to keep.
+
+## Updating from an earlier alpha
+
+On first start, the launcher validates its existing preferences, session
+history, runtime registry, archived-recording IDs, managed-version pointers and
+`host.json`, then upgrades them to the current schema. Original bytes are copied
+to `vi-launcher/migrations/from-<old>-to-<new>-<timestamp>/` first, and an
+interrupted upgrade is recovered from `migrations/pending.json` on the next
+start. Malformed data or data written by a newer launcher stops startup with a
+native dialog and stderr message without changing anything. If the message says
+the data belongs to a newer launcher, update instead of downgrading.
+
+**Downgrading is not supported in place.** After an upgrade, v0.5.0-alpha.1
+cannot read the schema-2 session history or host configuration. To downgrade,
+close the newer launcher and restore the pre-migration documents from
+`migrations/from-1-to-2-*/`. See [DATA-MIGRATION.md](DATA-MIGRATION.md) for the
+contract and recovery steps.
 
 ## Verification
 
@@ -112,3 +131,15 @@ sha256sum -c SHA256SUMS
 The checksum proves the download was not corrupted or altered in transit. It
 does not by itself prove that a runtime downloaded from an upstream project is
 safe.
+
+Artifacts produced by the release workflow also have GitHub build-provenance
+attestations. After downloading an attested release, verify it with:
+
+```bash
+gh attestation verify <artifact> --repo Benflex1/VI-Launcher
+```
+
+The v0.5.0-alpha.2 artifacts are attested by the release workflow. Older
+v0.5.0-alpha.1 artifacts predate attestations; use their published SHA-256
+checksums. See [RELEASE-SECURITY.md](RELEASE-SECURITY.md) for the release
+workflow, dependency audits and remaining limitations.

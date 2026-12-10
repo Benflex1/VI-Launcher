@@ -8,9 +8,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub const HOST_CONFIG: &str = "host.json";
+/// Current host configuration schema. Files without a version are schema 1.
+pub const HOST_VERSION: u32 = 2;
+
+fn legacy_host_version() -> u32 {
+    1
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct HostConfig {
+    /// Host configuration schema. Older files omit this field.
+    #[serde(default = "legacy_host_version")]
+    pub version: u32,
     /// Single runtime root kept for compatibility with the first host.json.
     pub runtime_root: Option<PathBuf>,
     /// Ordered runtime installation roots. Falls back to `runtime_root` or `~/Games`.
@@ -31,11 +42,22 @@ impl HostConfig {
     pub fn load(path: &Path) -> Result<Self, String> {
         match crate::storage::json::<Self>(path) {
             Ok(config) => {
+                if config.version > HOST_VERSION {
+                    return Err(format!(
+                        "{} uses host configuration schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+                        path.display(),
+                        config.version,
+                        HOST_VERSION
+                    ));
+                }
                 config.validate(path)?;
                 Ok(config)
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(format!("Cannot read {}: {error}", path.display())),
+            Err(error) => Err(format!(
+                "Cannot read {}: {error}. The file was not changed.",
+                path.display()
+            )),
         }
     }
 
@@ -89,21 +111,16 @@ impl HostConfig {
         })
     }
 
-    /// Validates and persists host overrides. `None` leaves a field unchanged;
-    /// empty root lists clear the override so defaults apply.
+    /// Validates and persists host overrides from the settings page. Every
+    /// supplied root and game folder must already exist.
     pub fn save(
         config_path: &Path,
         runtime_roots: Vec<PathBuf>,
         game_directory: Option<PathBuf>,
         execution: ExecutionMode,
     ) -> Result<HostConfig, String> {
-        let mut config = HostConfig::load(config_path)?;
-        let roots: Vec<PathBuf> = runtime_roots
-            .into_iter()
-            .filter(|root| root.is_absolute())
-            .collect();
-        for root in &roots {
-            if !root.is_dir() {
+        for root in &runtime_roots {
+            if !root.is_absolute() || !root.is_dir() {
                 return Err(format!(
                     "{} is not an existing directory. Create it or choose another folder.",
                     root.display()
@@ -118,9 +135,28 @@ impl HostConfig {
                 game.display()
             ));
         }
+        Self::persist(config_path, runtime_roots, game_directory, execution)
+    }
+
+    /// Persists overrides without requiring every existing root to be readable
+    /// right now. Runtime import uses this so an absent default `~/Games` or a
+    /// temporarily unmounted configured root cannot block registering a folder
+    /// the user just selected. Paths must still be absolute.
+    pub fn persist(
+        config_path: &Path,
+        runtime_roots: Vec<PathBuf>,
+        game_directory: Option<PathBuf>,
+        execution: ExecutionMode,
+    ) -> Result<HostConfig, String> {
+        let mut config = HostConfig::load(config_path)?;
+        let roots: Vec<PathBuf> = runtime_roots
+            .into_iter()
+            .filter(|root| root.is_absolute())
+            .collect();
+        config.version = HOST_VERSION;
         config.runtime_root = None;
         config.runtime_roots = roots;
-        config.game_directory = game_directory;
+        config.game_directory = game_directory.filter(|game| game.is_absolute());
         config.execution = execution;
         config.validate(config_path)?;
         if let Some(parent) = config_path.parent() {
@@ -165,6 +201,7 @@ mod tests {
             r#"{"runtimeRoot":"/srv/games","execution":"managed","tools":{"bwrap":"/opt/bwrap"},"gpu":"0000:03:00.0"}"#,
         );
         let config = HostConfig::load(&dir.path().join(crate::paths::HOST_CONFIG)).unwrap();
+        assert_eq!(config.version, 1);
         assert_eq!(
             config.runtime_roots(Path::new("/home/p")),
             vec![PathBuf::from("/srv/games")]
@@ -180,6 +217,48 @@ mod tests {
         );
         write(dir.path(), r#"{"unknownField":true}"#);
         assert!(HostConfig::load(&dir.path().join(crate::paths::HOST_CONFIG)).is_err());
+    }
+
+    #[test]
+    fn newer_host_schemas_are_rejected_without_being_rewritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(crate::paths::HOST_CONFIG);
+        let text = format!(
+            r#"{{"version":{},"execution":"standard"}}"#,
+            HOST_VERSION + 1
+        );
+        fs::create_dir_all(dir.path()).unwrap();
+        fs::write(&path, &text).unwrap();
+        let error = HostConfig::load(&path).unwrap_err();
+        assert!(error.contains("supports up to"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    }
+
+    #[test]
+    fn persist_accepts_missing_roots_but_still_requires_absolute_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join(crate::paths::HOST_CONFIG);
+        let absent = dir.path().join("not-mounted-yet");
+        let saved = HostConfig::persist(
+            &config_path,
+            vec![absent.clone()],
+            Some(dir.path().join("missing game")),
+            ExecutionMode::Standard,
+        )
+        .unwrap();
+        assert_eq!(saved.runtime_roots, vec![absent]);
+        assert!(HostConfig::load(&config_path).is_ok());
+        assert!(
+            HostConfig::persist(
+                &config_path,
+                vec![PathBuf::from("relative")],
+                None,
+                ExecutionMode::Standard,
+            )
+            .unwrap()
+            .runtime_roots
+            .is_empty()
+        );
     }
 
     #[test]
@@ -210,6 +289,7 @@ mod tests {
             ExecutionMode::Sandboxed,
         )
         .unwrap();
+        assert_eq!(saved.version, HOST_VERSION);
         assert_eq!(saved.runtime_roots, vec![root.clone()]);
         assert_eq!(saved.game_directory, Some(game.clone()));
         assert_eq!(saved.execution, ExecutionMode::Sandboxed);

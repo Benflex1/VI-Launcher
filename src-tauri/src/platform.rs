@@ -49,11 +49,19 @@ pub fn data_home(home: &Path) -> PathBuf {
     }
 }
 
-/// Per-user runtime directory for sockets and locks.
+/// Per-user runtime directory for sockets and locks. Uses `XDG_RUNTIME_DIR`
+/// when set and an existing `/run/user/<uid>` otherwise. A session without
+/// either (no logind) falls back to a private directory below the platform temp
+/// directory so standard execution still has a coordination lock.
 pub fn runtime_dir(uid: u32) -> PathBuf {
     resolve_dir(env_dir("XDG_RUNTIME_DIR"), || {
         if cfg!(unix) {
-            PathBuf::from(format!("/run/user/{uid}"))
+            let run = PathBuf::from(format!("/run/user/{uid}"));
+            if run.is_dir() {
+                run
+            } else {
+                std::env::temp_dir().join(format!("vi-launcher-{uid}"))
+            }
         } else {
             std::env::temp_dir()
         }

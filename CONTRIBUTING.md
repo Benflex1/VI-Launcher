@@ -84,18 +84,27 @@ Run everything CI runs with:
 npm run check
 ```
 
-That covers version consistency, the frontend build, `cargo fmt --check`,
-Clippy with warnings denied, the Rust test suite and the synthetic runtime
-smoke test. Individual commands:
+That covers version consistency, the frontend build and Vitest suite,
+`cargo fmt --check`, Clippy with warnings denied, the Rust test suite and the
+synthetic runtime smoke test. Individual commands:
 
 ```bash
 npm run build
+npm run test
 cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke
 node qa/layout-check.mjs
+npm audit --audit-level=high
+cargo audit --file src-tauri/Cargo.lock
 ```
+
+Frontend tests mock the Tauri IPC boundary. See
+[docs/FRONTEND-TESTING.md](docs/FRONTEND-TESTING.md) for what is covered and
+what still requires a packaged GUI run. Release provenance, action pinning and
+dependency scanning are described in
+[docs/RELEASE-SECURITY.md](docs/RELEASE-SECURITY.md).
 
 Tests marked `#[ignore]` require real runtime installations, a desktop session
 or Bubblewrap and are run manually in a reserved test window.

@@ -1,0 +1,21 @@
+[
+  {
+    "id": "fixture-session-1",
+    "runtime": "CNF v1.1.7-amd + PR #595",
+    "runtimeId": "cnf-v117-amd",
+    "revision": "edc9319 · 2026-12-06 freeze",
+    "graphicsMode": "1440p-fg-qual",
+    "kind": "Play",
+    "started": 1700000000,
+    "seconds": 61,
+    "outcome": "Stopped",
+    "exitCode": 0,
+    "metrics": { "futureMetric": 5 },
+    "synthetic": false,
+    "preSessionBackup": true,
+    "hasTrace": false,
+    "hasLog": false,
+    "performanceProfile": false,
+    "futureSessionField": "keep"
+  }
+]

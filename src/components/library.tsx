@@ -17,7 +17,7 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
       <Button variant="outline" disabled={pending || active || !setup.prefs.previous} onClick={rollback}><RotateCcw /> Roll back selection</Button>
       <BusyButton variant="outline" busy={pending} onClick={refresh}><RefreshCw /> Rescan</BusyButton>
     </>} />
-    {setup.discovered.length > 0 && <details className="panel advanced">
+    {setup.devTools && setup.discovered.length > 0 && <details className="panel advanced">
       <summary>Discovered forks <span>{setup.discovered.length}</span></summary>
       <div className="setting-list">
         {setup.discovered.map(fork => <Row key={fork.path} title={fork.name} description={fork.path}>
@@ -28,11 +28,11 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
     <details className="panel advanced">
       <summary>Import a runtime folder</summary>
       <div className="setting-list">
-        <Row title="Runtime folder" description="An existing installation is used in place. Nothing in it is executed during import.">
+        <Row title="Runtime folder" description="An existing installation is used in place. Nothing in it is executed during import. Supported reviewed layouts are detected automatically.">
           <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={setFolder}
             disabled={pending} title="Select runtime folder" />
         </Row>
-        <Row title="Descriptor (optional)" description="Defaults to vi-runtime.json inside the folder.">
+        <Row title="Descriptor (optional)" description="Defaults to vi-runtime.json inside the folder. Leave empty for a supported layout; other builds need a descriptor.">
           <PathField ariaLabel="Descriptor path" kind="manifest" placeholder="vi-runtime.json" value={descriptor} onChange={setDescriptor}
             disabled={pending} title="Select runtime descriptor" />
         </Row>
@@ -323,9 +323,12 @@ function DiskUsagePanel({ pending, running, run }: { pending: boolean; running: 
   </section>
 }
 
-export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
-  runtime?: Runtime; mock: boolean; pending: boolean; run: Run; onActivate: () => Promise<void>
+export function UpdatesPage({ runtime, mock, devTools, pending, run, onActivate }: {
+  runtime?: Runtime; mock: boolean; devTools: boolean; pending: boolean; run: Run; onActivate: () => Promise<void>
 }) {
+  // Source download and the offline build/approval pipeline are developer
+  // tooling. Upstream release browsing stays available without them.
+  const showDev = mock || devTools
   const [upstream, setUpstream] = useState<Upstream | null>(null)
   const [staged, setStaged] = useState<Staged[]>([])
   const [candidates, setCandidates] = useState<Record<string, Candidate>>({})
@@ -344,11 +347,15 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
   useEffect(() => {
     if (!id) return
     let current = true
-    void api.staged(id).then(items => { if (current) setStaged(items) })
-      .catch(error => { if (current) setProblem(String(error)) })
+    if (showDev) {
+      void api.staged(id).then(items => { if (current) setStaged(items) })
+        .catch(error => { if (current) setProblem(String(error)) })
+    } else {
+      setStaged([])
+    }
     void api.managedVersions(id).then(items => { if (current) setVersions(items) }).catch(() => {})
     return () => { current = false }
-  }, [id, mock])
+  }, [id, showDev])
 
   const loadReleases = () => run(async () => {
     if (!id) return
@@ -450,7 +457,7 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
       {!runtime?.nativeInstall && releases.length > 0 && <Notice>These upstream releases are shown for reference. A clean download is not yet launch-verified for this runtime, so automatic install is disabled. Use an existing imported build until the native layout is confirmed.</Notice>}
       <p className="panel-note">Downloads come only from the runtime's original upstream project. A checksum proves the file was not corrupted or altered in transit; it does not by itself prove the runtime is safe. Installed files are never executed during download or installation.</p>
     </section>}
-    <section className="panel padded">
+    {showDev && <section className="panel padded">
       <div className="section-title"><h2>Runtime update</h2>{mock && <span>Synthetic source</span>}</div>
       <ol className="update-steps">
         {['Choose source', 'Build offline', 'Validate', 'Approve activation'].map((name, index) =>
@@ -485,9 +492,14 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
           if (id) setLog(await api.buildLog(id, selected.revision))
         })}>Build log</Button>}
       </details>}
-    </section>
+    </section>}
     <section className="panel padded">
-      <div className="section-title"><h2>Upstream commits</h2>{upstream && <span>{upstream.repo}</span>}</div>
+      <div className="section-title"><h2>Upstream commits</h2>{upstream && <span>{upstream.repo}</span>}
+        {!showDev && <div className="actions">
+          <Button size="sm" variant="outline" disabled={pending || !id}
+            onClick={() => void run(async () => { if (id) setUpstream(await api.check(id)) }, 'Upstream checked')}>Check upstream</Button>
+        </div>}
+      </div>
       {!upstream && <Empty title="No upstream check yet" />}
       {upstream?.changes.map(change => {
         const [title, ...body] = change.message.split('\n')
@@ -496,12 +508,12 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
             <p>{change.sha.slice(0, 9)} · {change.date.slice(0, 10)}</p>
             {body.join('\n').trim() && <details><summary>Commit notes</summary><p className="release-notes">{body.join('\n').trim()}</p></details>}
           </div>
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => {
+          {showDev && <Button size="sm" variant="outline" disabled={pending} onClick={() => void run(async () => {
             if (!id) return
             const downloaded = await api.download(id, change.sha)
             setStaged(items => [downloaded, ...items.filter(item => item.revision !== downloaded.revision)])
             setRevision(downloaded.revision)
-          })}><Download /> Download source</Button>
+          })}><Download /> Download source</Button>}
         </div>
       })}
       {upstream && !upstream.changes.length && <Empty title="No upstream commits returned" />}
@@ -515,7 +527,7 @@ export function UpdatesPage({ runtime, mock, pending, run, onActivate }: {
       </details>)}
       {!upstream.releases.length && !upstream.releaseError && <Empty title="No releases published" />}
     </section>}
-    {log && <section className="panel log-panel"><div className="section-title"><h2>Build log</h2><Button size="sm" variant="ghost" onClick={() => setLog('')}>Close</Button></div><pre tabIndex={0}>{log}</pre></section>}
+    {showDev && log && <section className="panel log-panel"><div className="section-title"><h2>Build log</h2><Button size="sm" variant="ghost" onClick={() => setLog('')}>Close</Button></div><pre tabIndex={0}>{log}</pre></section>}
     <dialog ref={approveDialog} className="confirm-dialog" onClose={() => setApproval(null)}>
       {approval && <>
         <h2>Approve runtime activation?</h2>

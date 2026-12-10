@@ -8,8 +8,8 @@
   <p>Import existing runtimes, keep their settings and saves isolated, and supervise play — without bundling game files or runtime binaries.</p>
 
   <p>
-    <a href="https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.1">
-      <img src="https://img.shields.io/badge/Download-v0.5.0--alpha.1-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.5.0-alpha.1" />
+    <a href="https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.2">
+      <img src="https://img.shields.io/badge/Download-v0.5.0--alpha.2-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.5.0-alpha.2" />
     </a>
   </p>
 
@@ -38,7 +38,7 @@
 
 ## Why VI Launcher
 
-- **Import-first by design.** Point the launcher at an existing runtime folder. Importing does not move or execute its files, and nothing is bundled or redistributed.
+- **Import-first by design.** Point the launcher at an existing runtime folder. Supported reviewed layouts are recognised automatically from the folder or its installation root; other builds use a `vi-runtime.json` descriptor. Importing does not move or execute its files, and nothing is bundled or redistributed.
 - **Isolation per runtime.** Multiple installations can coexist with separate graphics settings and save profiles.
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
@@ -47,16 +47,17 @@
 
 ## Features
 
-- Runtime discovery across configurable folders, in-place import and multiple installations per runtime.
+- Runtime discovery across configurable folders, in-place import, automatic recognition of supported reviewed layouts and multiple installations per runtime.
 - Per-runtime graphics presets, advanced options and hardware-aware recommendations.
 - Session history, standalone telemetry/benchmark import and privacy-safe report export.
 - Save backup, restore, migration, retention and disk-usage controls.
+- Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.
 - Portable AppImage, Arch package and deterministic source tarball.
 
 ## Getting started
 
-1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.1) and verify `SHA256SUMS`.
+1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.2) and verify `SHA256SUMS`.
 2. **Obtain a runtime** from its own upstream project and install it as that project instructs.
 3. Open **Runtimes → Import a runtime folder** and select the existing folder. Nothing is moved or executed during import.
 4. Select the runtime, review **Graphics**, and choose **Save**.
@@ -80,7 +81,8 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | --- | --- |
 | **CNF** with a matching reviewed descriptor | Discovery/import; reviewed integrity pins are checked before launch |
 | **VIctory-xmem** with a matching reviewed descriptor | Discovery/import; reviewed integrity pins are checked before launch |
-| **Other builds or no descriptor** | Import in place. The build remains user-supplied; launch only code you trust. |
+| **Supported reviewed layout without a descriptor** | The folder or its installation root is recognised on import; nothing is executed and reviewed pins still apply |
+| **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **Upstream release pages** | Reference and **Import-only** unless the runtime declares a verified native install contract |
 | **VIctory Flatpak layouts** | Import-only |
 
@@ -93,10 +95,10 @@ No runtime currently declares a verified native install contract in this alpha, 
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
-- Artifacts are **unsigned**; verify the published SHA-256 checksums.
+- The v0.5.0-alpha.2 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
 - Delta updates, launcher self-update, a remote runtime catalogue and Windows execution are out of scope for this alpha.
 
-See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.5.0-alpha.1.md) for this build.
+See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.5.0-alpha.2.md) for this build.
 
 ## Community and contributing
 
@@ -113,9 +115,15 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 
 - [Installation and first run](docs/INSTALL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Release notes](docs/RELEASE-NOTES-v0.5.0-alpha.1.md)
+- [Release notes](docs/RELEASE-NOTES-v0.5.0-alpha.2.md)
+- [Alpha testing guide](docs/TESTING-GUIDE.md)
+- [Compatibility matrix](docs/COMPATIBILITY-MATRIX.md)
+- [Known limitations](docs/KNOWN-LIMITATIONS.md)
 - [Roadmap](ROADMAP.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Frontend regression testing](docs/FRONTEND-TESTING.md)
+- [Release security and artifact authenticity](docs/RELEASE-SECURITY.md)
+- [Persistent data and migration contract](docs/DATA-MIGRATION.md)
 - [Runtime integration checklist](docs/RUNTIME-INTEGRATION.md)
 - [Asset provenance](docs/ASSETS.md)
 - [Third-party notices](THIRD-PARTY-NOTICES.md)
