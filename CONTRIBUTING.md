@@ -76,6 +76,23 @@ VI_LAUNCHER_MOCK=1 npm run tauri dev
 Mock mode uses `${XDG_DATA_HOME:-~/.local/share}/vi-launcher-mock` and does not
 touch a real runtime installation.
 
+## Commit messages
+
+Commits are attributed to the people who wrote them and carry no AI co-author
+trailer: no `Co-authored-by: CommandCodeBot <noreply@commandcode.ai>` and no
+equivalent credit for another assistant. DCO-style trailers such as
+`Signed-off-by` remain fine.
+
+Enable the local guard in your clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+CI runs `scripts/check-commit-messages.sh` over the full history and fails on
+the unwanted trailer. `npm run check` does not cover it, so run the script
+directly after rewriting local commits.
+
 ## Checks
 
 Run everything CI runs with:

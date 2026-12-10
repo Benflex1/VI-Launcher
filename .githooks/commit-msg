@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Rejects the Command Code co-author trailer before a commit is created.
+# Enable once per clone with: git config core.hooksPath .githooks
+set -euo pipefail
+
+message_file="${1:?commit-msg hook needs the path to the commit message file}"
+pattern='co-authored-by:.*command ?code|noreply@commandcode\.ai'
+
+if grep -qEi "$pattern" "$message_file"; then
+  echo "commit-msg: remove the Command Code co-author trailer." >&2
+  echo "Commits in this repository are authored without AI attribution." >&2
+  exit 1
+fi
