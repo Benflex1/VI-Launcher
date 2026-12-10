@@ -42,18 +42,35 @@ and remain open here until a beta release ships them.
   not a security boundary.
 - The launcher reads telemetry from the descriptor-declared `telemetryRoot`
   only. Values shown are runtime-reported, not authenticated.
+- Diagnostic reports omit runtime log lines and environment variables by
+  default, and redaction covers the home directory and configured runtime roots
+  only. Review absolute paths outside those roots before sharing a report.
 - **beta:** the coordination directory at `$TMPDIR/vi-launcher-<uid>` is
-  predictable. Another local user who pre-creates it can prevent the launcher
-  from taking the runtime lease (fail-closed, no data loss) until the directory
-  is removed or the host reboots. Recovery instructions are in
+  predictable. A pre-created unsafe directory is now skipped in favour of the
+  user-private fallback, so it no longer blocks a launch. A real lock held by
+  another process still blocks, fail-closed. Recovery instructions are in
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+- **beta:** two new launchers contend through every runtime/temp/logind/private
+  path they can resolve, and through the private data directory even when their
+  `XDG_RUNTIME_DIR` and `TMPDIR` differ. Two installations with different
+  `XDG_DATA_HOME` values are separate data sets and do not share the private
+  lock; an old release started with a different runtime and temp directory can
+  also bypass the new lock. The runtime's own legacy lock remains the last line of
+  defence.
 - **beta:** `lifecycle_download` accepts the asset URL from the webview and
   constrains extraction, but does not re-derive the asset list server-side.
   The webview loads only bundled content; a compromised webview could still
   request a download into the managed store.
-- **beta:** import rollback restores `host.json` with a best-effort write (not
-  the atomic JSON writer) and does not roll back the active-runtime pointer.
-  A crash during rollback can leave configuration drift.
+- **beta:** a restore request requires an integrity digest in the backup
+  metadata. Backups written by very old launchers that never recorded one cannot
+  be verified and are refused rather than replacing live saves.
+- **beta:** a launcher crash while a native/prepared runtime is running can leave
+  that runtime alive. Locks are released with the process; reopening the launcher
+  detects it only through the legacy runtime lock or a matching process under a
+  configured root. There is no persisted "session was running" record yet.
+- **beta:** a wrapper that exits before its systemd scope becomes discoverable
+  can leave that scope running after an immediate Stop. This needs a real-runtime
+  acceptance run and a wrapper that changes process group or session.
 
 ## Release pipeline
 
@@ -106,7 +123,28 @@ regression tests. They ship with the next pre-release.
 - **Import rollback.** A failed runtime import restored `host.json` with a
   best-effort write and left the active-runtime pointer changed. Both
   `host.json` and `registry.json` are now snapshotted and restored with atomic
-  writes, and a failed restore names the file that needs attention.
+  writes, and a failed restore names the file that needs attention. A
+  write-ahead journal now makes the same recovery possible after the process is
+  killed between the host, descriptor and registry writes; it is replayed before
+  migration or discovery on the next start.
+- **Session stop and descendants.** A stop request now escalates a systemd scope
+  to SIGKILL after the grace period even when the memory watchdog is disabled, a
+  failed `systemctl` call falls back to the session process group and still
+  records `Stopping`, a live child is reported as `Running` without a discovered
+  scope, and descendants left in the session process group keep the lease until
+  they are drained.
+- **Save restore safety.** New backups record the installation root and restores
+  refuse a different installation that shares a profile name. A backup without a
+  digest is refused. Writes that land between the pre-restore backup and the
+  directory exchange are preserved in a named `.vi-restore-*` folder instead of
+  being deleted. Interrupted backup/restore staging and crashed launcher temp
+  files are swept at startup.
+- **Save migration commit.** A migrated version is committed with a
+  no-replace rename, so a version created concurrently cannot be replaced by an
+  empty directory.
+- **Diagnostic reports.** Reports now carry safe host context useful for issue
+  triage (launcher/distribution/kernel/architecture/session/desktop/GPU/
+  capabilities), and the UID redaction no longer corrupts digests or revisions.
 - **Coordination directory.** A predictable `$TMPDIR/vi-launcher-<uid>`
   directory pre-created by another user no longer prevents the runtime lease. An
   unsafe predictable directory is skipped, the session lock and a lock in the

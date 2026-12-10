@@ -87,6 +87,11 @@ touched, and you can choose folders again in Settings.
   installation without duplicating settings.
 - A failed import is rolled back: no descriptor, runtime root or host setting
   change is left behind.
+- If the launcher was killed in the middle of an import, the next start restores
+  the previous configuration from a transaction journal and says so. Import the
+  runtime again. If startup reports that it could not restore the journal, fix
+  the named file's permissions and restart; do not delete the journal while it
+  still names a problem.
 
 ## Native file dialogs do not open
 
@@ -140,30 +145,75 @@ folder field.
 ## Stop leaves a process
 
 Use **Stop** once and wait for the graceful timeout before taking other action.
+A stop request gives a systemd scope the grace period (8 seconds, 10 for CNF)
+before escalating to SIGKILL; this no longer depends on the memory watchdog
+being enabled. A runtime that leaves children behind in the session's process
+group keeps the lease until they exit; after 3 seconds the launcher terminates
+that group, never an unrelated process.
+
 Do not kill the launcher while a session is running unless you have no
-alternative: the runtime may survive and keep the shared lock. If that happens,
-close the game through its own process and reopen the launcher; the launcher
-will not start a second session while the old lease is held. Report a
-reproducible orphan with the session log and the output of `ps -ef` for the
-runtime process.
+alternative. A launcher crash releases its locks immediately; a native managed
+runtime can survive as an orphan, while an audited wrapper normally stops with
+its sandbox. Reopen the launcher before launching again. The launcher will not
+start a second session while the legacy runtime lock or a matching process is
+still active. Report a reproducible orphan with the session log and the output of
+`ps -ef` for the runtime process.
+
+## Session warnings and automatic stops
+
+- **"Host available RAM is below 4 GiB"**, **"Runtime memory pressure is high"**,
+  **"GPU memory is nearing its device limit"** and **"GPU shared memory is
+  nearing its device limit"** are warnings. They do not stop the session by
+  themselves. Close other applications, lower the graphics preset, or stop the
+  session.
+- **"Launcher watchdog requested a graceful stop after two critical memory
+  samples."** The launcher's own watchdog, for runtimes that support it, saw two
+  critical readings at least five seconds apart. It requests the same graceful
+  stop as the Stop button and escalates after the grace period. Turn it off under
+  **Settings → Launcher memory watchdog** if the runtime wrapper should own all
+  stop decisions; the setting applies from the next session.
+- **"The operating system killed a process in the session after it ran out of
+  memory."** Free memory or reduce the runtime's memory use before retrying.
+- **"Keep-awake" or performance-profile warnings** mean the optional desktop
+  hold could not be acquired. The session still starts; the screen may sleep or
+  the power profile may not change.
+- **"Cannot persist session telemetry/history"** means the session ran, but the
+  launcher could not write its trace or history under the data directory. Check
+  free space and permissions. The runtime files and saves are not affected.
 
 ## Saves
 
 - Backups are created before a session and before a restore when the runtime's
-  save profile is configured.
+  save profile is configured. Each new backup is bound to the installation it
+  came from, so restoring it into a different installation with the same profile
+  name is refused.
 - Restore is refused while a session is active and rejects cross-profile or
-  tampered backups.
+  tampered backups. A backup without an integrity digest (from a much older
+  launcher) cannot be verified and is refused instead of replacing live saves.
 - Never test restore or delete on the only copy of your progress. Use a
   disposable profile.
-- If a restore is interrupted, keep the pre-restore backup and restart the
-  launcher; do not delete either copy until the game reads the restored saves.
+- If a restore is interrupted or the live profile changes while it is prepared,
+  the launcher applies the selected backup but keeps the exact previous live
+  folder and names it in the error. Copy anything you need from that `.vi-restore-*`
+  folder, then remove it. The automatic pre-restore backup is also named.
+- Leftover backup staging (`.stage-*`), restore staging (`.vi-restore-*`) and
+  crashed launcher temporary files are removed at the next start. No save file
+  is touched by that cleanup.
 
 ## Diagnostics and privacy
 
-Diagnostic previews and exports are generated only on request. They omit logs,
-local paths, usernames, hostnames, UIDs and save contents by default. Inspect the
-preview before saving. Do not attach raw logs or unredacted reports to a public
-issue.
+Diagnostic previews and exports are generated only on request. A report contains
+the session summary plus safe host context (launcher version, distribution,
+kernel, architecture, session type, desktop name, GPU name/driver and capability
+availability). It omits logs, environment variables and save contents by
+default. Your home folder, configured runtime roots, username, hostname and UID
+are redacted. Absolute paths outside those roots, such as a second games drive,
+are **not** rewritten; review the preview before sharing.
+
+Reports are saved as `reports/session-<id>.json` under
+`${XDG_DATA_HOME:-~/.local/share}/vi-launcher`. Use **Copy report** in the
+preview to attach the redacted text to an issue. Do not attach raw logs or
+unredacted reports to a public issue.
 
 ## Upstream releases show Import-only
 
@@ -188,7 +238,9 @@ has window controls and can be reopened from the application menu.
 
 ## Where to find logs
 
-Session logs and reports are available from the launcher's Diagnostics and Play
-pages. The launcher does not send telemetry. Application data lives under
+Use **Diagnostics → Sessions → Log** for a completed session's runtime log, and
+**Export report** for the redacted report preview. Saved reports are written to
+`${XDG_DATA_HOME:-~/.local/share}/vi-launcher/reports/session-<id>.json`. The
+launcher does not send telemetry. Application data lives under
 `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`; configuration lives under
 `${XDG_CONFIG_HOME:-~/.config}/vi-launcher`.

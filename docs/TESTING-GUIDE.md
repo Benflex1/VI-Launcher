@@ -101,7 +101,7 @@ answer; say why.
 | 6 | Play | Session starts, telemetry appears, desktop notifications behave |
 | 7 | Stop | Only the launcher's own processes stop; nothing unrelated is killed |
 | 8 | Relaunch | Selected runtime, graphics and history persist |
-| 9 | Diagnostics | Preview is redacted; export lands where you chose |
+| 9 | Diagnostics | Preview is redacted and copyable; the saved report is written under `reports/` in the launcher data directory |
 | 10 | Upgrade from `v0.5.0-alpha.1` | Migration backup and dataset marker appear; second start is clean |
 
 ### Upgrade test (highest value)
@@ -130,7 +130,11 @@ unchanged and explain how to restore it. Restore the copy afterwards.
 The launcher's own diagnostic report is redacted before it is shown: the home
 path, configured runtime roots, username, hostname and UID are replaced, and
 values behind sensitive keys (`token`, `password`, `secret`, `env`, …) are
-removed. Redaction is a convenience, not a guarantee.
+removed. The report includes safe host context (launcher version, distribution,
+kernel, architecture, session type, desktop name, GPU name/driver and capability
+availability) but no logs, environment variables or save contents. Absolute paths
+outside your home and configured roots are not rewritten. Redaction is a
+convenience, not a guarantee.
 
 Before you attach anything, remove or replace:
 

@@ -26,7 +26,8 @@ Use one row per distribution/session/runtime combination.
 | Debian 12 (bookworm) | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
 | Ubuntu 24.04 LTS | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
 | Fedora 41+ | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
-| Arch Linux | Pending | Pending | Pending | **Pending** | Needs the `pacman -U` package run (the maintainer host is Arch-based but used the source build). |
+| Arch Linux | Xvfb, no desktop | Container, no GPU | None (synthetic smoke only) | **Pending** — the CI-built Arch package installs and starts from a clean HOME in an isolated `archlinux:latest` container; `--mock-smoke` passes. No real runtime, GPU or game was launched. | Maintainer run, 2026-12-10; see `docs/v0.6.0-beta-hardening.md`. |
+| Arch Linux | Pending | Pending | Pending | **Pending** | Needs a full desktop `pacman -U` package run with a real runtime. |
 
 ## What each row must state
 

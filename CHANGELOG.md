@@ -20,9 +20,18 @@ approved.
   the setup wizard, recovery hints for host capabilities and an explanation for
   unsupported architectures.
 - `scripts/glibc-baseline.sh` and a CI job running `shellcheck` and its tests.
+- Diagnostic reports include safe host context (launcher/distribution/kernel/
+  architecture/session/desktop/GPU/capabilities), a copy button and an explicit
+  save location. Reports stay local and never include logs or save contents.
+- A write-ahead journal for runtime imports, replayed before migration on the
+  next start.
 
 ### Changed
 
+- Diagnostic report schema is version 2. The UID redaction now only replaces a
+  standalone token, so digests and revisions are not corrupted.
+- Memory-watchdog wording now matches the behaviour: watchdogs run for runtimes
+  that define them and can be turned off in Settings.
 - The AppImage is built in a pinned Ubuntu 22.04 container instead of the
   retiring `ubuntu-22.04` runner image; the glibc 2.35 baseline is verified from
   the build output.
@@ -42,6 +51,18 @@ approved.
 - `lifecycle_download` validates the asset URL and checksum against the runtime
   descriptor's repository instead of trusting the webview.
 - Installations outside `$HOME` get disk-usage labels.
+- A stopped session escalates to SIGKILL after the grace period even without
+  the memory watchdog; a failed `systemctl` call falls back to the session
+  process group, and descendants left in that group are drained before the lease
+  is released.
+- A live native runtime is now reported as running without a discovered systemd
+  scope.
+- Save backups are bound to their installation root, backups without a digest
+  are refused, writes made during a restore are preserved instead of deleted, and
+  interrupted backup/restore staging is swept at startup.
+- Save migration commits a version with a no-replace rename.
+- Import recovery after a process interruption uses a journal instead of relying
+  only on in-memory rollback.
 
 ## [0.5.0-alpha.2] - 2026-12-10
 
