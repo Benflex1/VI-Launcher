@@ -28,13 +28,26 @@ const CSV_HEADER: &str = "elapsed_s,vram_mb,gtt_mb,pss_mb,priv_dirty_mb,cg_cur_m
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
 
-/// Builds the supported telemetry sources for installed runtimes. Descriptors
-/// without a declared telemetry root or prefix simply do not contribute.
-pub fn specs(adapters: &[Runtime]) -> Vec<Spec> {
-    adapters
-        .iter()
-        .filter_map(|runtime| spec(&runtime.adapter, &runtime.root))
-        .collect()
+/// Builds the supported telemetry sources for installed runtimes. Each
+/// descriptor contributes its own installation root plus the configured runtime
+/// roots, so logs from a second reviewed installation remain visible.
+/// Descriptors without a declared telemetry root or prefix do not contribute.
+pub fn specs(adapters: &[Runtime], roots: &[PathBuf]) -> Vec<Spec> {
+    let mut specs = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    for runtime in adapters {
+        for root in
+            std::iter::once(runtime.root.as_path()).chain(roots.iter().map(PathBuf::as_path))
+        {
+            let Some(spec) = spec(&runtime.adapter, root) else {
+                continue;
+            };
+            if seen.insert((spec.runtime.clone(), spec.root.clone())) {
+                specs.push(spec);
+            }
+        }
+    }
+    specs
 }
 
 fn spec(adapter: &Adapter, root: &Path) -> Option<Spec> {
@@ -151,20 +164,23 @@ fn session_name<'a>(id: &'a str, prefix: &str, modes: &[String]) -> Option<(&'a 
         .then_some((mode, stamp))
 }
 
-/// Resolves a source id to its descriptor and parsed mode/stamp. A longer
-/// prefix always wins, so a runtime id that is a prefix of another cannot
-/// alias its sessions.
+/// Resolves a source id to its descriptor and parsed mode/stamp. A source whose
+/// root actually contains the CSV wins; otherwise the longest prefix wins so a
+/// runtime id that is a prefix of another cannot alias its sessions.
 fn find<'a>(specs: &'a [Spec], id: &'a str) -> Option<(&'a Spec, &'a str, &'a str)> {
-    let mut matched: Option<(&Spec, &str, &str)> = None;
+    let mut fallback: Option<(&Spec, &str, &str)> = None;
     for spec in specs {
         let Some((mode, stamp)) = session_name(id, &spec.prefix, &spec.modes) else {
             continue;
         };
-        if matched.is_none_or(|(current, _, _)| spec.prefix.len() > current.prefix.len()) {
-            matched = Some((spec, mode, stamp));
+        if spec.root.join(format!("{id}{CSV_SUFFIX}")).is_file() {
+            return Some((spec, mode, stamp));
+        }
+        if fallback.is_none_or(|(current, _, _)| spec.prefix.len() > current.prefix.len()) {
+            fallback = Some((spec, mode, stamp));
         }
     }
-    matched
+    fallback
 }
 
 pub fn sources(specs: &[Spec]) -> Vec<Source> {
