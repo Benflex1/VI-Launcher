@@ -342,6 +342,38 @@ fn ensure_container(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     Ok(cursor)
 }
 
+/// Commits a staging directory without ever replacing an existing directory.
+/// A plain `rename` replaces an empty directory, which would let a concurrent
+/// writer lose the version it created.
+fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    let from = CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    let to = CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
+    if unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    } == 0
+    {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::EEXIST) => Err(io::Error::other(
+            "The target gained this version during migration. Nothing was replaced.",
+        )),
+        Some(libc::EINVAL) | Some(libc::ENOSYS) => Err(io::Error::other(
+            "This save filesystem does not support a safe no-replace rename",
+        )),
+        _ => Err(error),
+    }
+}
+
 /// Backs up the target, then adds every planned version. Each version is staged as
 /// `v<N>.new`, verified byte for byte, and committed with a single rename.
 pub fn migrate(
@@ -384,10 +416,7 @@ pub fn migrate(
             }
             // renameat2 without a replace flag would overwrite an empty directory silently,
             // so refuse to race an existing name even though the check above passed.
-            if fs::symlink_metadata(&committed).is_ok() {
-                return Err(io::Error::other("The target gained this version"));
-            }
-            fs::rename(&staging, &committed)?;
+            rename_noreplace(&staging, &committed)?;
             File::open(&container)?.sync_all()
         });
         if let Err(error) = result {
@@ -769,5 +798,27 @@ mod tests {
         assert_eq!(version_number("v13.new"), None);
         assert_eq!(version_number("vx"), None);
         assert!(!safe_name("../x") && !safe_name("") && safe_name("Player~333dc56ddffd8ea0"));
+    }
+
+    #[test]
+    fn committing_a_version_never_replaces_an_existing_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("v3.new");
+        let committed = dir.path().join("v3");
+        fs::create_dir(&staged).unwrap();
+        fs::write(staged.join("save"), b"staged").unwrap();
+        assert!(rename_noreplace(&staged, &committed).is_ok());
+        assert_eq!(fs::read(committed.join("save")).unwrap(), b"staged");
+
+        let second = dir.path().join("v4.new");
+        let existing = dir.path().join("v4");
+        fs::create_dir(&second).unwrap();
+        fs::create_dir(&existing).unwrap();
+        let error = rename_noreplace(&second, &existing).unwrap_err();
+        assert!(
+            error.to_string().contains("Nothing was replaced"),
+            "{error}"
+        );
+        assert!(existing.is_dir() && second.is_dir());
     }
 }

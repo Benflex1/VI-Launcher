@@ -301,6 +301,44 @@ mod tests {
     }
 
     #[test]
+    fn different_runtime_and_temp_directories_still_contend_through_the_private_root() {
+        let root = tempfile::tempdir().unwrap();
+        let private = root.path().join("private");
+        let first = vec![
+            Candidate {
+                directory: root.path().join("xdg-a"),
+                skippable: false,
+            },
+            Candidate {
+                directory: root.path().join("tmp-a"),
+                skippable: true,
+            },
+        ];
+        let other = || {
+            vec![
+                Candidate {
+                    directory: root.path().join("xdg-b"),
+                    skippable: false,
+                },
+                Candidate {
+                    directory: root.path().join("tmp-b"),
+                    skippable: true,
+                },
+            ]
+        };
+        let lease = acquire_candidates(first, Some(private.clone())).unwrap();
+        assert_eq!(
+            acquire_candidates(other(), Some(private.clone()))
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(lease);
+        assert!(acquire_candidates(other(), Some(private)).is_ok());
+    }
+
+    #[test]
     fn every_legacy_directory_contends_with_the_combined_lease() {
         let root = tempfile::tempdir().unwrap();
         let directories = [

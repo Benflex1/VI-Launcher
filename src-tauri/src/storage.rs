@@ -285,6 +285,11 @@ pub struct Backup {
     pub inventory: Inventory,
     #[serde(default)]
     pub digest: Option<String>,
+    /// Absolute save profile this snapshot came from. Newer snapshots carry it
+    /// so a restore can refuse a profile from another installation that happens
+    /// to share the same profile name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
 }
 
 fn legacy_backup_version() -> u32 {
@@ -397,6 +402,12 @@ pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Res
         reason: reason.into(),
         inventory,
         digest: Some(tree_digest(&data)?),
+        root: Some(
+            fs::canonicalize(source)
+                .unwrap_or_else(|_| source.to_path_buf())
+                .display()
+                .to_string(),
+        ),
     };
     write_json(&temp.path().join("metadata.json"), &metadata)?;
     fs::rename(temp.path(), root.join(&metadata.id))?;
@@ -438,6 +449,66 @@ pub fn sweep_trash(parent: &Path) {
             && entry.file_type().is_ok_and(|kind| kind.is_dir())
         {
             let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn sweep_staging(parent: &Path, prefix: &str) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if metadata.is_dir() && metadata.uid() == unsafe { libc::geteuid() } {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+/// Removes backup staging directories left by a crash during a save backup.
+pub fn sweep_backup_staging(app: &Path) {
+    sweep_staging(&app.join("backups"), ".stage-");
+}
+
+/// Removes restore staging directories left by a crash during a save restore.
+/// The caller passes the parent of a configured save profile, never the profile
+/// itself. Only directories created by the launcher's restore flow are touched.
+pub fn sweep_restore_staging(parent: &Path) {
+    sweep_staging(parent, ".vi-restore-");
+}
+
+/// Removes temporary audited wrappers and session-name files left by a launcher
+/// crash. These are regular files inside the private data directory; the
+/// instance lock guarantees no other launcher is using them at startup.
+pub fn sweep_session_temp(data: &Path) {
+    let Ok(entries) = fs::read_dir(data) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !(name.starts_with("audited-") || name.starts_with("session-")) {
+            continue;
+        }
+        let Ok(metadata) = fs::symlink_metadata(entry.path()) else {
+            continue;
+        };
+        if metadata.is_file()
+            && metadata.uid() == unsafe { libc::geteuid() }
+            && metadata.nlink() == 1
+        {
+            let _ = fs::remove_file(entry.path());
         }
     }
 }
@@ -568,6 +639,13 @@ pub fn inspect_backup(app: &Path, key: &str) -> io::Result<Vec<BackupFile>> {
     Ok(files)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Lets tests write into the live save between the pre-restore backup and
+    /// the directory exchange, to exercise the preserved-stage recovery path.
+    static RESTORE_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+}
+
 pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Result<Backup> {
     if !id(key) {
         return Err(io::Error::other("Invalid backup ID"));
@@ -576,6 +654,17 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
     let metadata = read_backup(&source)?;
     if metadata.profile != profile || metadata.id != key {
         return Err(io::Error::other("Backup belongs to a different profile"));
+    }
+    if let Some(recorded) = &metadata.root {
+        let current = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let original = fs::canonicalize(recorded).unwrap_or_else(|_| PathBuf::from(recorded));
+        if current != original {
+            return Err(io::Error::other(format!(
+                "This backup was made for {}, but the selected save profile is {}. Restore it from the runtime installation it belongs to, or create a new backup of this profile. Nothing was changed.",
+                original.display(),
+                current.display()
+            )));
+        }
     }
     let original = fs::symlink_metadata(target)?;
     if !original.is_dir() {
@@ -596,9 +685,12 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
             "Backup contents differ from its inventory",
         ));
     }
-    if let Some(expected) = &metadata.digest
-        && tree_digest(&replacement)? != *expected
-    {
+    let expected = metadata.digest.as_ref().ok_or_else(|| {
+        io::Error::other(
+            "This backup has no integrity digest, so it cannot be verified before replacing the live save. Create a new backup from the current profile. Nothing was changed.",
+        )
+    })?;
+    if tree_digest(&replacement)? != *expected {
         return Err(io::Error::other(
             "Backup checksum mismatch. The current profile was preserved.",
         ));
@@ -610,6 +702,10 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
         .open(parent)?;
     let stage_fd = File::open(stage.path())?;
     let previous = backup(app, target, profile, "Before restore")?;
+    #[cfg(test)]
+    if RESTORE_FAULT.with(|fault| fault.get()) == 1 {
+        fs::write(target.join("arrived-during-restore"), b"new")?;
+    }
     let checked = fs::symlink_metadata(target)?;
     if !checked.is_dir() || checked.dev() != original.dev() || checked.ino() != original.ino() {
         return Err(io::Error::other(
@@ -643,6 +739,21 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
             previous.id
         ))
     })?;
+    // The stage now holds the exact previous live tree. If it differs from the
+    // pre-restore backup, the game wrote to the profile between the backup and
+    // the exchange. Keep that tree instead of letting the temporary directory
+    // delete it, and tell the user where it is.
+    if let Some(expected) = &previous.digest {
+        let unchanged = tree_digest(&replacement).is_ok_and(|actual| &actual == expected);
+        if !unchanged {
+            let kept = stage.keep();
+            return Err(io::Error::other(format!(
+                "The save profile changed while the restore was being prepared. The selected backup was applied, but the exact previous live save is preserved at {}. The automatic pre-restore backup is {}. Nothing was deleted; copy anything you need from the preserved folder, then remove it.",
+                kept.display(),
+                previous.id
+            )));
+        }
+    }
     Ok(previous)
 }
 
@@ -728,6 +839,67 @@ mod tests {
     }
 
     #[test]
+    fn writes_during_a_restore_are_preserved_instead_of_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let parent = dir.path().join("Games/runtime");
+        let saves = parent.join("saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("slot"), b"backup").unwrap();
+        let snapshot = backup(&app, &saves, "primary", "Manual").unwrap();
+        fs::write(saves.join("slot"), b"live").unwrap();
+        RESTORE_FAULT.with(|fault| fault.set(1));
+        let outcome = restore(&app, &saves, "primary", &snapshot.id);
+        RESTORE_FAULT.with(|fault| fault.set(0));
+        let error = outcome.unwrap_err().to_string();
+        assert!(error.contains("preserved at"), "{error}");
+        // The selected backup was applied...
+        assert_eq!(fs::read(saves.join("slot")).unwrap(), b"backup");
+        // ...and the newest live write survives in the kept staging tree.
+        let stages: Vec<_> = fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with(".vi-restore-"))
+            })
+            .collect();
+        assert_eq!(stages.len(), 1, "{stages:?}");
+        let kept = stages[0].path().join("data");
+        assert_eq!(fs::read(kept.join("slot")).unwrap(), b"live");
+        assert_eq!(
+            fs::read(kept.join("arrived-during-restore")).unwrap(),
+            b"new"
+        );
+    }
+
+    #[test]
+    fn a_backup_without_a_digest_is_refused_instead_of_replacing_live_saves() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let saves = dir.path().join("saves");
+        fs::create_dir(&saves).unwrap();
+        fs::write(saves.join("slot"), b"good").unwrap();
+        let snapshot = backup(&app, &saves, "primary", "Manual").unwrap();
+        let metadata_path = app.join("backups").join(&snapshot.id).join("metadata.json");
+        let mut metadata: serde_json::Value = json(&metadata_path).unwrap();
+        metadata.as_object_mut().unwrap().remove("digest");
+        fs::write(&metadata_path, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        // Same-length corruption would pass an inventory-only check.
+        fs::write(
+            app.join("backups").join(&snapshot.id).join("data/slot"),
+            b"evil",
+        )
+        .unwrap();
+        fs::write(saves.join("slot"), b"live").unwrap();
+        let error = restore(&app, &saves, "primary", &snapshot.id).unwrap_err();
+        assert!(error.to_string().contains("no integrity digest"), "{error}");
+        assert_eq!(fs::read(saves.join("slot")).unwrap(), b"live");
+    }
+
+    #[test]
     fn pruning_keeps_newest_automatic_snapshots_and_every_manual_backup() {
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("app");
@@ -808,6 +980,106 @@ mod tests {
             b"progress"
         );
         assert_eq!(fs::read(target.join("live")).unwrap(), b"live");
+    }
+
+    #[test]
+    #[ignore = "requires a small filesystem; set VI_TEST_DISK_FULL_DIR to a disposable empty directory"]
+    fn a_full_disk_never_partially_modifies_the_live_save() {
+        use std::io::Write;
+        let base = PathBuf::from(
+            std::env::var_os("VI_TEST_DISK_FULL_DIR")
+                .expect("set VI_TEST_DISK_FULL_DIR to a small disposable filesystem"),
+        );
+        let app = base.join("app");
+        let saves = base.join("saves");
+        fs::create_dir(&saves).unwrap();
+        fs::write(saves.join("slot"), b"live").unwrap();
+        let snapshot = backup(&app, &saves, "primary", "Manual").unwrap();
+
+        // Fill the disposable filesystem until the kernel refuses more data.
+        let mut filler = fs::File::create(base.join("filler")).unwrap();
+        let chunk = vec![0u8; 64 * 1024];
+        loop {
+            match filler.write_all(&chunk) {
+                Ok(()) => {}
+                Err(error) if error.raw_os_error() == Some(libc::ENOSPC) => break,
+                Err(error) => panic!("unexpected fill error: {error}"),
+            }
+        }
+        filler.sync_all().unwrap();
+
+        // A new backup cannot complete and leaves the live save untouched.
+        let backup_error = backup(&app, &saves, "primary", "Manual").unwrap_err();
+        assert!(
+            backup_error.raw_os_error() == Some(libc::ENOSPC)
+                || backup_error.to_string().contains("No space"),
+            "{backup_error}"
+        );
+        assert_eq!(fs::read(saves.join("slot")).unwrap(), b"live");
+
+        // A restore fails before the exchange; the live save is not replaced.
+        let restore_error = restore(&app, &saves, "primary", &snapshot.id).unwrap_err();
+        assert!(
+            restore_error.raw_os_error() == Some(libc::ENOSPC)
+                || restore_error.to_string().contains("No space"),
+            "{restore_error}"
+        );
+        assert_eq!(fs::read(saves.join("slot")).unwrap(), b"live");
+    }
+
+    #[test]
+    fn a_backup_is_bound_to_the_installation_it_came_from() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let first = dir.path().join("first/saves");
+        let second = dir.path().join("second/saves");
+        fs::create_dir_all(&first).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        fs::write(first.join("slot"), b"first").unwrap();
+        fs::write(second.join("slot"), b"second").unwrap();
+        let snapshot = backup(&app, &first, "shared-profile", "Manual").unwrap();
+        assert_eq!(
+            snapshot.root.as_deref(),
+            Some(fs::canonicalize(&first).unwrap().to_str().unwrap())
+        );
+        // The same profile name in another installation is refused, even
+        // though the metadata says the profile matches.
+        let error = restore(&app, &second, "shared-profile", &snapshot.id).unwrap_err();
+        assert!(error.to_string().contains("was made for"), "{error}");
+        assert_eq!(fs::read(second.join("slot")).unwrap(), b"second");
+        // The owning installation still restores.
+        restore(&app, &first, "shared-profile", &snapshot.id).unwrap();
+    }
+
+    #[test]
+    fn interrupted_backup_and_restore_staging_and_session_temp_are_swept() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let data = app.join("data");
+        let save_root = dir.path().join("Games/runtime");
+        fs::create_dir_all(app.join("backups/.stage-leftover/data")).unwrap();
+        fs::create_dir_all(save_root.join(".vi-restore-leftover/data")).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("audited-leftover"), b"wrapper").unwrap();
+        fs::write(data.join("session-leftover"), b"name").unwrap();
+        fs::write(data.join("keep.txt"), b"keep").unwrap();
+        fs::create_dir_all(data.join("audited-directory")).unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, data.join("session-link")).unwrap();
+
+        sweep_backup_staging(&app);
+        sweep_restore_staging(&save_root);
+        sweep_session_temp(&data);
+
+        assert!(!app.join("backups/.stage-leftover").exists());
+        assert!(!save_root.join(".vi-restore-leftover").exists());
+        assert!(!data.join("audited-leftover").exists());
+        assert!(!data.join("session-leftover").exists());
+        assert!(data.join("keep.txt").is_file());
+        assert!(data.join("audited-directory").is_dir());
+        assert!(data.join("session-link").is_symlink());
+        assert!(outside.exists());
     }
 
     #[test]

@@ -8,6 +8,7 @@ mod folders;
 mod gpu;
 mod host;
 mod host_config;
+mod import_journal;
 mod importer;
 mod launcher_update;
 mod layout;
@@ -185,6 +186,9 @@ impl Engine {
         // rewrite the documents while this process owns them in memory.
         let instance = storage::lock(&paths.data.join("instance.lock"))
             .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
+        // A journal from an interrupted runtime import is resolved before any
+        // migration or discovery reads the documents it protects.
+        let import_notice = import_journal::recover(&paths.config, &paths.data).map_err(err)?;
         data_migration::run(&paths)?;
         let host = HostConfig::load(&paths.host_config())?;
         let config = paths.config;
@@ -197,11 +201,18 @@ impl Engine {
                 "The configured GPU '{wanted}' was not found. GPU memory readings are unavailable."
             )
         });
+        let startup_notice = match (import_notice, gpu_notice) {
+            (Some(import), Some(gpu)) => Some(format!("{import} {gpu}")),
+            (Some(notice), None) | (None, Some(notice)) => Some(notice),
+            (None, None) => None,
+        };
         let capabilities = HostCapabilities::detect(&tools, &gpus, &home, host.proton.as_deref());
         let execution = host.execution;
         let mut runtime_roots = host.runtime_roots(&home);
         let mut game_directory = host.game_directory(&home);
         storage::sweep_trash(&data.join("backups"));
+        storage::sweep_backup_staging(&data);
+        storage::sweep_session_temp(&data);
         if mock {
             let fixture = data.join("fixture");
             let save = fixture.join("mock-saves");
@@ -249,6 +260,16 @@ impl Engine {
             prune_session_traces(&data, &history);
         }
         let (adapters, registry) = Self::detect(&runtime_roots, &config, &data, mock, &mut prefs)?;
+        if !mock {
+            for adapter in &adapters {
+                let profile = adapter.root.join(&adapter.save_path);
+                if let Some(parent) = profile.parent()
+                    && parent.starts_with(&adapter.root)
+                {
+                    storage::sweep_restore_staging(parent);
+                }
+            }
+        }
         if needs_migration {
             storage::write_json(&preferences_path, &prefs)
                 .map_err(|error| format!("Cannot migrate launcher preferences: {error}"))?;
@@ -281,7 +302,7 @@ impl Engine {
                 history,
                 logs: vec![],
                 external: None,
-                notice: gpu_notice,
+                notice: startup_notice,
             },
         };
         let rules = state.process_rules();
@@ -480,7 +501,16 @@ impl Engine {
             )
         })?;
         let snapshot = self.import_snapshot();
-        let root_changed = self.ensure_runtime_root(&found.root)?;
+        let root_changed = self.would_change_root(&found.root)?;
+        self.begin_import(&snapshot, root_changed, None)?;
+        let root_changed = match self.ensure_runtime_root(&found.root) {
+            Ok(changed) => changed,
+            Err(error) => return Err(self.rollback_import(snapshot, root_changed, error)),
+        };
+        #[cfg(test)]
+        if IMPORT_CRASH.with(|fault| fault.get()) == 1 {
+            panic!("injected interruption after the runtime root was saved");
+        }
         let result = (|| -> Result<String> {
             self.refresh()?;
             self.registry.select(&found.adapter_id, &found.root)?;
@@ -488,11 +518,15 @@ impl Engine {
             if IMPORT_FAULT.with(|fault| fault.get()) {
                 return Err("injected failure after the selection was saved".into());
             }
+            #[cfg(test)]
+            if IMPORT_CRASH.with(|fault| fault.get()) == 3 {
+                panic!("injected interruption after the active pointer was saved");
+            }
             self.refresh()?;
             Ok(found.adapter_id.clone())
         })();
         match result {
-            Ok(id) => Ok(id),
+            Ok(id) => self.finish_import(snapshot, root_changed, id),
             Err(error) => Err(self.rollback_import(snapshot, root_changed, error)),
         }
     }
@@ -578,7 +612,24 @@ impl Engine {
         };
 
         let snapshot = self.import_snapshot();
-        let root_changed = self.ensure_runtime_root(folder)?;
+        let root_changed = self.would_change_root(folder)?;
+        self.begin_import(
+            &snapshot,
+            root_changed,
+            Some(import_journal::DescriptorRecord {
+                name: adapter.id.clone(),
+                digest: import_journal::digest(&bytes),
+                created: !shared,
+            }),
+        )?;
+        let root_changed = match self.ensure_runtime_root(folder) {
+            Ok(changed) => changed,
+            Err(error) => return Err(self.rollback_import(snapshot, root_changed, error)),
+        };
+        #[cfg(test)]
+        if IMPORT_CRASH.with(|fault| fault.get()) == 1 {
+            panic!("injected interruption after the runtime root was saved");
+        }
 
         let result = (|| -> Result<String> {
             if !shared {
@@ -601,18 +652,26 @@ impl Engine {
                     Err(error) => return Err(err(error.error)),
                 }
             }
+            #[cfg(test)]
+            if IMPORT_CRASH.with(|fault| fault.get()) == 2 {
+                panic!("injected interruption after the descriptor was saved");
+            }
             self.refresh()?;
             self.registry.select(&adapter.id, folder)?;
             #[cfg(test)]
             if IMPORT_FAULT.with(|fault| fault.get()) {
                 return Err("injected failure after the selection was saved".into());
             }
+            #[cfg(test)]
+            if IMPORT_CRASH.with(|fault| fault.get()) == 3 {
+                panic!("injected interruption after the active pointer was saved");
+            }
             self.refresh()?;
             Ok(adapter.id.clone())
         })();
 
         match result {
-            Ok(id) => Ok(id),
+            Ok(id) => self.finish_import(snapshot, root_changed, id),
             Err(error) => {
                 // Roll back only what this import created.
                 if !shared {
@@ -623,6 +682,59 @@ impl Engine {
                 }
                 Err(self.rollback_import(snapshot, root_changed, error))
             }
+        }
+    }
+
+    /// Whether registering this folder would add a runtime root. Read-only and
+    /// computed before the journal so recovery knows if `host.json` changes.
+    fn would_change_root(&self, folder: &Path) -> Result<bool> {
+        let canonical = fs::canonicalize(folder)
+            .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
+        Ok(!self
+            .runtime_roots
+            .iter()
+            .any(|root| fs::canonicalize(root).is_ok_and(|root| root == canonical)))
+    }
+
+    /// Writes the transaction journal before the first mutation of an import.
+    fn begin_import(
+        &self,
+        snapshot: &ImportSnapshot,
+        root_changed: bool,
+        descriptor: Option<import_journal::DescriptorRecord>,
+    ) -> Result<()> {
+        let mut journal = import_journal::Journal::new(root_changed);
+        journal.host = snapshot
+            .host
+            .as_ref()
+            .map(|before| import_journal::FileSnapshot {
+                before: before.clone(),
+            });
+        journal.registry = snapshot
+            .registry
+            .as_ref()
+            .map(|before| import_journal::FileSnapshot {
+                before: before.clone(),
+            });
+        journal.descriptor = descriptor;
+        import_journal::write(&self.data, &journal)
+    }
+
+    /// Commits an import by clearing its journal. If that fails the import is
+    /// rolled back, because a journal left behind would undo it on the next start.
+    fn finish_import(
+        &mut self,
+        snapshot: ImportSnapshot,
+        root_changed: bool,
+        id: String,
+    ) -> Result<String> {
+        match import_journal::clear(&self.data) {
+            Ok(()) => Ok(id),
+            Err(error) => Err(self.rollback_import(
+                snapshot,
+                root_changed,
+                format!("The runtime was imported but its transaction journal could not be cleared: {error}"),
+            )),
         }
     }
 
@@ -682,6 +794,11 @@ impl Engine {
         if let Err(refresh) = self.refresh() {
             problems.push(format!("reloading the restored state failed: {refresh}"));
         }
+        if problems.is_empty()
+            && let Err(error) = import_journal::clear(&self.data)
+        {
+            problems.push(error);
+        }
         if problems.is_empty() {
             error
         } else {
@@ -726,10 +843,14 @@ impl Engine {
     }
 
     fn profile(&self, id: &str) -> Result<PathBuf> {
+        // Several installations can share a profile name. Save operations must
+        // target the installation that is actually selected, not the first one
+        // discovery happened to return.
         let adapter = self
             .adapters
             .iter()
-            .find(|adapter| adapter.profile == id)
+            .find(|adapter| adapter.id == self.prefs.selected && adapter.profile == id)
+            .or_else(|| self.adapters.iter().find(|adapter| adapter.profile == id))
             .ok_or("Unknown save profile")?;
         storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).map_err(err)
     }
@@ -1298,6 +1419,9 @@ struct ImportSnapshot {
 thread_local! {
     /// Lets tests interrupt an import after the active pointer was saved.
     static IMPORT_FAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Simulates an abrupt process death between individual import writes:
+    /// 1 after `host.json`, 2 after the descriptor, 3 after `registry.json`.
+    static IMPORT_CRASH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
@@ -1648,6 +1772,83 @@ async fn import_legacy_gui(app: State<'_, App>, source: String) -> Result<import
     Ok(report)
 }
 
+/// Safe host context for a diagnostic report. It matches the fields the issue
+/// templates ask for without paths, usernames, logs or save contents.
+fn diagnostic_context(state: &Engine) -> serde_json::Value {
+    let os_release = fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let os_field = |key: &str| {
+        os_release.lines().find_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            (name == key).then(|| value.trim().trim_matches('"').to_owned())
+        })
+    };
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease")
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let available = |id: &str| {
+        state
+            .capabilities
+            .get(id)
+            .is_some_and(|item| item.available)
+    };
+    let session = if available(capabilities::WAYLAND) {
+        "wayland"
+    } else if available(capabilities::X11) {
+        "x11"
+    } else {
+        "unknown"
+    };
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .map(|value| value.chars().take(80).collect::<String>());
+    let capabilities: Vec<_> = state
+        .capabilities
+        .items()
+        .iter()
+        .map(|item| {
+            serde_json::json!({
+                "id": item.id,
+                "available": item.available,
+            })
+        })
+        .collect();
+    let runtime = state.adapter(&state.prefs.selected).ok().map(|runtime| {
+        serde_json::json!({
+            "id": runtime.id,
+            "name": runtime.name,
+            "revision": runtime.revision,
+            "version": runtime.version,
+            "trust": runtime.trust,
+            "origin": runtime.origin,
+            "distribution": runtime.distribution,
+        })
+    });
+    serde_json::json!({
+        "launcher": {
+            "version": launcher_update::INSTALLED,
+            "dataVersion": data_migration::DATA_VERSION,
+            "execution": state.execution,
+        },
+        "host": {
+            "os": os_field("PRETTY_NAME").or_else(|| os_field("NAME")),
+            "osId": os_field("ID"),
+            "kernel": kernel,
+            "arch": std::env::consts::ARCH,
+            "session": session,
+            "desktop": desktop,
+            "gpu": state.gpu.as_ref().map(|gpu| serde_json::json!({
+                "name": gpu.name,
+                "vendor": format!("{:?}", gpu.vendor),
+                "driver": gpu.driver,
+            })),
+        },
+        "capabilities": capabilities,
+        "runtime": runtime,
+    })
+}
+
 #[tauri::command]
 fn diagnostic_preview(app: State<'_, App>, id: String) -> Result<serde_json::Value> {
     let state = engine(&app)?;
@@ -1657,7 +1858,11 @@ fn diagnostic_preview(app: State<'_, App>, id: String) -> Result<serde_json::Val
         .iter()
         .find(|summary| summary.id == id && storage::id(&id))
         .ok_or("Unknown completed session")?;
-    let mut report = serde_json::json!({ "version": 1, "session": session });
+    let mut report = serde_json::json!({
+        "version": 2,
+        "context": diagnostic_context(&state),
+        "session": session,
+    });
     redact_report(&mut report, &state.home, &state.runtime_roots);
     Ok(report)
 }
@@ -1670,6 +1875,7 @@ fn diagnostic_preview(app: State<'_, App>, id: String) -> Result<serde_json::Val
 /// longer path partially exposed.
 fn redact_report(value: &mut serde_json::Value, home: &Path, roots: &[PathBuf]) {
     let mut literals: Vec<(String, String)> = Vec::new();
+    let uid = unsafe { libc::getuid() }.to_string();
     let mut add = |secret: String, replacement: &str| {
         let secret = secret.trim().to_owned();
         if secret.len() >= 2 && !literals.iter().any(|(existing, _)| existing == &secret) {
@@ -1692,16 +1898,40 @@ fn redact_report(value: &mut serde_json::Value, home: &Path, roots: &[PathBuf]) 
     } else if let Ok(host) = fs::read_to_string("/etc/hostname") {
         add(host.trim().to_owned(), "<host>");
     }
-    add(unsafe { libc::getuid() }.to_string(), "<uid>");
-
     // Longest secrets first so /home/user/Games is replaced before "user".
     literals.sort_by_key(|(secret, _)| std::cmp::Reverse(secret.len()));
 
-    redact_value(value, &literals);
+    redact_value(value, &literals, &uid);
+}
+
+/// Replaces a standalone token. A numeric UID must not be rewritten inside a
+/// digest, revision or version such as `3f1000ab`.
+fn replace_token(text: &mut String, token: &str, replacement: &str) {
+    if token.is_empty() {
+        return;
+    }
+    let current = std::mem::take(text);
+    let mut rest = current.as_str();
+    let mut out = String::with_capacity(current.len());
+    while let Some(index) = rest.find(token) {
+        let before = rest[..index].chars().next_back();
+        let after = rest[index + token.len()..].chars().next();
+        out.push_str(&rest[..index]);
+        if before.is_none_or(|c| !c.is_ascii_alphanumeric())
+            && after.is_none_or(|c| !c.is_ascii_alphanumeric())
+        {
+            out.push_str(replacement);
+        } else {
+            out.push_str(token);
+        }
+        rest = &rest[index + token.len()..];
+    }
+    out.push_str(rest);
+    *text = out;
 }
 
 /// Pure recursive redaction over already-resolved literal secrets.
-fn redact_value(value: &mut serde_json::Value, literals: &[(String, String)]) {
+fn redact_value(value: &mut serde_json::Value, literals: &[(String, String)], uid: &str) {
     const SENSITIVE_KEYS: &[&str] = &[
         "env",
         "environment",
@@ -1724,19 +1954,21 @@ fn redact_value(value: &mut serde_json::Value, literals: &[(String, String)]) {
                     *text = text.replace(secret, replacement);
                 }
             }
+            replace_token(text, uid, "<uid>");
         }
         serde_json::Value::Array(items) => items
             .iter_mut()
-            .for_each(|item| redact_value(item, literals)),
+            .for_each(|item| redact_value(item, literals, uid)),
         serde_json::Value::Object(map) => {
             for (key, item) in map.iter_mut() {
+                let lower = key.to_ascii_lowercase();
                 let sensitive = SENSITIVE_KEYS
                     .iter()
-                    .any(|name| key.eq_ignore_ascii_case(name));
+                    .any(|name| lower == *name || lower.ends_with(name) || lower.contains(name));
                 if sensitive && !item.is_null() {
                     *item = serde_json::json!("[redacted]");
                 } else {
-                    redact_value(item, literals);
+                    redact_value(item, literals, uid);
                 }
             }
         }
@@ -1746,8 +1978,9 @@ fn redact_value(value: &mut serde_json::Value, literals: &[(String, String)]) {
 
 #[cfg(test)]
 mod redaction_tests {
-    use super::redact_value;
+    use super::{redact_report, redact_value, replace_token};
     use serde_json::json;
+    use std::path::Path;
 
     #[test]
     fn redacts_paths_user_host_uid_and_sensitive_keys() {
@@ -1757,24 +1990,53 @@ mod redaction_tests {
             "home": "/home/alice/.local/share/vi-launcher",
             "note": "user alice on host workstation uid 1000",
             "env": { "PATH": "/usr/bin", "TOKEN": "abc123" },
-            "nested": { "password": "hunter2", "ok": "/home/alice/Games/x" }
+            "nested": { "password": "hunter2", "ok": "/home/alice/Games/x", "proxyToken": "secret" }
         });
         let literals = vec![
             ("/home/alice/Games".to_owned(), "<runtime-root>".to_owned()),
             ("/home/alice".to_owned(), "~".to_owned()),
             ("alice".to_owned(), "<user>".to_owned()),
             ("workstation".to_owned(), "<host>".to_owned()),
-            ("1000".to_owned(), "<uid>".to_owned()),
         ];
-        redact_value(&mut report, &literals);
+        redact_value(&mut report, &literals, "1000");
         let text = report.to_string();
         assert!(!text.contains("/home/alice"), "home path leaked: {text}");
         assert!(!text.contains("alice"), "username leaked: {text}");
         assert!(!text.contains("workstation"), "hostname leaked: {text}");
         assert!(!text.contains("1000"), "uid leaked: {text}");
         assert!(!text.contains("hunter2") && !text.contains("abc123"));
+        assert!(!text.contains("secret"), "compound key leaked: {text}");
         assert!(text.contains("<runtime-root>"));
         assert!(text.contains("[redacted]"));
+    }
+
+    #[test]
+    fn a_uid_shaped_substring_inside_a_revision_is_preserved() {
+        let mut text = "revision 3f1000ab uid 1000".to_owned();
+        replace_token(&mut text, "1000", "<uid>");
+        assert_eq!(text, "revision 3f1000ab uid <uid>");
+    }
+
+    #[test]
+    fn the_real_redactor_removes_the_home_path_and_runtime_roots() {
+        let mut report = json!({
+            "version": 2,
+            "session": {
+                "runtime": "fixture",
+                "revision": "3f1000ab",
+                "explanation": "Failed while reading /home/player/Games/fixture/saves"
+            },
+            "context": { "host": { "kernel": "6.12.0" } }
+        });
+        redact_report(
+            &mut report,
+            Path::new("/home/player"),
+            &[Path::new("/home/player/Games").to_path_buf()],
+        );
+        let text = report.to_string();
+        assert!(!text.contains("/home/player"), "{text}");
+        assert!(text.contains("3f1000ab"), "revision mangled: {text}");
+        assert!(text.contains("<runtime-root>"), "{text}");
     }
 }
 
@@ -2428,8 +2690,13 @@ fn export_report(app: State<'_, App>, id: String) -> Result<String> {
     let exports = state.data.join("reports");
     storage::private_dir(&exports).map_err(err)?;
     let path = exports.join(format!("session-{id}.json"));
-    // Only typed launcher metadata goes into the export. Logs, env and saves stay local.
-    let mut report = serde_json::json!({ "version": 1, "session": session });
+    // Only typed launcher metadata and safe host facts go into the export.
+    // Logs, environment variables and saves stay local.
+    let mut report = serde_json::json!({
+        "version": 2,
+        "context": diagnostic_context(&state),
+        "session": session,
+    });
     redact_report(&mut report, &state.home, &state.runtime_roots);
     storage::write_json(&path, &report).map_err(err)?;
     Ok(path.display().to_string())
@@ -3170,6 +3437,28 @@ mod tests {
             AppPaths::from_roots(home.join("config"), data),
             mock,
         )
+    }
+
+    #[test]
+    fn diagnostic_context_carries_host_facts_without_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_engine(root.path(), root.path().join("data"), true).unwrap();
+        let context = diagnostic_context(&state);
+        assert_eq!(
+            context["launcher"]["version"],
+            serde_json::json!(launcher_update::INSTALLED)
+        );
+        assert!(context["host"]["arch"].is_string());
+        assert!(context["host"]["kernel"].is_string());
+        assert!(
+            context["capabilities"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        );
+        assert!(
+            !context.to_string().contains(root.path().to_str().unwrap()),
+            "the context leaked a path"
+        );
     }
 
     #[test]
@@ -4079,6 +4368,72 @@ mod tests {
         assert!(state.registry.state().active.is_empty());
         // The same folder imports normally afterwards.
         assert_eq!(state.import_runtime(&library, None).unwrap(), adapter.id);
+    }
+
+    #[test]
+    fn a_process_interruption_between_import_writes_is_recovered_on_start() {
+        for crash in [1u8, 2, 3] {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().join("home");
+            fs::create_dir_all(&home).unwrap();
+            let configured = home.join("Games");
+            let external = root.path().join("external-fixture");
+            fs::create_dir_all(&configured).unwrap();
+            write_import_fixture(&external, "crash-runtime", "Crash");
+            fs::create_dir_all(home.join("config")).unwrap();
+            let host = home.join("config/host.json");
+            fs::write(
+                &host,
+                format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
+            )
+            .unwrap();
+            let data = root.path().join("data");
+            let mut state = test_engine(&home, data.clone(), false).unwrap();
+            // Startup migration may normalise the file; compare against that state.
+            let host_before = fs::read_to_string(&host).unwrap();
+            let registry = data.join("registry.json");
+            let registry_before = fs::read(&registry).ok();
+
+            IMPORT_CRASH.with(|fault| fault.set(crash));
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                state.import_runtime(&external, None)
+            }));
+            IMPORT_CRASH.with(|fault| fault.set(0));
+            assert!(outcome.is_err(), "crash point {crash} did not interrupt");
+            assert!(
+                data.join(import_journal::DOCUMENT).is_file(),
+                "crash point {crash} left no journal"
+            );
+
+            // Simulated process death: dropping the engine releases its locks.
+            drop(state);
+            let mut restarted = test_engine(&home, data.clone(), false).unwrap();
+            let notice = restarted.status.notice.clone().unwrap_or_default();
+            assert!(
+                notice.contains("interrupted runtime import"),
+                "crash point {crash}: {notice}"
+            );
+            assert_eq!(fs::read_to_string(&host).unwrap(), host_before, "{crash}");
+            assert_eq!(fs::read(&registry).ok(), registry_before, "{crash}");
+            assert!(
+                !home.join("config/runtimes/crash-runtime.json").exists(),
+                "crash point {crash} left the descriptor"
+            );
+            assert!(
+                !restarted
+                    .registry
+                    .state()
+                    .active
+                    .contains_key("crash-runtime")
+            );
+            assert!(!restarted.runtime_roots.iter().any(|root| root == &external));
+            assert!(!data.join(import_journal::DOCUMENT).exists());
+            // Recovery leaves the folder importable.
+            assert_eq!(
+                restarted.import_runtime(&external, None).unwrap(),
+                "crash-runtime"
+            );
+        }
     }
 
     #[test]

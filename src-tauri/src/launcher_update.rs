@@ -376,10 +376,18 @@ pub struct View {
 }
 
 pub fn view(state: &State, installed: &Version, installed_text: &str, now: u64) -> View {
-    let available = state
-        .latest
-        .clone()
-        .filter(|release| Version::parse(&release.tag).is_some_and(|v| &v > installed));
+    let channel = state.channel(installed);
+    // Re-check the cached release against the current channel. The cache is a
+    // local document that another program (or an older/newer build) could have
+    // changed; a stable-channel user must never be shown a pre-release because
+    // of a stale or edited cache.
+    let available = state.latest.clone().filter(|release| {
+        let Some(version) = Version::parse(&release.tag) else {
+            return false;
+        };
+        let prerelease = release.prerelease || version.is_prerelease();
+        (channel == Channel::Prerelease || !prerelease) && version > *installed
+    });
     let hidden = available.as_ref().and_then(|release| {
         if state.dismissed.as_deref() == Some(release.version.as_str()) {
             Some("dismissed")
@@ -776,6 +784,28 @@ mod tests {
         let upgraded = view(&state, &v("0.6.0"), "0.6.0", 102);
         assert!(upgraded.available.is_none());
         assert_eq!(upgraded.status, Status::UpToDate);
+    }
+
+    #[test]
+    fn a_cached_prerelease_is_never_offered_on_the_stable_channel() {
+        let installed = v("0.5.0");
+        let mut parsed = parse_releases(&body(&[release("v0.6.0-beta.1", true)])).unwrap();
+        let mut state = State {
+            latest: Some(parsed.remove(0).1),
+            channel: Some(Channel::Stable),
+            ..State::default()
+        };
+        let stable = view(&state, &installed, "0.5.0", 2);
+        assert!(stable.available.is_none(), "{stable:?}");
+        state.channel = Some(Channel::Prerelease);
+        let prerelease = view(&state, &installed, "0.5.0", 2);
+        assert_eq!(
+            prerelease
+                .available
+                .as_ref()
+                .map(|release| release.tag.as_str()),
+            Some("v0.6.0-beta.1")
+        );
     }
 
     #[test]
