@@ -830,6 +830,19 @@ mod tests {
     }
 
     #[test]
+    fn a_state_that_cannot_be_saved_reports_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = State::default();
+        let error = state.save(&dir.path().join("missing/dir")).unwrap_err();
+        assert!(
+            error.contains("Cannot remember the update choice"),
+            "{error}"
+        );
+        // Failing to save never changes what was loaded.
+        assert!(!State::load(&dir.path().join("missing/dir")).auto_check);
+    }
+
+    #[test]
     fn state_survives_a_restart_and_bad_files_restore_safe_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = State::default();
@@ -919,6 +932,47 @@ mod tests {
         assert!(
             error.contains("Checking for launcher updates") && error.contains("curl"),
             "{error}"
+        );
+    }
+
+    /// Live check against the real official repository. Ignored by default so
+    /// CI stays offline: `cargo test live_official -- --ignored`.
+    #[test]
+    #[ignore = "contacts api.github.com"]
+    fn live_official_release_list_is_parsed_and_compared() {
+        let tools = Tools::default();
+        let body = fetch(&tools).expect("the official release list should be reachable");
+        let releases = parse_releases(&body).expect("the live answer should parse");
+        assert!(
+            releases
+                .iter()
+                .any(|(_, r)| r.tag == "v0.5.0-alpha.2" && r.prerelease),
+            "alpha.2 must be listed as a pre-release"
+        );
+        for (_, release) in &releases {
+            assert!(is_official_link(&release.page_url), "{}", release.page_url);
+            assert!(release.assets.iter().all(|a| is_official_link(&a.url)));
+        }
+        let mut state = State::default();
+        // The installed alpha.2 is the newest release on the pre-release channel.
+        state.set_preferences(false, Some(Channel::Prerelease));
+        apply_check(&mut state, &v("0.5.0-alpha.2"), 1, Ok(body.clone())).unwrap();
+        println!(
+            "newest on pre-release channel after alpha.2: {:?}",
+            state.latest.as_ref().map(|r| &r.tag)
+        );
+        // From alpha.1 the same data must announce a newer release.
+        let mut older = State::default();
+        older.set_preferences(false, Some(Channel::Prerelease));
+        apply_check(&mut older, &v("0.5.0-alpha.1"), 1, Ok(body.clone())).unwrap();
+        assert!(older.latest.is_some(), "alpha.1 must see a newer release");
+        // The stable channel has no final release yet.
+        let mut stable = State::default();
+        stable.set_preferences(false, Some(Channel::Stable));
+        apply_check(&mut stable, &v("0.5.0-alpha.1"), 1, Ok(body)).unwrap();
+        println!(
+            "stable channel from alpha.1: {:?}",
+            stable.latest.as_ref().map(|r| &r.tag)
         );
     }
 
