@@ -3834,11 +3834,7 @@ mod tests {
     }
 
     /// Runs `import` with the injected fault enabled and returns the error.
-    fn import_with_fault(
-        state: &mut Engine,
-        folder: &Path,
-        descriptor: Option<&Path>,
-    ) -> String {
+    fn import_with_fault(state: &mut Engine, folder: &Path, descriptor: Option<&Path>) -> String {
         IMPORT_FAULT.with(|fault| fault.set(true));
         let result = state.import_runtime(folder, descriptor);
         IMPORT_FAULT.with(|fault| fault.set(false));
@@ -3878,12 +3874,14 @@ mod tests {
         assert!(!error.contains("could not be fully restored"), "{error}");
         assert_eq!(fs::read_to_string(&host).unwrap(), host_text);
         assert_eq!(fs::read(&registry).unwrap(), registry_before);
+        assert!(!home.join("config/runtimes/pointer-runtime.json").exists());
         assert!(
-            !home
-                .join("config/runtimes/pointer-runtime.json")
-                .exists()
+            !state
+                .registry
+                .state()
+                .active
+                .contains_key("pointer-runtime")
         );
-        assert!(!state.registry.state().active.contains_key("pointer-runtime"));
         assert!(!state.runtime_roots.iter().any(|root| root == &external));
     }
 

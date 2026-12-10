@@ -129,14 +129,17 @@ fn acquire_candidates(candidates: Vec<Candidate>, private: Option<PathBuf>) -> i
 /// Acquires the session lock, the conventional logind lock when present, the
 /// stable per-user fallback and a lock in the user's private data directory.
 ///
-/// A predictable directory under the temporary directory that another user
-/// pre-created is skipped instead of blocking every launch. A session or
-/// logind directory that is unsafe still fails closed, as does contention.
+/// The predictable directory under the temporary directory is skipped when
+/// another user pre-created it, instead of blocking every launch. The session
+/// directory (which falls back to the user's private data directory when
+/// logind is absent) and the logind directory that are unsafe still fail
+/// closed, as does contention.
 pub fn acquire(runtime: &Path) -> io::Result<Lease> {
-    let temp = std::env::temp_dir();
     let mut candidates = vec![
+        // The session directory is also used for sockets and runtime locks, so
+        // an unsafe one is never ignored.
         Candidate {
-            skippable: runtime.starts_with(&temp),
+            skippable: false,
             directory: runtime.to_path_buf(),
         },
         Candidate {

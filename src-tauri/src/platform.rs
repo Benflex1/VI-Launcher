@@ -51,21 +51,26 @@ pub fn data_home(home: &Path) -> PathBuf {
 
 /// Per-user runtime directory for sockets and locks. Uses `XDG_RUNTIME_DIR`
 /// when set and an existing `/run/user/<uid>` otherwise. A session without
-/// either (no logind) falls back to a private directory below the platform temp
-/// directory so standard execution still has a coordination lock.
+/// either (no logind) falls back to a directory inside the user's own data
+/// directory, which no other user can pre-create. Only when no home directory
+/// is known does it use a predictable path below the platform temp directory.
 pub fn runtime_dir(uid: u32) -> PathBuf {
     resolve_dir(env_dir("XDG_RUNTIME_DIR"), || {
         if cfg!(unix) {
             let run = PathBuf::from(format!("/run/user/{uid}"));
-            if run.is_dir() {
-                run
-            } else {
-                std::env::temp_dir().join(format!("vi-launcher-{uid}"))
-            }
+            runtime_fallback(uid, run.is_dir().then_some(run), home_dir().as_deref())
         } else {
             std::env::temp_dir()
         }
     })
+}
+
+fn runtime_fallback(uid: u32, logind: Option<PathBuf>, home: Option<&Path>) -> PathBuf {
+    match (logind, home) {
+        (Some(run), _) => run,
+        (None, Some(home)) => data_home(home).join(APP_DIR).join("run"),
+        (None, None) => std::env::temp_dir().join(format!("vi-launcher-{uid}")),
+    }
 }
 
 #[cfg(unix)]
@@ -133,6 +138,19 @@ mod tests {
         assert!(!fallback_bin_dirs().is_empty());
         let joined = std::env::join_paths(fallback_bin_dirs()).unwrap();
         assert!(joined.to_string_lossy().contains(':') || cfg!(windows));
+    }
+
+    #[test]
+    fn a_session_without_logind_uses_the_private_data_directory() {
+        let home = Path::new("/home/player");
+        let fallback = runtime_fallback(1000, None, Some(home));
+        assert!(fallback.starts_with(data_home(home)));
+        assert!(fallback.ends_with("vi-launcher/run"));
+        assert_eq!(
+            runtime_fallback(1000, Some("/run/user/1000".into()), Some(home)),
+            PathBuf::from("/run/user/1000")
+        );
+        assert!(runtime_fallback(1000, None, None).ends_with("vi-launcher-1000"));
     }
 
     #[test]

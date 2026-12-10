@@ -89,7 +89,9 @@ folder field.
   predictable `$TMPDIR/vi-launcher-<uid>` directory was created by someone else
   or has unsafe permissions, the launcher ignores it (it prints one notice to
   stderr) and relies on the other locks, so it no longer blocks launching.
-  You can remove that directory when it is not a legitimate lock. An unsafe
+  You can remove that directory when it is not a legitimate lock. Without a
+  logind session directory the launcher uses `$XDG_DATA_HOME/vi-launcher/run`
+  instead of a path in `$TMPDIR`. An unsafe
   session or logind directory still fails closed. Otherwise close any terminal
   gameplay or benchmark command that holds the lock.
 - "Cannot acquire the launcher instance lock" means another VI Launcher process

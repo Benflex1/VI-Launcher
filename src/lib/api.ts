@@ -234,6 +234,7 @@ export type Upstream = {
   changes: { sha: string; message: string; date: string }[]
   releases: { tag: string; title: string; notes: string; date: string }[]
   releaseError: string | null
+  changeError: string | null
 }
 export type Staged = { revision: string; sha256: string; location: string; workspace: string | null; built: boolean }
 export type Candidate = { revision: string; sha256: string; bytes: number; eligible: boolean }

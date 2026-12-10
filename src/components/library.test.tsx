@@ -76,12 +76,30 @@ describe('Updates developer-only visibility', () => {
       changes: [{ sha: 'abc1234567890', date: '2026-12-01T00:00:00Z', message: 'Fix a thing' }],
       releases: [],
       releaseError: '',
+      changeError: null,
     })
     render(<UpdatesPage runtime={runtime} mock={false} devTools={false} pending={false} run={run} onActivate={vi.fn()} />)
 
     await userEvent.click(await screen.findByRole('button', { name: 'Check upstream' }))
     expect(check).toHaveBeenCalledWith(runtime.id)
     expect(await screen.findByText(/Fix a thing/)).toBeInTheDocument()
+  })
+
+  it('shows an unavailable upstream project as one readable message', async () => {
+    vi.spyOn(api, 'managedVersions').mockResolvedValue([])
+    vi.spyOn(api, 'staged').mockResolvedValue([])
+    vi.spyOn(api, 'check').mockResolvedValue({
+      repo: 'upstream/project',
+      changes: [],
+      releases: [],
+      releaseError: null,
+      changeError: 'api.github.com reports that this repository or release no longer exists or is private (HTTP 404).',
+    })
+    render(<UpdatesPage runtime={runtime} mock={false} devTools={false} pending={false} run={run} onActivate={vi.fn()} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Check upstream' }))
+    expect(await screen.findByText(/no longer exists or is private/)).toBeInTheDocument()
+    expect(screen.queryByText('No upstream commits returned')).not.toBeInTheDocument()
   })
 
   it('shows the developer workflow when development tools are enabled', async () => {

@@ -501,6 +501,7 @@ export function UpdatesPage({ runtime, mock, devTools, pending, run, onActivate 
         </div>}
       </div>
       {!upstream && <Empty title="No upstream check yet" />}
+      {upstream?.changeError && <Notice error>{upstream.changeError}</Notice>}
       {upstream?.changes.map(change => {
         const [title, ...body] = change.message.split('\n')
         return <div key={change.sha} className="flat-row">
@@ -516,7 +517,7 @@ export function UpdatesPage({ runtime, mock, devTools, pending, run, onActivate 
           })}><Download /> Download source</Button>}
         </div>
       })}
-      {upstream && !upstream.changes.length && <Empty title="No upstream commits returned" />}
+      {upstream && !upstream.changes.length && !upstream.changeError && <Empty title="No upstream commits returned" />}
     </section>
     {upstream && <section className="panel padded">
       <div className="section-title"><h2>Releases</h2></div>

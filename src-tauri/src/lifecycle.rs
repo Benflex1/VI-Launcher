@@ -972,7 +972,9 @@ mod tests {
     fn a_genuine_release_asset_and_checksum_are_accepted() {
         let a = asset(
             "https://github.com/owner/runtime/releases/download/v1.2.3/runtime-linux.tar.gz",
-            Some("https://github.com/owner/runtime/releases/download/v1.2.3/runtime-linux.tar.gz.sha256"),
+            Some(
+                "https://github.com/owner/runtime/releases/download/v1.2.3/runtime-linux.tar.gz.sha256",
+            ),
         );
         assert!(validate_download_source(REPO, &a).is_ok());
         // GitHub treats repository names case-insensitively.
