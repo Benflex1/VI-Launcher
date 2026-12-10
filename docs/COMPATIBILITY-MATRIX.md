@@ -43,7 +43,7 @@ Use one row per distribution/session/runtime combination.
 ## Known environment constraints
 
 - Linux x86_64 only. There is no Windows, macOS or ARM build in this alpha.
-- The AppImage is built on Ubuntu 22.04 (glibc 2.35) and needs a reasonably
+- The AppImage is built in a pinned Ubuntu 22.04 container (glibc 2.35) and needs a reasonably
   current Mesa/Proton stack for the runtime itself.
 - The launcher does not ship runtimes, game files or shaders; results depend on
   the imported runtime and the host graphics stack.

@@ -18,7 +18,7 @@ chmod +x vi-launcher-0.5.0-alpha.2-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
-`--appimage-extract-and-run`. The AppImage is built on Ubuntu 22.04 (glibc 2.35
+`--appimage-extract-and-run`. The AppImage is built in a pinned Ubuntu 22.04 container (glibc 2.35
 baseline) and bundles GTK/WebKit libraries, but it still needs the host's normal
 GTK 3 runtime dependencies: X11 or Wayland client libraries, OpenGL/EGL/GBM,
 fontconfig, freetype, harfbuzz, fribidi, expat, xcb and the graphics driver. It

@@ -57,19 +57,16 @@ and remain open here until a beta release ships them.
 
 ## Release pipeline
 
-- The AppImage job builds on `ubuntu-22.04` to keep the glibc 2.35 baseline.
-  Those runners are deprecated (2026-09-17) and retire 2027-04-17. **beta:**
-  move to a pinned glibc 2.35 container before that date.
+- The AppImage job runs on `ubuntu-24.04` inside a digest-pinned `ubuntu:22.04`
+  container, so the glibc 2.35 baseline no longer depends on the retiring
+  `ubuntu-22.04` runner image. The container digest must be refreshed
+  deliberately (security updates arrive via `apt` at build time).
 - The Arch package builds in `archlinux:latest` with `pacman -Syu`, so package
   contents are not bit-reproducible.
-- Action pins are full SHAs but currently target Node 20 action releases; a
-  future forced Node 24 runtime change is a maintenance risk. **beta:** move to
-  the current major versions and re-pin.
+- Action pins are full SHAs at current Node 24-era major versions; review them each release.
 - The release workflow retains artifacts for 90 days. Publishing the retained
   attested bytes is a manual, owner-approved step; rebuilding locally produces
   unattested files that must not be published in their place.
-- CI does not run `shellcheck`; `docs/v0.5.0-release-readiness.md` still lists it
-  as a manual gate.
 
 ## Platform observations
 
