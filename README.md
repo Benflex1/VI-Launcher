@@ -38,7 +38,7 @@
 
 ## Why VI Launcher
 
-- **Import-first by design.** Point the launcher at an existing runtime folder. Importing does not move or execute its files, and nothing is bundled or redistributed.
+- **Import-first by design.** Point the launcher at an existing runtime folder. Supported reviewed layouts are recognised automatically from the folder or its installation root; other builds use a `vi-runtime.json` descriptor. Importing does not move or execute its files, and nothing is bundled or redistributed.
 - **Isolation per runtime.** Multiple installations can coexist with separate graphics settings and save profiles.
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
@@ -47,7 +47,7 @@
 
 ## Features
 
-- Runtime discovery across configurable folders, in-place import and multiple installations per runtime.
+- Runtime discovery across configurable folders, in-place import, automatic recognition of supported reviewed layouts and multiple installations per runtime.
 - Per-runtime graphics presets, advanced options and hardware-aware recommendations.
 - Session history, standalone telemetry/benchmark import and privacy-safe report export.
 - Save backup, restore, migration, retention and disk-usage controls.
@@ -80,7 +80,8 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | --- | --- |
 | **CNF** with a matching reviewed descriptor | Discovery/import; reviewed integrity pins are checked before launch |
 | **VIctory-xmem** with a matching reviewed descriptor | Discovery/import; reviewed integrity pins are checked before launch |
-| **Other builds or no descriptor** | Import in place. The build remains user-supplied; launch only code you trust. |
+| **Supported reviewed layout without a descriptor** | The folder or its installation root is recognised on import; nothing is executed and reviewed pins still apply |
+| **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **Upstream release pages** | Reference and **Import-only** unless the runtime declares a verified native install contract |
 | **VIctory Flatpak layouts** | Import-only |
 

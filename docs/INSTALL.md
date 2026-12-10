@@ -89,7 +89,9 @@ tooling and timestamps; compare the published SHA-256 instead.
 1. The setup screen detects available hardware, runtimes and dependencies. It
    can be skipped and revisited in Settings.
 2. Add or confirm your runtime folder. Existing installations can be imported in
-   place; nothing is moved or executed during import.
+   place; nothing is moved or executed during import. Supported reviewed layouts
+   are recognised from the selected folder or its installation root. For any
+   other build, place a `vi-runtime.json` descriptor in the folder and select it.
 3. Select a runtime, review its graphics settings and choose Save.
 4. Play starts a supervised session. Saves are backed up before launch when the
    runtime's save profile is configured.

@@ -13,8 +13,13 @@
 
 ## Import fails
 
-- Choose an absolute path to an existing folder. The folder must contain the
-  wrapper or executable named by its `vi-runtime.json`.
+- Choose an absolute path to an existing folder. Supported reviewed layouts are
+  recognised when the selected folder or one of its parent folders contains the
+  descriptor's wrapper and executable. The launcher registers that installation
+  root and still checks the reviewed hashes.
+- If no supported layout is recognised, add a `vi-runtime.json` descriptor to
+  the folder. It must name a wrapper or executable that exists below that
+  folder.
 - A descriptor with `..`, absolute paths or a reserved environment variable
   (for example `LD_PRELOAD`, `PATH` or `HOME`) is rejected. This is intentional:
   runtime descriptors are data, not a way to change the launcher's environment.
@@ -89,6 +94,15 @@ That is expected unless the runtime declares a verified native install contract.
 The UI shows the upstream release for reference and disables automatic install;
 use an existing imported build instead. A checksum published upstream proves
 transport integrity, not that the runtime is safe.
+
+## Source build controls are missing
+
+Downloading source revisions, the offline build, candidate validation and the
+development benchmark/recording inventory are developer tooling. They are
+hidden in release builds. Upstream release and commit information remains
+visible. Set `VI_LAUNCHER_DEV=1` before starting the launcher only if you are
+working on descriptor development; imported runtimes are still launched with
+their reviewed pins.
 
 ## The tray icon is missing
 
