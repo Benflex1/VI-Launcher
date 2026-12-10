@@ -73,15 +73,19 @@ files in their place.
   real installations.
 - A real `ENOSPC` backup/restore test on a disposable 4 MiB tmpfs; live saves
   remained byte-identical.
-- CI-built alpha.2 AppImage verified against `SHA256SUMS` and GitHub
-  attestations, then used for clean-HOME/XDG first-run acceptance: missing-folder
-  creation, external runtime import under a path with spaces, onboarding finish
-  and reopen.
+- CI-built AppImage verified against `SHA256SUMS` and GitHub attestations, then
+  used for clean-HOME/XDG first-run acceptance: missing-folder creation,
+  onboarding finish and reopen. The external runtime import under a path with
+  spaces passed end to end on the prior CI AppImage; the new artifact's Wayland
+  desktop rejected synthetic typing, so that UI step was not repeated (the
+  import command and journal are covered by Rust tests).
 - CI-built Arch package installed and started in an isolated `archlinux:latest`
   container with a clean HOME; `--mock-smoke` passed.
-- A locally built branch AppImage opened a copy of alpha.2 data with no changes
-  to `host.json`, `registry.json`, `preferences.json`, `data-version.json` or the
+- A CI-built AppImage opened a copy of alpha.2 data with no changes to
+  `host.json`, `registry.json`, `preferences.json`, `data-version.json` or the
   imported descriptor.
+- Hosted push CI passed every job, and a five-job release candidate run built,
+  attested and re-verified the AppImage, Arch package and source tarball.
 
 ## Not verified
 
@@ -94,7 +98,8 @@ testers:
 - Independent compatibility reports across distributions, GPUs, sessions and
   desktops (B04).
 - Update-notification acceptance against a newer published beta; none exists yet.
-- Hosted CI and fresh attested artifacts for this branch's new commits.
+- A version bump to `0.5.0-alpha.3`, a tag and publication of the new artifacts;
+  the current CI artifacts are still labelled `0.5.0-alpha.2`.
 
 ## Upgrade notes
 
