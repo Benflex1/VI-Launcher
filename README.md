@@ -51,6 +51,7 @@
 - Per-runtime graphics presets, advanced options and hardware-aware recommendations.
 - Session history, standalone telemetry/benchmark import and privacy-safe report export.
 - Save backup, restore, migration, retention and disk-usage controls.
+- Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.
 - Portable AppImage, Arch package and deterministic source tarball.
 
@@ -117,6 +118,7 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 - [Release notes](docs/RELEASE-NOTES-v0.5.0-alpha.1.md)
 - [Roadmap](ROADMAP.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Persistent data and migration contract](docs/DATA-MIGRATION.md)
 - [Runtime integration checklist](docs/RUNTIME-INTEGRATION.md)
 - [Asset provenance](docs/ASSETS.md)
 - [Third-party notices](THIRD-PARTY-NOTICES.md)

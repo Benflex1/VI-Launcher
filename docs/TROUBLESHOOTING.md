@@ -11,6 +11,24 @@
 - Check that the folder is readable by your user. Do not move or edit a runtime
   while the launcher is scanning.
 
+## Launcher data could not be migrated
+
+- The launcher validates preferences, session history, the runtime registry,
+  archived-recording IDs, managed-version pointers and `host.json` before it
+  reads them. A malformed file or one written by a newer VI Launcher stops
+  startup and is left unchanged.
+- Read the error: it names the file and says whether it was not changed or was
+  restored from a backup.
+- Migration backups and a recovery journal live under
+  `${XDG_DATA_HOME:-~/.local/share}/vi-launcher/migrations/`. Do not delete them
+  while troubleshooting. Copy the required document from the most recent
+  `from-*-to-*` backup back into place only after confirming the file.
+- A newer schema error means this build is too old. Update VI Launcher instead
+  of editing `data-version.json` by hand.
+- Do not delete `preferences.json`, `sessions.json` or `registry.json` to
+  "start clean"; that discards settings, history or accepted-build decisions.
+  Move them aside only after making a copy.
+
 ## Import fails
 
 - Choose an absolute path to an existing folder. Supported reviewed layouts are
