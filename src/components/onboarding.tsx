@@ -132,7 +132,7 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
       </section>}
 
       {step === 'folders' && <section className="panel padded wizard-body">
-        <Row title="Game directory" description="Where game files such as GTA6-Build live. This is the folder the runtime launches; it can be separate from the runtime installation.">
+        <Row title="Game directory" description="Where the game build lives. The runtime's own instructions describe the folder layout it expects; it can be separate from the runtime installation.">
           <div className="wizard-paths">
             <div className="wizard-path-row">
               <PathField ariaLabel="Game directory" value={gameDir} onChange={setGameDir}

@@ -882,9 +882,10 @@ impl Adapter {
             recording_unsupported_options: recording.map_or(&[], |rec| &rec.unsupported_options),
             capture: self.capture
                 && real
-                && games
-                    .join("victory-xmem-build-97c995c/deps/mesa-inst-sqtt")
-                    .is_dir(),
+                && self
+                    .capture_driver
+                    .as_ref()
+                    .is_some_and(|driver| games.join(driver).is_dir()),
             benchmark: !real
                 || self
                     .task(crate::session::LaunchKind::Benchmark)

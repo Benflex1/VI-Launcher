@@ -71,6 +71,7 @@ export type Runtime = {
 export type Setup = {
   version: number
   mock: boolean
+  devTools: boolean
   prefs: { selected: string; previous: string | null; settings: Record<string, Settings> }
   runtimes: Runtime[]
   installations: Installation[]
