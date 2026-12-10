@@ -19,3 +19,4 @@ qa/layout-results.json
 
 # Generated release-candidate artifacts
 release-artifacts/
+.commandcode/
