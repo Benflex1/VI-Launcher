@@ -12,6 +12,10 @@ recorded here with its author, source and license before it is merged.
 | `packaging/linux/vi-launcher.svg` | Desktop icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `docs/screenshots/**` | Documentation | Screenshots of this application | Project documentation | OK (contains only the launcher UI) |
 | `docs/assets/social-preview.png` | Repository social preview | Benflex; AI-generated promotional banner for this project, incorporating the VI Launcher logo and application UI | MPL-2.0 | Owner-approved; AI-generated for this project |
+| `docs/assets/portwatch-banner.png` | PortWatch promotional banner | Benflex; AI-generated approved social preview extended to 1280×720 with an 80px top safe area | MPL-2.0 | Owner-approved derivative |
+| `docs/assets/portwatch-play-16x9.png` | PortWatch screenshot | VI Launcher Play screenshot, 16:9 framing with blurred side fill | Project documentation | OK |
+| `docs/assets/portwatch-runtimes-16x9.png` | PortWatch screenshot | VI Launcher Runtimes screenshot, 16:9 framing with blurred side fill | Project documentation | OK |
+| `docs/assets/portwatch-graphics-16x9.png` | PortWatch screenshot | VI Launcher Graphics screenshot, 16:9 framing with blurred side fill | Project documentation | OK |
 | Inter (via `@fontsource-variable/inter`) | Interface | The Inter Project Authors | OFL-1.1 | OK, notice in `THIRD-PARTY-NOTICES.md` |
 | Archivo (via `@fontsource-variable/archivo`) | Interface | The Archivo Project Authors | OFL-1.1 | OK, notice in `THIRD-PARTY-NOTICES.md` |
 | Yellowtail (via `@fontsource/yellowtail`) | Interface accent | Brian J. Bonislawsky, Astigmatic (AOETI) | Apache-2.0 | OK, notice in `THIRD-PARTY-NOTICES.md` |
@@ -36,6 +40,10 @@ audited third-party credits:
   the owner for this project. It incorporates the existing VI Launcher logo and
   a screenshot of the application; it is approved for repository and social
   preview use under MPL-2.0.
+- The PortWatch banner is an owner-approved 1280×720 derivative of that
+  AI-generated social preview, extended with a top safe area for platform
+  badges. The three 16:9 PortWatch images are application screenshots with
+  blurred side fill; no UI was cropped or distorted.
 - The owner released those assets under the same **MPL-2.0** license as the
   source code, so they may be redistributed with official artifacts and reused
   under that license.
