@@ -1,0 +1,8 @@
+{
+  "id": "100-fixture",
+  "profile": "cnf",
+  "created": 1700000000,
+  "reason": "Before session",
+  "inventory": { "files": 1, "bytes": 12 },
+  "digest": null
+}

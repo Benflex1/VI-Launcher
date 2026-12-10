@@ -79,6 +79,9 @@ pub struct Metrics {
     pub total_hitches: Option<u64>,
     #[serde(default)]
     pub sidecar: Option<telemetry::SidecarTotals>,
+    /// Unknown fields written by a newer launcher are preserved on rewrite.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -140,6 +143,116 @@ pub struct Summary {
     /// The performance power profile was held for this session.
     #[serde(default)]
     pub performance_profile: bool,
+    /// Unknown fields written by a newer launcher are preserved on rewrite.
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+/// Current session-history document schema. Schema 1 is the historical bare
+/// JSON array; schema 2 is a versioned object that can carry new fields.
+pub const SESSIONS_VERSION: u32 = 2;
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VersionedSessions {
+    version: u32,
+    sessions: Vec<Summary>,
+    #[serde(flatten, default)]
+    extra: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+pub struct SessionsDocument {
+    pub version: u32,
+    pub sessions: Vec<Summary>,
+    pub extra: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+/// Reads either the historical array or the versioned document. Missing files
+/// yield `None`; malformed or newer documents are errors and are never reset.
+pub fn read_sessions(path: &Path) -> Result<Option<SessionsDocument>, String> {
+    let value: serde_json::Value = match storage::json(path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(format!(
+                "Cannot read {}: {error}. The file was not changed.",
+                path.display()
+            ));
+        }
+    };
+    if value.is_array() {
+        let sessions: Vec<Summary> = serde_json::from_value(value).map_err(|error| {
+            format!(
+                "Invalid {}: {error}. The file was not changed.",
+                path.display()
+            )
+        })?;
+        return Ok(Some(SessionsDocument {
+            version: 1,
+            sessions,
+            extra: std::collections::BTreeMap::new(),
+        }));
+    }
+    if value.is_object() {
+        let document: VersionedSessions = serde_json::from_value(value).map_err(|error| {
+            format!(
+                "Invalid {}: {error}. The file was not changed.",
+                path.display()
+            )
+        })?;
+        if document.version == 0 {
+            return Err(format!(
+                "{} has no session-history version. The file was not changed.",
+                path.display()
+            ));
+        }
+        if document.version > SESSIONS_VERSION {
+            return Err(format!(
+                "{} uses session-history schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+                path.display(),
+                document.version,
+                SESSIONS_VERSION
+            ));
+        }
+        return Ok(Some(SessionsDocument {
+            version: document.version,
+            sessions: document.sessions,
+            extra: document.extra,
+        }));
+    }
+    Err(format!(
+        "{} is not a session-history document. The file was not changed.",
+        path.display()
+    ))
+}
+
+/// Writes the current versioned document, preserving unknown top-level fields
+/// from the existing file when it is readable.
+pub fn save_sessions(path: &Path, sessions: &[Summary]) -> io::Result<()> {
+    let extra = match read_sessions(path) {
+        Ok(Some(document)) => document.extra,
+        Ok(None) => std::collections::BTreeMap::new(),
+        Err(error) => return Err(io::Error::other(error)),
+    };
+    write_sessions_document(
+        path,
+        &SessionsDocument {
+            version: SESSIONS_VERSION,
+            sessions: sessions.to_vec(),
+            extra,
+        },
+    )
+}
+
+pub fn write_sessions_document(path: &Path, document: &SessionsDocument) -> io::Result<()> {
+    storage::write_json(
+        path,
+        &VersionedSessions {
+            version: SESSIONS_VERSION,
+            sessions: document.sessions.clone(),
+            extra: document.extra.clone(),
+        },
+    )
 }
 
 #[derive(Default)]
@@ -502,7 +615,7 @@ pub fn external_conflict(mock: bool, rules: &ProcessRules) -> Option<&'static st
 }
 
 pub struct RuntimeLease {
-    _shared: storage::Lock,
+    _shared: crate::coordination::Lease,
     legacy: Vec<(Family, storage::Lock)>,
 }
 
@@ -512,8 +625,12 @@ pub fn idle_locks(app: &Path, mock: bool, rules: &ProcessRules) -> Result<Runtim
     } else {
         runtime_dir()
     };
-    let shared = crate::coordination::acquire(&lock_root)
-        .map_err(|error| format!("Runtime coordination lock unavailable: {error}"))?;
+    let shared = if mock {
+        crate::coordination::acquire_with(&lock_root, None)
+    } else {
+        crate::coordination::acquire(&lock_root)
+    }
+    .map_err(|error| format!("Runtime coordination lock unavailable: {error}"))?;
     let mut legacy = vec![];
     if !mock {
         for family in [Family::Cnf, Family::Victory] {
@@ -1307,6 +1424,7 @@ impl Active {
                 has_trace: false,
                 has_log: false,
                 performance_profile: false,
+                extra: Default::default(),
             },
         })
     }
@@ -1973,6 +2091,7 @@ mod tests {
                 has_trace: false,
                 has_log: false,
                 performance_profile: false,
+                extra: Default::default(),
             },
             started: Instant::now(),
             stopping: None,
@@ -2239,5 +2358,50 @@ mod tests {
         assert_eq!(stream.metrics.real_fps, Some(62.5));
         assert_eq!(stream.metrics.generated_fps, Some(62.5));
         assert_eq!(stream.metrics.frame_ms, Some(16.0));
+    }
+
+    #[test]
+    fn session_documents_version_legacy_arrays_and_reject_newer_schemas() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("sessions.json");
+        fs::write(&path, b"[]").unwrap();
+        let legacy = read_sessions(&path).unwrap().unwrap();
+        assert_eq!(legacy.version, 1);
+        assert!(legacy.sessions.is_empty());
+
+        let newer = format!(r#"{{"version":{},"sessions":[]}}"#, SESSIONS_VERSION + 1);
+        fs::write(&path, &newer).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(
+            read_sessions(&path)
+                .err()
+                .unwrap()
+                .contains("supports up to")
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        fs::write(&path, b"{\"version\":2}").unwrap();
+        assert!(read_sessions(&path).is_err());
+        fs::write(&path, b"{ not json").unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(
+            read_sessions(&path)
+                .err()
+                .unwrap()
+                .contains("was not changed")
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        write_sessions_document(
+            &path,
+            &SessionsDocument {
+                version: SESSIONS_VERSION,
+                sessions: vec![],
+                extra: Default::default(),
+            },
+        )
+        .unwrap();
+        let saved: serde_json::Value = storage::json(&path).unwrap();
+        assert_eq!(saved["version"], serde_json::json!(SESSIONS_VERSION));
     }
 }
