@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "selected": "cnf-v117-amd",
+  "previous": null,
+  "approved": [],
+  "settings": {},
+  "snapshotLimit": 10,
+  "keepAwake": true,
+  "performanceProfile": false,
+  "watchdogEnabled": true,
+  "onboarded": true,
+  "futureField": { "keep": true }
+}

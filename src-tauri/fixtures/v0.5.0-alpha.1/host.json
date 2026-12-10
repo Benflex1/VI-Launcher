@@ -1,0 +1,5 @@
+{
+  "runtimeRoots": ["/srv/Games"],
+  "gameDirectory": "/srv/Games",
+  "execution": "standard"
+}

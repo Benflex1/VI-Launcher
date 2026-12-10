@@ -773,21 +773,59 @@ pub fn fetch_checksum(tools: &Tools, url: &str) -> Result<Option<String>, String
     Ok(token.map(str::to_owned))
 }
 
+/// Current active-version pointer schema. Files without a version are schema 1.
+pub const ACTIVE_VERSIONS_VERSION: u32 = 2;
+
 /// In-memory active-version pointer per runtime, persisted as JSON. This is
 /// the lifecycle view of activation; the registry remains the source of truth
 /// for discovered roots and trust.
-#[derive(Default, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct ActivePointers {
-    #[serde(default)]
+    #[serde(default = "legacy_active_versions")]
+    pub version: u32,
     pub active: BTreeMap<String, String>,
-    #[serde(default)]
     pub previous: BTreeMap<String, String>,
+    /// Unknown fields written by a newer launcher are preserved.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+fn legacy_active_versions() -> u32 {
+    1
+}
+
+impl Default for ActivePointers {
+    fn default() -> Self {
+        Self {
+            version: ACTIVE_VERSIONS_VERSION,
+            active: BTreeMap::new(),
+            previous: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }
+    }
 }
 
 impl ActivePointers {
-    pub fn load(path: &Path) -> Self {
-        crate::storage::json(path).unwrap_or_default()
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match crate::storage::json::<Self>(path) {
+            Ok(pointers) => {
+                if pointers.version > ACTIVE_VERSIONS_VERSION {
+                    return Err(format!(
+                        "{} uses active-version schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+                        path.display(),
+                        pointers.version,
+                        ACTIVE_VERSIONS_VERSION
+                    ));
+                }
+                Ok(pointers)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!(
+                "Cannot read {}: {error}. The file was not changed.",
+                path.display()
+            )),
+        }
     }
 
     pub fn activate(&mut self, id: &str, version: &str) {
@@ -808,7 +846,8 @@ impl ActivePointers {
         Some(previous)
     }
 
-    pub fn save(&self, path: &Path) -> Result<(), String> {
+    pub fn save(&mut self, path: &Path) -> Result<(), String> {
+        self.version = ACTIVE_VERSIONS_VERSION;
         if let Some(parent) = path.parent() {
             crate::storage::private_dir(parent).map_err(|e| e.to_string())?;
         }
@@ -938,6 +977,37 @@ mod tests {
         assert!(first.path.exists());
         // External save survived everything.
         assert_eq!(fs::read(&save).unwrap(), b"progress");
+    }
+
+    #[test]
+    fn active_version_pointers_are_versioned_and_never_silently_reset() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("active-versions.json");
+        fs::write(&path, r#"{"active":{},"previous":{},"future":true}"#).unwrap();
+        let mut pointers = ActivePointers::load(&path).unwrap();
+        assert_eq!(pointers.version, 1);
+        assert_eq!(pointers.extra["future"], serde_json::json!(true));
+        pointers.activate("fixture-runtime", "1.0.0");
+        pointers.save(&path).unwrap();
+        let saved: serde_json::Value = crate::storage::json(&path).unwrap();
+        assert_eq!(saved["version"], serde_json::json!(ACTIVE_VERSIONS_VERSION));
+        assert_eq!(saved["future"], serde_json::json!(true));
+
+        fs::write(&path, b"{ not json").unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(ActivePointers::load(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+
+        fs::write(
+            &path,
+            format!(r#"{{"version":{}}}"#, ACTIVE_VERSIONS_VERSION + 1),
+        )
+        .unwrap();
+        assert!(
+            ActivePointers::load(&path)
+                .unwrap_err()
+                .contains("supports up to")
+        );
     }
 
     #[test]

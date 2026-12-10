@@ -106,21 +106,33 @@ pub struct Accepted {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[serde(default, rename_all = "camelCase")]
 pub struct RegistryState {
+    #[serde(default = "legacy_registry_version")]
     pub version: u32,
     /// Active installation root per runtime ID.
     pub active: BTreeMap<String, PathBuf>,
     /// Remembered executable digest acceptance per runtime ID.
     pub accepted: BTreeMap<String, Accepted>,
+    /// Unknown top-level fields written by a newer launcher are preserved.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+/// Current registry schema.
+pub const REGISTRY_VERSION: u32 = 2;
+
+fn legacy_registry_version() -> u32 {
+    1
 }
 
 impl Default for RegistryState {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: REGISTRY_VERSION,
             active: BTreeMap::new(),
             accepted: BTreeMap::new(),
+            extra: BTreeMap::new(),
         }
     }
 }
@@ -128,9 +140,22 @@ impl Default for RegistryState {
 impl RegistryState {
     pub fn load(path: &Path) -> Result<Self, String> {
         match storage::json::<Self>(path) {
-            Ok(state) => Ok(state),
+            Ok(state) => {
+                if state.version > REGISTRY_VERSION {
+                    return Err(format!(
+                        "{} uses registry schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+                        path.display(),
+                        state.version,
+                        REGISTRY_VERSION
+                    ));
+                }
+                Ok(state)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(format!("Cannot read {}: {error}", path.display())),
+            Err(error) => Err(format!(
+                "Cannot read {}: {error}. The file was not changed.",
+                path.display()
+            )),
         }
     }
 }
@@ -168,6 +193,12 @@ pub fn user_descriptors(config: &Path) -> Vec<Descriptor> {
             let Ok(mut adapter) = storage::json::<Adapter>(&path) else {
                 continue;
             };
+            if adapter.version == 0
+                || adapter.version > crate::adapters::MANIFEST_VERSION
+                || !storage::id(&adapter.id)
+            {
+                continue;
+            }
             adapter.normalize();
             if crate::adapters::validate_user_descriptor(&adapter).is_err() {
                 continue;
@@ -531,9 +562,45 @@ mod tests {
         )
         .unwrap();
 
+        let mut newer = valid.clone();
+        newer["id"] = "newer-schema".into();
+        newer["version"] = serde_json::json!(crate::adapters::MANIFEST_VERSION + 1);
+        std::fs::write(dir.join("newer.json"), serde_json::to_vec(&newer).unwrap()).unwrap();
+        let mut zero = valid.clone();
+        zero["id"] = "zero-schema".into();
+        zero["version"] = serde_json::json!(0);
+        std::fs::write(dir.join("zero.json"), serde_json::to_vec(&zero).unwrap()).unwrap();
+
         let descriptors = user_descriptors(temp.path());
         assert_eq!(descriptors.len(), 1);
         assert_eq!(descriptors[0].adapter.id, "valid-user");
         assert_eq!(descriptors[0].trust, Trust::User);
+    }
+
+    #[test]
+    fn newer_registry_schemas_are_rejected_without_being_rewritten() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("registry.json");
+        std::fs::write(
+            &path,
+            format!(
+                r#"{{"version":{},"active":{{}},"accepted":{{}}}}"#,
+                REGISTRY_VERSION + 1
+            ),
+        )
+        .unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let error = RegistryState::load(&path).unwrap_err();
+        assert!(error.contains("supports up to"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+
+        std::fs::write(
+            &path,
+            r#"{"version":1,"active":{},"accepted":{},"future":true}"#,
+        )
+        .unwrap();
+        let state = RegistryState::load(&path).unwrap();
+        assert_eq!(state.version, 1);
+        assert_eq!(state.extra["future"], serde_json::json!(true));
     }
 }

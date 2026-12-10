@@ -2,6 +2,7 @@ mod adapters;
 mod builder;
 mod capabilities;
 mod coordination;
+mod data_migration;
 mod execution;
 mod gpu;
 mod host;
@@ -47,31 +48,34 @@ use tools::Tools;
 
 pub(crate) type App = Arc<Mutex<Engine>>;
 type Result<T> = std::result::Result<T, String>;
-const PREFERENCES_VERSION: u32 = 1;
+pub(crate) const PREFERENCES_VERSION: u32 = 2;
 const SNAPSHOT_LIMITS: [u32; 5] = [3, 5, 10, 20, 50];
 const DEFAULT_SNAPSHOT_LIMIT: u32 = 10;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Preferences {
-    version: u32,
-    selected: String,
-    previous: Option<String>,
-    approved: BTreeSet<String>,
-    settings: BTreeMap<String, Settings>,
+pub(crate) struct Preferences {
+    pub(crate) version: u32,
+    pub(crate) selected: String,
+    pub(crate) previous: Option<String>,
+    pub(crate) approved: BTreeSet<String>,
+    pub(crate) settings: BTreeMap<String, Settings>,
     /// Automatic pre-session snapshots kept per save profile. `None` means the default.
-    snapshot_limit: Option<u32>,
+    pub(crate) snapshot_limit: Option<u32>,
     /// Keep the screen awake during gameplay. `None` means the default, which is on.
-    keep_awake: Option<bool>,
+    pub(crate) keep_awake: Option<bool>,
     /// Hold the performance power profile during gameplay. Off unless chosen.
-    performance_profile: bool,
+    pub(crate) performance_profile: bool,
     /// Launcher-owned memory watchdog. `None` keeps the runtime default;
     /// `Some(false)` disables it for runtimes that support the toggle.
     #[serde(default)]
-    watchdog_enabled: Option<bool>,
+    pub(crate) watchdog_enabled: Option<bool>,
     /// First-launch setup has been completed or explicitly skipped.
     #[serde(default)]
-    onboarded: bool,
+    pub(crate) onboarded: bool,
+    /// Unknown top-level fields written by a newer launcher are preserved.
+    #[serde(flatten)]
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl Preferences {
@@ -164,6 +168,20 @@ pub(crate) struct Engine {
 impl Engine {
     fn new(home: PathBuf, paths: AppPaths, mock: bool) -> Result<Self> {
         let dev = development_mode(mock);
+        // The synthetic root overlap check must happen before any migration
+        // writes, so a misconfigured mock data directory cannot create files in
+        // a runtime root.
+        if mock {
+            let host = HostConfig::load(&paths.host_config())?;
+            let roots = host.runtime_roots(&home);
+            storage::check_mock_root(&paths.data, &roots[0]).map_err(err)?;
+        }
+        storage::private_dir(&paths.data).map_err(err)?;
+        // Hold the instance lock before migration so a second launcher cannot
+        // rewrite the documents while this process owns them in memory.
+        let instance = storage::lock(&paths.data.join("instance.lock"))
+            .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
+        data_migration::run(&paths)?;
         let host = HostConfig::load(&paths.host_config())?;
         let config = paths.config;
         let data = paths.data;
@@ -179,12 +197,6 @@ impl Engine {
         let execution = host.execution;
         let mut runtime_roots = host.runtime_roots(&home);
         let mut game_directory = host.game_directory(&home);
-        if mock {
-            storage::check_mock_root(&data, &runtime_roots[0]).map_err(err)?;
-        }
-        storage::private_dir(&data).map_err(err)?;
-        let instance = storage::lock(&data.join("instance.lock"))
-            .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
         storage::sweep_trash(&data.join("backups"));
         if mock {
             let fixture = data.join("fixture");
@@ -209,14 +221,25 @@ impl Engine {
             game_directory = fixture;
         }
         let preferences_path = data.join("preferences.json");
-        let stored = storage::json::<Preferences>(&preferences_path);
+        let stored = match storage::json::<Preferences>(&preferences_path) {
+            Ok(prefs) => Some(prefs),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(format!(
+                    "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting VI Launcher.",
+                    preferences_path.display()
+                ));
+            }
+        };
         let needs_migration = stored
             .as_ref()
-            .is_ok_and(|prefs| prefs.version < PREFERENCES_VERSION);
+            .is_some_and(|prefs| prefs.version < PREFERENCES_VERSION);
         let mut prefs = stored.unwrap_or_default();
-        let stored_history = storage::json::<Vec<Summary>>(&data.join("sessions.json"));
-        let can_prune = stored_history.is_ok();
-        let mut history = stored_history.unwrap_or_default();
+        let stored_history = session::read_sessions(&data.join("sessions.json"))?;
+        let can_prune = stored_history.is_some();
+        let mut history = stored_history
+            .map(|document| document.sessions)
+            .unwrap_or_default();
         history.truncate(50);
         if can_prune {
             prune_session_traces(&data, &history);
@@ -508,6 +531,13 @@ impl Engine {
         }
         let mut adapter: Adapter = storage::json(&descriptor_path)
             .map_err(|error| format!("Cannot read {}: {error}", descriptor_path.display()))?;
+        if adapter.version == 0 || adapter.version > adapters::MANIFEST_VERSION {
+            return Err(format!(
+                "The runtime descriptor uses manifest schema {}; this launcher supports up to {}. Update VI Launcher. Nothing was changed.",
+                adapter.version,
+                adapters::MANIFEST_VERSION
+            ));
+        }
         adapter.normalize();
         if !storage::id(&adapter.id) {
             return Err("The runtime descriptor has an invalid ID".into());
@@ -734,7 +764,7 @@ impl Engine {
         };
         self.status.history.insert(0, summary);
         self.status.history.truncate(50);
-        storage::write_json(&self.data.join("sessions.json"), &self.status.history)
+        session::save_sessions(&self.data.join("sessions.json"), &self.status.history)
             .map_err(|error| format!("Cannot persist session history: {error}"))?;
         prune_session_traces(&self.data, &self.status.history);
         trace_error.map_or(Ok(()), Err)
@@ -1060,6 +1090,7 @@ async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Sum
             has_trace: false,
             has_log: false,
             performance_profile: false,
+            extra: Default::default(),
         };
         state.remember_session(summary, snapshot.trace)?;
         Ok(state.status.history.clone())
@@ -2100,8 +2131,7 @@ fn saved_artifacts(app: State<'_, App>) -> Result<Vec<research::Artifact>> {
     if !state.dev {
         return Ok(Vec::new());
     }
-    let archived: BTreeSet<String> =
-        storage::json(&state.data.join("recordings.json")).unwrap_or_default();
+    let archived = data_migration::load_recordings(&state.data.join("recordings.json"))?;
     let mut items: Vec<_> = state
         .runtime_roots
         .iter()
@@ -2125,13 +2155,13 @@ fn archive_recording(app: State<'_, App>, id: String, archived: bool) -> Result<
         return Err("Recording is unavailable".into());
     }
     let path = state.data.join("recordings.json");
-    let mut records: BTreeSet<String> = storage::json(&path).unwrap_or_default();
+    let mut records = data_migration::load_recordings(&path)?;
     if archived {
         records.insert(id);
     } else {
         records.remove(&id);
     }
-    storage::write_json(&path, &records).map_err(err)
+    data_migration::save_recordings(&path, &records).map_err(err)
 }
 
 #[tauri::command]
@@ -2325,7 +2355,7 @@ fn lifecycle_activate(app: State<'_, App>, id: String, version: String) -> Resul
         .iter()
         .find(|item| item.version == version)
         .ok_or("That managed version is not installed")?;
-    let mut pointers = lifecycle::ActivePointers::load(&state.data.join("active-versions.json"));
+    let mut pointers = lifecycle::ActivePointers::load(&state.data.join("active-versions.json"))?;
     pointers.activate(&id, &version);
     pointers.save(&state.data.join("active-versions.json"))?;
     // Register the managed root as an installation and select it.
@@ -2344,7 +2374,7 @@ fn lifecycle_rollback(app: State<'_, App>, id: String) -> Result<Option<String>>
         return Err("Stop the running session before rolling back".into());
     }
     let path = state.data.join("active-versions.json");
-    let mut pointers = lifecycle::ActivePointers::load(&path);
+    let mut pointers = lifecycle::ActivePointers::load(&path)?;
     let previous = pointers.rollback(&id);
     pointers.save(&path)?;
     if let Some(version) = &previous {
@@ -2564,12 +2594,20 @@ fn forget_installation(app: State<'_, App>, id: String) -> Result<()> {
 fn run_legacy_import(source: &Path) -> Result<()> {
     let home = crate::platform::home_dir().ok_or("Cannot determine the home directory")?;
     let paths = AppPaths::resolve(&home, false);
+    storage::private_dir(&paths.data).map_err(err)?;
+    let _instance = storage::lock(&paths.data.join("instance.lock")).map_err(|_| {
+        "Close the running VI Launcher before importing old launcher data.".to_owned()
+    })?;
+    data_migration::run(&paths)?;
     let host = HostConfig::load(&paths.host_config())?;
     let roots = host.runtime_roots(&home);
     let source_config = std::env::var_os("VI_LEGACY_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::platform::config_home(&home).join(crate::platform::APP_DIR));
     let report = importer::import(source, &paths.data, &source_config, &paths.config, &roots)?;
+    // The importer copies historical documents as-is. Upgrade them now so the
+    // command leaves a consistent dataset even if the GUI is started later.
+    data_migration::run(&paths)?;
     println!("{}", serde_json::to_string_pretty(&report).map_err(err)?);
     Ok(())
 }
@@ -2897,6 +2935,7 @@ mod tests {
             has_trace: false,
             has_log: false,
             performance_profile: false,
+            extra: Default::default(),
         }
     }
 
@@ -3286,6 +3325,101 @@ mod tests {
     }
 
     #[test]
+    fn existing_reviewed_install_is_discovered_without_import() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = home.join("Games");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == "cnf-v117-amd")
+            .unwrap();
+        install_layout(&library, &adapter);
+        let save = library.join(&adapter.save_path);
+        fs::create_dir_all(&save).unwrap();
+        fs::write(save.join("progress.sav"), b"existing progress").unwrap();
+
+        fs::create_dir_all(home.join("config")).unwrap();
+        fs::write(
+            home.join("config/host.json"),
+            format!(
+                r#"{{"runtimeRoots":["{}"],"gameDirectory":"{}","execution":"standard"}}"#,
+                library.display(),
+                library.display()
+            ),
+        )
+        .unwrap();
+
+        let settings = adapter.defaults();
+        let mut prefs = Preferences {
+            version: PREFERENCES_VERSION,
+            selected: adapter.id.clone(),
+            settings: BTreeMap::from([(adapter.id.clone(), settings.clone())]),
+            onboarded: true,
+            ..Preferences::default()
+        };
+        prefs
+            .extra
+            .insert("futurePreference".into(), serde_json::json!({"keep": true}));
+        let data = home.join("data");
+        fs::create_dir_all(&data).unwrap();
+        storage::write_json(&data.join("preferences.json"), &prefs).unwrap();
+
+        let state = test_engine(&home, data.clone(), false).unwrap();
+        let runtime = state.adapter(&adapter.id).unwrap();
+        assert_eq!(runtime.root, fs::canonicalize(&library).unwrap());
+        assert_eq!(runtime.trust, Trust::Official);
+        assert_eq!(state.prefs.selected, adapter.id);
+        assert_eq!(state.prefs.settings[&adapter.id], settings);
+        assert_eq!(
+            state.prefs.extra["futurePreference"],
+            serde_json::json!({"keep": true})
+        );
+        assert_eq!(
+            fs::read(save.join("progress.sav")).unwrap(),
+            b"existing progress"
+        );
+        drop(state);
+
+        let reopened = test_engine(&home, data, false).unwrap();
+        assert_eq!(reopened.prefs.selected, adapter.id);
+        assert_eq!(reopened.prefs.settings[&adapter.id], settings);
+        assert_eq!(
+            reopened.prefs.extra["futurePreference"],
+            serde_json::json!({"keep": true})
+        );
+    }
+
+    #[test]
+    fn filename_detection_never_accepts_a_changed_wrapper() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("Games");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        state.import_runtime(&library, None).unwrap();
+        let id = adapter.id.clone();
+        // Accepting the executable digest must not bless the changed wrapper.
+        let actual = {
+            let runtime = state.adapter(&id).unwrap();
+            assert_eq!(runtime.trust, Trust::Official);
+            adapters::hash_file(&runtime.path(&runtime.binary)).unwrap()
+        };
+        state.registry.accept(&id, &actual, None).unwrap();
+        let runtime = state.adapter(&id).unwrap();
+        let acceptance = state.acceptance(runtime);
+        assert!(runtime.wrapper_bytes(&runtime.root, &acceptance).is_err());
+        let view = runtime.view(&runtime.root, &acceptance);
+        assert!(view.launch_issue.unwrap().contains("wrapper"));
+    }
+
+    #[test]
     fn unsupported_layouts_fail_clearly_and_leave_no_state() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
@@ -3325,10 +3459,17 @@ mod tests {
 
         let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
         state.import_runtime(&library, None).unwrap();
+        let host_path = home.join("config/host.json");
+        let loaded = HostConfig::load(&host_path).unwrap();
         assert_eq!(
-            fs::read_to_string(home.join("config/host.json")).unwrap(),
-            host
+            loaded.runtime_roots,
+            vec![fs::canonicalize(&library).unwrap()]
         );
+        assert_eq!(
+            loaded.game_directory,
+            Some(fs::canonicalize(&library).unwrap())
+        );
+        assert_eq!(loaded.version, host_config::HOST_VERSION);
         assert_eq!(
             fs::read(save.join("progress.sav")).unwrap(),
             b"irreplaceable"
@@ -3337,6 +3478,32 @@ mod tests {
             state.adapter(&adapter.id).unwrap().root,
             fs::canonicalize(&library).unwrap()
         );
+    }
+
+    #[test]
+    fn import_rejects_a_newer_descriptor_schema_without_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let runtime = home.join("future-runtime");
+        let bytes = write_import_fixture(&runtime, "future-runtime", "Future");
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["version"] = serde_json::json!(adapters::MANIFEST_VERSION + 1);
+        fs::write(
+            runtime.join("vi-runtime.json"),
+            serde_json::to_vec_pretty(&value).unwrap(),
+        )
+        .unwrap();
+        let host = home.join("config/host.json");
+        fs::create_dir_all(home.join("config")).unwrap();
+        fs::write(&host, r#"{"runtimeRoots":["/tmp/unused"]}"#).unwrap();
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let host_before = fs::read_to_string(&host).unwrap();
+        let error = state.import_runtime(&runtime, None).unwrap_err();
+        assert!(error.contains("manifest schema"), "{error}");
+        assert!(!home.join("config/runtimes/future-runtime.json").exists());
+        assert_eq!(fs::read_to_string(&host).unwrap(), host_before);
+        assert!(!state.runtime_roots.iter().any(|root| root == &runtime));
     }
 
     #[test]
@@ -3432,10 +3599,16 @@ mod tests {
         )
         .unwrap();
         let host = home.join("config/host.json");
-        let host_before = format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display());
-        fs::write(&host, &host_before).unwrap();
+        fs::write(
+            &host,
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
+        )
+        .unwrap();
 
         let mut state = test_engine(home, home.join("data"), false).unwrap();
+        // Capture the post-migration configuration; import must restore exactly
+        // this state if it fails.
+        let host_before = fs::read_to_string(&host).unwrap();
         let error = state.import_runtime(&external, None).unwrap_err();
         assert!(error.contains("different descriptor"), "{error}");
         assert_eq!(fs::read_to_string(&host).unwrap(), host_before);
@@ -3452,10 +3625,14 @@ mod tests {
         write_import_fixture(&external, "rollback-runtime", "Rollback");
         fs::create_dir_all(home.join("config")).unwrap();
         let host = home.join("config/host.json");
-        let host_before = format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display());
-        fs::write(&host, &host_before).unwrap();
+        fs::write(
+            &host,
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
+        )
+        .unwrap();
 
         let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let host_before = fs::read_to_string(&host).unwrap();
         // Force discovery to fail after the descriptor write and root change.
         let registry = home.join("data/registry.json");
         fs::create_dir_all(&registry).unwrap();
