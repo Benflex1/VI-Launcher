@@ -127,6 +127,10 @@ jobs:
       image: ubuntu@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
     timeout-minutes: 90
     needs: verify
+    # Container jobs default to sh (dash), which has no pipefail.
+    defaults:
+      run:
+        shell: bash
     permissions:
       contents: read
       id-token: write
