@@ -117,5 +117,16 @@
   ],
   "saveLayout": { "namespace": "7952987A/saves", "versioning": "plain" },
   "telemetry": ["cnf-v1"],
-  "launchProfile": "generic"
+  "launchProfile": "generic",
+  "conflictProcesses": [
+    "replay-97c995c.py",
+    "compare-97c995c.py",
+    "capture-97c995c.py",
+    "fg-compare-97c995c.py",
+    "fg-stability-97c995c.py",
+    "fg-tuning-97c995c.py",
+    "native-stability-97c995c.sh",
+    "victory-hwrt342-consolidated.exe"
+  ],
+  "gameProcess": "main"
 }

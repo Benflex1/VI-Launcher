@@ -222,7 +222,7 @@ impl Engine {
             storage::write_json(&preferences_path, &prefs)
                 .map_err(|error| format!("Cannot migrate launcher preferences: {error}"))?;
         }
-        Ok(Self {
+        let mut state = Self {
             home,
             game_directory,
             runtime_roots,
@@ -248,10 +248,43 @@ impl Engine {
                 active: None,
                 history,
                 logs: vec![],
-                external: session::external_conflict(mock).map(str::to_owned),
+                external: None,
                 notice: gpu_notice,
             },
-        })
+        };
+        let rules = state.process_rules();
+        state.status.external = session::external_conflict(state.mock, &rules).map(str::to_owned);
+        Ok(state)
+    }
+
+    /// Descriptor-provided process names plus the roots they may belong to.
+    /// A process only counts as a runtime when it is rooted inside an
+    /// installation, so common names such as `main` cannot block a launch.
+    fn process_rules(&self) -> session::ProcessRules {
+        let mut roots: Vec<PathBuf> = self
+            .runtime_roots
+            .iter()
+            .chain(self.adapters.iter().map(|adapter| &adapter.root))
+            .filter_map(|root| fs::canonicalize(root).ok())
+            .collect();
+        roots.sort();
+        roots.dedup();
+        let mut conflict: Vec<String> = self
+            .adapters
+            .iter()
+            .flat_map(|adapter| adapter.conflict_processes.iter().cloned())
+            .collect();
+        conflict.sort();
+        conflict.dedup();
+        session::ProcessRules {
+            conflict,
+            game: self
+                .adapters
+                .iter()
+                .find(|adapter| adapter.id == self.prefs.selected)
+                .and_then(|adapter| adapter.game_process.clone()),
+            roots,
+        }
     }
 
     fn detect(
@@ -650,7 +683,8 @@ impl Engine {
                 }
             }
         } else if self.external_at.elapsed() >= Duration::from_secs(5) {
-            self.status.external = session::external_conflict(self.mock).map(str::to_owned);
+            let rules = self.process_rules();
+            self.status.external = session::external_conflict(self.mock, &rules).map(str::to_owned);
             self.external_at = Instant::now();
         }
     }
@@ -705,6 +739,7 @@ impl Engine {
             .get(&adapter.id)
             .ok_or("Runtime settings are unavailable")?;
         let profile = adapter.profile.clone();
+        let processes = self.process_rules();
         let context = LaunchContext {
             runtime_root: &adapter.root,
             game_directory: &self.game_directory,
@@ -716,6 +751,7 @@ impl Engine {
             execution: self.execution,
             acceptance: self.acceptance(adapter),
             watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
+            processes: &processes,
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
         let gameplay = matches!(
@@ -754,7 +790,8 @@ impl Engine {
         if self.active.is_some() {
             return Err("Stop the active session before a runtime operation".into());
         }
-        let locks = session::idle_locks(&self.data, self.mock)?;
+        let rules = self.process_rules();
+        let locks = session::idle_locks(&self.data, self.mock, &rules)?;
         self.operation.store(true, Ordering::Release);
         Ok(OperationLease {
             flag: self.operation.clone(),
@@ -947,16 +984,16 @@ fn session_trace(app: State<'_, App>, id: String) -> Result<Option<telemetry::Tr
 
 #[tauri::command]
 async fn cnf_telemetry_sources(app: State<'_, App>) -> Result<Vec<sidecar::Source>> {
-    let roots = engine(&app)?.runtime_roots.clone();
-    tauri::async_runtime::spawn_blocking(move || sidecar::sources(&roots))
+    let specs = sidecar::specs(&engine(&app)?.adapters);
+    tauri::async_runtime::spawn_blocking(move || sidecar::sources(&specs))
         .await
         .map_err(err)
 }
 
 #[tauri::command]
 async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidecar::Snapshot> {
-    let roots = engine(&app)?.runtime_roots.clone();
-    tauri::async_runtime::spawn_blocking(move || sidecar::read(&roots, &id).map_err(err))
+    let specs = sidecar::specs(&engine(&app)?.adapters);
+    tauri::async_runtime::spawn_blocking(move || sidecar::read(&specs, &id).map_err(err))
         .await
         .map_err(err)?
 }
@@ -965,9 +1002,9 @@ async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidec
 async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Summary>> {
     let state = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let roots = engine(&state)?.runtime_roots.clone();
+        let specs = sidecar::specs(&engine(&state)?.adapters);
         let source = id;
-        let snapshot = sidecar::read(&roots, &source).map_err(err)?;
+        let snapshot = sidecar::read(&specs, &source).map_err(err)?;
         if !snapshot.complete || snapshot.trace.samples.is_empty() {
             return Err("The sidecar session needs a completed JSON report and CSV samples".into());
         }
@@ -977,11 +1014,11 @@ async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Sum
             return Ok(state.status.history.clone());
         }
         let (runtime_id, label) =
-            sidecar::runtime(&source).ok_or("Unknown CNF telemetry source")?;
+            sidecar::runtime(&specs, &source).ok_or("Unknown CNF telemetry source")?;
         let summary = Summary {
             id,
-            runtime: label.into(),
-            runtime_id: runtime_id.into(),
+            runtime: label,
+            runtime_id,
             revision: "Standalone sidecar · executable unverified".into(),
             graphics_mode: snapshot.mode,
             kind: if snapshot.metrics.frame_stats.samples > 0 {
@@ -1099,7 +1136,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             state
                 .runtime_roots
                 .iter()
-                .flat_map(|root| adapters::discover(root))
+                .flat_map(|root| adapters::dev_discover_forks(root))
                 .filter(|item| seen.insert(item.path.clone()))
                 .collect::<Vec<_>>()
         },
@@ -3402,7 +3439,7 @@ mod tests {
         let data = root.path().join("app");
         let mut state = test_engine(root.path(), data.clone(), true).unwrap();
         assert!(
-            adapters::discover(&state.runtime_roots[0])
+            adapters::dev_discover_forks(&state.runtime_roots[0])
                 .iter()
                 .any(|item| item.name == "larp-amd")
         );

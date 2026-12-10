@@ -271,7 +271,10 @@ pub struct Discovered {
     pub path: String,
 }
 
-pub fn discover(games: &Path) -> Vec<Discovered> {
+/// Developer-only inventory of historical CNF evaluation checkouts. The paths
+/// describe the original research machine and are never required for a user
+/// installation; the GUI exposes this list only in development mode.
+pub fn dev_discover_forks(games: &Path) -> Vec<Discovered> {
     let folders = [
         ("cnf-eval/src", "larp-", "Source checkout"),
         ("cnf-eval/runtime", "app-cnf-v", "Staged runtime"),
@@ -388,6 +391,26 @@ pub struct Adapter {
     /// Capability IDs this runtime needs before it can launch.
     #[serde(default)]
     pub requires: Vec<String>,
+    /// Legacy entry-point names that indicate this runtime family is already
+    /// running outside the launcher. Matched against command-line basenames.
+    #[serde(default)]
+    pub conflict_processes: Vec<String>,
+    /// Fixed process name of the launched game inside the verified scope, when
+    /// the runtime uses one. Absent means Stop relies on the scope alone.
+    #[serde(default)]
+    pub game_process: Option<String>,
+    /// Runtime-relative directory holding standalone telemetry writer output.
+    #[serde(default)]
+    pub telemetry_root: Option<String>,
+    /// Filename prefix of standalone telemetry sessions.
+    #[serde(default)]
+    pub telemetry_prefix: Option<String>,
+    /// Runtime-relative audited GPU capture driver directory.
+    #[serde(default)]
+    pub capture_driver: Option<String>,
+    /// Runtime-relative directory receiving audited GPU captures.
+    #[serde(default)]
+    pub capture_output: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -519,6 +542,9 @@ fn descriptor_paths(adapter: &Adapter) -> Vec<&str> {
         paths.push(&task.wrapper);
     }
     paths.extend(adapter.required_files.iter().map(String::as_str));
+    paths.extend(adapter.telemetry_root.as_deref());
+    paths.extend(adapter.capture_driver.as_deref());
+    paths.extend(adapter.capture_output.as_deref());
     if let Some(namespace) = adapter.save_layout.namespace.as_deref()
         && !namespace.is_empty()
     {
@@ -555,26 +581,37 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
 }
 
 impl Adapter {
-    /// Fills v2 defaults. v1 manifests keep their historical behavior.
+    /// Fills v2 defaults. v1 CNF manifests keep the historical CNF behavior;
+    /// other v1 families receive generic defaults instead of inheriting CNF's
+    /// save namespace, game files and telemetry parser.
     pub fn normalize(&mut self) {
         if self.version < 2 {
-            if self.telemetry.is_empty() {
-                self.telemetry = vec!["cnf-v1".into()];
-            }
-            if self.launch_profile.is_empty() {
-                self.launch_profile = "cnf".into();
-            }
-            if self.save_layout.namespace.is_none() {
-                self.save_layout.namespace = Some("7952987A/saves".into());
-            }
-            if self.save_layout.versioning.is_none() {
-                self.save_layout.versioning = Some(SaveVersioning::Numbered);
-            }
-            if self.required_files.is_empty() {
-                self.required_files = vec![
-                    "GTA6-Build/game_scarlett_master.exe".into(),
-                    "GTA6-Build/shaders.rpf".into(),
-                ];
+            if self.family == Family::Cnf {
+                if self.telemetry.is_empty() {
+                    self.telemetry = vec!["cnf-v1".into()];
+                }
+                if self.launch_profile.is_empty() {
+                    self.launch_profile = "cnf".into();
+                }
+                if self.save_layout.namespace.is_none() {
+                    self.save_layout.namespace = Some("7952987A/saves".into());
+                }
+                if self.save_layout.versioning.is_none() {
+                    self.save_layout.versioning = Some(SaveVersioning::Numbered);
+                }
+                if self.required_files.is_empty() {
+                    self.required_files = vec![
+                        "GTA6-Build/game_scarlett_master.exe".into(),
+                        "GTA6-Build/shaders.rpf".into(),
+                    ];
+                }
+            } else {
+                if self.launch_profile.is_empty() {
+                    self.launch_profile = "generic".into();
+                }
+                if self.save_layout.versioning.is_none() {
+                    self.save_layout.versioning = Some(SaveVersioning::Plain);
+                }
             }
         } else {
             if self.launch_profile.is_empty() {
@@ -606,6 +643,11 @@ impl Adapter {
                 .flatten()
                 .map(|task| task.wrapper.as_str()),
         );
+        paths.extend(self.required_files.iter().map(String::as_str));
+        paths.extend(self.shader_set.iter().map(|set| set.path.as_str()));
+        paths.extend(self.telemetry_root.as_deref());
+        paths.extend(self.capture_driver.as_deref());
+        paths.extend(self.capture_output.as_deref());
         paths
     }
 
@@ -1052,6 +1094,35 @@ mod tests {
     }
 
     #[test]
+    fn runtime_layouts_process_names_and_telemetry_sources_are_declared() {
+        let roster = roster(false);
+        let sidecar: Vec<_> = roster
+            .iter()
+            .filter(|adapter| adapter.telemetry_root.is_some())
+            .map(|adapter| adapter.id.as_str())
+            .collect();
+        assert_eq!(sidecar, ["cnf-v118-stream", "cnf-v123-amd", "cnf-v124-amd"]);
+        assert!(
+            roster
+                .iter()
+                .filter(|adapter| adapter.telemetry_root.is_some())
+                .all(|adapter| adapter.telemetry_prefix.is_some())
+        );
+        assert!(roster.iter().all(|adapter| {
+            !adapter.conflict_processes.is_empty()
+                && adapter
+                    .conflict_processes
+                    .iter()
+                    .all(|name| !name.is_empty() && !name.contains('/'))
+        }));
+        assert!(
+            roster
+                .iter()
+                .all(|adapter| adapter.game_process.as_deref() == Some("main"))
+        );
+    }
+
+    #[test]
     fn shader_set_rejects_any_changed_added_removed_or_linked_file() {
         let games = tempfile::tempdir().unwrap();
         let root = games.path().join("shaders");
@@ -1126,6 +1197,23 @@ mod tests {
         assert_eq!(adapter.save_layout.namespace(), "7952987A/saves");
         assert!(adapter.save_layout.numbered());
         assert!(!adapter.option_groups.is_empty());
+
+        // A v1 non-CNF manifest must not inherit CNF's game files, saves or parser.
+        let mut value: serde_json::Value =
+            serde_json::from_str(include_str!("../adapters/victory-hwrt.json")).unwrap();
+        value["version"] = 1.into();
+        value["telemetry"] = serde_json::json!([]);
+        value["launchProfile"] = "".into();
+        let object = value.as_object_mut().unwrap();
+        object.remove("requiredFiles");
+        object.remove("saveLayout");
+        let mut adapter: Adapter = serde_json::from_value(value).unwrap();
+        adapter.normalize();
+        assert_eq!(adapter.launch_profile, "generic");
+        assert!(adapter.telemetry.is_empty());
+        assert!(adapter.required_files.is_empty());
+        assert_eq!(adapter.save_layout.namespace(), "");
+        assert!(!adapter.save_layout.numbered());
     }
 
     #[test]
