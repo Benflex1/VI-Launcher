@@ -270,6 +270,7 @@ impl Engine {
             .runtime_roots
             .iter()
             .chain(self.adapters.iter().map(|adapter| &adapter.root))
+            .chain(std::iter::once(&self.game_directory))
             .filter_map(|root| fs::canonicalize(root).ok())
             .collect();
         roots.sort();
