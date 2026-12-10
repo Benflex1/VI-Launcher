@@ -83,6 +83,10 @@ pre-release on 10 December 2026.
   SHA-256 checksums.
 - There is no repository signing key. Provenance relies on GitHub OIDC
   attestations when the release workflow builds the published artifact.
+- The release candidate workflow does not upload artifacts to GitHub Actions
+  storage, by design. To publish attested bytes, the owner must use the
+  CI-built files from an approved retrieval path or add an explicitly approved
+  artifact-storage step. Locally rebuilt artifacts are checksum-only.
 - `chrono` remains an unmaintained transitive warning where applicable; track
   it through dependency updates.
 - Dependency audits detect published advisories, not newly introduced unsafe

@@ -1187,6 +1187,25 @@ fn require_dev(state: &Engine) -> Result<()> {
 /// in a native dialog and written to stderr. Runtime installations, game files
 /// and save profiles are outside this path and are never modified.
 fn startup_failure_message(error: &str, data: &Path) -> String {
+    let migration = [
+        "migration",
+        "schema",
+        "data-version",
+        "journal",
+        "was not changed",
+        "supports up to",
+        "newer",
+    ]
+    .iter()
+    .any(|needle| error.to_ascii_lowercase().contains(needle));
+    if !migration {
+        return format!(
+            "VI Launcher could not start.\n\n{error}\n\n\
+             Close any other running VI Launcher instance and try again. If the problem persists, \
+             start VI Launcher from a terminal to see the full message.\n\n\
+             Runtime installations, game files and saves were not modified."
+        );
+    }
     format!(
         "VI Launcher stopped while preparing its saved data.\n\n\
          {error}\n\n\
@@ -3009,6 +3028,14 @@ mod tests {
         assert!(message.contains("from-*-to-*"));
         assert!(message.contains("downgrading requires restoring"));
         assert!(message.contains("were not modified"));
+
+        let generic = startup_failure_message(
+            "Cannot acquire the launcher instance lock: busy",
+            Path::new("/srv/launcher"),
+        );
+        assert!(generic.contains("could not start"));
+        assert!(!generic.contains("/srv/launcher/migrations"));
+        assert!(generic.contains("were not modified"));
     }
 
     #[test]
