@@ -30,6 +30,12 @@ launcher does not distribute runtime binaries and cannot patch them.
 
 - No telemetry is sent. Diagnostic reports are created only on request and
   previewed before they are saved.
+- The launcher contacts the network only for explicit upstream browsing and for
+  launcher update notifications. The update check reads the public release
+  list of this repository (`api.github.com/repos/Benflex1/VI-Launcher/releases`)
+  on request, or once a day if the user opted in; automatic checks are off by
+  default. It sends no identifiers, versions or usage data, builds every link
+  it shows from validated names, and never downloads, installs or runs anything.
 - Runtime downloads come from their original upstream project, only after an
   explicit user action, and are verified when the upstream publishes checksums
   or signatures.

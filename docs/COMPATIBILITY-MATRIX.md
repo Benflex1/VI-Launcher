@@ -24,7 +24,7 @@ Use one row per distribution/session/runtime combination.
 | --- | --- | --- | --- | --- | --- |
 | CachyOS (Arch-based, rolling) | Wayland / KDE Plasma 6 | AMD Ryzen; dual AMD GPU (RADV, `amdgpu`), 24 GiB + 512 MiB VRAM | CNF `v123-amd` (imported existing installation) | **Pass with caveats** — maintainer acceptance: discovery/import, upgrade from alpha.1 data, malformed/newer rejection, lock contention, packaged GUI, upstream browsing, telemetry discovery. No Play/Stop on the real game was performed for this build; the ignored live-host tests passed. | Maintainer run, 2026-12-10; see `docs/v0.5.0-qa.md` and PR #1. |
 | Debian 12 (bookworm) | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
-| Ubuntu 24.04 LTS | Pending | Pending | Pending | **Pending** | Needs an AppImage and/or `.deb` run. |
+| Ubuntu 24.04 LTS | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
 | Fedora 41+ | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
 | Arch Linux | Pending | Pending | Pending | **Pending** | Needs the `pacman -U` package run (the maintainer host is Arch-based but used the source build). |
 

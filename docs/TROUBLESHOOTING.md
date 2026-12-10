@@ -31,6 +31,44 @@
   "start clean"; that discards settings, history or accepted-build decisions.
   Move them aside only after making a copy.
 
+## First-run folders
+
+- **"That folder does not exist yet."** Use **Create folder**, or the single
+  **Create folders and save** button on the Save step. The launcher creates only
+  what you confirm, never overwrites an existing folder and refuses paths that
+  are several levels away from an existing folder (usually a typo).
+- **"Not allowed to read that folder."** The folder or a parent is not readable by
+  your user. Choose a folder you own, or fix the permissions in your file
+  manager. Nothing is changed for you.
+- **"Read-only for your user."** Runtimes can be imported from a read-only folder,
+  but game data and saves cannot be written there.
+- **"supports 64-bit Intel/AMD (x86_64) Linux only."** The launcher runs on other
+  systems for inspection but supported runtimes are not expected to launch.
+- **No runtime was detected.** In the setup wizard use **Add an installed
+  runtime**, or **Rescan** after you installed one. Import never executes the
+  folder.
+
+## A host configuration (`host.json`) error at startup
+
+The message names the file. The launcher never edits it for you. Fix the setting
+named in the message, or rename the file (for example to `host.json.bak`) to
+return to automatic detection. Runtime folders, game files and saves are not
+touched, and you can choose folders again in Settings.
+
+## Launcher update checks
+
+- Automatic checks are **off by default**. Turn them on, or check manually, on
+  **Updates → VI Launcher**. Nothing is downloaded or installed; the page links
+  to the official release page.
+- *Cannot reach api.github.com*: check the connection, VPN or proxy. A manual
+  check can be repeated at any time.
+- *Limiting requests (HTTP 403/429)*: GitHub limits anonymous requests per hour
+  per address. Wait up to an hour. Automatic checks back off by themselves.
+- *Needs curl*: install `curl`, or set `"tools": {"curl": "/absolute/path"}` in
+  `host.json`.
+- Delete `launcher-update.json` from the data directory to reset the update
+  choices. It contains no user data.
+
 ## Import fails
 
 - Choose an absolute path to an existing folder. Supported reviewed layouts are

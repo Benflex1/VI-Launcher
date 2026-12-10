@@ -2,17 +2,22 @@
 
 This is an alpha. The list below is what the build deliberately does not do, and
 which known risks remain. It is the list referenced by the
-[testing guide](TESTING-GUIDE.md); items marked **beta** are planned to be
-closed before the 0.6 beta gate.
+[testing guide](TESTING-GUIDE.md). Items marked **beta** are planned to be
+closed before the 0.6 beta gate; managed runtime installation is **not** a
+beta item, it belongs to the 0.7 runtime-lifecycle milestone (C02).
+
+The `v0.6.x-beta-hardening` branch resolves several entries below; they are
+listed under [Resolved on the beta-hardening branch](#resolved-on-the-beta-hardening-branch)
+and remain open here until a beta release ships them.
 
 ## Product scope
 
 - **Import-first.** The launcher does not download, install or update runtimes
   for you. No bundled runtime declares a verified native install contract, so
   upstream release entries are shown for reference and marked *Import-only*.
-  (beta: managed installs for verified layouts)
+  (0.7: managed installs for verified layouts; not a beta requirement)
 - No mod management, load-order tooling or shader compilation UI.
-- No launcher self-update and no remote catalogue.
+- No launcher self-update and no remote catalogue. The beta-hardening branch adds update *notifications* only: the launcher never downloads, installs or runs an update.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope for 0.5.x.
 - Runtime and game stability is outside the launcher's control. A launcher
   crash report does not imply the runtime is supported.
@@ -95,3 +100,37 @@ closed before the 0.6 beta gate.
   migration backup.
 - Mock mode uses a separate data directory (`vi-launcher-mock`) and never reads
   or writes the standard one.
+
+## Resolved on the beta-hardening branch
+
+These were open in alpha.2 and are fixed on `v0.6.x-beta-hardening` with
+regression tests. They ship with the next pre-release.
+
+- **Import rollback.** A failed runtime import restored `host.json` with a
+  best-effort write and left the active-runtime pointer changed. Both
+  `host.json` and `registry.json` are now snapshotted and restored with atomic
+  writes, and a failed restore names the file that needs attention.
+- **Coordination directory.** A predictable `$TMPDIR/vi-launcher-<uid>`
+  directory pre-created by another user no longer prevents the runtime lease. An
+  unsafe predictable directory is skipped, the session lock and a lock in the
+  user's private data directory still apply, and without a logind session the
+  session directory itself moves into the private data directory. Unsafe session
+  or logind directories and real contention still fail closed.
+- **Download URLs.** `lifecycle_download` now derives the repository from the
+  runtime descriptor and accepts only an exact release-download URL of that
+  repository, with a checksum that belongs to the same release and asset.
+  (Managed installation itself remains disabled; see Product scope.)
+- **Disk-usage labels.** Installations outside `$HOME` (`/opt`, `/mnt`, other
+  drives) are labelled through their absolute root path.
+- **Upstream errors.** Offline, rate-limited, missing or private upstream
+  projects and malformed answers are shown as one actionable sentence instead
+  of raw `curl` or JSON output; a failing commit list no longer hides the
+  release list.
+- **Host configuration errors.** An unreadable or invalid `host.json` now says
+  what is wrong, how to recover without losing data, and no longer shows
+  data-migration advice.
+- **First run.** A missing default folder can be created from the setup wizard
+  and Settings, folder checks distinguish missing, unreadable, read-only and
+  file paths, the wizard can import an installed runtime, capability checks
+  carry recovery hints, and unsupported architectures are explained.
+- **CI.** `shellcheck` and the glibc-baseline tests now run in CI.

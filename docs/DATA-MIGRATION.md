@@ -95,6 +95,15 @@ deleted automatically.
 - Migrations never delete save backups, session traces, reports, recordings,
   runtime descriptors or runtime installations.
 
+## Documents outside the migration contract
+
+`launcher-update.json` (update-notification choices and the last check result) is
+a disposable, best-effort document. It carries its own version, is never required
+at startup and is not part of the dataset marker or migration backups. If it is
+missing, malformed or written by a newer launcher, the defaults apply (automatic
+update checks off) and the file is rewritten on the next change. Deleting it
+loses no user data.
+
 ## Future extensibility
 
 New features add a new versioned document rather than overloading an existing

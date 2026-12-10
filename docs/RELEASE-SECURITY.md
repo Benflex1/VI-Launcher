@@ -35,6 +35,12 @@ or publish anything.
   from the tarball, so the pin does not depend on itself.
 - AppImage, Arch and source jobs create GitHub build-provenance attestations for
   the artifacts they build.
+- The AppImage job builds inside a pinned `ubuntu:22.04` container (digest in
+  the workflow) on a current runner, keeping the glibc 2.35 baseline without the
+  retiring `ubuntu-22.04` runner image. `scripts/glibc-baseline.sh` then scans
+  every bundled ELF file of the AppDir with `objdump` (nothing is executed) and
+  fails the job if any file needs a newer glibc than 2.35 or if no ELF file was
+  found. `scripts/test-glibc-baseline.sh` and `shellcheck` run in CI.
 
 Publication remains an owner-approved manual step. Publish the exact CI-built
 artifacts if you want the attestations to match the published bytes. AppImage

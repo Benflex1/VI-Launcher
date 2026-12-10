@@ -42,7 +42,7 @@
 - **Isolation per runtime.** Multiple installations can coexist with separate graphics settings and save profiles.
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
-- **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration.
+- **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. The only network request the launcher makes by itself is the optional, off-by-default launcher update check, which reads the public release list of this repository and sends no identifiers.
 - **Upstream-aware.** Browse releases from the runtime's original project, verify checksums when published, and keep unverified layouts **Import-only**.
 
 ## Features
@@ -54,12 +54,13 @@
 - Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.
 - Portable AppImage, Arch package and deterministic source tarball.
+- Launcher update notifications (manual, or an opt-in daily check) with stable and pre-release channels. The launcher only notifies; it never downloads or installs an update.
 
 ## Getting started
 
 1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.2) and verify `SHA256SUMS`.
 2. **Obtain a runtime** from its own upstream project and install it as that project instructs.
-3. Open **Runtimes → Import a runtime folder** and select the existing folder. Nothing is moved or executed during import.
+3. Finish the first-run setup (it can create your folders and import an installed runtime), or later open **Runtimes → Import a runtime folder** and select the existing folder. Nothing is moved or executed during import.
 4. Select the runtime, review **Graphics**, and choose **Save**.
 5. Start **Play** and stop the session from the launcher.
 
@@ -71,7 +72,6 @@ See the [installation guide](docs/INSTALL.md) for dependencies, first-run steps 
 | --- | --- |
 | **Linux x86_64** — Wayland or X11 | **Alpha** — AppImage, Arch package, source build |
 | **Windows** | **Planned, not shipped** — no release date |
-| **Flatpak** | Not published |
 
 ## Runtime support
 
@@ -96,7 +96,7 @@ No runtime currently declares a verified native install contract in this alpha, 
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
 - The v0.5.0-alpha.2 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
-- Delta updates, launcher self-update, a remote runtime catalogue and Windows execution are out of scope for this alpha.
+- The launcher can tell you that a newer release exists (Updates page) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, managed runtime installation and Windows execution are out of scope for the current milestone.
 
 See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.5.0-alpha.2.md) for this build.
 

@@ -4,6 +4,45 @@ Notable changes to VI Launcher. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 Semantic Versioning once it reaches a public release.
 
+## [Unreleased] — v0.6 public beta hardening
+
+Work on `v0.6.x-beta-hardening`; the version is not bumped until a release is
+approved.
+
+### Added
+
+- Launcher update notifications on the Updates page and in the header: manual
+  check, opt-in daily check, stable and pre-release channels, SemVer-correct
+  comparison, release notes, official links, dismiss and remind-later, and
+  graceful offline, rate-limit and API failures. No telemetry and no automatic
+  download, installation or execution.
+- First-run folder creation, precise folder checks, runtime import and rescan in
+  the setup wizard, recovery hints for host capabilities and an explanation for
+  unsupported architectures.
+- `scripts/glibc-baseline.sh` and a CI job running `shellcheck` and its tests.
+
+### Changed
+
+- The AppImage is built in a pinned Ubuntu 22.04 container instead of the
+  retiring `ubuntu-22.04` runner image; the glibc 2.35 baseline is verified from
+  the build output.
+- GitHub Actions re-pinned to current Node 24 releases (checkout v7.0.1,
+  setup-node v7.2.0, upload-artifact v7.0.2, download-artifact v8.0.2,
+  attest-build-provenance v4.2.2, setup-rust-toolchain v2.0.1).
+- Tauri bundle targets list only the distributed AppImage; `deb` and `rpm` are
+  no longer configured.
+- Upstream failures and `host.json` errors are shown as actionable sentences.
+
+### Fixed
+
+- Runtime import rollback restores `host.json` and the active-runtime pointer
+  atomically and reports a rollback that could not finish.
+- A pre-created `$TMPDIR/vi-launcher-<uid>` directory no longer prevents the
+  runtime lease.
+- `lifecycle_download` validates the asset URL and checksum against the runtime
+  descriptor's repository instead of trusting the webview.
+- Installations outside `$HOME` get disk-usage labels.
+
 ## [0.5.0-alpha.2] - 2026-12-10
 
 Release-readiness fixes and external testing infrastructure. Linux x86_64;

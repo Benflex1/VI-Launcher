@@ -30,7 +30,7 @@ The CNF v1.1.7-amd adapter forwards only parameters the pinned wrapper copies in
 
 ## Coordination and processes
 
-The GUI takes a kernel flock in the session runtime directory (`XDG_RUNTIME_DIR`, conventionally `/run/user/<uid>`) before gameplay, a recording or capture session, a save mutation, or the download, build, validation, activation and rollback steps. A session without that directory falls back to a private directory below the platform temp directory, so Standard execution still has a coordination lock. A new launcher also locks `/run/user/<uid>` when it exists and the stable private fallback, so older releases that know only one of those paths contend instead of bypassing exclusion. Every coordination directory must be an owned real directory that is not writable by another user or group. A process started with a deliberately different, non-standard `XDG_RUNTIME_DIR` remains outside this shared protocol. Terminal workflows take the same primary lock with `flock` and retain it until their foreground process ends. The launcher also probes the existing CNF and VIctory wrapper locks and retains the other family’s lock for gameplay. Both legacy locks remain held during pre-session save preparation. Save and update mutations retain both family locks. A process scan detects active runtimes and benchmarks at entry. The names come from each descriptor’s `conflictProcesses`/`gameProcess`, and a match only counts when the process working directory, executable or an absolute argument is below a configured runtime root, installation root or game directory. Processes that ignore all these locks remain outside the race-free protocol.
+The GUI takes a kernel flock in the session runtime directory (`XDG_RUNTIME_DIR`, conventionally `/run/user/<uid>`) before gameplay, a recording or capture session, a save mutation, or the download, build, validation, activation and rollback steps. A session without that directory falls back to `$XDG_DATA_HOME/vi-launcher/run`, a directory only the user can create, so Standard execution still has a coordination lock. A new launcher also locks `/run/user/<uid>` when it exists, the stable `$TMPDIR/vi-launcher-<uid>` fallback and `$XDG_DATA_HOME/vi-launcher/coordination`, so older releases that know only one of the legacy paths contend instead of bypassing exclusion. Every coordination directory must be an owned real directory that is not writable by another user or group. The predictable `$TMPDIR` fallback is the only directory that is skipped when another user pre-created it or it is unsafe, so it cannot be used to prevent launching; an unsafe session or logind directory, and real contention, still fail closed. A process started with a deliberately different, non-standard `XDG_RUNTIME_DIR` remains outside this shared protocol. Terminal workflows take the same primary lock with `flock` and retain it until their foreground process ends. The launcher also probes the existing CNF and VIctory wrapper locks and retains the other family’s lock for gameplay. Both legacy locks remain held during pre-session save preparation. Save and update mutations retain both family locks. A process scan detects active runtimes and benchmarks at entry. The names come from each descriptor’s `conflictProcesses`/`gameProcess`, and a match only counts when the process working directory, executable or an absolute argument is below a configured runtime root, installation root or game directory. Processes that ignore all these locks remain outside the race-free protocol.
 
 The game launches using a private copy of exact reviewed wrapper bytes and a minimal host environment. The wrappers own network isolation, read-only game mounts, device exposure and systemd memory limits. The pinned install tree remains trusted infrastructure. Wrapper or executable changes require fresh review.
 
@@ -65,3 +65,23 @@ Before reading preferences, history, the registry or host configuration, the eng
 5. **Approve and activate** repeats validation and requires the explicit approval dialog. Rust activates only an installed adapter with the exact executable hash, an exact source commit and independent review record, and a currently verified launcher and cache contract. An unmatched candidate stays staged until an audited adapter and installation are reviewed separately. Activation records the previous selection atomically, and rollback re-verifies the previous installation. The existing runtime trees are not replaced.
 
 All reconstructed update stages, including approval and rollback, can be exercised with the synthetic upstream. The game retains its offline sandbox during any future real play.
+
+## Launcher update notifications
+
+`launcher_update.rs` is notification only. It reads the public release list of
+the official repository (`api.github.com/repos/Benflex1/VI-Launcher/releases`)
+through the same `curl` boundary as upstream browsing, parses SemVer 2.0 tags
+(pre-releases rank below their release; build metadata is ignored) and offers the
+newest release the selected channel allows: *stable* sees final releases only,
+*pre-release* sees both. Every link shown or opened is rebuilt from a validated
+tag and file name; URLs inside the API response are ignored, and `open_release_link`
+accepts only links under `https://github.com/Benflex1/VI-Launcher/releases/`. The
+webview's content security policy still allows no network access of its own.
+
+State lives in `launcher-update.json` (automatic checks off by default, channel,
+last result, dismissed and snoozed versions). It is disposable and deliberately
+outside the migration contract: a missing, malformed or newer file restores the
+defaults and can never stop startup. Automatic checks run at most once a day, back
+off six hours after a failure, never run during a session and never run in
+synthetic mode. A failed check keeps the last good result and shows one readable
+reason. Nothing is downloaded, installed or executed by the launcher.
