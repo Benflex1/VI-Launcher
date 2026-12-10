@@ -991,7 +991,10 @@ fn session_trace(app: State<'_, App>, id: String) -> Result<Option<telemetry::Tr
 
 #[tauri::command]
 async fn cnf_telemetry_sources(app: State<'_, App>) -> Result<Vec<sidecar::Source>> {
-    let specs = sidecar::specs(&engine(&app)?.adapters);
+    let specs = {
+        let state = engine(&app)?;
+        sidecar::specs(&state.adapters, &state.runtime_roots)
+    };
     tauri::async_runtime::spawn_blocking(move || sidecar::sources(&specs))
         .await
         .map_err(err)
@@ -999,7 +1002,10 @@ async fn cnf_telemetry_sources(app: State<'_, App>) -> Result<Vec<sidecar::Sourc
 
 #[tauri::command]
 async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidecar::Snapshot> {
-    let specs = sidecar::specs(&engine(&app)?.adapters);
+    let specs = {
+        let state = engine(&app)?;
+        sidecar::specs(&state.adapters, &state.runtime_roots)
+    };
     tauri::async_runtime::spawn_blocking(move || sidecar::read(&specs, &id).map_err(err))
         .await
         .map_err(err)?
@@ -1009,7 +1015,10 @@ async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidec
 async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Summary>> {
     let state = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let specs = sidecar::specs(&engine(&state)?.adapters);
+        let specs = {
+            let state = engine(&state)?;
+            sidecar::specs(&state.adapters, &state.runtime_roots)
+        };
         let source = id;
         let snapshot = sidecar::read(&specs, &source).map_err(err)?;
         if !snapshot.complete || snapshot.trace.samples.is_empty() {
