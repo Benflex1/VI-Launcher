@@ -24,7 +24,9 @@
   while troubleshooting. Copy the required document from the most recent
   `from-*-to-*` backup back into place only after confirming the file.
 - A newer schema error means this build is too old. Update VI Launcher instead
-  of editing `data-version.json` by hand.
+  of editing `data-version.json` by hand. Downgrading is not supported in place;
+  restore the pre-migration files from `migrations/from-1-to-2-*/` while the
+  older launcher is closed.
 - Do not delete `preferences.json`, `sessions.json` or `registry.json` to
   "start clean"; that discards settings, history or accepted-build decisions.
   Move them aside only after making a copy.
