@@ -15,6 +15,9 @@ pub struct Lease {
     _locks: Vec<crate::storage::Lock>,
 }
 
+const UNSAFE: &str =
+    "Coordination directory is unsafe: expected an owned directory not writable by others";
+
 fn uid() -> u32 {
     unsafe { libc::geteuid() }
 }
@@ -38,9 +41,7 @@ fn ensure_directory(directory: &Path) -> io::Result<()> {
                 || metadata.uid() != uid()
                 || metadata.permissions().mode() & 0o022 != 0
             {
-                return Err(io::Error::other(
-                    "Coordination directory is unsafe: expected an owned directory not writable by others",
-                ));
+                return Err(io::Error::other(UNSAFE));
             }
             Ok(())
         }
@@ -67,15 +68,90 @@ fn acquire_directories(directories: &[PathBuf]) -> io::Result<Lease> {
     Ok(Lease { _locks: locks })
 }
 
-/// Acquires the session lock, the conventional logind lock when present, and
-/// the stable per-user fallback.
-pub fn acquire(runtime: &Path) -> io::Result<Lease> {
-    let mut directories = vec![runtime.to_path_buf(), stable_root()];
-    let logind = logind_root();
-    if logind.is_dir() {
-        directories.push(logind);
+/// A candidate lock directory and whether an unsafe one may be skipped.
+struct Candidate {
+    directory: PathBuf,
+    /// Directories below the shared temporary directory are predictable, so
+    /// another local user can pre-create them. Skipping such a directory keeps
+    /// the launcher usable; the user-private fallback still provides the lock.
+    skippable: bool,
+}
+
+/// User-private coordination directory below the launcher's own data
+/// directory. Nobody else can create it, so it cannot be pre-empted.
+fn private_root() -> Option<PathBuf> {
+    let home = crate::platform::home_dir()?;
+    Some(
+        crate::platform::data_home(&home)
+            .join(crate::platform::APP_DIR)
+            .join("coordination"),
+    )
+}
+
+fn is_unsafe(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Other && error.to_string() == UNSAFE
+}
+
+fn warn_skipped(directory: &Path) {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
+        eprintln!(
+            "VI Launcher ignored the coordination directory {} because it is not a private \
+             directory owned by you. A per-user fallback lock is used instead. Remove it with \
+             `rmdir` (or ask your administrator) if it was created by someone else.",
+            directory.display()
+        );
+    });
+}
+
+fn acquire_candidates(candidates: Vec<Candidate>, private: Option<PathBuf>) -> io::Result<Lease> {
+    let mut directories = Vec::with_capacity(candidates.len() + 1);
+    for candidate in candidates {
+        match ensure_directory(&candidate.directory) {
+            Ok(()) => directories.push(candidate.directory),
+            Err(error) if candidate.skippable && is_unsafe(&error) => {
+                warn_skipped(&candidate.directory);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    if let Some(private) = private {
+        directories.push(private);
+    }
+    if directories.is_empty() {
+        return Err(io::Error::other(
+            "No usable coordination directory: the session directory is unavailable",
+        ));
     }
     acquire_directories(&directories)
+}
+
+/// Acquires the session lock, the conventional logind lock when present, the
+/// stable per-user fallback and a lock in the user's private data directory.
+///
+/// A predictable directory under the temporary directory that another user
+/// pre-created is skipped instead of blocking every launch. A session or
+/// logind directory that is unsafe still fails closed, as does contention.
+pub fn acquire(runtime: &Path) -> io::Result<Lease> {
+    let temp = std::env::temp_dir();
+    let mut candidates = vec![
+        Candidate {
+            skippable: runtime.starts_with(&temp),
+            directory: runtime.to_path_buf(),
+        },
+        Candidate {
+            directory: stable_root(),
+            skippable: true,
+        },
+    ];
+    let logind = logind_root();
+    if logind.is_dir() {
+        candidates.push(Candidate {
+            directory: logind,
+            skippable: false,
+        });
+    }
+    acquire_candidates(candidates, private_root())
 }
 
 /// `stable: None` is used by synthetic sessions and isolated tests that must not
@@ -124,6 +200,85 @@ mod tests {
         fs::create_dir(&writable).unwrap();
         fs::set_permissions(&writable, fs::Permissions::from_mode(0o777)).unwrap();
         assert!(acquire_local(&writable).is_err());
+    }
+
+    fn hostile(directory: &Path) {
+        fs::create_dir_all(directory).unwrap();
+        // Group/world writable stands in for a directory another user created.
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o777)).unwrap();
+    }
+
+    #[test]
+    fn a_pre_created_stable_directory_does_not_block_the_launcher() {
+        let root = tempfile::tempdir().unwrap();
+        let stable = root.path().join("stable");
+        let private = root.path().join("private");
+        hostile(&stable);
+        let candidates = vec![
+            Candidate {
+                directory: root.path().join("session"),
+                skippable: false,
+            },
+            Candidate {
+                directory: stable.clone(),
+                skippable: true,
+            },
+        ];
+        let lease = acquire_candidates(candidates, Some(private.clone())).unwrap();
+        // The hostile directory was left alone and holds no lock file.
+        assert!(!stable.join(LOCK_NAME).exists());
+        // Contention still works through the remaining directories.
+        let contender = vec![Candidate {
+            directory: root.path().join("other-session"),
+            skippable: false,
+        }];
+        assert_eq!(
+            acquire_candidates(contender, Some(private.clone()))
+                .err()
+                .unwrap()
+                .kind(),
+            io::ErrorKind::WouldBlock
+        );
+        drop(lease);
+    }
+
+    #[test]
+    fn an_unsafe_required_directory_still_fails_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let session = root.path().join("session");
+        hostile(&session);
+        let candidates = vec![Candidate {
+            directory: session,
+            skippable: false,
+        }];
+        assert!(acquire_candidates(candidates, Some(root.path().join("private"))).is_err());
+    }
+
+    #[test]
+    fn a_symlinked_stable_directory_is_skipped_not_followed() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("target");
+        fs::create_dir(&target).unwrap();
+        let stable = root.path().join("stable");
+        std::os::unix::fs::symlink(&target, &stable).unwrap();
+        let candidates = vec![Candidate {
+            directory: stable,
+            skippable: true,
+        }];
+        let _lease = acquire_candidates(candidates, Some(root.path().join("private"))).unwrap();
+        assert!(!target.join(LOCK_NAME).exists());
+    }
+
+    #[test]
+    fn without_any_usable_directory_the_lease_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let stable = root.path().join("stable");
+        hostile(&stable);
+        let candidates = vec![Candidate {
+            directory: stable,
+            skippable: true,
+        }];
+        assert!(acquire_candidates(candidates, None).is_err());
     }
 
     #[test]

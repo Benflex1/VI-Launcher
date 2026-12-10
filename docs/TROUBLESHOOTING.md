@@ -80,14 +80,18 @@ folder field.
 - Close terminal gameplay or benchmark commands that hold the launcher's shared
   runtime coordination lock (under `XDG_RUNTIME_DIR`, usually
   `/run/user/<uid>/vi-runtime.lock`).
-- If "A guarded runtime operation is active" appears with no session running, a
-  stale or foreign coordination directory is blocking the lease. The launcher
-  locks `$XDG_RUNTIME_DIR/vi-runtime.lock`, `/run/user/<uid>/vi-runtime.lock`
-  (when present) and `$TMPDIR/vi-launcher-<uid>/vi-runtime.lock`. Each directory
-  must be a real directory owned by you and not writable by others. If
-  `$TMPDIR/vi-launcher-<uid>` is owned by another local user the launcher fails
-  closed; remove that directory only after confirming it is not a legitimate
-  lock (a reboot also clears it), then retry.
+- If "A guarded runtime operation is active" appears with no session running,
+  a coordination lock is held or its directory is unusable. The launcher locks
+  `$XDG_RUNTIME_DIR/vi-runtime.lock`, `/run/user/<uid>/vi-runtime.lock` (when
+  present), `$TMPDIR/vi-launcher-<uid>/vi-runtime.lock` and
+  `$XDG_DATA_HOME/vi-launcher/coordination/vi-runtime.lock`. Each directory must
+  be a real directory owned by you and not writable by others. If the
+  predictable `$TMPDIR/vi-launcher-<uid>` directory was created by someone else
+  or has unsafe permissions, the launcher ignores it (it prints one notice to
+  stderr) and relies on the other locks, so it no longer blocks launching.
+  You can remove that directory when it is not a legitimate lock. An unsafe
+  session or logind directory still fails closed. Otherwise close any terminal
+  gameplay or benchmark command that holds the lock.
 - "Cannot acquire the launcher instance lock" means another VI Launcher process
   is still running (its lock lives at
   `$XDG_DATA_HOME/vi-launcher/instance.lock`). Close it and retry. Do not delete
