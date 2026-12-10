@@ -4,9 +4,9 @@ Baseline: v0.5.0-alpha.1 (9 December 2026). Draft roadmap, 10 December 2026.
 
 ## Product goal
 
-Make VI Launcher the easiest reliable Linux desktop launcher for supported, independently obtained compatibility runtimes. Users should be able to configure a game directory, select a runtime, apply sensible settings and launch a supervised session without needing to understand the underlying implementation.
+Make VI Launcher the easiest reliable Linux desktop launcher for supported, independently obtained compatibility runtimes. Users should be able to configure a game directory, select a runtime, apply sensible settings, manage optional mods and launch a supervised vanilla or modded session without needing to understand the underlying implementation.
 
-The launcher manages runtimes, not their internals. No game files, proprietary assets or unauthorized runtime artifacts are distributed. Preserve the existing visual identity, privacy-first architecture, save isolation and fail-closed security controls. Linux x86_64 is the v1.0 scope; Windows is a separate post-v1.0 workstream.
+The launcher manages runtimes and optional user-supplied mods, not runtime internals. Mod management is a core v1.0 requirement, not a public-beta blocker. No game files, proprietary assets or unauthorized runtime artifacts are distributed. Preserve the existing visual identity, privacy-first architecture, save isolation and fail-closed security controls. Linux x86_64 is the v1.0 scope; Windows is a separate post-v1.0 workstream.
 
 ## Priorities and tracking
 
@@ -62,7 +62,23 @@ Goal: users can safely maintain supported runtime versions without sacrificing w
 
 Gate: at least one authorized install contract proven end to end before managed installation is enabled; rollback and repair tested with injected failures. Additional runtime coverage is based on demand and evidence, not number of names listed. If none qualifies, a documented import-first release with the lifecycle features disabled is acceptable, but must not be marketed as automatic installation.
 
-## 0.8 — Polish and distribution
+## 0.8 — Mod management
+
+Goal: provide a safe, accessible integrated mod manager for supported runtime layouts. Build on the runtime contracts, version management and data migration work from earlier milestones. Support local, lawfully obtained mods first; do not bundle proprietary assets or promise compatibility with unverified mod formats.
+
+| ID | Priority | Deliverable | Acceptance criteria |
+| --- | --- | --- | --- |
+| M01 | P0 | Mod integration contracts | Research and validate actual supported mod formats and loading mechanisms. Use declarative, capability-aware runtime adapters rather than generic hardcoded paths. Document supported versions, protected files and unsupported mechanisms. Keep reviewed runtime integrity and sandbox guarantees intact. |
+| M02 | P0 | Local mod library and installation | Import local folders and supported archives using a file picker or drag-and-drop. Preview contents, target layout and compatibility before activation. Reject traversal, unsafe links, protected destinations and malformed or oversized archives; never auto-execute installer scripts. Record installed files, source and version. |
+| M03 | P0 | Mod lifecycle and profiles | Enable, disable, update and uninstall individual mods. Persist isolated mod profiles per runtime installation; support vanilla and modded sessions without losing settings or saves. Version profile data and test upgrades. Prevent profile or mod changes during an active session. |
+| M04 | P0 | Conflict, dependency and load-order management | Detect overlapping files and declared dependencies or incompatibilities. Show clear warnings, require explicit conflict resolution, block known unsafe combinations and allow load-order changes only where the runtime supports them. Unknown compatibility is labelled unknown. |
+| M05 | P0 | Transactional deployment and recovery | Prefer non-destructive overlays or staging where supported. For any necessary supported file changes, preserve originals and record ownership; verify, restore and roll back safely. Cancellation, disk-full, interrupted updates, failed activation and uninstall leave the last working state recoverable. Never silently modify protected runtime files or weaken isolation. |
+| M06 | P0 | Integrated Mods page | Match the existing visual identity and navigation; provide clear installed/enabled state, profile selection, compatibility, conflicts, dependencies, version information and recovery actions. Launch shows whether the session is vanilla or modded, with explicit execution consent for any user-supplied executable code. |
+| M07 | P0 | Mod acceptance and regression tests | Validate at least one real authorized mod-loading contract end to end using lawful mods and disposable state. Test import, activation, profile switching, vanilla launch, modded launch, update, conflict detection, uninstall, rollback, protected-file rejection and failure recovery. Include frontend and backend regression tests and independent tester evidence. |
+
+Gate: all M01–M07 complete before v1.0. At least one real supported mod-loading contract is validated; users can manage local mods and return to vanilla without damaging their working installation or saves. Unsupported runtimes clearly show unavailable mod capabilities. Do not bypass runtime integrity, sandboxing or execution-consent controls to enable a mod. Online catalogues, automated downloads, modpacks, profile sharing and automatic dependency resolution are deferred.
+
+## 0.9 — Polish and distribution
 
 Goal: a non-technical user can maintain the launcher and understand its state.
 
@@ -77,19 +93,19 @@ Goal: a non-technical user can maintain the launcher and understand its state.
 
 Gate: authenticated packages and upgrades validated on the declared platform matrix; no silent data loss or downgrade of security. Core workflows usable without consulting advanced settings.
 
-## 0.9 — Release candidate
+## 1.0 RC — Release candidate
 
 Goal: freeze feature scope and validate the release, not invent new requirements.
 
 | ID | Priority | Deliverable | Acceptance criteria |
 | --- | --- | --- | --- |
-| E01 | P0 | Complete acceptance matrix | Repeat packaged first-run, upgrades, supported runtime launches, save operations, isolation and failure scenarios across declared configurations. Close or explicitly scope unsupported combinations. |
+| E01 | P0 | Complete acceptance matrix | Repeat packaged first-run, upgrades, supported runtime launches (vanilla and modded), mod lifecycle and rollback, save operations, isolation and failure scenarios across declared configurations. Close or explicitly scope unsupported combinations. |
 | E02 | P0 | Community validation | Aim for 20 independent testers overall, with evidence of success on supported configurations; include fresh users and upgrades. Record issues and retest blocker fixes. |
-| E03 | P0 | Security and recovery review | Review executable trust, archive extraction, filesystem boundaries, update authentication, diagnostics privacy, dependency advisories and destructive operations. No known unresolved critical/high-impact release blockers. |
-| E04 | P0 | Documentation and support | Publish installation, compatibility, runtime import, troubleshooting, backup/recovery, privacy, security reporting and contributor guides. Distinguish launcher support from upstream runtime support. |
+| E03 | P0 | Security and recovery review | Review executable trust, archive extraction, mod deployment and protected-file boundaries, filesystem boundaries, update authentication, diagnostics privacy, dependency advisories and destructive operations. No known unresolved critical/high-impact release blockers. |
+| E04 | P0 | Documentation and support | Publish installation, compatibility, runtime import, mod management, troubleshooting, backup/recovery, privacy, security reporting and contributor guides. Distinguish launcher support from upstream runtime support. |
 | E05 | P1 | Release regression | Test exact release artifacts, not just development builds. Complete a proposed two-week RC observation window without unresolved P0 issues; restart affected acceptance tests after material fixes. |
 
-Gate to 1.0: all P0 gates complete, no open critical security/data-loss/core-workflow defects, supported configurations documented and validated, rollback and recovery demonstrated, release notes and artifacts ready. Record a go/no-go decision with evidence and explicitly accepted limitations.
+Gate to 1.0: all P0 gates complete, including the mod-management gate (M01–M07), no open critical security/data-loss/core-workflow defects, supported configurations documented and validated, rollback and recovery demonstrated, release notes and artifacts ready. Record a go/no-go decision with evidence and explicitly accepted limitations.
 
 ## 1.0 — Stable Linux release
 
@@ -97,7 +113,7 @@ Publish authenticated Linux artifacts and stable release notes, update public do
 
 ## Post-1.0 / not release blockers
 
-Windows support, Flatpak distribution, localization, Steam Deck-specific polish, delta updates, remote catalogues, extra advanced diagnostics, new recording/benchmark features and mod management. Prioritize using actual community demand and supported upstream capabilities.
+Windows support, Flatpak distribution, localization, Steam Deck-specific polish, delta updates, remote catalogues, extra advanced diagnostics, new recording/benchmark features, online mod catalogues and automated mod downloads/updates, community mod collections and modpacks, automatic dependency resolution, and mod-profile import/export. Prioritize using actual community demand and supported upstream capabilities.
 
 ## Testing evidence template
 
@@ -106,6 +122,7 @@ Windows support, Flatpak distribution, localization, Steam Deck-specific polish,
 - Runtime family/version and supported layout, without game files, executable uploads or private paths
 - Install / onboarding / import / settings / Play / Stop / relaunch results
 - Optional backup/restore test using disposable data; telemetry accuracy; isolation status
+- For supported mod workflows: mod format/version, import, profile activation, conflict handling, vanilla/modded launch, update, uninstall and rollback results
 - Expected vs actual behavior; redacted diagnostic report; blocker severity
 
 ## Immediate execution order
@@ -115,7 +132,9 @@ Windows support, Flatpak distribution, localization, Steam Deck-specific polish,
 3. A04 migration contract and tests before further persistent-schema changes.
 4. A06/A07 regression coverage and release trust; A08 incremental cleanup only as needed.
 5. B01–B05 validate beta workflows and collect independent evidence; B06/B07 improve feedback-driven usability.
+6. C01–C05 establish runtime lifecycle contracts and safe version management.
+7. M01–M07 implement and validate core mod management before final polish and release-candidate testing.
 
 ## Sources and assumptions
 
-Based on the public README, existing ROADMAP.md, docs/INSTALL.md, docs/v0.5.0-release-audit.md, docs/RUNTIME-INTEGRATION.md, CI workflow and release metadata, plus the supplied Claude assessment. This is a proposed plan, not a full implementation audit. The December 9 release metadata was checked and `prerelease` was false at review. Historical audit findings may have been superseded; reproduce each before changing code. Tester counts, milestone boundaries, RC observation window and supported-platform targets are proposed planning decisions, not observed results. No repository changes have been made.
+Based on the public README, existing ROADMAP.md, docs/INSTALL.md, docs/v0.5.0-release-audit.md, docs/RUNTIME-INTEGRATION.md, CI workflow and release metadata, plus the supplied Claude assessment. This is a proposed plan, not a full implementation audit. The December 9 release metadata was checked and `prerelease` was false at review. Historical audit findings may have been superseded; reproduce each before changing code. Tester counts, milestone boundaries, RC observation window and supported-platform targets are proposed planning decisions, not observed results. Mod management was promoted to the stable release scope on 10 December 2026 at the project owner's request. Specific mod formats and loading mechanisms remain to be researched and validated; this roadmap does not claim that mod support is already implemented.
