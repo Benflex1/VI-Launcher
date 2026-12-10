@@ -83,10 +83,13 @@ pre-release on 10 December 2026.
   SHA-256 checksums.
 - There is no repository signing key. Provenance relies on GitHub OIDC
   attestations when the release workflow builds the published artifact.
-- The release candidate workflow does not upload artifacts to GitHub Actions
-  storage, by design. To publish attested bytes, the owner must use the
-  CI-built files from an approved retrieval path or add an explicitly approved
-  artifact-storage step. Locally rebuilt artifacts are checksum-only.
+- The release candidate workflow retains each attested artifact (AppImage,
+  Arch package, source tarball and the aggregate `SHA256SUMS`) as a GitHub
+  Actions artifact for 90 days. To publish attested bytes, the owner downloads
+  the artifacts of the approved run, re-verifies the checksums and runs
+  `gh attestation verify` against them, and only then attaches those exact
+  files to the release. Locally rebuilt artifacts are checksum-only and must
+  not be published in their place.
 - `chrono` remains an unmaintained transitive warning where applicable; track
   it through dependency updates.
 - Dependency audits detect published advisories, not newly introduced unsafe

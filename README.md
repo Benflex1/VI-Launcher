@@ -8,8 +8,8 @@
   <p>Import existing runtimes, keep their settings and saves isolated, and supervise play — without bundling game files or runtime binaries.</p>
 
   <p>
-    <a href="https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.1">
-      <img src="https://img.shields.io/badge/Download-v0.5.0--alpha.1-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.5.0-alpha.1" />
+    <a href="https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.2">
+      <img src="https://img.shields.io/badge/Download-v0.5.0--alpha.2-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.5.0-alpha.2" />
     </a>
   </p>
 
@@ -57,7 +57,7 @@
 
 ## Getting started
 
-1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.1) and verify `SHA256SUMS`.
+1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.2) and verify `SHA256SUMS`.
 2. **Obtain a runtime** from its own upstream project and install it as that project instructs.
 3. Open **Runtimes → Import a runtime folder** and select the existing folder. Nothing is moved or executed during import.
 4. Select the runtime, review **Graphics**, and choose **Save**.
@@ -95,10 +95,10 @@ No runtime currently declares a verified native install contract in this alpha, 
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
-- The v0.5.0-alpha.1 artifacts are **unsigned**; verify the published SHA-256 checksums. Future artifacts built by the release workflow carry GitHub build-provenance attestations; see [release security](docs/RELEASE-SECURITY.md).
+- The v0.5.0-alpha.2 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
 - Delta updates, launcher self-update, a remote runtime catalogue and Windows execution are out of scope for this alpha.
 
-See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.5.0-alpha.1.md) for this build.
+See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.5.0-alpha.2.md) for this build.
 
 ## Community and contributing
 
@@ -115,7 +115,10 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 
 - [Installation and first run](docs/INSTALL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Release notes](docs/RELEASE-NOTES-v0.5.0-alpha.1.md)
+- [Release notes](docs/RELEASE-NOTES-v0.5.0-alpha.2.md)
+- [Alpha testing guide](docs/TESTING-GUIDE.md)
+- [Compatibility matrix](docs/COMPATIBILITY-MATRIX.md)
+- [Known limitations](docs/KNOWN-LIMITATIONS.md)
 - [Roadmap](ROADMAP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Frontend regression testing](docs/FRONTEND-TESTING.md)

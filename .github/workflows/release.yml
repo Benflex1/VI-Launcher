@@ -1,14 +1,25 @@
 name: Release candidate
 
-# Builds and verifies release candidate artifacts. It does not create a GitHub
-# release, upload release assets or publish anything. Publication remains a
-# separate owner-approved step; attestations generated here cover CI-built
-# artifacts, so publish those exact artifacts if provenance should match.
+# Builds, retains and verifies release candidate artifacts. It does not create
+# a GitHub release, upload release assets or publish anything. Publication
+# remains a separate owner-approved step.
+#
+# Every artifact job retains the exact bytes it built and attested as a
+# downloadable GitHub Actions artifact, and a final job downloads those exact
+# artifacts again, generates SHA256SUMS over them, verifies the checksums and
+# verifies the build-provenance attestations of the downloaded files. Publish
+# the retained artifacts of the approved run so the published bytes match their
+# attestations and the published SHA256SUMS.
 on:
   workflow_dispatch:
   push:
     tags:
       - 'v*'
+
+# One candidate run at a time, and no job may hang for the full runner limit.
+concurrency:
+  group: release-candidate
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -20,6 +31,7 @@ jobs:
   verify:
     name: Verify source and checks
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -47,6 +59,7 @@ jobs:
   source:
     name: Source tarball
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     needs: verify
     permissions:
       contents: read
@@ -58,18 +71,30 @@ jobs:
         with:
           node-version: 22
       - run: scripts/verify-release-tag.sh
+      - name: Read release version
+        id: meta
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Build and verify source tarball
         run: scripts/pin-arch-checksum.sh --check
       - name: Print source checksum
         run: sha256sum release-artifacts/vi-launcher-*.tar.gz
       - name: Reject development artifacts in the source tarball
+        # pipefail matters: without it a failing `tar -tzf` would make the
+        # grep exit 1, skip both bodies and pass the step silently.
         run: |
-          tarball=$(ls release-artifacts/vi-launcher-*.tar.gz)
-          if tar -tzf "$tarball" | grep -E '/(qa|release-artifacts|node_modules|src-tauri/target|\.commandcode)/'; then
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(release-artifacts/vi-launcher-*.tar.gz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "Expected exactly one source tarball, found ${#tarballs[@]}." >&2
+            exit 1
+          fi
+          listing=$(tar -tzf "${tarballs[0]}")
+          if grep -E '/(qa|release-artifacts|node_modules|src-tauri/target|\.commandcode)/' <<<"$listing"; then
             echo "Source tarball contains a development path." >&2
             exit 1
           fi
-          if tar -tzf "$tarball" | grep -E '\.(exe|AppImage|pkg\.tar\.zst|rpf)$'; then
+          if grep -E '\.(exe|AppImage|pkg\.tar\.zst|deb|rpm|rpf)$' <<<"$listing"; then
             echo "Source tarball contains a runtime, game or package artifact." >&2
             exit 1
           fi
@@ -77,6 +102,13 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: release-artifacts/vi-launcher-*.tar.gz
+      - name: Retain the attested source tarball
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vi-launcher-${{ steps.meta.outputs.version }}-source
+          path: release-artifacts/vi-launcher-*.tar.gz*
+          if-no-files-found: error
+          retention-days: 90
 
   appimage:
     name: AppImage
@@ -84,7 +116,13 @@ jobs:
     # not require a newer glibc than the release baseline (Ubuntu 22.04 =
     # glibc 2.35). Building on 24.04 produced an AppImage that failed on
     # Debian 12 and Ubuntu 24.04 due to GLIBC_2.38+ symbols.
+    #
+    # ubuntu-22.04 runners are deprecated (2026-09-17) and retire 2027-04-17.
+    # Before that date this job must move to a pinned container that still
+    # ships glibc 2.35 (e.g. ubuntu:22.04) or the AppImage baseline must be
+    # re-decided. Tracked as a known limitation for beta.
     runs-on: ubuntu-22.04
+    timeout-minutes: 90
     needs: verify
     permissions:
       contents: read
@@ -98,6 +136,9 @@ jobs:
           cache: npm
       - name: Validate release tag and version
         run: scripts/verify-release-tag.sh
+      - name: Read release version
+        id: meta
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Install Tauri build dependencies
         run: |
           sudo apt-get update
@@ -116,10 +157,18 @@ jobs:
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: release-artifacts/vi-launcher-*-x86_64.AppImage
+      - name: Retain the attested AppImage
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vi-launcher-${{ steps.meta.outputs.version }}-appimage
+          path: release-artifacts/vi-launcher-*-x86_64.AppImage*
+          if-no-files-found: error
+          retention-days: 90
 
   arch:
     name: Arch package
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     needs: verify
     container: archlinux:latest
     permissions:
@@ -139,6 +188,9 @@ jobs:
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Validate release tag and version
         run: scripts/verify-release-tag.sh
+      - name: Read release version
+        id: meta
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Build and verify the source tarball
         run: |
           scripts/pin-arch-checksum.sh --check
@@ -150,15 +202,96 @@ jobs:
           useradd -m builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
           su builder -c "cd '$GITHUB_WORKSPACE/packaging/arch' && PACKAGER='Benflex <83509294+Benflex1@users.noreply.github.com>' makepkg -f --nodeps"
-      - name: Collect package and checksum
+      - name: Collect package
         run: |
           mkdir -p release-artifacts
           cp packaging/arch/vi-launcher-*.pkg.tar.zst release-artifacts/
-          cd release-artifacts
-          sha256sum vi-launcher-*.pkg.tar.zst > SHA256SUMS-arch
       - name: Print Arch package checksum
         run: sha256sum release-artifacts/vi-launcher-*.pkg.tar.zst
       - name: Attest Arch package provenance
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: release-artifacts/vi-launcher-*.pkg.tar.zst
+      - name: Retain the attested Arch package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vi-launcher-${{ steps.meta.outputs.version }}-arch
+          path: release-artifacts/vi-launcher-*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 90
+
+  checksums:
+    name: Checksums and provenance of the final artifacts
+    needs: [source, appimage, arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # `gh attestation verify` with the workflow token needs this on a
+      # non-public repository.
+      attestations: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - name: Read release version
+        id: meta
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Download the retained artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: vi-launcher-${{ steps.meta.outputs.version }}-*
+          path: release-artifacts
+          merge-multiple: true
+      # Re-hashes the downloaded bytes against the file just written. This only
+      # catches a mutation in this step; the attestation check below is what
+      # binds these bytes to the producing jobs.
+      - name: Generate SHA256SUMS and re-check it
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          shopt -s nullglob
+          appimages=(vi-launcher-*-x86_64.AppImage)
+          packages=(vi-launcher-*-1-x86_64.pkg.tar.zst)
+          sources=(vi-launcher-*.tar.gz)
+          if [ "${#appimages[@]}" -ne 1 ] || [ "${#packages[@]}" -ne 1 ] || [ "${#sources[@]}" -ne 1 ]; then
+            echo "Expected exactly one AppImage, Arch package and source tarball." >&2
+            printf 'AppImage: %s\n' "${appimages[@]}" >&2
+            printf 'Arch package: %s\n' "${packages[@]}" >&2
+            printf 'source tarball: %s\n' "${sources[@]}" >&2
+            exit 1
+          fi
+          sha256sum "${appimages[0]}" "${packages[0]}" "${sources[0]}" > SHA256SUMS
+          echo "Generated SHA256SUMS:"
+          cat SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+      - name: Verify build provenance of the downloaded artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          # Attestations are written by sibling jobs in this same run, so allow
+          # a short window for the API to serve them before failing.
+          while read -r _ file; do
+            echo "Verifying $file"
+            for attempt in 1 2 3; do
+              if gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"; then
+                break
+              fi
+              if [ "$attempt" -eq 3 ]; then
+                echo "Provenance verification failed for $file." >&2
+                exit 1
+              fi
+              echo "Attestation not visible yet, retrying in 10s ($attempt/3)." >&2
+              sleep 10
+            done
+          done < SHA256SUMS
+      - name: Retain the verified checksums
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vi-launcher-${{ steps.meta.outputs.version }}-checksums
+          path: release-artifacts/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 90

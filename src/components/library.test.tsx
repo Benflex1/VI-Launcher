@@ -61,9 +61,27 @@ describe('Updates developer-only visibility', () => {
     const staged = vi.spyOn(api, 'staged').mockResolvedValue([])
     render(<UpdatesPage runtime={runtime} mock={false} devTools={false} pending={false} run={run} onActivate={vi.fn()} />)
 
-    expect(screen.getByText('Upstream commits')).toBeInTheDocument()
+    // Wait for a positive observable so the effects have settled, then assert
+    // that the developer-only pipeline was never touched.
+    expect(await screen.findByText('Upstream commits')).toBeInTheDocument()
     expect(screen.queryByText('Runtime update')).not.toBeInTheDocument()
-    await waitFor(() => expect(staged).not.toHaveBeenCalled())
+    expect(staged).not.toHaveBeenCalled()
+  })
+
+  it('keeps upstream browsing reachable without development tools', async () => {
+    vi.spyOn(api, 'managedVersions').mockResolvedValue([])
+    vi.spyOn(api, 'staged').mockResolvedValue([])
+    const check = vi.spyOn(api, 'check').mockResolvedValue({
+      repo: 'upstream/project',
+      changes: [{ sha: 'abc1234567890', date: '2026-12-01T00:00:00Z', message: 'Fix a thing' }],
+      releases: [],
+      releaseError: '',
+    })
+    render(<UpdatesPage runtime={runtime} mock={false} devTools={false} pending={false} run={run} onActivate={vi.fn()} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Check upstream' }))
+    expect(check).toHaveBeenCalledWith(runtime.id)
+    expect(await screen.findByText(/Fix a thing/)).toBeInTheDocument()
   })
 
   it('shows the developer workflow when development tools are enabled', async () => {

@@ -18,6 +18,13 @@ VERSION="$(node -p "require('$ROOT/package.json').version")"
 ARCH_VERSION="${VERSION//-/_}"
 NAME="vi-launcher-$ARCH_VERSION"
 
+PKGVER="$(sed -n 's/^pkgver=//p' "$ROOT/packaging/arch/PKGBUILD" | head -n1)"
+if [ "$PKGVER" != "$ARCH_VERSION" ]; then
+  # Otherwise a stale pkgver would get a checksum pinned for the wrong file.
+  echo "PKGBUILD pkgver ($PKGVER) does not match package.json ($ARCH_VERSION)." >&2
+  exit 1
+fi
+
 if [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   echo "Refusing to pin a checksum with uncommitted tracked changes." >&2
   echo "Commit the release tree first; packaging/arch is excluded from the tarball." >&2
@@ -32,6 +39,14 @@ if [ "$MODE" = "--check" ]; then
   if [ -z "$PINNED" ] || [ "$PINNED" != "$SUM" ]; then
     echo "PKGBUILD checksum does not match $NAME.tar.gz." >&2
     echo "Committed: ${PINNED:-<missing>}" >&2
+    echo "Expected:  $SUM" >&2
+    exit 1
+  fi
+  # .SRCINFO is what AUR consumers actually read; keep it honest too.
+  SRCINFO_SUM="$(sed -n 's/^\tsha256sums = \([0-9a-f]\{64\}\)$/\1/p' "$ROOT/packaging/arch/.SRCINFO" | head -n1)"
+  if [ "$SRCINFO_SUM" != "$SUM" ]; then
+    echo ".SRCINFO checksum does not match $NAME.tar.gz." >&2
+    echo "Committed: ${SRCINFO_SUM:-<missing>}" >&2
     echo "Expected:  $SUM" >&2
     exit 1
   fi

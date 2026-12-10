@@ -215,6 +215,7 @@ export function App() {
         {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} devTools={setup.devTools} pending={pending} run={run} onActivate={refreshSetup} />}
         {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
+          devTools={setup.devTools}
           onImported={history => setStatus(current => ({ ...current, history }))}
           launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(cap => !cap.available && runtime?.requires.includes(cap.id)))} onLaunch={launch} onStop={stop} run={run} />}
         {page === 'Settings' && <SettingsPage setup={setup} pending={pending} run={run} refresh={refreshSetup} />}
