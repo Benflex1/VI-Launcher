@@ -91,6 +91,8 @@ export type Setup = {
   performanceProfile: boolean
   performanceAvailable: boolean
   watchdogEnabled: boolean
+  /** Set when this computer is outside the supported configuration. */
+  unsupportedHost: string | null
 }
 export type Metrics = {
   realFps: number | null
@@ -243,6 +245,14 @@ export type ReleaseAsset = { name: string; url: string; size: number; digestUrl:
 export type ReleaseInfo = { tag: string; name: string; prerelease: boolean; publishedAt: string; notes: string; assets: ReleaseAsset[] }
 export type InstalledVersion = { id: string; version: string; path: string; adapterId: string }
 
+export type DirectoryCheck = {
+  valid: boolean
+  reason?: string
+  canCreate?: boolean
+  writable?: boolean
+  detail?: { hasExpectedLayout?: boolean; note?: string }
+}
+
 export const api = {
   setup: () => invoke<Setup>('setup_data'),
   rescan: () => invoke<void>('rescan_runtimes'),
@@ -260,7 +270,8 @@ export const api = {
   saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null, execution: 'standard' | 'managed' | 'sandboxed') =>
     invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory, execution }),
   validateDirectory: (path: string, kind: 'runtime' | 'game') =>
-    invoke<{ valid: boolean; reason?: string; writable?: boolean; detail?: { hasExpectedLayout?: boolean; note?: string } }>('validate_directory', { path, kind }),
+    invoke<DirectoryCheck>('validate_directory', { path, kind }),
+  createDirectory: (path: string) => invoke<string>('create_directory', { path }),
   importLegacy: (source: string) => invoke<LegacyReport>('import_legacy_gui', { source }),
   diagnosticPreview: (id: string) => invoke<unknown>('diagnostic_preview', { id }),
   selectInstallation: (id: string, root: string) => invoke<void>('select_installation', { id, root }),

@@ -4,6 +4,7 @@ mod capabilities;
 mod coordination;
 mod data_migration;
 mod execution;
+mod folders;
 mod gpu;
 mod host;
 mod host_config;
@@ -112,6 +113,8 @@ struct Setup<'a> {
     performance_profile: bool,
     performance_available: bool,
     watchdog_enabled: bool,
+    /// Why this host is outside the supported configuration, when it is.
+    unsupported_host: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1371,6 +1374,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
         performance_profile: state.prefs.performance_profile,
         performance_available: host::performance_available(&state.tools),
         watchdog_enabled: state.prefs.watchdog_enabled.unwrap_or(true),
+        unsupported_host: platform::unsupported_reason(),
     })
     .map_err(err)
 }
@@ -1425,28 +1429,15 @@ fn validate_directory(
 ) -> Result<serde_json::Value> {
     let state = engine(&app)?;
     let path = PathBuf::from(&path);
-    if path.as_os_str().is_empty() || !path.is_absolute() {
-        return Ok(
-            serde_json::json!({ "valid": false, "reason": "Enter an absolute path such as /path/to/Games." }),
-        );
+    let check = folders::inspect(&path);
+    if !check.valid {
+        return Ok(serde_json::json!({
+            "valid": false,
+            "reason": check.reason,
+            "canCreate": check.can_create,
+        }));
     }
-    if !path.is_dir() {
-        return Ok(
-            serde_json::json!({ "valid": false, "reason": "That folder does not exist. Create it or choose an existing folder." }),
-        );
-    }
-    let writable = fs::metadata(&path)
-        .and_then(|m| {
-            if m.permissions().readonly() {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "read-only",
-                ))
-            } else {
-                Ok(())
-            }
-        })
-        .is_ok();
+    let writable = check.writable;
     let mut detail = serde_json::Map::new();
     if kind == "game" {
         // Expected game files come from the installed runtime descriptors, so
@@ -1492,6 +1483,12 @@ fn validate_directory(
         }
     }
     Ok(serde_json::json!({ "valid": true, "writable": writable, "detail": detail }))
+}
+
+/// Creates a missing folder the user chose in the first-run or settings pages.
+#[tauri::command]
+fn create_directory(path: String) -> Result<String> {
+    folders::create(Path::new(&path)).map(|created| created.display().to_string())
 }
 
 #[tauri::command]
@@ -2963,6 +2960,7 @@ fn main() -> Result<()> {
             complete_setup,
             save_host_settings,
             validate_directory,
+            create_directory,
             import_legacy_gui,
             diagnostic_preview,
             tray::minimize_launcher,

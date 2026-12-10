@@ -102,6 +102,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     performanceProfile: false,
     performanceAvailable: true,
     watchdogEnabled: true,
+    unsupportedHost: null,
     ...overrides,
   }
 }

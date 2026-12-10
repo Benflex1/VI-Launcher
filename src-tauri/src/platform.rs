@@ -21,6 +21,27 @@ pub fn resolve_dir(configured: Option<PathBuf>, fallback: impl FnOnce() -> PathB
         .unwrap_or_else(fallback)
 }
 
+/// Why this host is outside the supported configuration, if it is. The launcher
+/// still starts so the user sees an explanation instead of a crash, but play
+/// is not promised to work.
+pub fn unsupported_reason() -> Option<String> {
+    unsupported_for(std::env::consts::OS, std::env::consts::ARCH)
+}
+
+fn unsupported_for(os: &str, arch: &str) -> Option<String> {
+    if os != "linux" {
+        return Some(format!(
+            "VI Launcher supports Linux only; this system reports {os}. Runtimes will not launch here."
+        ));
+    }
+    (arch != "x86_64").then(|| {
+        format!(
+            "VI Launcher supports 64-bit Intel/AMD (x86_64) Linux only; this computer is {arch}. \
+             You can browse settings, but supported runtimes are not expected to launch."
+        )
+    })
+}
+
 pub fn home_dir() -> Option<PathBuf> {
     if cfg!(windows) {
         env_dir("USERPROFILE")
@@ -138,6 +159,22 @@ mod tests {
         assert!(!fallback_bin_dirs().is_empty());
         let joined = std::env::join_paths(fallback_bin_dirs()).unwrap();
         assert!(joined.to_string_lossy().contains(':') || cfg!(windows));
+    }
+
+    #[test]
+    fn only_linux_x86_64_is_a_supported_host() {
+        assert_eq!(unsupported_for("linux", "x86_64"), None);
+        assert!(
+            unsupported_for("linux", "aarch64")
+                .unwrap()
+                .contains("aarch64")
+        );
+        assert!(unsupported_for("linux", "x86").unwrap().contains("x86_64"));
+        assert!(
+            unsupported_for("macos", "aarch64")
+                .unwrap()
+                .contains("Linux only")
+        );
     }
 
     #[test]

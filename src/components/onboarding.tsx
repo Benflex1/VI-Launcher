@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { ArrowRight, Check, FolderOpen, HardDrive, Import, ShieldCheck } from 'lucide-react'
+import { ArrowRight, Check, FolderOpen, FolderPlus, HardDrive, Import, RefreshCw, ShieldCheck } from 'lucide-react'
 import { api, type LegacyReport, type Setup } from '@/lib/api'
+import { describeFolder, missingFolders, type FolderNote } from '@/lib/folders'
 import { Button } from './ui/button'
 import { Empty, Header, Notice, PathField, Row, type Run } from './shared'
 
@@ -32,8 +33,11 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
   )
   const [gameDir, setGameDir] = useState(setup.gameDirectory)
   const [newRoot, setNewRoot] = useState('')
-  const [rootCheck, setRootCheck] = useState<Record<string, string>>({})
-  const [gameCheck, setGameCheck] = useState('')
+  const [rootCheck, setRootCheck] = useState<Record<string, FolderNote>>({})
+  const [gameCheck, setGameCheck] = useState<FolderNote | null>(null)
+  const [missing, setMissing] = useState<string[]>([])
+  const [importFolder, setImportFolder] = useState('')
+  const [imported, setImported] = useState('')
 
   const index = STEPS.findIndex(item => item.id === step)
   const next = () => setStep(STEPS[Math.min(index + 1, STEPS.length - 1)].id)
@@ -61,27 +65,51 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
   const validateRoot = async (path: string) => {
     if (!path.trim()) return
     const result = await api.validateDirectory(path.trim(), 'runtime')
-    setRootCheck(current => ({
-      ...current,
-      [path]: result.valid
-        ? result.writable ? 'Ready' : 'Read-only'
-        : result.reason ?? 'Invalid folder',
-    }))
+    setRootCheck(current => ({ ...current, [path]: describeFolder(result, 'Ready') }))
   }
 
   const validateGame = async () => {
     if (!gameDir.trim()) return
-    const result = await api.validateDirectory(gameDir.trim(), 'game')
-    if (!result.valid) setGameCheck(result.reason ?? 'Invalid folder')
-    else if (result.detail?.note) setGameCheck(result.detail.note)
-    else setGameCheck('Game directory looks valid.')
+    setGameCheck(describeFolder(await api.validateDirectory(gameDir.trim(), 'game'), 'Game directory looks valid.'))
   }
 
-  const saveFolders = () => guard(async () => {
+  const createFolder = (path: string, after: () => Promise<void>) => guard(async () => {
+    await api.createDirectory(path)
+    await after()
+  })
+
+  /** Checks every folder before saving so a missing one becomes a one-click
+   * "Create folder" instead of a raw failure. */
+  const saveFolders = (createMissing = false) => guard(async () => {
     const cleanRoots = roots.map(r => r.trim()).filter(Boolean)
-    await api.saveHostSettings(cleanRoots, gameDir.trim() || null, setup.execution)
+    const game = gameDir.trim()
+    const absent = await missingFolders([
+      ...cleanRoots.map(path => ({ path, kind: 'runtime' as const })),
+      ...(game ? [{ path: game, kind: 'game' as const }] : []),
+    ])
+    if (absent.length && !createMissing) {
+      setMissing(absent)
+      return
+    }
+    for (const path of absent) await api.createDirectory(path)
+    setMissing([])
+    await api.saveHostSettings(cleanRoots, game || null, setup.execution)
     await refresh()
     next()
+  })
+
+  const importRuntime = () => guard(async () => {
+    const folder = importFolder.trim()
+    if (!folder) return
+    await api.importRuntime(folder)
+    setImported(folder)
+    setImportFolder('')
+    await refresh()
+  })
+
+  const rescan = () => guard(async () => {
+    await api.rescan()
+    await refresh()
   })
 
   const finish = () => guard(async () => {
@@ -115,6 +143,7 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
 
       {step === 'welcome' && <section className="panel padded wizard-body">
         <p>VI Launcher manages game-compatibility runtimes. It does not install or redistribute the games themselves.</p>
+        {setup.unsupportedHost && <Notice error>{setup.unsupportedHost}</Notice>}
         {setup.legacyData && !report && <div className="panel padded">
           <div className="section-title"><h3><Import size={16} /> Existing setup found</h3></div>
           <p className="panel-note">Data from a previous installation was found at <code>{setup.legacyData}</code>. Import settings, saves, backups and history without changing the original.</p>
@@ -139,7 +168,9 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
                 disabled={busy} title="Select game directory" />
               <Button size="sm" variant="outline" disabled={busy} onClick={validateGame}><HardDrive size={14} /> Validate</Button>
             </div>
-            {gameCheck && <p className="panel-note">{gameCheck}</p>}
+            {gameCheck && <p className="panel-note">{gameCheck.message}
+              {gameCheck.canCreate && <> <Button size="sm" variant="outline" disabled={busy}
+                onClick={() => createFolder(gameDir.trim(), validateGame)}><FolderPlus size={14} /> Create folder</Button></>}</p>}
           </div>
         </Row>
         <Row title="Runtime folders" description="Folders that contain runtime installations. Add more than one if builds live in different places.">
@@ -158,12 +189,20 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
               <Button size="sm" variant="outline" disabled={busy || !newRoot.trim()}
                 onClick={() => { if (newRoot.trim()) { setRoots(current => [...current, newRoot.trim()]); setNewRoot('') } }}>Add</Button>
             </div>
-            {Object.entries(rootCheck).map(([path, message]) => <p key={path} className="panel-note" title={path}>{message}</p>)}
+            {Object.entries(rootCheck).map(([path, check]) => <p key={path} className="panel-note" title={path}>{check.message}
+              {check.canCreate && <> <Button size="sm" variant="outline" disabled={busy}
+                onClick={() => createFolder(path.trim(), () => validateRoot(path))}><FolderPlus size={14} /> Create folder</Button></>}</p>)}
           </div>
         </Row>
+        {missing.length > 0 && <Notice>
+          {missing.length === 1 ? 'This folder does not exist yet' : 'These folders do not exist yet'}: {missing.join(', ')}.
+          VI Launcher can create {missing.length === 1 ? 'it' : 'them'} for you; nothing else is changed.
+        </Notice>}
         <div className="actions wizard-footer">
           <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
-          <Button disabled={busy} onClick={saveFolders}>Save folders <ArrowRight size={15} /></Button>
+          {missing.length > 0
+            ? <Button disabled={busy} onClick={() => saveFolders(true)}><FolderPlus /> Create folders and save</Button>
+            : <Button disabled={busy} onClick={() => saveFolders()}>Save folders <ArrowRight size={15} /></Button>}
         </div>
       </section>}
 
@@ -171,14 +210,25 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
         <div className="section-title"><h3>Detected hardware and runtimes</h3></div>
         <p className="panel-note">{gpu} · {availableCaps} host capabilities available. Missing optional features never block Standard play.</p>
         {setup.runtimes.length === 0
-          ? <Empty title="No runtimes detected">Add an existing installation from the Runtimes page, or install a runtime from its own upstream project. VI Launcher does not download or bundle runtimes.</Empty>
+          ? <Empty title="No runtimes detected">Choose the folder of a runtime you already installed below, or rescan the folders you saved. VI Launcher does not download or bundle runtimes; get one from its own upstream project first.</Empty>
           : <ul className="wizard-list">
               {setup.runtimes.map(runtime => <li key={runtime.id}>
                 <strong>{runtime.name}</strong>
                 <span>{runtime.version} · {runtime.origin} · {runtime.trust}{runtime.launchIssue ? ' · needs attention' : ' · ready'}</span>
               </li>)}
             </ul>}
-        {missingRequired.length > 0 && <Notice error>Missing for the selected runtime: {missingRequired.map(cap => cap.label).join(', ')}. You can continue; Play will explain what to install.</Notice>}
+        <Row title="Add an installed runtime" description="Select the folder of a runtime you already have. It is used in place and nothing in it is executed. Supported layouts are recognised automatically.">
+          <div className="wizard-paths">
+            <div className="wizard-path-row">
+              <PathField ariaLabel="Runtime to import" placeholder="/path/to/runtime" value={importFolder}
+                onChange={setImportFolder} disabled={busy} title="Select runtime folder" />
+              <Button size="sm" variant="outline" disabled={busy || !importFolder.trim()} onClick={importRuntime}>Import runtime</Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={rescan}><RefreshCw size={14} /> Rescan</Button>
+            </div>
+            {imported && <p className="panel-note"><Check size={13} /> Imported {imported}.</p>}
+          </div>
+        </Row>
+        {missingRequired.length > 0 && <Notice error>Missing for the selected runtime: {missingRequired.map(cap => `${cap.label} (${cap.detail})`).join('; ')}. You can continue; Play will explain what to install.</Notice>}
         <div className="actions wizard-footer">
           <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
           <Button disabled={busy} onClick={next}>Continue <ArrowRight size={15} /></Button>
