@@ -7,10 +7,10 @@ import { duration, Empty, formatBytes, formatDate, Header, metric, Notice, Selec
 const tabs = ['Live', 'Sessions', 'Benchmarks', 'Recordings'] as const
 type Tab = typeof tabs[number]
 
-export function DiagnosticsPage({ status, runtime, settings, pending, launchIssue, onLaunch, onStop, onImported, run }: {
+export function DiagnosticsPage({ status, runtime, settings, pending, launchIssue, onLaunch, onStop, onImported, run, devTools }: {
   status: Status; runtime?: Runtime; settings?: Settings; pending: boolean
   launchIssue: boolean; onLaunch: (kind: Kind) => void; onStop: () => void; run: Run
-  onImported: (history: Session[]) => void
+  onImported: (history: Session[]) => void; devTools: boolean
 }) {
   const [tab, setTab] = useState<Tab>('Live')
   const [filter, setFilter] = useState('')
@@ -47,7 +47,7 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
     <Header title="Diagnostics" description={active ? `${active.runtime} · ${active.outcome}` : 'Session telemetry and recorded results'}
       actions={active && <Button variant="outline" disabled={pending || active.outcome === 'Stopping'} onClick={onStop}><Square /> Stop session</Button>} />
     <div className="segmented tabbar" aria-label="Diagnostics section">
-      {tabs.map(name => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
+      {(devTools ? tabs : tabs.filter(name => name !== 'Benchmarks')).map(name => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
     </div>
     {tab === 'Live' && <>
       {!active && <CnfSidecarPanel pending={pending} onImported={onImported} run={run} />}
@@ -107,7 +107,7 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
       </section>
     </>}
     {tab === 'Sessions' && <Sessions history={status.history} pending={pending} run={run} />}
-    {tab === 'Benchmarks' && <Benchmarks pending={pending} run={run} runtime={runtime} active={active} launchIssue={launchIssue} onLaunch={onLaunch} onStop={onStop} />}
+    {tab === 'Benchmarks' && devTools && <Benchmarks pending={pending} run={run} runtime={runtime} active={active} launchIssue={launchIssue} onLaunch={onLaunch} onStop={onStop} />}
     {tab === 'Recordings' && <Recordings pending={pending} run={run} active={active} launchIssue={launchIssue}
       capture={Boolean(runtime?.capture)} recordable={recordable} runtime={runtime} onLaunch={onLaunch} />}
   </>

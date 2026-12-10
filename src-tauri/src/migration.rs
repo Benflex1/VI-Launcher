@@ -638,11 +638,39 @@ mod tests {
         assert_eq!(plan.additions, 0);
     }
 
+    /// Size and nanosecond modification time of every file below `root`, sorted.
+    /// Used to prove that a live profile was never opened for writing.
+    fn fingerprint(root: &Path) -> Vec<(String, u64, i64, i64)> {
+        let mut out = vec![];
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir).unwrap().flatten() {
+                let path = entry.path();
+                let metadata = fs::symlink_metadata(&path).unwrap();
+                if metadata.is_dir() {
+                    pending.push(path);
+                } else {
+                    out.push((
+                        path.strip_prefix(root).unwrap().display().to_string(),
+                        metadata.len(),
+                        metadata.mtime(),
+                        metadata.mtime_nsec(),
+                    ));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
     #[test]
     #[ignore = "reads the real profiles; works only on temporary copies"]
     fn real_profiles_migrate_additively_on_copies() {
         let runtime =
             PathBuf::from(std::env::var_os("HOME").unwrap()).join("Games/cnf-eval/runtime/state");
+        let (live_source, live_target) =
+            (runtime.join("data-v118-stream"), runtime.join("data-v123"));
+        let live_before = (fingerprint(&live_source), fingerprint(&live_target));
         let work = tempfile::tempdir().unwrap();
         let copy = |name: &str| {
             let to = work.path().join(name);
@@ -657,9 +685,10 @@ mod tests {
         };
         let (source, target) = (copy("data-v118-stream"), copy("data-v123"));
         let app = work.path().join("app");
+        let layout = layout();
         let before = tree(&target);
-        let plan = plan(&source, &target, &layout()).unwrap();
-        for item in &plan.items {
+        let initial = plan(&source, &target, &layout).unwrap().additions;
+        for item in &plan(&source, &target, &layout).unwrap().items {
             println!(
                 "{:?} {} v{} -> {:?}: {}",
                 item.action,
@@ -669,20 +698,64 @@ mod tests {
                 item.reason
             );
         }
-        assert_eq!(plan.additions, 2);
-        let outcome = migrate(&app, &source, &target, "cnf-v123", &layout()).unwrap();
-        assert_eq!(outcome.copied, 2);
+
+        // The live profiles converge over time, so the additive path must not
+        // depend on how far apart they happen to be. Duplicate one complete real
+        // save container inside the source copy only: the target copy then holds
+        // a save it does not have, whatever the live state is.
+        let saves = saves_root(&source, &layout);
+        let container = containers(&saves)
+            .unwrap()
+            .into_iter()
+            .find(|relative| versions(&saves.join(relative)).unwrap().0.is_some())
+            .expect("the real profile holds a complete save container");
+        let donor = saves
+            .join(container.parent().unwrap())
+            .join("Additive~real-profile");
+        assert!(!donor.exists(), "the donor name must stay unique");
+        let status = std::process::Command::new("cp")
+            .arg("-a")
+            .arg(saves.join(&container))
+            .arg(&donor)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let donor_relative = donor.strip_prefix(&source).unwrap().to_path_buf();
+
+        let planned = plan(&source, &target, &layout).unwrap();
+        assert_eq!(planned.additions, initial + 1);
+        let outcome = migrate(&app, &source, &target, "cnf-v123", &layout).unwrap();
+        assert_eq!(outcome.copied, planned.additions);
+        assert!(outcome.backup.is_some(), "a pre-migration backup was taken");
+
         let after = tree(&target);
+        // Nothing that the target already held was deleted or rewritten.
         assert!(before.iter().all(|entry| after.contains(entry)));
-        assert_eq!(after.len(), before.len() + 6);
-        assert_eq!(
-            migrate(&app, &source, &target, "cnf-v123", &layout())
-                .unwrap()
-                .copied,
-            0
-        );
+        assert!(after.len() > before.len());
+        // The added save arrived byte for byte.
+        for (name, bytes) in tree(&donor) {
+            let relative = donor_relative.join(name).display().to_string();
+            assert_eq!(
+                after
+                    .iter()
+                    .find(|(path, _)| *path == relative)
+                    .map(|(_, stored)| stored),
+                Some(&bytes),
+                "the added save arrived byte for byte"
+            );
+        }
+
+        // Adding the same save again changes nothing.
+        let again = migrate(&app, &source, &target, "cnf-v123", &layout).unwrap();
+        assert_eq!(again.copied, 0);
+        assert_eq!(tree(&target), after);
+
         // The live profiles were never opened for writing.
-        assert!(runtime.join("data-v123").is_dir());
+        assert_eq!(
+            (fingerprint(&live_source), fingerprint(&live_target)),
+            live_before
+        );
+        assert!(live_target.is_dir());
     }
 
     #[test]

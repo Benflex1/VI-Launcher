@@ -38,3 +38,14 @@ launcher does not distribute runtime binaries and cannot patch them.
 - Untrusted runtime manifests are data-only and cannot supply executable code.
 - The launcher's webview has a strict content security policy and registers no
   shell, filesystem or HTTP plugins.
+- CI runs `npm audit` and `cargo audit`; a scheduled workflow repeats the scans
+  weekly. GitHub Actions are pinned to commit SHAs with least-privilege
+  permissions.
+- Release candidates are built by the release workflow, which never publishes.
+  CI-built artifacts receive GitHub build-provenance attestations. Published
+  artifacts must be the attested bytes for provenance to match.
+- v0.5.0-alpha.1 artifacts predate attestations and remain checksum-only.
+- Launcher data migrations validate the complete document set, keep
+  byte-for-byte backups and a recovery journal, and stop without changing files
+  when data is malformed or newer than this build. See
+  [DATA-MIGRATION.md](docs/DATA-MIGRATION.md).

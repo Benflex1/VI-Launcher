@@ -1,4 +1,6 @@
 use crate::{
+    adapters::Adapter,
+    registry::Runtime,
     session::Metrics,
     storage,
     telemetry::{FrameStats, RuntimeMemory, Sample, Trace},
@@ -9,22 +11,60 @@ use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-const ROOT: &str = "cnf-eval/runtime/state/logs";
-/// Runtimes whose standalone telemetry sidecar output can be read: adapter id, session
-/// log prefix and history label. They share the same CSV and JSON contract.
-const RUNTIMES: [(&str, &str, &str); 3] = [
-    (
-        "cnf-v118-stream",
-        "play-cnf-v118-stream-",
-        "CNF v1.1.8-stream · sidecar",
-    ),
-    ("cnf-v123-amd", "play-cnf-v123-", "CNF v1.2.3-amd · sidecar"),
-    ("cnf-v124-amd", "play-cnf-v124-", "CNF v1.2.4-amd · sidecar"),
-];
+/// One descriptor-declared standalone telemetry source. The layout and the
+/// filename prefix come from the runtime manifest, so a supported writer can
+/// live under any installation root.
+#[derive(Clone, Debug)]
+pub struct Spec {
+    pub runtime: String,
+    pub label: String,
+    pub prefix: String,
+    pub modes: Vec<String>,
+    pub root: PathBuf,
+}
+
 const CSV_SUFFIX: &str = ".telemetry.csv";
 const CSV_HEADER: &str = "elapsed_s,vram_mb,gtt_mb,pss_mb,priv_dirty_mb,cg_cur_mb,cg_anon_mb,cg_file_mb,mem_avail_mb,d_pswpin,d_pswpout,psi_some10,psi_full10";
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
+
+/// Builds the supported telemetry sources for installed runtimes. Each
+/// descriptor contributes its own installation root plus the configured runtime
+/// roots, so logs from a second reviewed installation remain visible.
+/// Descriptors without a declared telemetry root or prefix do not contribute.
+pub fn specs(adapters: &[Runtime], roots: &[PathBuf]) -> Vec<Spec> {
+    let mut specs = vec![];
+    let mut seen = std::collections::BTreeSet::new();
+    for runtime in adapters {
+        for root in
+            std::iter::once(runtime.root.as_path()).chain(roots.iter().map(PathBuf::as_path))
+        {
+            let Some(spec) = spec(&runtime.adapter, root) else {
+                continue;
+            };
+            if seen.insert((spec.runtime.clone(), spec.root.clone())) {
+                specs.push(spec);
+            }
+        }
+    }
+    specs
+}
+
+fn spec(adapter: &Adapter, root: &Path) -> Option<Spec> {
+    let relative = adapter.telemetry_root.as_deref()?;
+    let prefix = adapter
+        .telemetry_prefix
+        .as_deref()
+        .filter(|prefix| !prefix.is_empty())?;
+    let root = storage::checked_dir(root, Path::new(relative)).ok()?;
+    Some(Spec {
+        runtime: adapter.id.clone(),
+        label: format!("{} · sidecar", adapter.name),
+        prefix: prefix.to_owned(),
+        modes: adapter.modes.iter().map(|mode| mode.id.clone()).collect(),
+        root,
+    })
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,17 +138,11 @@ struct Swap {
 }
 
 /// Adapter id and history label of the runtime that wrote this sidecar session.
-pub fn runtime(id: &str) -> Option<(&'static str, &'static str)> {
-    let (runtime, _, label) = RUNTIMES
-        .iter()
-        .find(|(_, prefix, _)| id.starts_with(prefix))?;
-    session_name(id).map(|_| (*runtime, *label))
+pub fn runtime(specs: &[Spec], id: &str) -> Option<(String, String)> {
+    find(specs, id).map(|(spec, _, _)| (spec.runtime.clone(), spec.label.clone()))
 }
 
-fn session_name(id: &str) -> Option<(&str, &str)> {
-    let (_, prefix, _) = RUNTIMES
-        .iter()
-        .find(|(_, prefix, _)| id.starts_with(prefix))?;
+fn session_name<'a>(id: &'a str, prefix: &str, modes: &[String]) -> Option<(&'a str, &'a str)> {
     let tail = id.strip_prefix(prefix)?;
     if tail.len() < 16 || !storage::id(id) {
         return None;
@@ -124,20 +158,35 @@ fn session_name(id: &str) -> Option<(&str, &str)> {
         return None;
     }
     let mode = mode.strip_suffix('-')?;
-    matches!(
-        mode,
-        "1440p-fg-qual" | "1440p-fsr-qual" | "1440p-fg-bal" | "1080p-fg" | "1080p-fsr"
-    )
-    .then_some((mode, stamp))
+    modes
+        .iter()
+        .any(|declared| declared == mode)
+        .then_some((mode, stamp))
 }
 
-pub fn sources(roots: &[PathBuf]) -> Vec<Source> {
-    let mut entries = vec![];
-    for games in roots {
-        let Ok(root) = storage::checked_dir(games, Path::new(ROOT)) else {
+/// Resolves a source id to its descriptor and parsed mode/stamp. A source whose
+/// root actually contains the CSV wins; otherwise the longest prefix wins so a
+/// runtime id that is a prefix of another cannot alias its sessions.
+fn find<'a>(specs: &'a [Spec], id: &'a str) -> Option<(&'a Spec, &'a str, &'a str)> {
+    let mut fallback: Option<(&Spec, &str, &str)> = None;
+    for spec in specs {
+        let Some((mode, stamp)) = session_name(id, &spec.prefix, &spec.modes) else {
             continue;
         };
-        let Ok(items) = fs::read_dir(&root) else {
+        if spec.root.join(format!("{id}{CSV_SUFFIX}")).is_file() {
+            return Some((spec, mode, stamp));
+        }
+        if fallback.is_none_or(|(current, _, _)| spec.prefix.len() > current.prefix.len()) {
+            fallback = Some((spec, mode, stamp));
+        }
+    }
+    fallback
+}
+
+pub fn sources(specs: &[Spec]) -> Vec<Source> {
+    let mut entries = vec![];
+    for spec in specs {
+        let Ok(items) = fs::read_dir(&spec.root) else {
             continue;
         };
         entries.extend(items.flatten().take(2048).filter_map(|entry| {
@@ -146,14 +195,14 @@ pub fn sources(roots: &[PathBuf]) -> Vec<Source> {
             }
             let name = entry.file_name();
             let id = name.to_str()?.strip_suffix(CSV_SUFFIX)?;
-            let (mode, stamp) = session_name(id)?;
+            let (mode, stamp) = session_name(id, &spec.prefix, &spec.modes)?;
             Some((
                 stamp.to_owned(),
                 Source {
                     id: id.into(),
-                    runtime: runtime(id)?.0.into(),
+                    runtime: spec.runtime.clone(),
                     mode: mode.into(),
-                    completed: fs::symlink_metadata(root.join(format!("{id}.telemetry.json")))
+                    completed: fs::symlink_metadata(spec.root.join(format!("{id}.telemetry.json")))
                         .is_ok_and(|m| m.is_file()),
                 },
             ))
@@ -228,14 +277,10 @@ fn csv_trace(text: &str) -> io::Result<Trace> {
     Ok(trace)
 }
 
-pub fn read(roots: &[PathBuf], id: &str) -> io::Result<Snapshot> {
-    let (mode, _) =
-        session_name(id).ok_or_else(|| io::Error::other("Unknown CNF telemetry source"))?;
-    let root = roots
-        .iter()
-        .filter_map(|games| storage::checked_dir(games, Path::new(ROOT)).ok())
-        .find(|root| root.join(format!("{id}{CSV_SUFFIX}")).is_file())
-        .ok_or_else(|| io::Error::other("Unknown CNF telemetry source"))?;
+pub fn read(specs: &[Spec], id: &str) -> io::Result<Snapshot> {
+    let (spec, mode, _) =
+        find(specs, id).ok_or_else(|| io::Error::other("Unknown CNF telemetry source"))?;
+    let root = &spec.root;
     let file = storage::regular_file(&root.join(format!("{id}{CSV_SUFFIX}")))?;
     let modified = file
         .metadata()?
@@ -376,39 +421,65 @@ mod tests {
     const ROW1: &str = "0.0,-1,-1,0,0,0,0,0,12800,0,0,0.07,0.0\n";
     const ROW2: &str = "5.0,17000,2100,7000,6900,7400,7250,110,12000,35,7,0.81,0.43\n";
 
+    /// Builds specs from the bundled manifests under one writable root.
+    fn specs_at(root: &Path) -> Vec<Spec> {
+        let mut specs = vec![];
+        for adapter in crate::adapters::roster(false) {
+            let (Some(relative), Some(prefix)) = (
+                adapter.telemetry_root.as_ref(),
+                adapter.telemetry_prefix.as_ref(),
+            ) else {
+                continue;
+            };
+            let log_root = root.join(relative);
+            fs::create_dir_all(&log_root).unwrap();
+            specs.push(Spec {
+                runtime: adapter.id.clone(),
+                label: format!("{} · sidecar", adapter.name),
+                prefix: prefix.clone(),
+                modes: adapter.modes.iter().map(|mode| mode.id.clone()).collect(),
+                root: log_root,
+            });
+        }
+        specs
+    }
+
     #[test]
     fn live_csv_waits_for_a_complete_row_and_distinguishes_missing_values() {
         let root = tempfile::tempdir().unwrap();
-        let logs = root.path().join(ROOT);
-        fs::create_dir_all(&logs).unwrap();
+        let specs = specs_at(root.path());
+        let logs = specs[0].root.clone();
         let csv = logs.join(format!("{ID}{CSV_SUFFIX}"));
         fs::write(&csv, format!("{CSV_HEADER}\r\n{ROW1}5.0,17000")).unwrap();
-        let snap = read(&[root.path().to_path_buf()], ID).unwrap();
+        let snap = read(&specs, ID).unwrap();
         assert!(!snap.complete);
         assert_eq!(snap.trace.samples.len(), 1);
         assert_eq!(snap.metrics.vram_bytes, None);
         assert_eq!(snap.metrics.ram_bytes, None);
         fs::write(csv, format!("{CSV_HEADER}\n{ROW1}{ROW2}")).unwrap();
-        let snap = read(&[root.path().to_path_buf()], ID).unwrap();
+        let snap = read(&specs, ID).unwrap();
         assert_eq!(snap.trace.samples[1].pss_bytes, Some(7000 * MIB));
         assert_eq!(snap.metrics.host_swap_in_pages, Some(35));
         assert_eq!(snap.metrics.host_psi_full, Some(0.43));
-        assert_eq!(sources(&[root.path().to_path_buf()])[0].id, ID);
-        assert!(read(&[root.path().to_path_buf()], "../alternate").is_err());
+        assert_eq!(sources(&specs)[0].id, ID);
+        assert!(read(&specs, "../alternate").is_err());
     }
 
     #[test]
     fn candidates_are_read_with_their_own_runtime_identity() {
         const ID_V124: &str = "play-cnf-v124-1440p-fsr-qual-20261207-233000";
-        assert_eq!(runtime(ID).unwrap().0, "cnf-v118-stream");
-        assert_eq!(runtime(ID_V123).unwrap().0, "cnf-v123-amd");
-        assert_eq!(runtime(ID_V123).unwrap().1, "CNF v1.2.3-amd · sidecar");
-        // A stream-prefixed id never aliases the shorter v1.2.3 prefix, and bad modes fail.
-        assert!(runtime("play-cnf-v123-unknown-mode-20261207-130500").is_none());
-        assert!(runtime("play-cnf-v1234-1440p-fg-qual-20261207-130500").is_none());
         let root = tempfile::tempdir().unwrap();
-        let logs = root.path().join(ROOT);
-        fs::create_dir_all(&logs).unwrap();
+        let specs = specs_at(root.path());
+        assert_eq!(runtime(&specs, ID).unwrap().0, "cnf-v118-stream");
+        assert_eq!(runtime(&specs, ID_V123).unwrap().0, "cnf-v123-amd");
+        assert_eq!(
+            runtime(&specs, ID_V123).unwrap().1,
+            "CNF v1.2.3-amd · sidecar"
+        );
+        // A stream-prefixed id never aliases the shorter v1.2.3 prefix, and bad modes fail.
+        assert!(runtime(&specs, "play-cnf-v123-unknown-mode-20261207-130500").is_none());
+        assert!(runtime(&specs, "play-cnf-v1234-1440p-fg-qual-20261207-130500").is_none());
+        let logs = specs[0].root.clone();
         for id in [ID, ID_V123, ID_V124] {
             fs::write(
                 logs.join(format!("{id}{CSV_SUFFIX}")),
@@ -416,25 +487,25 @@ mod tests {
             )
             .unwrap();
         }
-        let found: Vec<_> = sources(&[root.path().to_path_buf()])
+        let found: Vec<_> = sources(&specs)
             .into_iter()
             .map(|s| (s.runtime, s.mode))
             .collect();
         assert!(found.contains(&("cnf-v123-amd".into(), "1080p-fg".into())));
         assert!(found.contains(&("cnf-v118-stream".into(), "1440p-fg-qual".into())));
         assert!(found.contains(&("cnf-v124-amd".into(), "1440p-fsr-qual".into())));
+        assert_eq!(read(&specs, ID_V123).unwrap().mode, "1080p-fg");
         assert_eq!(
-            read(&[root.path().to_path_buf()], ID_V123).unwrap().mode,
-            "1080p-fg"
+            runtime(&specs, ID_V124).unwrap().1,
+            "CNF v1.2.4-amd · sidecar"
         );
-        assert_eq!(runtime(ID_V124).unwrap().1, "CNF v1.2.4-amd · sidecar");
     }
 
     #[test]
     fn completed_pair_preserves_schema_totals_without_fabricated_timing_points() {
         let root = tempfile::tempdir().unwrap();
-        let logs = root.path().join(ROOT);
-        fs::create_dir_all(&logs).unwrap();
+        let specs = specs_at(root.path());
+        let logs = specs[0].root.clone();
         fs::write(
             logs.join(format!("{ID}{CSV_SUFFIX}")),
             format!("{CSV_HEADER}\n{ROW1}{ROW2}"),
@@ -453,7 +524,7 @@ mod tests {
             "csv_path": "/untrusted/reference/ignored", "log_path": "/untrusted/reference/ignored"
         });
         fs::write(&path, report.to_string()).unwrap();
-        let snap = read(&[root.path().to_path_buf()], ID).unwrap();
+        let snap = read(&specs, ID).unwrap();
         assert!(snap.complete);
         assert_eq!(snap.metrics.peaks.vram_bytes, Some(18100 * MIB));
         assert_eq!(snap.metrics.real_fps, Some(58.2));
@@ -465,6 +536,6 @@ mod tests {
         assert_eq!(snap.metrics.sidecar.unwrap().max_prep_ms, Some(5.3));
         report["schema_version"] = 2.into();
         fs::write(path, report.to_string()).unwrap();
-        assert!(read(&[root.path().to_path_buf()], ID).is_err());
+        assert!(read(&specs, ID).is_err());
     }
 }

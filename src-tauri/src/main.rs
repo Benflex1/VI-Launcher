@@ -2,11 +2,13 @@ mod adapters;
 mod builder;
 mod capabilities;
 mod coordination;
+mod data_migration;
 mod execution;
 mod gpu;
 mod host;
 mod host_config;
 mod importer;
+mod layout;
 mod lifecycle;
 mod migration;
 mod native;
@@ -46,31 +48,34 @@ use tools::Tools;
 
 pub(crate) type App = Arc<Mutex<Engine>>;
 type Result<T> = std::result::Result<T, String>;
-const PREFERENCES_VERSION: u32 = 1;
+pub(crate) const PREFERENCES_VERSION: u32 = 2;
 const SNAPSHOT_LIMITS: [u32; 5] = [3, 5, 10, 20, 50];
 const DEFAULT_SNAPSHOT_LIMIT: u32 = 10;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
-struct Preferences {
-    version: u32,
-    selected: String,
-    previous: Option<String>,
-    approved: BTreeSet<String>,
-    settings: BTreeMap<String, Settings>,
+pub(crate) struct Preferences {
+    pub(crate) version: u32,
+    pub(crate) selected: String,
+    pub(crate) previous: Option<String>,
+    pub(crate) approved: BTreeSet<String>,
+    pub(crate) settings: BTreeMap<String, Settings>,
     /// Automatic pre-session snapshots kept per save profile. `None` means the default.
-    snapshot_limit: Option<u32>,
+    pub(crate) snapshot_limit: Option<u32>,
     /// Keep the screen awake during gameplay. `None` means the default, which is on.
-    keep_awake: Option<bool>,
+    pub(crate) keep_awake: Option<bool>,
     /// Hold the performance power profile during gameplay. Off unless chosen.
-    performance_profile: bool,
+    pub(crate) performance_profile: bool,
     /// Launcher-owned memory watchdog. `None` keeps the runtime default;
     /// `Some(false)` disables it for runtimes that support the toggle.
     #[serde(default)]
-    watchdog_enabled: Option<bool>,
+    pub(crate) watchdog_enabled: Option<bool>,
     /// First-launch setup has been completed or explicitly skipped.
     #[serde(default)]
-    onboarded: bool,
+    pub(crate) onboarded: bool,
+    /// Unknown top-level fields written by a newer launcher are preserved.
+    #[serde(flatten)]
+    pub(crate) extra: BTreeMap<String, serde_json::Value>,
 }
 
 impl Preferences {
@@ -86,6 +91,7 @@ impl Preferences {
 struct Setup<'a> {
     version: u32,
     mock: bool,
+    dev_tools: bool,
     prefs: &'a Preferences,
     runtimes: Vec<registry::RuntimeSummary<'a>>,
     installations: Vec<registry::InstallationView>,
@@ -137,6 +143,8 @@ pub(crate) struct Engine {
     data: PathBuf,
     config: PathBuf,
     mock: bool,
+    /// Developer research and build tooling is available only here.
+    dev: bool,
     tools: Tools,
     gpu: Option<GpuDevice>,
     capabilities: HostCapabilities,
@@ -159,6 +167,21 @@ pub(crate) struct Engine {
 
 impl Engine {
     fn new(home: PathBuf, paths: AppPaths, mock: bool) -> Result<Self> {
+        let dev = development_mode(mock);
+        // The synthetic root overlap check must happen before any migration
+        // writes, so a misconfigured mock data directory cannot create files in
+        // a runtime root.
+        if mock {
+            let host = HostConfig::load(&paths.host_config())?;
+            let roots = host.runtime_roots(&home);
+            storage::check_mock_root(&paths.data, &roots[0]).map_err(err)?;
+        }
+        storage::private_dir(&paths.data).map_err(err)?;
+        // Hold the instance lock before migration so a second launcher cannot
+        // rewrite the documents while this process owns them in memory.
+        let instance = storage::lock(&paths.data.join("instance.lock"))
+            .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
+        data_migration::run(&paths)?;
         let host = HostConfig::load(&paths.host_config())?;
         let config = paths.config;
         let data = paths.data;
@@ -174,12 +197,6 @@ impl Engine {
         let execution = host.execution;
         let mut runtime_roots = host.runtime_roots(&home);
         let mut game_directory = host.game_directory(&home);
-        if mock {
-            storage::check_mock_root(&data, &runtime_roots[0]).map_err(err)?;
-        }
-        storage::private_dir(&data).map_err(err)?;
-        let instance = storage::lock(&data.join("instance.lock"))
-            .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
         storage::sweep_trash(&data.join("backups"));
         if mock {
             let fixture = data.join("fixture");
@@ -204,14 +221,25 @@ impl Engine {
             game_directory = fixture;
         }
         let preferences_path = data.join("preferences.json");
-        let stored = storage::json::<Preferences>(&preferences_path);
+        let stored = match storage::json::<Preferences>(&preferences_path) {
+            Ok(prefs) => Some(prefs),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                return Err(format!(
+                    "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting VI Launcher.",
+                    preferences_path.display()
+                ));
+            }
+        };
         let needs_migration = stored
             .as_ref()
-            .is_ok_and(|prefs| prefs.version < PREFERENCES_VERSION);
+            .is_some_and(|prefs| prefs.version < PREFERENCES_VERSION);
         let mut prefs = stored.unwrap_or_default();
-        let stored_history = storage::json::<Vec<Summary>>(&data.join("sessions.json"));
-        let can_prune = stored_history.is_ok();
-        let mut history = stored_history.unwrap_or_default();
+        let stored_history = session::read_sessions(&data.join("sessions.json"))?;
+        let can_prune = stored_history.is_some();
+        let mut history = stored_history
+            .map(|document| document.sessions)
+            .unwrap_or_default();
         history.truncate(50);
         if can_prune {
             prune_session_traces(&data, &history);
@@ -221,13 +249,14 @@ impl Engine {
             storage::write_json(&preferences_path, &prefs)
                 .map_err(|error| format!("Cannot migrate launcher preferences: {error}"))?;
         }
-        Ok(Self {
+        let mut state = Self {
             home,
             game_directory,
             runtime_roots,
             data,
             config,
             mock,
+            dev,
             tools,
             gpu,
             capabilities,
@@ -247,10 +276,49 @@ impl Engine {
                 active: None,
                 history,
                 logs: vec![],
-                external: session::external_conflict(mock).map(str::to_owned),
+                external: None,
                 notice: gpu_notice,
             },
-        })
+        };
+        let rules = state.process_rules();
+        state.status.external = session::external_conflict(state.mock, &rules).map(str::to_owned);
+        Ok(state)
+    }
+
+    /// Descriptor-provided process names plus the roots they may belong to.
+    /// A process only counts as a runtime when it is rooted inside an
+    /// installation, so common names such as `main` cannot block a launch.
+    fn process_rules(&self) -> session::ProcessRules {
+        let home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+        let mut roots: Vec<PathBuf> = self
+            .runtime_roots
+            .iter()
+            .chain(self.adapters.iter().map(|adapter| &adapter.root))
+            .chain(std::iter::once(&self.game_directory))
+            .filter_map(|root| fs::canonicalize(root).ok())
+            // A root that covers the whole filesystem or the user's home would
+            // make every process look like a runtime; discovery may still use
+            // it, but process ownership must stay specific.
+            .filter(|root| root != Path::new("/") && root != &home)
+            .collect();
+        roots.sort();
+        roots.dedup();
+        let mut conflict: Vec<String> = self
+            .adapters
+            .iter()
+            .flat_map(|adapter| adapter.conflict_processes.iter().cloned())
+            .collect();
+        conflict.sort();
+        conflict.dedup();
+        session::ProcessRules {
+            conflict,
+            game: self
+                .adapters
+                .iter()
+                .find(|adapter| adapter.id == self.prefs.selected)
+                .and_then(|adapter| adapter.game_process.clone()),
+            roots,
+        }
     }
 
     fn detect(
@@ -353,23 +421,33 @@ impl Engine {
         }
     }
 
-    /// Ensures an imported runtime folder is discoverable. If no configured root
-    /// already contains it, the folder is added as a root and persisted. This
-    /// prevents a half-import where the descriptor is saved but the installation
-    /// cannot be selected.
+    /// Ensures an imported runtime folder is discoverable. Descriptor paths are
+    /// relative to an installation root, so the exact folder must be a root;
+    /// being nested below a broader configured root is not enough. The folder
+    /// is added and persisted when it is not already present. This prevents a
+    /// half-import where the descriptor is saved but the installation cannot be
+    /// selected.
     fn ensure_runtime_root(&mut self, folder: &Path) -> Result<bool> {
         let canonical = fs::canonicalize(folder)
             .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
-        let covered = self.runtime_roots.iter().any(|root| {
-            fs::canonicalize(root)
-                .is_ok_and(|canonical_root| canonical.starts_with(&canonical_root))
-        });
+        let covered = self
+            .runtime_roots
+            .iter()
+            .any(|root| fs::canonicalize(root).is_ok_and(|root| root == canonical));
         if covered {
             return Ok(false);
         }
-        let mut roots = self.runtime_roots.clone();
+        // Keep a configured root that is missing right now (an unmounted
+        // drive or share): only the implicit default is dropped when absent.
+        let implicit_default = self.home.join("Games");
+        let mut roots: Vec<PathBuf> = self
+            .runtime_roots
+            .iter()
+            .filter(|root| root.is_dir() || root.as_path() != implicit_default.as_path())
+            .cloned()
+            .collect();
         roots.push(folder.to_path_buf());
-        let config = HostConfig::save(
+        let config = HostConfig::persist(
             &self.config.join(crate::paths::HOST_CONFIG),
             roots,
             Some(self.game_directory.clone()),
@@ -377,6 +455,53 @@ impl Engine {
         )?;
         self.runtime_roots = config.runtime_roots(&self.home);
         Ok(true)
+    }
+
+    /// Imports a folder that has no descriptor of its own by registering the
+    /// nearest installation root of a bundled reviewed layout. The applied
+    /// adapter and its integrity pins stay unchanged: importing never accepts a
+    /// build, so a different executable remains visible as a launch issue until
+    /// the user explicitly accepts it.
+    fn import_supported_layout(&mut self, folder: &Path) -> Result<String> {
+        let templates = adapters::roster(false);
+        let found = layout::detect(folder, &templates, Some(&self.home)).ok_or_else(|| {
+            format!(
+                "No supported runtime layout was found in {} or up to {} parent folders. \
+                 Supported layouts expect their reviewed files at these relative paths: {}. \
+                 For other builds, place a vi-runtime.json descriptor in the selected folder. \
+                 Nothing was changed.",
+                folder.display(),
+                layout::ANCESTOR_LIMIT,
+                layout::supported(&templates)
+            )
+        })?;
+        let host_path = self.config.join(crate::paths::HOST_CONFIG);
+        let host_before = fs::read(&host_path).ok();
+        let roots_before = self.runtime_roots.clone();
+        let game_before = self.game_directory.clone();
+        let execution_before = self.execution;
+        let root_changed = self.ensure_runtime_root(&found.root)?;
+        let result = (|| -> Result<String> {
+            self.refresh()?;
+            self.registry.select(&found.adapter_id, &found.root)?;
+            self.refresh()?;
+            Ok(found.adapter_id.clone())
+        })();
+        if result.is_err() && root_changed {
+            match &host_before {
+                Some(previous) => {
+                    let _ = fs::write(&host_path, previous);
+                }
+                None => {
+                    let _ = fs::remove_file(&host_path);
+                }
+            }
+            self.runtime_roots = roots_before;
+            self.game_directory = game_before;
+            self.execution = execution_before;
+            let _ = self.refresh();
+        }
+        result
     }
 
     /// Imports an existing runtime folder in place.
@@ -398,8 +523,24 @@ impl Engine {
         let descriptor_path = descriptor
             .map(Path::to_path_buf)
             .unwrap_or_else(|| folder.join("vi-runtime.json"));
+        if !descriptor_path.is_file() {
+            if descriptor.is_some() {
+                return Err(format!(
+                    "Cannot read {}: the descriptor does not exist",
+                    descriptor_path.display()
+                ));
+            }
+            return self.import_supported_layout(folder);
+        }
         let mut adapter: Adapter = storage::json(&descriptor_path)
             .map_err(|error| format!("Cannot read {}: {error}", descriptor_path.display()))?;
+        if adapter.version == 0 || adapter.version > adapters::MANIFEST_VERSION {
+            return Err(format!(
+                "The runtime descriptor uses manifest schema {}; this launcher supports up to {}. Update VI Launcher. Nothing was changed.",
+                adapter.version,
+                adapters::MANIFEST_VERSION
+            ));
+        }
         adapter.normalize();
         if !storage::id(&adapter.id) {
             return Err("The runtime descriptor has an invalid ID".into());
@@ -588,7 +729,8 @@ impl Engine {
                 }
             }
         } else if self.external_at.elapsed() >= Duration::from_secs(5) {
-            self.status.external = session::external_conflict(self.mock).map(str::to_owned);
+            let rules = self.process_rules();
+            self.status.external = session::external_conflict(self.mock, &rules).map(str::to_owned);
             self.external_at = Instant::now();
         }
     }
@@ -625,7 +767,7 @@ impl Engine {
         };
         self.status.history.insert(0, summary);
         self.status.history.truncate(50);
-        storage::write_json(&self.data.join("sessions.json"), &self.status.history)
+        session::save_sessions(&self.data.join("sessions.json"), &self.status.history)
             .map_err(|error| format!("Cannot persist session history: {error}"))?;
         prune_session_traces(&self.data, &self.status.history);
         trace_error.map_or(Ok(()), Err)
@@ -633,6 +775,11 @@ impl Engine {
 
     fn launch(&mut self, kind: LaunchKind) -> Result<()> {
         self.tick();
+        if kind == LaunchKind::Benchmark {
+            // Research benchmarks are developer tooling; saved benchmark
+            // results are already hidden from release builds.
+            require_dev(self)?;
+        }
         if self.active.is_some() {
             return Err("A launcher session is already running".into());
         }
@@ -643,6 +790,7 @@ impl Engine {
             .get(&adapter.id)
             .ok_or("Runtime settings are unavailable")?;
         let profile = adapter.profile.clone();
+        let processes = self.process_rules();
         let context = LaunchContext {
             runtime_root: &adapter.root,
             game_directory: &self.game_directory,
@@ -654,6 +802,7 @@ impl Engine {
             execution: self.execution,
             acceptance: self.acceptance(adapter),
             watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
+            processes: &processes,
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
         let gameplay = matches!(
@@ -692,7 +841,8 @@ impl Engine {
         if self.active.is_some() {
             return Err("Stop the active session before a runtime operation".into());
         }
-        let locks = session::idle_locks(&self.data, self.mock)?;
+        let rules = self.process_rules();
+        let locks = session::idle_locks(&self.data, self.mock, &rules)?;
         self.operation.store(true, Ordering::Release);
         Ok(OperationLease {
             flag: self.operation.clone(),
@@ -885,16 +1035,22 @@ fn session_trace(app: State<'_, App>, id: String) -> Result<Option<telemetry::Tr
 
 #[tauri::command]
 async fn cnf_telemetry_sources(app: State<'_, App>) -> Result<Vec<sidecar::Source>> {
-    let roots = engine(&app)?.runtime_roots.clone();
-    tauri::async_runtime::spawn_blocking(move || sidecar::sources(&roots))
+    let specs = {
+        let state = engine(&app)?;
+        sidecar::specs(&state.adapters, &state.runtime_roots)
+    };
+    tauri::async_runtime::spawn_blocking(move || sidecar::sources(&specs))
         .await
         .map_err(err)
 }
 
 #[tauri::command]
 async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidecar::Snapshot> {
-    let roots = engine(&app)?.runtime_roots.clone();
-    tauri::async_runtime::spawn_blocking(move || sidecar::read(&roots, &id).map_err(err))
+    let specs = {
+        let state = engine(&app)?;
+        sidecar::specs(&state.adapters, &state.runtime_roots)
+    };
+    tauri::async_runtime::spawn_blocking(move || sidecar::read(&specs, &id).map_err(err))
         .await
         .map_err(err)?
 }
@@ -903,9 +1059,12 @@ async fn cnf_telemetry_snapshot(app: State<'_, App>, id: String) -> Result<sidec
 async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Summary>> {
     let state = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let roots = engine(&state)?.runtime_roots.clone();
+        let specs = {
+            let state = engine(&state)?;
+            sidecar::specs(&state.adapters, &state.runtime_roots)
+        };
         let source = id;
-        let snapshot = sidecar::read(&roots, &source).map_err(err)?;
+        let snapshot = sidecar::read(&specs, &source).map_err(err)?;
         if !snapshot.complete || snapshot.trace.samples.is_empty() {
             return Err("The sidecar session needs a completed JSON report and CSV samples".into());
         }
@@ -915,11 +1074,11 @@ async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Sum
             return Ok(state.status.history.clone());
         }
         let (runtime_id, label) =
-            sidecar::runtime(&source).ok_or("Unknown CNF telemetry source")?;
+            sidecar::runtime(&specs, &source).ok_or("Unknown CNF telemetry source")?;
         let summary = Summary {
             id,
-            runtime: label.into(),
-            runtime_id: runtime_id.into(),
+            runtime: label,
+            runtime_id,
             revision: "Standalone sidecar · executable unverified".into(),
             graphics_mode: snapshot.mode,
             kind: if snapshot.metrics.frame_stats.samples > 0 {
@@ -939,6 +1098,7 @@ async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Result<Vec<Sum
             has_trace: false,
             has_log: false,
             performance_profile: false,
+            extra: Default::default(),
         };
         state.remember_session(summary, snapshot.trace)?;
         Ok(state.status.history.clone())
@@ -1008,6 +1168,66 @@ fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
+/// Developer tooling stays available for the synthetic runtime and for an
+/// explicit local opt-in. A packaged build never exposes research paths or the
+/// source download/build pipeline by default.
+fn development_mode(mock: bool) -> bool {
+    mock || std::env::var_os("VI_LAUNCHER_DEV").is_some_and(|value| {
+        value
+            .to_str()
+            .is_some_and(|value| value == "1" || value == "true")
+    })
+}
+
+fn require_dev(state: &Engine) -> Result<()> {
+    if state.dev {
+        Ok(())
+    } else {
+        Err(
+            "This is part of the development runtime workflow and is disabled in release builds. \
+             Set VI_LAUNCHER_DEV=1 before starting VI Launcher to enable it."
+                .into(),
+        )
+    }
+}
+
+/// Actionable startup text for data loading or migration failures. It is shown
+/// in a native dialog and written to stderr. Runtime installations, game files
+/// and save profiles are outside this path and are never modified.
+fn startup_failure_message(error: &str, data: &Path) -> String {
+    let migration = [
+        "migration",
+        "schema",
+        "data-version",
+        "journal",
+        "was not changed",
+        "supports up to",
+        "newer",
+    ]
+    .iter()
+    .any(|needle| error.to_ascii_lowercase().contains(needle));
+    if !migration {
+        return format!(
+            "VI Launcher could not start.\n\n{error}\n\n\
+             Close any other running VI Launcher instance and try again. If the problem persists, \
+             start VI Launcher from a terminal to see the full message.\n\n\
+             Runtime installations, game files and saves were not modified."
+        );
+    }
+    format!(
+        "VI Launcher stopped while preparing its saved data.\n\n\
+         {error}\n\n\
+         Recovery:\n\
+         - Do not delete {migrations} or its pending.json journal.\n\
+         - The original bytes of migrated documents are in the latest from-*-to-* backup.\n\
+         - Repair the named file, or restore it from that backup, then start VI Launcher again.\n\
+         - If the error says the data was written by a newer VI Launcher, update VI Launcher. \
+         Older releases do not read newer data; downgrading requires restoring the pre-migration backup.\n\n\
+         Runtime installations, game files and saves were not modified.",
+        migrations = data.join("migrations").display()
+    )
+}
+
 pub(crate) fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
     app.lock().map_err(|_| "Launcher state unavailable".into())
 }
@@ -1018,6 +1238,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
     serde_json::to_value(Setup {
         version: adapters::CONTRACT_VERSION,
         mock: state.mock,
+        dev_tools: state.dev,
         prefs: &state.prefs,
         runtimes: state
             .adapters
@@ -1032,14 +1253,16 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             })
             .collect(),
         installations: state.registry.installation_views(&state.adapters),
-        discovered: {
+        discovered: if state.dev {
             let mut seen = std::collections::BTreeSet::new();
             state
                 .runtime_roots
                 .iter()
-                .flat_map(|root| adapters::discover(root))
+                .flat_map(|root| adapters::dev_discover_forks(root))
                 .filter(|item| seen.insert(item.path.clone()))
                 .collect::<Vec<_>>()
+        } else {
+            Vec::new()
         },
         health: state.capabilities.items().to_vec(),
         gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
@@ -1127,11 +1350,16 @@ fn save_host_settings(
 }
 
 #[tauri::command]
-fn validate_directory(path: String, kind: String) -> Result<serde_json::Value> {
+fn validate_directory(
+    app: State<'_, App>,
+    path: String,
+    kind: String,
+) -> Result<serde_json::Value> {
+    let state = engine(&app)?;
     let path = PathBuf::from(&path);
     if path.as_os_str().is_empty() || !path.is_absolute() {
         return Ok(
-            serde_json::json!({ "valid": false, "reason": "Enter an absolute path such as /home/you/Games." }),
+            serde_json::json!({ "valid": false, "reason": "Enter an absolute path such as /path/to/Games." }),
         );
     }
     if !path.is_dir() {
@@ -1153,17 +1381,45 @@ fn validate_directory(path: String, kind: String) -> Result<serde_json::Value> {
         .is_ok();
     let mut detail = serde_json::Map::new();
     if kind == "game" {
-        let has_build = path.join("GTA6-Build").is_dir();
+        // Expected game files come from the installed runtime descriptors, so
+        // no single game's folder name is assumed here.
+        let required: Vec<&String> = state
+            .adapters
+            .iter()
+            .flat_map(|adapter| adapter.required_files.iter())
+            .collect();
+        let has_expected = required
+            .iter()
+            .any(|file| path.join(file.as_str()).is_file());
         detail.insert(
             "hasExpectedLayout".into(),
-            serde_json::Value::Bool(has_build),
+            serde_json::Value::Bool(has_expected),
         );
-        if !has_build {
+        if !required.is_empty() && !has_expected {
             detail.insert(
                 "note".into(),
-                serde_json::Value::String(
-                    "The folder exists, but GTA6-Build was not found. Some runtimes expect game files under <root>/GTA6-Build; check the runtime's own layout instructions.".into(),
-                ),
+                serde_json::Value::String(format!(
+                    "This folder does not contain any game file the installed runtimes declare (for example {}). Choose the folder that contains the game build, or check the runtime's own layout instructions.",
+                    required[0]
+                )),
+            );
+        }
+    } else if kind == "runtime" {
+        let mut layouts = adapters::roster(false);
+        layouts.extend(
+            registry::user_descriptors(&state.config)
+                .into_iter()
+                .map(|descriptor| descriptor.adapter),
+        );
+        if let Some(found) = layout::detect(&path, &layouts, Some(&state.home)) {
+            detail.insert("hasExpectedLayout".into(), serde_json::Value::Bool(true));
+            detail.insert(
+                "note".into(),
+                serde_json::Value::String(format!(
+                    "Recognized the {} layout. Import the folder to register {}. Nothing is executed by the check.",
+                    found.adapter_name,
+                    found.root.display()
+                )),
             );
         }
     }
@@ -1707,8 +1963,10 @@ struct DiskUsage {
     games: Vec<FolderUsage>,
 }
 
-/// Top-level `~/Games` folders a reviewed wrapper script mentions, such as `$HOME/Games/victory-amd`.
-fn wrapper_references(script: &Path) -> BTreeSet<String> {
+/// Top-level folders below a configured runtime root that a reviewed wrapper
+/// script mentions, such as `$HOME/Games/victory-amd`. Prefixes are derived
+/// from the configured roots instead of assuming one folder name.
+fn wrapper_references(script: &Path, home: &Path, roots: &[PathBuf]) -> BTreeSet<String> {
     let Ok(file) = storage::regular_file(script) else {
         return BTreeSet::new();
     };
@@ -1718,8 +1976,23 @@ fn wrapper_references(script: &Path) -> BTreeSet<String> {
     {
         return BTreeSet::new();
     }
+    let mut prefixes = vec![];
+    for root in roots {
+        let Ok(relative) = root.strip_prefix(home) else {
+            continue;
+        };
+        let relative = relative.to_string_lossy();
+        if relative.is_empty() {
+            continue;
+        }
+        prefixes.extend([
+            format!("$HOME/{relative}/"),
+            format!("${{HOME}}/{relative}/"),
+            format!("~/{relative}/"),
+        ]);
+    }
     let mut found = BTreeSet::new();
-    for prefix in ["$HOME/Games/", "${HOME}/Games/", "~/Games/"] {
+    for prefix in &prefixes {
         for (start, _) in text.match_indices(prefix) {
             let name: String = text[start + prefix.len()..]
                 .chars()
@@ -1748,18 +2021,20 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
         let mut tag = |folder: &str, label: String| {
             uses.entry(folder.to_owned()).or_default().insert(label);
         };
-        // Fixed launcher dependencies outside the adapter descriptors.
-        for (path, label) in [
-            ("GTA6-Build", "Game files"),
-            ("cnf-eval", "Offline build toolchain"),
-            ("victory-xmem-build-97c995c", "Offline build toolchain"),
-            ("victory-xmem-build-97c995c", "GPU capture tools"),
-            ("victory-bench", "Benchmark history"),
-            ("cnf-eval", "Benchmark history"),
-            ("cnf-eval", "Recordings"),
-            ("victory-xmem-runtime-97c995c-fg", "Recordings"),
-        ] {
-            tag(path, label.into());
+        // Developer research folders only. User installations are labelled from
+        // descriptor paths and wrapper references below.
+        if state.dev {
+            for (path, label) in [
+                ("cnf-eval", "Offline build toolchain"),
+                ("victory-xmem-build-97c995c", "Offline build toolchain"),
+                ("victory-xmem-build-97c995c", "GPU capture tools"),
+                ("victory-bench", "Benchmark history"),
+                ("cnf-eval", "Benchmark history"),
+                ("cnf-eval", "Recordings"),
+                ("victory-xmem-runtime-97c995c-fg", "Recordings"),
+            ] {
+                tag(path, label.into());
+            }
         }
         for adapter in &state.adapters {
             for path in adapter.paths() {
@@ -1770,7 +2045,9 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
             let mut scripts = vec![adapter.wrapper.as_str()];
             scripts.extend(adapter.recording.iter().map(|rec| rec.wrapper.as_str()));
             for script in scripts {
-                for folder in wrapper_references(&adapter.path(script)) {
+                for folder in
+                    wrapper_references(&adapter.path(script), &state.home, &state.runtime_roots)
+                {
                     tag(&folder, adapter.name.clone());
                 }
             }
@@ -1869,6 +2146,7 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
 async fn delete_staged_update(app: State<'_, App>, group: String, revision: String) -> Result<()> {
     let (data, lease) = {
         let state = engine(app.inner())?;
+        require_dev(&state)?;
         (state.data.clone(), state.exclusive()?)
     };
     tauri::async_runtime::spawn_blocking(move || {
@@ -1882,6 +2160,9 @@ async fn delete_staged_update(app: State<'_, App>, group: String, revision: Stri
 #[tauri::command]
 fn saved_benchmarks(app: State<'_, App>) -> Result<Vec<research::Benchmark>> {
     let state = engine(&app)?;
+    if !state.dev {
+        return Ok(Vec::new());
+    }
     Ok(state
         .runtime_roots
         .iter()
@@ -1892,8 +2173,10 @@ fn saved_benchmarks(app: State<'_, App>) -> Result<Vec<research::Benchmark>> {
 #[tauri::command]
 fn saved_artifacts(app: State<'_, App>) -> Result<Vec<research::Artifact>> {
     let state = engine(&app)?;
-    let archived: BTreeSet<String> =
-        storage::json(&state.data.join("recordings.json")).unwrap_or_default();
+    if !state.dev {
+        return Ok(Vec::new());
+    }
+    let archived = data_migration::load_recordings(&state.data.join("recordings.json"))?;
     let mut items: Vec<_> = state
         .runtime_roots
         .iter()
@@ -1908,6 +2191,7 @@ fn saved_artifacts(app: State<'_, App>) -> Result<Vec<research::Artifact>> {
 #[tauri::command]
 fn archive_recording(app: State<'_, App>, id: String, archived: bool) -> Result<()> {
     let state = engine(&app)?;
+    require_dev(&state)?;
     if !state.runtime_roots.iter().any(|root| {
         research::artifacts(root)
             .iter()
@@ -1916,13 +2200,13 @@ fn archive_recording(app: State<'_, App>, id: String, archived: bool) -> Result<
         return Err("Recording is unavailable".into());
     }
     let path = state.data.join("recordings.json");
-    let mut records: BTreeSet<String> = storage::json(&path).unwrap_or_default();
+    let mut records = data_migration::load_recordings(&path)?;
     if archived {
         records.insert(id);
     } else {
         records.remove(&id);
     }
-    storage::write_json(&path, &records).map_err(err)
+    data_migration::save_recordings(&path, &records).map_err(err)
 }
 
 #[tauri::command]
@@ -2116,7 +2400,7 @@ fn lifecycle_activate(app: State<'_, App>, id: String, version: String) -> Resul
         .iter()
         .find(|item| item.version == version)
         .ok_or("That managed version is not installed")?;
-    let mut pointers = lifecycle::ActivePointers::load(&state.data.join("active-versions.json"));
+    let mut pointers = lifecycle::ActivePointers::load(&state.data.join("active-versions.json"))?;
     pointers.activate(&id, &version);
     pointers.save(&state.data.join("active-versions.json"))?;
     // Register the managed root as an installation and select it.
@@ -2135,7 +2419,7 @@ fn lifecycle_rollback(app: State<'_, App>, id: String) -> Result<Option<String>>
         return Err("Stop the running session before rolling back".into());
     }
     let path = state.data.join("active-versions.json");
-    let mut pointers = lifecycle::ActivePointers::load(&path);
+    let mut pointers = lifecycle::ActivePointers::load(&path)?;
     let previous = pointers.rollback(&id);
     pointers.save(&path)?;
     if let Some(version) = &previous {
@@ -2187,6 +2471,7 @@ fn update_context(
     id: &str,
 ) -> Result<(adapters::Family, PathBuf, PathBuf, Tools, OperationLease)> {
     let state = engine(app)?;
+    require_dev(&state)?;
     let adapter = state.adapter(id)?;
     Ok((
         adapter.family,
@@ -2215,6 +2500,7 @@ async fn download_source(
 #[tauri::command]
 fn staged_updates(app: State<'_, App>, id: String) -> Result<Vec<research::Staged>> {
     let state = engine(app.inner())?;
+    require_dev(&state)?;
     research::staged(state.adapter(&id)?.family, &state.data)
 }
 
@@ -2287,6 +2573,7 @@ async fn build_candidate(
 #[tauri::command]
 fn build_log(app: State<'_, App>, id: String, revision: String) -> Result<String> {
     let state = engine(&app)?;
+    require_dev(&state)?;
     builder::recent_log(state.adapter(&id)?.family, &revision, &state.data)
 }
 
@@ -2298,6 +2585,7 @@ fn activate_candidate(
     confirmation: String,
 ) -> Result<()> {
     let mut state = engine(&app)?;
+    require_dev(&state)?;
     let family = state.adapter(&id)?.family;
     state.approve(family, &revision, &confirmation)
 }
@@ -2351,12 +2639,20 @@ fn forget_installation(app: State<'_, App>, id: String) -> Result<()> {
 fn run_legacy_import(source: &Path) -> Result<()> {
     let home = crate::platform::home_dir().ok_or("Cannot determine the home directory")?;
     let paths = AppPaths::resolve(&home, false);
+    storage::private_dir(&paths.data).map_err(err)?;
+    let _instance = storage::lock(&paths.data.join("instance.lock")).map_err(|_| {
+        "Close the running VI Launcher before importing old launcher data.".to_owned()
+    })?;
+    data_migration::run(&paths)?;
     let host = HostConfig::load(&paths.host_config())?;
     let roots = host.runtime_roots(&home);
     let source_config = std::env::var_os("VI_LEGACY_CONFIG_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::platform::config_home(&home).join(crate::platform::APP_DIR));
     let report = importer::import(source, &paths.data, &source_config, &paths.config, &roots)?;
+    // The importer copies historical documents as-is. Upgrade them now so the
+    // command leaves a consistent dataset even if the GUI is started later.
+    data_migration::run(&paths)?;
     println!("{}", serde_json::to_string_pretty(&report).map_err(err)?);
     Ok(())
 }
@@ -2515,9 +2811,32 @@ fn main() -> Result<()> {
         .setup(move |app| {
             let home = app.path().home_dir()?;
             let paths = AppPaths::resolve(&home, mock);
-            let app_state = Arc::new(Mutex::new(
-                Engine::new(home, paths, mock).map_err(std::io::Error::other)?,
-            ));
+            let data_root = paths.data.clone();
+            let engine = match Engine::new(home, paths, mock) {
+                Ok(engine) => engine,
+                Err(error) => {
+                    let message = startup_failure_message(&error, &data_root);
+                    eprintln!("{message}");
+                    let handle = app.handle().clone();
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.hide();
+                    }
+                    // The dialog is dispatched through the event loop, so
+                    // setup must return successfully and leave through the
+                    // dialog's acknowledgement. Blocking here (or returning
+                    // Err, which Tauri panics on) deadlocks before the message
+                    // can be shown.
+                    use tauri_plugin_dialog::DialogExt;
+                    handle
+                        .dialog()
+                        .message(message)
+                        .title("VI Launcher cannot start")
+                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                        .show(move |_| std::process::exit(1));
+                    return Ok(());
+                }
+            };
+            let app_state = Arc::new(Mutex::new(engine));
             let monitor = Arc::downgrade(&app_state);
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -2639,16 +2958,27 @@ mod tests {
     }
 
     #[test]
-    fn wrapper_references_find_top_level_games_folders() {
+    fn wrapper_references_find_folders_below_configured_roots() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("launch.sh");
         fs::write(
             &script,
-            "SDK=\"$HOME/Games/victory-amd/fidelityfx\"\nGAME=${HOME}/Games/GTA6-Build\ncd ~/Games/victory-bench && x\n# $HOME/Games/../etc\n",
+            "SDK=\"$HOME/Games/victory-amd/fidelityfx\"\nGAME=${HOME}/Games/GTA6-Build\ncd ~/Games/victory-bench && x\n# $HOME/Games/../etc\n# $HOME/Library/ignored\n",
         )
         .unwrap();
-        let found: Vec<_> = wrapper_references(&script).into_iter().collect();
+        let home = Path::new("/home/player");
+        let roots = [home.join("Games")];
+        let found: Vec<_> = wrapper_references(&script, home, &roots)
+            .into_iter()
+            .collect();
         assert_eq!(found, ["GTA6-Build", "victory-amd", "victory-bench"]);
+        // Without a matching configured root, no wrapper reference is claimed.
+        assert!(
+            wrapper_references(&script, home, &[home.join("Elsewhere")])
+                .into_iter()
+                .next()
+                .is_none()
+        );
         assert_eq!(top_folder("cnf-eval/runtime/x.sh"), Some("cnf-eval"));
         assert_eq!(top_folder("/etc/passwd"), None);
     }
@@ -2673,6 +3003,7 @@ mod tests {
             has_trace: false,
             has_log: false,
             performance_profile: false,
+            extra: Default::default(),
         }
     }
 
@@ -2685,6 +3016,37 @@ mod tests {
         );
         assert!(session_notification(&summary("a", LaunchKind::Play, "Completed")).is_none());
         assert!(session_notification(&summary("a", LaunchKind::Play, "Stopped")).is_none());
+    }
+
+    #[test]
+    fn synthetic_mode_enables_the_development_workflow() {
+        assert!(development_mode(true));
+        let root = tempfile::tempdir().unwrap();
+        let state = test_engine(root.path(), root.path().join("app"), true).unwrap();
+        assert!(state.dev);
+        assert!(require_dev(&state).is_ok());
+    }
+
+    #[test]
+    fn startup_failure_message_includes_recovery_and_downgrade_guidance() {
+        let message = startup_failure_message(
+            "preferences.json uses schema 3; this launcher supports up to 2.",
+            Path::new("/srv/launcher"),
+        );
+        assert!(message.contains("schema 3"));
+        assert!(message.contains("/srv/launcher/migrations"));
+        assert!(message.contains("pending.json"));
+        assert!(message.contains("from-*-to-*"));
+        assert!(message.contains("downgrading requires restoring"));
+        assert!(message.contains("were not modified"));
+
+        let generic = startup_failure_message(
+            "Cannot acquire the launcher instance lock: busy",
+            Path::new("/srv/launcher"),
+        );
+        assert!(generic.contains("could not start"));
+        assert!(!generic.contains("/srv/launcher/migrations"));
+        assert!(generic.contains("were not modified"));
     }
 
     #[test]
@@ -2967,6 +3329,312 @@ mod tests {
         bytes
     }
 
+    fn install_layout(root: &std::path::Path, adapter: &Adapter) {
+        for relative in [&adapter.wrapper, &adapter.binary] {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"fixture").unwrap();
+        }
+    }
+
+    #[test]
+    fn clean_install_imports_a_supported_layout_without_a_descriptor() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home with spaces");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("Runtime Library/Reviewed");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        // The user selects the nested runtime folder, not the shared root.
+        let selected = library
+            .join(&adapter.binary)
+            .parent()
+            .unwrap()
+            .to_path_buf();
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        let id = state.import_runtime(&selected, None).unwrap();
+        assert_eq!(id, adapter.id);
+        assert_eq!(state.adapter(&adapter.id).unwrap().trust, Trust::Official);
+        assert_eq!(
+            state.adapter(&adapter.id).unwrap().root,
+            fs::canonicalize(&library).unwrap()
+        );
+        assert_eq!(
+            state.runtime_roots,
+            vec![fs::canonicalize(&library).unwrap()]
+        );
+        // A fresh HOME never gains a Games folder and the config is isolated.
+        assert!(!home.join("Games").exists());
+        assert!(home.join("config/host.json").is_file());
+        // Recognition never accepts the executable bytes.
+        let view = state
+            .adapter(&adapter.id)
+            .unwrap()
+            .view(&library, &registry::Acceptance::default());
+        assert!(view.hash_mismatch);
+        assert!(view.launch_issue.unwrap().contains("hash"));
+    }
+
+    #[test]
+    fn nested_layout_roots_are_registered_beside_a_broader_root() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let broader = home.join("Games");
+        let library = broader.join("imported/Reviewed");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        fs::create_dir_all(&broader).unwrap();
+        fs::create_dir_all(home.join("config")).unwrap();
+        fs::write(
+            home.join("config/host.json"),
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, broader.display()),
+        )
+        .unwrap();
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        let id = state.import_runtime(&library, None).unwrap();
+        assert_eq!(id, adapter.id);
+        assert!(
+            state
+                .runtime_roots
+                .iter()
+                .any(|root| root == &fs::canonicalize(&library).unwrap())
+        );
+        assert_eq!(
+            state.adapter(&adapter.id).unwrap().root,
+            fs::canonicalize(&library).unwrap()
+        );
+    }
+
+    #[test]
+    fn existing_reviewed_install_is_discovered_without_import() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = home.join("Games");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == "cnf-v117-amd")
+            .unwrap();
+        install_layout(&library, &adapter);
+        let save = library.join(&adapter.save_path);
+        fs::create_dir_all(&save).unwrap();
+        fs::write(save.join("progress.sav"), b"existing progress").unwrap();
+
+        fs::create_dir_all(home.join("config")).unwrap();
+        fs::write(
+            home.join("config/host.json"),
+            format!(
+                r#"{{"runtimeRoots":["{}"],"gameDirectory":"{}","execution":"standard"}}"#,
+                library.display(),
+                library.display()
+            ),
+        )
+        .unwrap();
+
+        let settings = adapter.defaults();
+        let mut prefs = Preferences {
+            version: PREFERENCES_VERSION,
+            selected: adapter.id.clone(),
+            settings: BTreeMap::from([(adapter.id.clone(), settings.clone())]),
+            onboarded: true,
+            ..Preferences::default()
+        };
+        prefs
+            .extra
+            .insert("futurePreference".into(), serde_json::json!({"keep": true}));
+        let data = home.join("data");
+        fs::create_dir_all(&data).unwrap();
+        storage::write_json(&data.join("preferences.json"), &prefs).unwrap();
+
+        let state = test_engine(&home, data.clone(), false).unwrap();
+        let runtime = state.adapter(&adapter.id).unwrap();
+        assert_eq!(runtime.root, fs::canonicalize(&library).unwrap());
+        assert_eq!(runtime.trust, Trust::Official);
+        assert_eq!(state.prefs.selected, adapter.id);
+        assert_eq!(state.prefs.settings[&adapter.id], settings);
+        assert_eq!(
+            state.prefs.extra["futurePreference"],
+            serde_json::json!({"keep": true})
+        );
+        assert_eq!(
+            fs::read(save.join("progress.sav")).unwrap(),
+            b"existing progress"
+        );
+        drop(state);
+
+        let reopened = test_engine(&home, data, false).unwrap();
+        assert_eq!(reopened.prefs.selected, adapter.id);
+        assert_eq!(reopened.prefs.settings[&adapter.id], settings);
+        assert_eq!(
+            reopened.prefs.extra["futurePreference"],
+            serde_json::json!({"keep": true})
+        );
+    }
+
+    #[test]
+    fn filename_detection_never_accepts_a_changed_wrapper() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("Games");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        state.import_runtime(&library, None).unwrap();
+        let id = adapter.id.clone();
+        // Accepting the executable digest must not bless the changed wrapper.
+        let actual = {
+            let runtime = state.adapter(&id).unwrap();
+            assert_eq!(runtime.trust, Trust::Official);
+            adapters::hash_file(&runtime.path(&runtime.binary)).unwrap()
+        };
+        state.registry.accept(&id, &actual, None).unwrap();
+        let runtime = state.adapter(&id).unwrap();
+        let acceptance = state.acceptance(runtime);
+        assert!(runtime.wrapper_bytes(&runtime.root, &acceptance).is_err());
+        let view = runtime.view(&runtime.root, &acceptance);
+        assert!(view.launch_issue.unwrap().contains("wrapper"));
+    }
+
+    #[test]
+    fn unsupported_layouts_fail_clearly_and_leave_no_state() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let folder = root.path().join("unrelated folder");
+        fs::create_dir_all(&folder).unwrap();
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        let error = state.import_runtime(&folder, None).unwrap_err();
+        assert!(error.contains("No supported runtime layout"), "{error}");
+        assert!(error.contains("vi-runtime.json"), "{error}");
+        assert_eq!(state.runtime_roots, vec![home.join("Games")]);
+        assert!(state.registry.installations().is_empty());
+        assert!(!home.join("config/host.json").exists());
+    }
+
+    #[test]
+    fn import_keeps_existing_configuration_and_save_data() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("Games");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        let save = library.join(&adapter.save_path);
+        fs::create_dir_all(&save).unwrap();
+        fs::write(save.join("progress.sav"), b"irreplaceable").unwrap();
+        fs::create_dir_all(home.join("config")).unwrap();
+        let host = format!(
+            r#"{{"runtimeRoots":["{}"],"gameDirectory":"{}","execution":"standard"}}"#,
+            library.display(),
+            library.display()
+        );
+        fs::write(home.join("config/host.json"), &host).unwrap();
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        state.import_runtime(&library, None).unwrap();
+        let host_path = home.join("config/host.json");
+        let loaded = HostConfig::load(&host_path).unwrap();
+        assert_eq!(
+            loaded.runtime_roots,
+            vec![fs::canonicalize(&library).unwrap()]
+        );
+        assert_eq!(
+            loaded.game_directory,
+            Some(fs::canonicalize(&library).unwrap())
+        );
+        assert_eq!(loaded.version, host_config::HOST_VERSION);
+        assert_eq!(
+            fs::read(save.join("progress.sav")).unwrap(),
+            b"irreplaceable"
+        );
+        assert_eq!(
+            state.adapter(&adapter.id).unwrap().root,
+            fs::canonicalize(&library).unwrap()
+        );
+    }
+
+    #[test]
+    fn import_keeps_a_configured_root_that_is_currently_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("library/Reviewed");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        let game = root.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        let missing = root.path().join("unmounted-drive");
+        fs::create_dir_all(home.join("config")).unwrap();
+        let host = format!(
+            r#"{{"runtimeRoots":["{}"],"gameDirectory":"{}","execution":"standard"}}"#,
+            missing.display(),
+            game.display()
+        );
+        fs::write(home.join("config/host.json"), &host).unwrap();
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        state.import_runtime(&library, None).unwrap();
+        let loaded = HostConfig::load(&home.join("config/host.json")).unwrap();
+        // An unmounted configured root is not a reason to forget it.
+        assert!(
+            loaded.runtime_roots.contains(&missing),
+            "{:?}",
+            loaded.runtime_roots
+        );
+        assert!(state.runtime_roots.contains(&missing));
+        assert!(
+            state
+                .runtime_roots
+                .contains(&fs::canonicalize(&library).unwrap())
+        );
+    }
+
+    #[test]
+    fn import_rejects_a_newer_descriptor_schema_without_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let runtime = home.join("future-runtime");
+        let bytes = write_import_fixture(&runtime, "future-runtime", "Future");
+        let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        value["version"] = serde_json::json!(adapters::MANIFEST_VERSION + 1);
+        fs::write(
+            runtime.join("vi-runtime.json"),
+            serde_json::to_vec_pretty(&value).unwrap(),
+        )
+        .unwrap();
+        let host = home.join("config/host.json");
+        fs::create_dir_all(home.join("config")).unwrap();
+        fs::write(&host, r#"{"runtimeRoots":["/tmp/unused"]}"#).unwrap();
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let host_before = fs::read_to_string(&host).unwrap();
+        let error = state.import_runtime(&runtime, None).unwrap_err();
+        assert!(error.contains("manifest schema"), "{error}");
+        assert!(!home.join("config/runtimes/future-runtime.json").exists());
+        assert_eq!(fs::read_to_string(&host).unwrap(), host_before);
+        assert!(!state.runtime_roots.iter().any(|root| root == &runtime));
+    }
+
     #[test]
     fn import_outside_roots_registers_root_and_is_idempotent() {
         let root = tempfile::tempdir().unwrap();
@@ -3060,10 +3728,16 @@ mod tests {
         )
         .unwrap();
         let host = home.join("config/host.json");
-        let host_before = format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display());
-        fs::write(&host, &host_before).unwrap();
+        fs::write(
+            &host,
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
+        )
+        .unwrap();
 
         let mut state = test_engine(home, home.join("data"), false).unwrap();
+        // Capture the post-migration configuration; import must restore exactly
+        // this state if it fails.
+        let host_before = fs::read_to_string(&host).unwrap();
         let error = state.import_runtime(&external, None).unwrap_err();
         assert!(error.contains("different descriptor"), "{error}");
         assert_eq!(fs::read_to_string(&host).unwrap(), host_before);
@@ -3080,10 +3754,14 @@ mod tests {
         write_import_fixture(&external, "rollback-runtime", "Rollback");
         fs::create_dir_all(home.join("config")).unwrap();
         let host = home.join("config/host.json");
-        let host_before = format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display());
-        fs::write(&host, &host_before).unwrap();
+        fs::write(
+            &host,
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
+        )
+        .unwrap();
 
         let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let host_before = fs::read_to_string(&host).unwrap();
         // Force discovery to fail after the descriptor write and root change.
         let registry = home.join("data/registry.json");
         fs::create_dir_all(&registry).unwrap();
@@ -3204,7 +3882,7 @@ mod tests {
         let data = root.path().join("app");
         let mut state = test_engine(root.path(), data.clone(), true).unwrap();
         assert!(
-            adapters::discover(&state.runtime_roots[0])
+            adapters::dev_discover_forks(&state.runtime_roots[0])
                 .iter()
                 .any(|item| item.name == "larp-amd")
         );

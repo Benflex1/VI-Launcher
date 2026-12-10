@@ -1,0 +1,1133 @@
+//! Versioned, recoverable migration of launcher data.
+//!
+//! This module owns the persistent document set under the data and configuration
+//! directories. It never touches runtime installations, game files or save
+//! profiles. A migration is:
+//!
+//! 1. serialized with a lock in the data directory;
+//! 2. validated completely before anything is written;
+//! 3. preceded by a byte-for-byte backup and a pending journal;
+//! 4. applied with atomic replacement per document;
+//! 5. finished by writing the dataset marker last;
+//! 6. recovered from the journal on the next start if it was interrupted.
+//!
+//! Unsupported newer schemas are rejected without changing files. Malformed
+//! documents are rejected without resetting them to defaults.
+
+use crate::adapters::{Adapter, Settings};
+use crate::host_config::{HOST_CONFIG, HOST_VERSION, HostConfig};
+use crate::lifecycle::{ACTIVE_VERSIONS_VERSION, ActivePointers};
+use crate::paths::AppPaths;
+use crate::registry::{REGISTRY_VERSION, RegistryState};
+use crate::session::{SESSIONS_VERSION, SessionsDocument};
+use crate::storage;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+/// Current dataset schema. Individual documents also carry their own version.
+pub const DATA_VERSION: u32 = 2;
+/// Current preferences schema. Version 0 is the oldest unversioned format.
+pub const PREFERENCES_VERSION: u32 = crate::PREFERENCES_VERSION;
+
+const PREFERENCES: &str = "preferences.json";
+const SESSIONS: &str = "sessions.json";
+const REGISTRY: &str = "registry.json";
+const RECORDINGS: &str = "recordings.json";
+const ACTIVE_VERSIONS: &str = "active-versions.json";
+const MARKER: &str = "data-version.json";
+const MIGRATIONS: &str = "migrations";
+const JOURNAL: &str = "pending.json";
+const MIGRATION_LOCK: &str = "migrations.lock";
+const JOURNAL_VERSION: u32 = 1;
+const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Outcome for diagnostics and regression tests. Production startup only needs
+/// success or failure, so not every field is read by the engine.
+#[allow(dead_code)]
+#[derive(Debug)]
+pub struct Report {
+    pub from: u32,
+    pub to: u32,
+    pub migrated: bool,
+    pub recovered: bool,
+    pub backup: Option<PathBuf>,
+    pub files: Vec<&'static str>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Marker {
+    version: u32,
+    updated: u64,
+    #[serde(flatten, default)]
+    extra: Map<String, Value>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Journal {
+    version: u32,
+    from: u32,
+    to: u32,
+    created: u64,
+    directory: String,
+    /// Document key -> whether the file existed before the migration.
+    files: BTreeMap<String, bool>,
+}
+
+#[allow(clippy::enum_variant_names)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fault {
+    AfterBackup,
+    AfterPreferences,
+    AfterRegistry,
+    AfterSessions,
+    AfterHost,
+    AfterActiveVersions,
+    AfterMarker,
+}
+
+/// Document inventory. Order is also the write order.
+const DOCUMENTS: [(&str, &str); 7] = [
+    ("preferences", PREFERENCES),
+    ("sessions", SESSIONS),
+    ("registry", REGISTRY),
+    ("recordings", RECORDINGS),
+    ("host", HOST_CONFIG),
+    ("activeVersions", ACTIVE_VERSIONS),
+    ("marker", MARKER),
+];
+
+fn document_path(paths: &AppPaths, key: &str) -> Option<PathBuf> {
+    let name = DOCUMENTS
+        .iter()
+        .find(|(document, _)| *document == key)
+        .map(|(_, name)| *name)?;
+    Some(match key {
+        "host" => paths.config.join(name),
+        _ => paths.data.join(name),
+    })
+}
+
+struct Inspected {
+    preferences: Option<Value>,
+    preference_version: u32,
+    sessions: Option<SessionsDocument>,
+    registry: Option<RegistryState>,
+    recordings: Option<BTreeSet<String>>,
+    host: Option<HostConfig>,
+    active: Option<ActivePointers>,
+    marker: Option<Marker>,
+}
+
+impl Inspected {
+    fn has_documents(&self) -> bool {
+        self.preferences.is_some()
+            || self.sessions.is_some()
+            || self.registry.is_some()
+            || self.recordings.is_some()
+            || self.host.is_some()
+            || self.active.is_some()
+    }
+
+    fn lowest_version(&self, marker: u32) -> u32 {
+        let mut version = marker;
+        if self.preferences.is_some() {
+            version = version.min(self.preference_version);
+        }
+        if let Some(sessions) = &self.sessions {
+            version = version.min(sessions.version);
+        }
+        if let Some(registry) = &self.registry {
+            version = version.min(registry.version);
+        }
+        if let Some(host) = &self.host {
+            version = version.min(host.version.max(1));
+        }
+        if let Some(active) = &self.active {
+            version = version.min(active.version.max(1));
+        }
+        version
+    }
+
+    fn needs_migration(&self, marker: Option<&Marker>) -> bool {
+        let marker_current = marker.is_some_and(|marker| marker.version >= DATA_VERSION);
+        let preferences_current = self
+            .preferences
+            .as_ref()
+            .is_none_or(|_| self.preference_version >= PREFERENCES_VERSION);
+        let sessions_current = self
+            .sessions
+            .as_ref()
+            .is_none_or(|document| document.version >= SESSIONS_VERSION);
+        let registry_current = self
+            .registry
+            .as_ref()
+            .is_none_or(|state| state.version >= REGISTRY_VERSION);
+        let host_current = self
+            .host
+            .as_ref()
+            .is_none_or(|host| host.version >= HOST_VERSION);
+        let active_current = self
+            .active
+            .as_ref()
+            .is_none_or(|pointers| pointers.version >= ACTIVE_VERSIONS_VERSION);
+        !(marker_current
+            && preferences_current
+            && sessions_current
+            && registry_current
+            && host_current
+            && active_current)
+    }
+}
+
+fn unsafe_document(path: &Path, error: impl std::fmt::Display) -> String {
+    format!(
+        "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting VI Launcher.",
+        path.display()
+    )
+}
+
+fn newer_document(path: &Path, version: u32, supported: u32) -> String {
+    format!(
+        "{} uses schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+        path.display(),
+        version,
+        supported
+    )
+}
+
+fn read_marker(data: &Path) -> Result<Option<Marker>, String> {
+    let path = data.join(MARKER);
+    match storage::json::<Marker>(&path) {
+        Ok(marker) => {
+            if marker.version == 0 {
+                return Err(format!(
+                    "{} has an invalid dataset version. The file was not changed.",
+                    path.display()
+                ));
+            }
+            if marker.version > DATA_VERSION {
+                return Err(newer_document(&path, marker.version, DATA_VERSION));
+            }
+            Ok(Some(marker))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(unsafe_document(&path, error)),
+    }
+}
+
+fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
+    let preferences_path = paths.data.join(PREFERENCES);
+    let preferences = match storage::json::<Value>(&preferences_path) {
+        Ok(value) => {
+            if !value.is_object() {
+                return Err(unsafe_document(&preferences_path, "expected a JSON object"));
+            }
+            let version = value.get("version").and_then(Value::as_u64).unwrap_or(0) as u32;
+            if version > PREFERENCES_VERSION {
+                return Err(newer_document(
+                    &preferences_path,
+                    version,
+                    PREFERENCES_VERSION,
+                ));
+            }
+            // Validate known shapes now, before writing anything.
+            serde_json::from_value::<crate::Preferences>(value.clone())
+                .map_err(|error| unsafe_document(&preferences_path, error))?;
+            Some(value)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unsafe_document(&preferences_path, error)),
+    };
+    let preference_version = preferences
+        .as_ref()
+        .and_then(|value| value.get("version"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as u32;
+
+    let sessions = crate::session::read_sessions(&paths.data.join(SESSIONS))?;
+
+    let registry_path = paths.data.join(REGISTRY);
+    let registry = match storage::json::<RegistryState>(&registry_path) {
+        Ok(mut state) => {
+            if state.version > REGISTRY_VERSION {
+                return Err(newer_document(
+                    &registry_path,
+                    state.version,
+                    REGISTRY_VERSION,
+                ));
+            }
+            // A missing version in an otherwise valid file is schema 1.
+            state.version = state.version.max(1);
+            Some(state)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unsafe_document(&registry_path, error)),
+    };
+
+    let recordings_path = paths.data.join(RECORDINGS);
+    let recordings = match fs::symlink_metadata(&recordings_path) {
+        Ok(_) => Some(load_recordings(&recordings_path)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unsafe_document(&recordings_path, error)),
+    };
+
+    let host_path = paths.config.join(HOST_CONFIG);
+    let host = match fs::symlink_metadata(&host_path) {
+        Ok(_) => {
+            let host = HostConfig::load(&host_path)?;
+            if host.version > HOST_VERSION {
+                return Err(newer_document(&host_path, host.version, HOST_VERSION));
+            }
+            Some(host)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unsafe_document(&host_path, error)),
+    };
+
+    let active_path = paths.data.join(ACTIVE_VERSIONS);
+    let active = match fs::symlink_metadata(&active_path) {
+        Ok(_) => {
+            let mut pointers = ActivePointers::load(&active_path)?;
+            if pointers.version > ACTIVE_VERSIONS_VERSION {
+                return Err(newer_document(
+                    &active_path,
+                    pointers.version,
+                    ACTIVE_VERSIONS_VERSION,
+                ));
+            }
+            pointers.version = pointers.version.max(1);
+            Some(pointers)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unsafe_document(&active_path, error)),
+    };
+
+    Ok(Inspected {
+        preferences,
+        preference_version,
+        sessions,
+        registry,
+        recordings,
+        host,
+        active,
+        marker: read_marker(&paths.data)?,
+    })
+}
+
+/// Loads the archived-recording ID set without replacing malformed data.
+pub fn load_recordings(path: &Path) -> Result<BTreeSet<String>, String> {
+    match storage::json::<BTreeSet<String>>(path) {
+        Ok(recordings) => Ok(recordings),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Err(error) => Err(unsafe_document(path, error)),
+    }
+}
+
+pub fn save_recordings(path: &Path, recordings: &BTreeSet<String>) -> io::Result<()> {
+    storage::write_json(path, recordings)
+}
+
+fn reconcile_cnf_defaults(value: &mut Value) -> Result<(), String> {
+    let Some(settings) = value.get_mut("settings") else {
+        return Ok(());
+    };
+    let Some(settings) = settings.as_object_mut() else {
+        return Err("preferences settings must be an object. The file was not changed.".into());
+    };
+    let roster: Vec<Adapter> = crate::adapters::roster(false);
+    for (id, raw) in settings.iter_mut() {
+        let mut current: Settings = serde_json::from_value(raw.clone())
+            .map_err(|error| format!("Invalid preferences for {id}: {error}"))?;
+        if let Some(adapter) = roster.iter().find(|adapter| &adapter.id == id) {
+            adapter.reconcile_settings(&mut current, true);
+            *raw = serde_json::to_value(current)
+                .map_err(|error| format!("Cannot rewrite preferences for {id}: {error}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn apply(
+    paths: &AppPaths,
+    inspected: &Inspected,
+    fault: Option<Fault>,
+) -> Result<Vec<&'static str>, String> {
+    let mut changed = vec![];
+    if let Some(mut value) = inspected.preferences.clone()
+        && inspected.preference_version < PREFERENCES_VERSION
+    {
+        if inspected.preference_version == 0 {
+            reconcile_cnf_defaults(&mut value)?;
+        }
+        value["version"] = json!(PREFERENCES_VERSION);
+        storage::write_json(&paths.data.join(PREFERENCES), &value)
+            .map_err(|error| format!("Cannot write preferences: {error}"))?;
+        changed.push("preferences");
+        if fault == Some(Fault::AfterPreferences) {
+            return Err("injected failure after preferences".into());
+        }
+    }
+
+    if let Some(document) = &inspected.sessions
+        && document.version < SESSIONS_VERSION
+    {
+        crate::session::write_sessions_document(&paths.data.join(SESSIONS), document)
+            .map_err(|error| format!("Cannot write session history: {error}"))?;
+        changed.push("sessions");
+        if fault == Some(Fault::AfterSessions) {
+            return Err("injected failure after sessions".into());
+        }
+    }
+
+    if let Some(registry) = &inspected.registry
+        && registry.version < REGISTRY_VERSION
+    {
+        let mut registry = registry.clone();
+        registry.version = REGISTRY_VERSION;
+        storage::write_json(&paths.data.join(REGISTRY), &registry)
+            .map_err(|error| format!("Cannot write registry: {error}"))?;
+        changed.push("registry");
+        if fault == Some(Fault::AfterRegistry) {
+            return Err("injected failure after registry".into());
+        }
+    }
+
+    if let Some(host) = &inspected.host
+        && host.version < HOST_VERSION
+    {
+        let mut host = host.clone();
+        host.version = HOST_VERSION;
+        storage::write_json(&paths.config.join(HOST_CONFIG), &host)
+            .map_err(|error| format!("Cannot write host configuration: {error}"))?;
+        changed.push("host");
+        if fault == Some(Fault::AfterHost) {
+            return Err("injected failure after host configuration".into());
+        }
+    }
+
+    if let Some(active) = &inspected.active
+        && active.version < ACTIVE_VERSIONS_VERSION
+    {
+        let mut active = active.clone();
+        active.version = ACTIVE_VERSIONS_VERSION;
+        storage::write_json(&paths.data.join(ACTIVE_VERSIONS), &active)
+            .map_err(|error| format!("Cannot write active versions: {error}"))?;
+        changed.push("activeVersions");
+        if fault == Some(Fault::AfterActiveVersions) {
+            return Err("injected failure after active versions".into());
+        }
+    }
+    Ok(changed)
+}
+
+fn write_marker(data: &Path, extra: Map<String, Value>) -> Result<(), String> {
+    storage::write_json(
+        &data.join(MARKER),
+        &Marker {
+            version: DATA_VERSION,
+            updated: storage::now(),
+            extra,
+        },
+    )
+    .map_err(|error| format!("Cannot write dataset version: {error}"))
+}
+
+fn copy_limited(source: &Path, target: &Path) -> io::Result<()> {
+    let mut input = storage::regular_file(source)?;
+    let size = input.metadata()?.len();
+    if size > MAX_DOCUMENT_BYTES {
+        return Err(io::Error::other(
+            "Document exceeds the migration size limit",
+        ));
+    }
+    let mut output = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(target)?;
+    let copied = io::copy(&mut (&mut input).take(size + 1), &mut output)?;
+    if copied != size {
+        return Err(io::Error::other("Document changed while copying"));
+    }
+    output.sync_all()
+}
+
+fn restore_file(backup: &Path, target: &Path) -> io::Result<()> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::other("Document has no parent"))?;
+    storage::private_dir(parent)?;
+    let mut input = storage::regular_file(backup)?;
+    let size = input.metadata()?.len();
+    if size > MAX_DOCUMENT_BYTES {
+        return Err(io::Error::other("Backup exceeds the migration size limit"));
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(parent)?;
+    let copied = io::copy(&mut (&mut input).take(size + 1), &mut temp)?;
+    if copied != size {
+        return Err(io::Error::other("Backup changed while restoring"));
+    }
+    temp.as_file().sync_all()?;
+    temp.persist(target)?;
+    fs::File::open(parent)?.sync_all()
+}
+
+fn backup_documents(
+    paths: &AppPaths,
+    from: u32,
+    marker_existed: bool,
+) -> Result<(PathBuf, Journal), String> {
+    let root = paths.data.join(MIGRATIONS);
+    storage::private_dir(&root).map_err(|error| error.to_string())?;
+    let base = format!("from-{from}-to-{DATA_VERSION}-{}", storage::now());
+    let mut directory = base.clone();
+    let mut index = 1;
+    while root.join(&directory).exists() {
+        directory = format!("{base}-{index}");
+        index += 1;
+    }
+    if !storage::id(&directory) {
+        return Err("Cannot choose a safe migration backup directory".into());
+    }
+    let backup = root.join(&directory);
+    storage::private_dir(&backup).map_err(|error| error.to_string())?;
+
+    let mut files = BTreeMap::new();
+    for (key, _) in DOCUMENTS {
+        let path = document_path(paths, key).ok_or("Unknown migration document")?;
+        let existed = path.is_file() || (key == "marker" && marker_existed);
+        files.insert(key.to_owned(), existed);
+        if existed {
+            copy_limited(&path, &backup.join(key))
+                .map_err(|error| format!("Cannot back up {}: {error}", path.display()))?;
+        }
+    }
+    // The marker's existence is included above through the dedicated flag.
+    let journal = Journal {
+        version: JOURNAL_VERSION,
+        from,
+        to: DATA_VERSION,
+        created: storage::now(),
+        directory: directory.clone(),
+        files,
+    };
+    storage::write_json(&root.join(JOURNAL), &journal)
+        .map_err(|error| format!("Cannot write the migration journal: {error}"))?;
+    Ok((backup, journal))
+}
+
+fn recover_pending(paths: &AppPaths) -> Result<(), String> {
+    let root = paths.data.join(MIGRATIONS);
+    let journal_path = root.join(JOURNAL);
+    let journal: Journal = match storage::json(&journal_path) {
+        Ok(journal) => journal,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!(
+                "Cannot read the pending migration journal {}: {error}. Do not delete it; repair or restore the migration backup manually.",
+                journal_path.display()
+            ));
+        }
+    };
+    if journal.version != JOURNAL_VERSION {
+        return Err(format!(
+            "The pending migration journal uses unsupported version {}. Do not delete it.",
+            journal.version
+        ));
+    }
+    if journal.to > DATA_VERSION {
+        return Err(format!(
+            "The pending migration targets dataset {}; this launcher supports up to {}. Update VI Launcher.",
+            journal.to, DATA_VERSION
+        ));
+    }
+    if !storage::id(&journal.directory)
+        || journal.files.len() != DOCUMENTS.len()
+        || !DOCUMENTS
+            .iter()
+            .all(|(key, _)| journal.files.contains_key(*key))
+    {
+        return Err("The pending migration journal is invalid. Do not delete it.".into());
+    }
+    let backup = root.join(&journal.directory);
+    for (key, existed) in &journal.files {
+        let target = document_path(paths, key).ok_or("Unknown migration document")?;
+        if *existed {
+            let source = backup.join(key);
+            restore_file(&source, &target).map_err(|error| {
+                format!(
+                    "Cannot restore {} from {}: {error}. The migration journal and backup were kept.",
+                    target.display(),
+                    source.display()
+                )
+            })?;
+        } else if let Ok(metadata) = fs::symlink_metadata(&target) {
+            if !metadata.is_file() {
+                return Err(format!(
+                    "Cannot remove {} during migration recovery because it is not a regular file. Do not delete it.",
+                    target.display()
+                ));
+            }
+            fs::remove_file(&target).map_err(|error| {
+                format!(
+                    "Cannot remove {} during migration recovery: {error}",
+                    target.display()
+                )
+            })?;
+            if let Some(parent) = target.parent() {
+                let _ = fs::File::open(parent).and_then(|dir| dir.sync_all());
+            }
+        }
+    }
+    fs::remove_file(&journal_path).map_err(|error| {
+        format!(
+            "Data was restored but the migration journal {} could not be removed: {error}",
+            journal_path.display()
+        )
+    })?;
+    let _ = fs::File::open(&root).and_then(|dir| dir.sync_all());
+    Ok(())
+}
+
+/// Migrates the launcher's persistent documents before the engine reads them.
+pub fn run(paths: &AppPaths) -> Result<Report, String> {
+    run_with(paths, None)
+}
+
+fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
+    storage::private_dir(&paths.data).map_err(|error| error.to_string())?;
+    storage::private_dir(&paths.config).map_err(|error| error.to_string())?;
+    let _lock = storage::lock(&paths.data.join(MIGRATION_LOCK)).map_err(|_| {
+        "Another VI Launcher is preparing its data. Close the other instance and try again."
+            .to_owned()
+    })?;
+
+    let mut recovered = false;
+    let migrations = paths.data.join(MIGRATIONS);
+    match fs::symlink_metadata(migrations.join(JOURNAL)) {
+        Ok(_) => {
+            recover_pending(paths)?;
+            recovered = true;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "Cannot inspect the migration journal: {error}. The files were not changed."
+            ));
+        }
+    }
+
+    let inspected = inspect(paths)?;
+    let marker = inspected.marker.as_ref();
+    let marker_version = marker.map_or(0, |marker| marker.version);
+    // Without a marker, the documents themselves identify the schema. With a
+    // marker, use the lowest known version so a partially applied migration is
+    // completed rather than trusted.
+    let from = if marker.is_some() {
+        inspected.lowest_version(marker_version)
+    } else {
+        inspected.lowest_version(DATA_VERSION)
+    };
+    if from > DATA_VERSION {
+        return Err(format!(
+            "Launcher data uses dataset {from}; this launcher supports up to {DATA_VERSION}. Update VI Launcher. No files were changed."
+        ));
+    }
+
+    if !inspected.needs_migration(marker) {
+        return Ok(Report {
+            from,
+            to: DATA_VERSION,
+            migrated: recovered,
+            recovered,
+            backup: None,
+            files: vec![],
+        });
+    }
+
+    // A fresh install or a marker-only change needs no document backup.
+    if !inspected.has_documents() {
+        if fault == Some(Fault::AfterMarker) {
+            return Err("injected failure before the dataset marker".into());
+        }
+        write_marker(
+            &paths.data,
+            marker
+                .map(|marker| marker.extra.clone())
+                .unwrap_or_default(),
+        )?;
+        return Ok(Report {
+            from,
+            to: DATA_VERSION,
+            migrated: true,
+            recovered,
+            backup: None,
+            files: vec!["marker"],
+        });
+    }
+
+    let (backup, _journal) = backup_documents(paths, from, marker.is_some())?;
+    if fault == Some(Fault::AfterBackup) {
+        return Err("injected failure after backup".into());
+    }
+
+    let result = apply(paths, &inspected, fault).and_then(|mut files| {
+        write_marker(
+            &paths.data,
+            marker
+                .map(|marker| marker.extra.clone())
+                .unwrap_or_default(),
+        )?;
+        files.push("marker");
+        if fault == Some(Fault::AfterMarker) {
+            return Err("injected failure after the dataset marker".into());
+        }
+        let verified = inspect(paths)?;
+        if verified.needs_migration(verified.marker.as_ref()) {
+            return Err("Migration did not reach the current schema. The backup was kept.".into());
+        }
+        Ok(files)
+    });
+
+    match result {
+        Ok(files) => {
+            fs::remove_file(paths.data.join(MIGRATIONS).join(JOURNAL)).map_err(|error| {
+                format!(
+                    "The migration succeeded but the journal could not be removed: {error}. The backup is at {}.",
+                    backup.display()
+                )
+            })?;
+            let _ = fs::File::open(paths.data.join(MIGRATIONS))
+                .and_then(|directory| directory.sync_all());
+            Ok(Report {
+                from,
+                to: DATA_VERSION,
+                migrated: true,
+                recovered,
+                backup: Some(backup),
+                files,
+            })
+        }
+        Err(error) => {
+            // Injected failures intentionally leave the journal so the next
+            // start exercises recovery. Real failures try the same recovery now.
+            if fault.is_none() {
+                match recover_pending(paths) {
+                    Ok(()) => {
+                        return Err(format!(
+                            "{error} The original files were restored from {}.",
+                            backup.display()
+                        ));
+                    }
+                    Err(recovery) => {
+                        return Err(format!(
+                            "{error} Automatic recovery also failed: {recovery} The backup is at {}. Do not delete it.",
+                            backup.display()
+                        ));
+                    }
+                }
+            }
+            Err(error)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/v0.5.0-alpha.1");
+
+    fn fixture(path: &str) -> String {
+        fs::read_to_string(Path::new(FIXTURE).join(path)).unwrap()
+    }
+
+    fn paths(temp: &tempfile::TempDir) -> AppPaths {
+        AppPaths::from_roots(temp.path().join("config"), temp.path().join("data"))
+    }
+
+    fn stage(temp: &tempfile::TempDir) -> AppPaths {
+        let paths = paths(temp);
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::create_dir_all(paths.data.join("backups/100-fixture")).unwrap();
+        fs::create_dir_all(paths.data.join("backups/100-fixture/data/slot")).unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        for (name, content) in [
+            ("preferences.json", fixture("preferences.json")),
+            ("sessions.json", fixture("sessions.json")),
+            ("registry.json", fixture("registry.json")),
+            ("recordings.json", fixture("recordings.json")),
+            ("active-versions.json", fixture("active-versions.json")),
+        ] {
+            fs::write(paths.data.join(name), content).unwrap();
+        }
+        fs::write(
+            paths.data.join("backups/100-fixture/metadata.json"),
+            fixture("backup-metadata.json"),
+        )
+        .unwrap();
+        fs::write(
+            paths.data.join("backups/100-fixture/data/slot/save"),
+            b"fixture save",
+        )
+        .unwrap();
+        fs::write(paths.config.join(HOST_CONFIG), fixture("host.json")).unwrap();
+        fs::create_dir_all(paths.config.join("runtimes")).unwrap();
+        fs::write(
+            paths.config.join("runtimes/qa-fixture.json"),
+            fixture("descriptor.json"),
+        )
+        .unwrap();
+        paths
+    }
+
+    fn digest_tree(paths: &AppPaths) -> Vec<(String, String)> {
+        let mut entries = vec![];
+        for name in [
+            "preferences.json",
+            "sessions.json",
+            "registry.json",
+            "data-version.json",
+        ] {
+            let path = paths.data.join(name);
+            let text = fs::read_to_string(&path).unwrap_or_else(|_| "<missing>".into());
+            entries.push((format!("{}/{}", paths.data.display(), name), text));
+        }
+        let path = paths.config.join(HOST_CONFIG);
+        let text = fs::read_to_string(&path).unwrap_or_else(|_| "<missing>".into());
+        entries.push((format!("{}/{}", paths.config.display(), HOST_CONFIG), text));
+        entries
+    }
+
+    #[test]
+    fn previous_release_fixture_upgrades_and_preserves_user_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = stage(&temp);
+        let backup_before =
+            fs::read(paths.data.join("backups/100-fixture/data/slot/save")).unwrap();
+
+        let report = run(&paths).unwrap();
+        assert!(report.migrated && !report.recovered);
+        assert_eq!(report.from, 1);
+        assert_eq!(report.to, DATA_VERSION);
+        assert!(report.backup.is_some());
+        assert!(report.files.contains(&"preferences"));
+
+        let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
+        assert_eq!(marker.version, DATA_VERSION);
+        let preferences: Value = storage::json(&paths.data.join(PREFERENCES)).unwrap();
+        assert_eq!(preferences["version"], json!(PREFERENCES_VERSION));
+        assert_eq!(preferences["futureField"], json!({"keep": true}));
+        assert_eq!(preferences["selected"], json!("cnf-v117-amd"));
+
+        let sessions = crate::session::read_sessions(&paths.data.join(SESSIONS))
+            .unwrap()
+            .unwrap();
+        assert_eq!(sessions.version, SESSIONS_VERSION);
+        assert_eq!(sessions.sessions.len(), 1);
+        assert_eq!(sessions.sessions[0].outcome, "Stopped");
+        assert_eq!(
+            sessions.sessions[0].extra["futureSessionField"],
+            json!("keep")
+        );
+        assert_eq!(sessions.sessions[0].metrics.extra["futureMetric"], json!(5));
+
+        let registry: RegistryState = storage::json(&paths.data.join(REGISTRY)).unwrap();
+        assert_eq!(registry.version, REGISTRY_VERSION);
+        assert_eq!(registry.extra["futureRegistryField"], json!(true));
+        assert_eq!(registry.active["cnf-v117-amd"], PathBuf::from("/srv/Games"));
+
+        let host = HostConfig::load(&paths.config.join(HOST_CONFIG)).unwrap();
+        assert_eq!(host.version, HOST_VERSION);
+        assert_eq!(host.runtime_roots, vec![PathBuf::from("/srv/Games")]);
+
+        let active = ActivePointers::load(&paths.data.join(ACTIVE_VERSIONS)).unwrap();
+        assert_eq!(active.version, ACTIVE_VERSIONS_VERSION);
+        assert_eq!(
+            fs::read(paths.data.join("backups/100-fixture/data/slot/save")).unwrap(),
+            backup_before
+        );
+        assert!(
+            paths
+                .data
+                .join("backups/100-fixture/metadata.json")
+                .is_file()
+        );
+
+        // The immutable recording, descriptor and backup documents were not rewritten.
+        assert_eq!(
+            fs::read_to_string(paths.data.join(RECORDINGS)).unwrap(),
+            fixture("recordings.json")
+        );
+        assert_eq!(
+            fs::read_to_string(paths.config.join("runtimes/qa-fixture.json")).unwrap(),
+            fixture("descriptor.json")
+        );
+    }
+
+    #[test]
+    fn a_second_run_is_a_no_op_and_does_not_create_another_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = stage(&temp);
+        run(&paths).unwrap();
+        let after_first = digest_tree(&paths);
+        let backups: Vec<_> = fs::read_dir(paths.data.join(MIGRATIONS))
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().is_dir())
+            .collect();
+        assert_eq!(backups.len(), 1);
+
+        let second = run(&paths).unwrap();
+        assert!(!second.migrated && !second.recovered);
+        assert_eq!(digest_tree(&paths), after_first);
+        assert_eq!(
+            fs::read_dir(paths.data.join(MIGRATIONS))
+                .unwrap()
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn interrupted_migration_recovers_the_original_documents() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = stage(&temp);
+        let original = (
+            fs::read(paths.data.join(PREFERENCES)).unwrap(),
+            fs::read(paths.data.join(SESSIONS)).unwrap(),
+        );
+
+        let error = run_with(&paths, Some(Fault::AfterPreferences)).unwrap_err();
+        assert!(error.contains("injected"));
+        assert!(paths.data.join(MIGRATIONS).join(JOURNAL).is_file());
+        // The interrupted run left a partial write behind; recovery must use the
+        // backup rather than assuming the files are clean.
+        assert_ne!(fs::read(paths.data.join(PREFERENCES)).unwrap(), original.0);
+
+        let report = run(&paths).unwrap();
+        assert!(report.recovered);
+        assert!(report.migrated);
+        // The retried migration preserved the fixture's user data.
+        let preferences: Value = storage::json(&paths.data.join(PREFERENCES)).unwrap();
+        assert_eq!(preferences["futureField"], json!({"keep": true}));
+        let sessions = crate::session::read_sessions(&paths.data.join(SESSIONS))
+            .unwrap()
+            .unwrap();
+        assert_eq!(sessions.sessions.len(), 1);
+        assert!(!paths.data.join(MIGRATIONS).join(JOURNAL).exists());
+        // The pre-migration bytes remain in the backup.
+        let backup = report.backup.unwrap();
+        assert_eq!(fs::read(backup.join("preferences")).unwrap(), original.0);
+        assert_eq!(fs::read(backup.join("sessions")).unwrap(), original.1);
+    }
+
+    #[test]
+    fn a_failure_after_the_marker_is_also_recoverable() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = stage(&temp);
+        assert!(run_with(&paths, Some(Fault::AfterMarker)).is_err());
+        assert!(paths.data.join(MIGRATIONS).join(JOURNAL).is_file());
+        let report = run(&paths).unwrap();
+        assert!(report.recovered);
+        assert_eq!(
+            crate::session::read_sessions(&paths.data.join(SESSIONS))
+                .unwrap()
+                .unwrap()
+                .sessions
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn malformed_documents_are_rejected_without_changes() {
+        for name in [PREFERENCES, SESSIONS, REGISTRY, RECORDINGS, ACTIVE_VERSIONS] {
+            let temp = tempfile::tempdir().unwrap();
+            let paths = paths(&temp);
+            fs::create_dir_all(&paths.data).unwrap();
+            fs::create_dir_all(&paths.config).unwrap();
+            fs::write(paths.data.join(name), b"{ not json").unwrap();
+            let before = fs::read(paths.data.join(name)).unwrap();
+            let error = run(&paths).unwrap_err();
+            assert!(error.contains("was not changed"), "{name}: {error}");
+            assert_eq!(fs::read(paths.data.join(name)).unwrap(), before);
+            assert!(!paths.data.join(MARKER).exists());
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths(&temp);
+        fs::create_dir_all(&paths.config).unwrap();
+        fs::write(paths.config.join(HOST_CONFIG), b"{ not json").unwrap();
+        assert!(run(&paths).is_err());
+        assert!(!paths.data.join(MARKER).exists());
+    }
+
+    #[test]
+    fn unsupported_newer_schemas_are_rejected_without_changes() {
+        for (name, version) in [
+            (MARKER, DATA_VERSION + 1),
+            (PREFERENCES, PREFERENCES_VERSION + 1),
+            (REGISTRY, REGISTRY_VERSION + 1),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let paths = paths(&temp);
+            fs::create_dir_all(&paths.data).unwrap();
+            fs::create_dir_all(&paths.config).unwrap();
+            let body = match name {
+                MARKER => format!(r#"{{"version":{version},"updated":0}}"#),
+                PREFERENCES => format!(r#"{{"version":{version}}}"#),
+                REGISTRY => format!(r#"{{"version":{version},"active":{{}},"accepted":{{}}}}"#),
+                _ => unreachable!(),
+            };
+            fs::write(paths.data.join(name), &body).unwrap();
+            let error = run(&paths).unwrap_err();
+            assert!(
+                error.contains("newer") || error.contains("supports up to"),
+                "{error}"
+            );
+            assert_eq!(fs::read_to_string(paths.data.join(name)).unwrap(), body);
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths(&temp);
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        let body = format!(r#"{{"version":{}}}"#, HOST_VERSION + 1);
+        fs::write(paths.config.join(HOST_CONFIG), &body).unwrap();
+        assert!(run(&paths).is_err());
+        assert_eq!(
+            fs::read_to_string(paths.config.join(HOST_CONFIG)).unwrap(),
+            body
+        );
+    }
+
+    #[test]
+    fn fresh_install_initializes_the_marker_without_creating_user_documents() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths(&temp);
+        let report = run(&paths).unwrap();
+        assert!(report.migrated);
+        let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
+        assert_eq!(marker.version, DATA_VERSION);
+        for name in [PREFERENCES, SESSIONS, REGISTRY, RECORDINGS, ACTIVE_VERSIONS] {
+            assert!(!paths.data.join(name).exists(), "{name}");
+        }
+        assert!(!paths.data.join(MIGRATIONS).exists());
+    }
+
+    #[test]
+    fn a_versioned_session_document_round_trips_unknown_fields() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(SESSIONS);
+        fs::write(
+            &path,
+            r#"{"version":2,"sessions":[],"futureEnvelope":{"keep":true}}"#,
+        )
+        .unwrap();
+        let document = crate::session::read_sessions(&path).unwrap().unwrap();
+        assert_eq!(document.version, 2);
+        assert_eq!(document.extra["futureEnvelope"], json!({"keep": true}));
+        crate::session::save_sessions(&path, &[]).unwrap();
+        let document = crate::session::read_sessions(&path).unwrap().unwrap();
+        assert_eq!(document.extra["futureEnvelope"], json!({"keep": true}));
+    }
+
+    #[test]
+    fn an_unversioned_zero_legacy_preferences_file_reconciles_cnf_defaults() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths(&temp);
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        let adapter = crate::adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == "cnf-v117-amd")
+            .unwrap();
+        let mut legacy = adapter.defaults();
+        legacy.preset = crate::adapters::Preset::Balanced;
+        legacy.mode = "1440p-fg-bal".into();
+        legacy.options.insert("exposure".into(), "0".into());
+        let mut settings = Map::new();
+        settings.insert(adapter.id.clone(), serde_json::to_value(legacy).unwrap());
+        let value = json!({
+            "selected": "cnf-v117-amd",
+            "settings": settings,
+            "keeper": "keep"
+        });
+        fs::write(paths.data.join(PREFERENCES), value.to_string()).unwrap();
+        run(&paths).unwrap();
+        let value: Value = storage::json(&paths.data.join(PREFERENCES)).unwrap();
+        assert_eq!(value["version"], json!(PREFERENCES_VERSION));
+        assert_eq!(value["keeper"], json!("keep"));
+        assert_eq!(
+            value["settings"]["cnf-v117-amd"]["preset"],
+            json!("Recommended")
+        );
+    }
+
+    #[test]
+    fn a_partial_legacy_file_is_never_replaced_with_defaults() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths(&temp);
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        // A valid object with an invalid settings entry is malformed for the
+        // launcher; migration must abort rather than save defaults over it.
+        fs::write(
+            paths.data.join(PREFERENCES),
+            r#"{"selected":"cnf-v117-amd","settings":{"cnf-v117-amd":{"unexpected":true}}}"#,
+        )
+        .unwrap();
+        let before = fs::read(paths.data.join(PREFERENCES)).unwrap();
+        assert!(run(&paths).is_err());
+        assert_eq!(fs::read(paths.data.join(PREFERENCES)).unwrap(), before);
+        assert!(!paths.data.join(MARKER).exists());
+    }
+
+    #[test]
+    fn unsafe_migration_document_types_are_not_followed() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths(&temp);
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        fs::create_dir(paths.data.join(PREFERENCES)).unwrap();
+        let error = run(&paths).unwrap_err();
+        assert!(error.contains("Cannot read") || error.contains("Expected a regular file"));
+        assert!(paths.data.join(PREFERENCES).is_dir());
+        assert!(!paths.data.join(MARKER).exists());
+    }
+
+    #[test]
+    fn migration_backup_and_journal_are_private() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = stage(&temp);
+        run(&paths).unwrap();
+        let mode = fs::metadata(paths.data.join(MIGRATIONS))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o700);
+    }
+
+    #[test]
+    fn version_constants_match_the_document_owners() {
+        assert_eq!(PREFERENCES_VERSION, crate::PREFERENCES_VERSION);
+        assert_eq!(REGISTRY_VERSION, crate::registry::REGISTRY_VERSION);
+        assert_eq!(SESSIONS_VERSION, crate::session::SESSIONS_VERSION);
+        assert_eq!(HOST_VERSION, crate::host_config::HOST_VERSION);
+        assert_eq!(
+            ACTIVE_VERSIONS_VERSION,
+            crate::lifecycle::ACTIVE_VERSIONS_VERSION
+        );
+        assert_eq!(DATA_VERSION, 2);
+    }
+}

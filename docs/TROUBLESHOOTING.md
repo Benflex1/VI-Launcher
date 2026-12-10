@@ -11,10 +11,35 @@
 - Check that the folder is readable by your user. Do not move or edit a runtime
   while the launcher is scanning.
 
+## Launcher data could not be migrated
+
+- The launcher validates preferences, session history, the runtime registry,
+  archived-recording IDs, managed-version pointers and `host.json` before it
+  reads them. A malformed file or one written by a newer VI Launcher stops
+  startup and is left unchanged.
+- Read the error: it names the file and says whether it was not changed or was
+  restored from a backup.
+- Migration backups and a recovery journal live under
+  `${XDG_DATA_HOME:-~/.local/share}/vi-launcher/migrations/`. Do not delete them
+  while troubleshooting. Copy the required document from the most recent
+  `from-*-to-*` backup back into place only after confirming the file.
+- A newer schema error means this build is too old. Update VI Launcher instead
+  of editing `data-version.json` by hand. Downgrading is not supported in place;
+  restore the pre-migration files from `migrations/from-1-to-2-*/` while the
+  older launcher is closed.
+- Do not delete `preferences.json`, `sessions.json` or `registry.json` to
+  "start clean"; that discards settings, history or accepted-build decisions.
+  Move them aside only after making a copy.
+
 ## Import fails
 
-- Choose an absolute path to an existing folder. The folder must contain the
-  wrapper or executable named by its `vi-runtime.json`.
+- Choose an absolute path to an existing folder. Supported reviewed layouts are
+  recognised when the selected folder or one of its parent folders contains the
+  descriptor's wrapper and executable. The launcher registers that installation
+  root and still checks the reviewed hashes.
+- If no supported layout is recognised, add a `vi-runtime.json` descriptor to
+  the folder. It must name a wrapper or executable that exists below that
+  folder.
 - A descriptor with `..`, absolute paths or a reserved environment variable
   (for example `LD_PRELOAD`, `PATH` or `HOME`) is rejected. This is intentional:
   runtime descriptors are data, not a way to change the launcher's environment.
@@ -52,8 +77,21 @@ folder field.
   automatically.
 - If the systemd scope backend is enabled, a user systemd session is required.
   Standard execution does not require systemd, Bubblewrap or Wayland.
-- Close terminal gameplay or benchmark commands that hold the shared
-  `/run/user/<uid>/vi-runtime.lock` lease.
+- Close terminal gameplay or benchmark commands that hold the launcher's shared
+  runtime coordination lock (under `XDG_RUNTIME_DIR`, usually
+  `/run/user/<uid>/vi-runtime.lock`).
+- If "A guarded runtime operation is active" appears with no session running, a
+  stale or foreign coordination directory is blocking the lease. The launcher
+  locks `$XDG_RUNTIME_DIR/vi-runtime.lock`, `/run/user/<uid>/vi-runtime.lock`
+  (when present) and `$TMPDIR/vi-launcher-<uid>/vi-runtime.lock`. Each directory
+  must be a real directory owned by you and not writable by others. If
+  `$TMPDIR/vi-launcher-<uid>` is owned by another local user the launcher fails
+  closed; remove that directory only after confirming it is not a legitimate
+  lock (a reboot also clears it), then retry.
+- "Cannot acquire the launcher instance lock" means another VI Launcher process
+  is still running (its lock lives at
+  `$XDG_DATA_HOME/vi-launcher/instance.lock`). Close it and retry. Do not delete
+  the lock file while a launcher is running.
 
 ## Stop leaves a process
 
@@ -89,6 +127,15 @@ That is expected unless the runtime declares a verified native install contract.
 The UI shows the upstream release for reference and disables automatic install;
 use an existing imported build instead. A checksum published upstream proves
 transport integrity, not that the runtime is safe.
+
+## Source build controls are missing
+
+Downloading source revisions, the offline build, candidate validation and the
+development benchmark/recording inventory are developer tooling. They are
+hidden in release builds. Upstream release and commit information remains
+visible. Set `VI_LAUNCHER_DEV=1` before starting the launcher only if you are
+working on descriptor development; imported runtimes are still launched with
+their reviewed pins.
 
 ## The tray icon is missing
 
