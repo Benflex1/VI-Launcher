@@ -254,7 +254,24 @@ pub(crate) fn curl(
     max_bytes: u64,
     destination: Option<&Path>,
 ) -> Result<Vec<u8>, String> {
-    let mut command = tools.command("curl", "Downloading runtime sources")?;
+    curl_for(
+        tools,
+        "Downloading runtime sources",
+        url,
+        max_bytes,
+        destination,
+    )
+}
+
+/// Like `curl`, with the purpose named in the "curl is missing" message.
+pub(crate) fn curl_for(
+    tools: &Tools,
+    purpose: &str,
+    url: &str,
+    max_bytes: u64,
+    destination: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    let mut command = tools.command("curl", purpose)?;
     command
         .env_clear()
         .env("PATH", tools.path_env())
@@ -343,7 +360,7 @@ pub(crate) fn describe_failure(code: Option<i32>, stderr: &str, url: &str) -> St
 
 /// Reads a GitHub JSON list. A JSON object is GitHub's error format, so its
 /// message is translated instead of leaking a deserialization error.
-fn parse_list(body: &[u8], repo: &str) -> Result<Vec<Value>, String> {
+pub(crate) fn parse_list(body: &[u8], repo: &str) -> Result<Vec<Value>, String> {
     match serde_json::from_slice::<Value>(body) {
         Ok(Value::Array(items)) => Ok(items),
         Ok(Value::Object(object)) => {
