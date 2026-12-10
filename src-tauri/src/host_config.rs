@@ -89,21 +89,16 @@ impl HostConfig {
         })
     }
 
-    /// Validates and persists host overrides. `None` leaves a field unchanged;
-    /// empty root lists clear the override so defaults apply.
+    /// Validates and persists host overrides from the settings page. Every
+    /// supplied root and game folder must already exist.
     pub fn save(
         config_path: &Path,
         runtime_roots: Vec<PathBuf>,
         game_directory: Option<PathBuf>,
         execution: ExecutionMode,
     ) -> Result<HostConfig, String> {
-        let mut config = HostConfig::load(config_path)?;
-        let roots: Vec<PathBuf> = runtime_roots
-            .into_iter()
-            .filter(|root| root.is_absolute())
-            .collect();
-        for root in &roots {
-            if !root.is_dir() {
+        for root in &runtime_roots {
+            if !root.is_absolute() || !root.is_dir() {
                 return Err(format!(
                     "{} is not an existing directory. Create it or choose another folder.",
                     root.display()
@@ -118,9 +113,27 @@ impl HostConfig {
                 game.display()
             ));
         }
+        Self::persist(config_path, runtime_roots, game_directory, execution)
+    }
+
+    /// Persists overrides without requiring every existing root to be readable
+    /// right now. Runtime import uses this so an absent default `~/Games` or a
+    /// temporarily unmounted configured root cannot block registering a folder
+    /// the user just selected. Paths must still be absolute.
+    pub fn persist(
+        config_path: &Path,
+        runtime_roots: Vec<PathBuf>,
+        game_directory: Option<PathBuf>,
+        execution: ExecutionMode,
+    ) -> Result<HostConfig, String> {
+        let mut config = HostConfig::load(config_path)?;
+        let roots: Vec<PathBuf> = runtime_roots
+            .into_iter()
+            .filter(|root| root.is_absolute())
+            .collect();
         config.runtime_root = None;
         config.runtime_roots = roots;
-        config.game_directory = game_directory;
+        config.game_directory = game_directory.filter(|game| game.is_absolute());
         config.execution = execution;
         config.validate(config_path)?;
         if let Some(parent) = config_path.parent() {
@@ -180,6 +193,33 @@ mod tests {
         );
         write(dir.path(), r#"{"unknownField":true}"#);
         assert!(HostConfig::load(&dir.path().join(crate::paths::HOST_CONFIG)).is_err());
+    }
+
+    #[test]
+    fn persist_accepts_missing_roots_but_still_requires_absolute_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join(crate::paths::HOST_CONFIG);
+        let absent = dir.path().join("not-mounted-yet");
+        let saved = HostConfig::persist(
+            &config_path,
+            vec![absent.clone()],
+            Some(dir.path().join("missing game")),
+            ExecutionMode::Standard,
+        )
+        .unwrap();
+        assert_eq!(saved.runtime_roots, vec![absent]);
+        assert!(HostConfig::load(&config_path).is_ok());
+        assert!(
+            HostConfig::persist(
+                &config_path,
+                vec![PathBuf::from("relative")],
+                None,
+                ExecutionMode::Standard,
+            )
+            .unwrap()
+            .runtime_roots
+            .is_empty()
+        );
     }
 
     #[test]

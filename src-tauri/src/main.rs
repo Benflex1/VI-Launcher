@@ -7,6 +7,7 @@ mod gpu;
 mod host;
 mod host_config;
 mod importer;
+mod layout;
 mod lifecycle;
 mod migration;
 mod native;
@@ -367,9 +368,14 @@ impl Engine {
         if covered {
             return Ok(false);
         }
-        let mut roots = self.runtime_roots.clone();
+        let mut roots: Vec<PathBuf> = self
+            .runtime_roots
+            .iter()
+            .filter(|root| root.is_dir())
+            .cloned()
+            .collect();
         roots.push(folder.to_path_buf());
-        let config = HostConfig::save(
+        let config = HostConfig::persist(
             &self.config.join(crate::paths::HOST_CONFIG),
             roots,
             Some(self.game_directory.clone()),
@@ -377,6 +383,53 @@ impl Engine {
         )?;
         self.runtime_roots = config.runtime_roots(&self.home);
         Ok(true)
+    }
+
+    /// Imports a folder that has no descriptor of its own by registering the
+    /// nearest installation root of a bundled reviewed layout. The applied
+    /// adapter and its integrity pins stay unchanged: importing never accepts a
+    /// build, so a different executable remains visible as a launch issue until
+    /// the user explicitly accepts it.
+    fn import_supported_layout(&mut self, folder: &Path) -> Result<String> {
+        let templates = adapters::roster(false);
+        let found = layout::detect(folder, &templates, Some(&self.home)).ok_or_else(|| {
+            format!(
+                "No supported runtime layout was found in {} or up to {} parent folders. \
+                 Supported layouts expect their reviewed files at these relative paths: {}. \
+                 For other builds, place a vi-runtime.json descriptor in the selected folder. \
+                 Nothing was changed.",
+                folder.display(),
+                layout::ANCESTOR_LIMIT,
+                layout::supported(&templates)
+            )
+        })?;
+        let host_path = self.config.join(crate::paths::HOST_CONFIG);
+        let host_before = fs::read(&host_path).ok();
+        let roots_before = self.runtime_roots.clone();
+        let game_before = self.game_directory.clone();
+        let execution_before = self.execution;
+        let root_changed = self.ensure_runtime_root(&found.root)?;
+        let result = (|| -> Result<String> {
+            self.refresh()?;
+            self.registry.select(&found.adapter_id, &found.root)?;
+            self.refresh()?;
+            Ok(found.adapter_id.clone())
+        })();
+        if result.is_err() && root_changed {
+            match &host_before {
+                Some(previous) => {
+                    let _ = fs::write(&host_path, previous);
+                }
+                None => {
+                    let _ = fs::remove_file(&host_path);
+                }
+            }
+            self.runtime_roots = roots_before;
+            self.game_directory = game_before;
+            self.execution = execution_before;
+            let _ = self.refresh();
+        }
+        result
     }
 
     /// Imports an existing runtime folder in place.
@@ -398,6 +451,15 @@ impl Engine {
         let descriptor_path = descriptor
             .map(Path::to_path_buf)
             .unwrap_or_else(|| folder.join("vi-runtime.json"));
+        if !descriptor_path.is_file() {
+            if descriptor.is_some() {
+                return Err(format!(
+                    "Cannot read {}: the descriptor does not exist",
+                    descriptor_path.display()
+                ));
+            }
+            return self.import_supported_layout(folder);
+        }
         let mut adapter: Adapter = storage::json(&descriptor_path)
             .map_err(|error| format!("Cannot read {}: {error}", descriptor_path.display()))?;
         adapter.normalize();
@@ -1127,11 +1189,16 @@ fn save_host_settings(
 }
 
 #[tauri::command]
-fn validate_directory(path: String, kind: String) -> Result<serde_json::Value> {
+fn validate_directory(
+    app: State<'_, App>,
+    path: String,
+    kind: String,
+) -> Result<serde_json::Value> {
+    let state = engine(&app)?;
     let path = PathBuf::from(&path);
     if path.as_os_str().is_empty() || !path.is_absolute() {
         return Ok(
-            serde_json::json!({ "valid": false, "reason": "Enter an absolute path such as /home/you/Games." }),
+            serde_json::json!({ "valid": false, "reason": "Enter an absolute path such as /path/to/Games." }),
         );
     }
     if !path.is_dir() {
@@ -1153,17 +1220,45 @@ fn validate_directory(path: String, kind: String) -> Result<serde_json::Value> {
         .is_ok();
     let mut detail = serde_json::Map::new();
     if kind == "game" {
-        let has_build = path.join("GTA6-Build").is_dir();
+        // Expected game files come from the installed runtime descriptors, so
+        // no single game's folder name is assumed here.
+        let required: Vec<&String> = state
+            .adapters
+            .iter()
+            .flat_map(|adapter| adapter.required_files.iter())
+            .collect();
+        let has_expected = required
+            .iter()
+            .any(|file| path.join(file.as_str()).is_file());
         detail.insert(
             "hasExpectedLayout".into(),
-            serde_json::Value::Bool(has_build),
+            serde_json::Value::Bool(has_expected),
         );
-        if !has_build {
+        if !required.is_empty() && !has_expected {
             detail.insert(
                 "note".into(),
-                serde_json::Value::String(
-                    "The folder exists, but GTA6-Build was not found. Some runtimes expect game files under <root>/GTA6-Build; check the runtime's own layout instructions.".into(),
-                ),
+                serde_json::Value::String(format!(
+                    "This folder does not contain any game file the installed runtimes declare (for example {}). Choose the folder that contains the game build, or check the runtime's own layout instructions.",
+                    required[0]
+                )),
+            );
+        }
+    } else if kind == "runtime" {
+        let mut layouts = adapters::roster(false);
+        layouts.extend(
+            registry::user_descriptors(&state.config)
+                .into_iter()
+                .map(|descriptor| descriptor.adapter),
+        );
+        if let Some(found) = layout::detect(&path, &layouts, Some(&state.home)) {
+            detail.insert("hasExpectedLayout".into(), serde_json::Value::Bool(true));
+            detail.insert(
+                "note".into(),
+                serde_json::Value::String(format!(
+                    "Recognized the {} layout. Import the folder to register {}. Nothing is executed by the check.",
+                    found.adapter_name,
+                    found.root.display()
+                )),
             );
         }
     }
@@ -2965,6 +3060,109 @@ mod tests {
         let bytes = serde_json::to_vec_pretty(&manifest).unwrap();
         fs::write(dir.join("vi-runtime.json"), &bytes).unwrap();
         bytes
+    }
+
+    fn install_layout(root: &std::path::Path, adapter: &Adapter) {
+        for relative in [&adapter.wrapper, &adapter.binary] {
+            let path = root.join(relative);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"fixture").unwrap();
+        }
+    }
+
+    #[test]
+    fn clean_install_imports_a_supported_layout_without_a_descriptor() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home with spaces");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("Runtime Library/Reviewed");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        // The user selects the nested runtime folder, not the shared root.
+        let selected = library
+            .join(&adapter.binary)
+            .parent()
+            .unwrap()
+            .to_path_buf();
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        let id = state.import_runtime(&selected, None).unwrap();
+        assert_eq!(id, adapter.id);
+        assert_eq!(
+            state.adapter(&adapter.id).unwrap().root,
+            fs::canonicalize(&library).unwrap()
+        );
+        assert_eq!(
+            state.runtime_roots,
+            vec![fs::canonicalize(&library).unwrap()]
+        );
+        // A fresh HOME never gains a Games folder and the config is isolated.
+        assert!(!home.join("Games").exists());
+        assert!(home.join("config/host.json").is_file());
+        // Recognition never accepts the executable bytes.
+        let view = state
+            .adapter(&adapter.id)
+            .unwrap()
+            .view(&library, &registry::Acceptance::default());
+        assert!(view.hash_mismatch);
+        assert!(view.launch_issue.unwrap().contains("hash"));
+    }
+
+    #[test]
+    fn unsupported_layouts_fail_clearly_and_leave_no_state() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let folder = root.path().join("unrelated folder");
+        fs::create_dir_all(&folder).unwrap();
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        let error = state.import_runtime(&folder, None).unwrap_err();
+        assert!(error.contains("No supported runtime layout"), "{error}");
+        assert!(error.contains("vi-runtime.json"), "{error}");
+        assert_eq!(state.runtime_roots, vec![home.join("Games")]);
+        assert!(state.registry.installations().is_empty());
+        assert!(!home.join("config/host.json").exists());
+    }
+
+    #[test]
+    fn import_keeps_existing_configuration_and_save_data() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("Games");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        let save = library.join(&adapter.save_path);
+        fs::create_dir_all(&save).unwrap();
+        fs::write(save.join("progress.sav"), b"irreplaceable").unwrap();
+        fs::create_dir_all(home.join("config")).unwrap();
+        let host = format!(
+            r#"{{"runtimeRoots":["{}"],"gameDirectory":"{}","execution":"standard"}}"#,
+            library.display(),
+            library.display()
+        );
+        fs::write(home.join("config/host.json"), &host).unwrap();
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        state.import_runtime(&library, None).unwrap();
+        assert_eq!(
+            fs::read_to_string(home.join("config/host.json")).unwrap(),
+            host
+        );
+        assert_eq!(
+            fs::read(save.join("progress.sav")).unwrap(),
+            b"irreplaceable"
+        );
+        assert_eq!(
+            state.adapter(&adapter.id).unwrap().root,
+            fs::canonicalize(&library).unwrap()
+        );
     }
 
     #[test]
