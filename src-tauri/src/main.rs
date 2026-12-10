@@ -392,17 +392,19 @@ impl Engine {
         }
     }
 
-    /// Ensures an imported runtime folder is discoverable. If no configured root
-    /// already contains it, the folder is added as a root and persisted. This
-    /// prevents a half-import where the descriptor is saved but the installation
-    /// cannot be selected.
+    /// Ensures an imported runtime folder is discoverable. Descriptor paths are
+    /// relative to an installation root, so the exact folder must be a root;
+    /// being nested below a broader configured root is not enough. The folder
+    /// is added and persisted when it is not already present. This prevents a
+    /// half-import where the descriptor is saved but the installation cannot be
+    /// selected.
     fn ensure_runtime_root(&mut self, folder: &Path) -> Result<bool> {
         let canonical = fs::canonicalize(folder)
             .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
-        let covered = self.runtime_roots.iter().any(|root| {
-            fs::canonicalize(root)
-                .is_ok_and(|canonical_root| canonical.starts_with(&canonical_root))
-        });
+        let covered = self
+            .runtime_roots
+            .iter()
+            .any(|root| fs::canonicalize(root).is_ok_and(|root| root == canonical));
         if covered {
             return Ok(false);
         }
@@ -3231,6 +3233,41 @@ mod tests {
             .view(&library, &registry::Acceptance::default());
         assert!(view.hash_mismatch);
         assert!(view.launch_issue.unwrap().contains("hash"));
+    }
+
+    #[test]
+    fn nested_layout_roots_are_registered_beside_a_broader_root() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let broader = home.join("Games");
+        let library = broader.join("imported/Reviewed");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        fs::create_dir_all(&broader).unwrap();
+        fs::create_dir_all(home.join("config")).unwrap();
+        fs::write(
+            home.join("config/host.json"),
+            format!(r#"{{"runtimeRoots":["{}"]}}"#, broader.display()),
+        )
+        .unwrap();
+
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        let id = state.import_runtime(&library, None).unwrap();
+        assert_eq!(id, adapter.id);
+        assert!(
+            state
+                .runtime_roots
+                .iter()
+                .any(|root| root == &fs::canonicalize(&library).unwrap())
+        );
+        assert_eq!(
+            state.adapter(&adapter.id).unwrap().root,
+            fs::canonicalize(&library).unwrap()
+        );
     }
 
     #[test]
