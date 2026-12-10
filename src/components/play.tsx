@@ -42,7 +42,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
   const preflight = usePreflight(runtime?.id, Boolean(active))
   const [logOpen, setLogOpen] = useState(false)
   const blocking = preflight?.checks.find(check => check.state === 'Fail')
-  const issue = runtime?.launchIssue || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. See System below.`) || blocking?.detail
+  const issue = runtime?.launchIssue || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
 
   return <>

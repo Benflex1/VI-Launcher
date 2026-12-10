@@ -84,6 +84,7 @@ mod tests {
                         "missing"
                     }
                     .into(),
+                    hint: "",
                 })
                 .collect(),
         )

@@ -87,7 +87,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     runtimes,
     installations: [],
     discovered: [],
-    health: [{ id: 'wayland', label: 'Wayland', available: true, detail: 'Wayland socket available' }],
+    health: [{ id: 'wayland', label: 'Wayland', available: true, detail: 'Wayland socket available', hint: '' }],
     gpuName: 'Fixture GPU',
     runtimeRoot: '/srv/Games',
     runtimeRoots: ['/srv/Games'],

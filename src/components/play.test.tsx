@@ -76,12 +76,13 @@ describe('Play page session states', () => {
     vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     render(playPage({
       setup: makeSetup({
-        health: [{ id: 'wayland', label: 'Wayland', available: false, detail: 'Wayland socket unavailable' }],
+        health: [{ id: 'wayland', label: 'Wayland', available: false, detail: 'Wayland socket unavailable', hint: 'Log in to a Wayland session, or choose a runtime that also works on X11.' }],
       }),
       runtime: { ...runtime, requires: ['wayland'] },
     }))
 
     expect(screen.getByText(/This runtime requires Wayland/i)).toBeInTheDocument()
+    expect(screen.getByText(/Log in to a Wayland session/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
   })
 

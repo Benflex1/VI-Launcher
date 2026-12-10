@@ -20,7 +20,7 @@ export type Option = {
   advanced: boolean
   requiresFrameGeneration: boolean
 }
-export type Capability = { id: string; label: string; available: boolean; detail: string }
+export type Capability = { id: string; label: string; available: boolean; detail: string; hint: string }
 export type OptionGroup = { id: string; label: string; options: string[] }
 export type Installation = { runtimeId: string; version: string; root: string; origin: 'external' | 'managed'; active: boolean }
 export type LegacyReport = {

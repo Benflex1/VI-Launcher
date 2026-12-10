@@ -166,7 +166,7 @@ export function SettingsPage({ setup, pending, run, refresh }: {
         <ul className="wizard-list">
           {setup.health.map(cap => <li key={cap.id}>
             <strong>{cap.label}</strong>
-            <span className={cap.available ? 'good' : 'attention'}>{cap.available ? 'Available' : 'Unavailable'} — {cap.detail}</span>
+            <span className={cap.available ? 'good' : 'attention'}>{cap.available ? 'Available' : 'Unavailable'} — {cap.detail}{!cap.available && cap.hint ? ` · ${cap.hint}` : ''}</span>
           </li>)}
         </ul>}
       <p className="panel-note">Missing optional capabilities never block Standard execution. A runtime that specifically requires a feature explains what to install before Play.</p>

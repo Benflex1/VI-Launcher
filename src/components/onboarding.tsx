@@ -228,7 +228,7 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
             {imported && <p className="panel-note"><Check size={13} /> Imported {imported}.</p>}
           </div>
         </Row>
-        {missingRequired.length > 0 && <Notice error>Missing for the selected runtime: {missingRequired.map(cap => `${cap.label} (${cap.detail})`).join('; ')}. You can continue; Play will explain what to install.</Notice>}
+        {missingRequired.length > 0 && <Notice error>Missing for the selected runtime: {missingRequired.map(cap => `${cap.label} (${cap.detail}${cap.hint ? `. ${cap.hint}` : ''})`).join('; ')}. You can continue; Play will explain what to install.</Notice>}
         <div className="actions wizard-footer">
           <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
           <Button disabled={busy} onClick={next}>Continue <ArrowRight size={15} /></Button>
