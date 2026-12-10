@@ -3,6 +3,12 @@ use std::{io, path::Path};
 pub const LOCK_NAME: &str = "vi-runtime.lock";
 
 pub fn acquire(runtime: &Path) -> io::Result<crate::storage::Lock> {
+    // A session without a prepared XDG runtime directory uses the private
+    // fallback from `platform::runtime_dir`; create it on first use without
+    // changing the permissions of an existing session directory.
+    if std::fs::symlink_metadata(runtime).is_err() {
+        crate::storage::private_dir(runtime)?;
+    }
     crate::storage::lock(&runtime.join(LOCK_NAME))
 }
 
@@ -10,6 +16,17 @@ pub fn acquire(runtime: &Path) -> io::Result<crate::storage::Lock> {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::MetadataExt, process::Command, thread, time::Duration};
+
+    #[test]
+    fn a_missing_runtime_directory_is_created_privately() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = root.path().join("no-logind/session");
+        let lease = acquire(&runtime).unwrap();
+        assert!(runtime.is_dir());
+        assert!(runtime.join(LOCK_NAME).is_file());
+        drop(lease);
+        assert!(acquire(&runtime).is_ok());
+    }
 
     #[test]
     fn terminal_lock_and_launcher_lock_contend_on_the_same_inode() {
