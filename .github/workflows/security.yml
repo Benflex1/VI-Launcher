@@ -1,0 +1,35 @@
+name: Dependency security
+
+on:
+  workflow_call:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    name: Rust and npm advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install npm dependencies
+        run: npm ci --include=dev
+      - name: npm advisory scan
+        run: npm audit --audit-level=high
+      - uses: actions-rust-lang/setup-rust-toolchain@1fbea72663f6d4c03efaab13560c8a24cfd2a7cc # v1.9.0
+        with:
+          cache-workspaces: src-tauri
+      - name: Install RustSec audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: RustSec advisory scan
+        run: cargo audit --file src-tauri/Cargo.lock
