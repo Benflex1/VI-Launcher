@@ -427,7 +427,7 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
       </div>
       <p className="panel-note">Your home folder, configured runtime roots, username, hostname and user ID are redacted. Absolute paths outside those roots are not changed, so review them before sharing. Logs, environment variables and save contents are never included.</p>
       <pre tabIndex={0}>{preview.text}</pre>
-      <p className="panel-note">The report is saved as <code>reports/session-{preview.session.id}.json</code> in VI Launcher's data directory. Copy it here to attach it to an issue.</p>
+      <p className="panel-note flow">The report is saved as <code>reports/session-{preview.session.id}.json</code> in VI Launcher's data directory. Copy it here to attach it to an issue.</p>
       <div className="actions">
         <Button variant="outline" onClick={() => {
           if (!navigator.clipboard) { setCopied(false); return }

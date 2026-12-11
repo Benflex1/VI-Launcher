@@ -91,7 +91,7 @@ export function LauncherUpdates({ update, onUpdate, run, pending, mock }: Props)
           </Row>)}
         </div>
       </details>}
-      <p className="panel-note">VI Launcher never downloads or installs updates itself. Download from the release page, then check the file against <code>SHA256SUMS</code> as described in the project's security notes. If you installed from a package manager, update through it instead.</p>
+      <p className="panel-note flow">VI Launcher never downloads or installs updates itself. Download from the release page, then check the file against <code>SHA256SUMS</code> as described in the project's security notes. If you installed from a package manager, update through it instead.</p>
       {!update.hidden && <div className="actions">
         <Button size="sm" variant="outline" disabled={pending} onClick={() => dismiss(release, true)}>Remind me in {REMIND_DAYS} days</Button>
         <Button size="sm" variant="ghost" disabled={pending} onClick={() => dismiss(release, false)}>Dismiss this version</Button>
@@ -115,10 +115,10 @@ export function LauncherUpdates({ update, onUpdate, run, pending, mock }: Props)
         </label>
       </Row>
     </div>
-    <p className="panel-note">
-      <strong>Network use.</strong> A check sends one HTTPS request to <code>{update.endpoint.replace('https://', '').split('?')[0]}</code>,
-      the public release list of the official VI Launcher repository. GitHub receives your IP address and a generic client name;
-      VI Launcher sends no identifiers, installed versions, usage data or file paths and has no telemetry. Nothing is downloaded or run.
+    <p className="panel-note flow">
+      <strong>Network use.</strong> Checks send one HTTPS request to <code>{update.endpoint.replace('https://', '').split('?')[0]}</code>
+      for the official release list. GitHub sees your IP address and a generic client name; VI Launcher sends no identifiers,
+      versions, usage data or paths. Nothing is downloaded or run, and there is no telemetry.
     </p>
   </section>
 }

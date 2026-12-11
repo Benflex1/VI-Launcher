@@ -63,7 +63,7 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
             {runtime.expectedHash && runtime.expectedHash !== runtime.hash && <div className="fact-full"><dt>Expected SHA-256</dt><dd className="mono">{runtime.expectedHash}</dd></div>}
           </dl>
           {runtime.launchIssue && <Notice error>{runtime.launchIssue}</Notice>}
-          {runtime.launchIssue && runtime.upstream && <p className="panel-note">
+          {runtime.launchIssue && runtime.upstream && <p className="panel-note flow">
             Get or verify this runtime from its upstream project:{' '}
             <a href={runtime.upstream} target="_blank" rel="noreferrer">{runtime.upstream}</a>.
             VI Launcher does not download or bundle runtime files.

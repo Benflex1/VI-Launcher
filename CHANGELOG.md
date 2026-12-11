@@ -65,6 +65,8 @@ runtime workflow; publication remains owner-approved.
 - Save migration commits a version with a no-replace rename.
 - Import recovery after a process interruption uses a journal instead of relying
   only on in-memory rollback.
+- The Updates page network disclosure renders as a normal paragraph; inline code
+  and text no longer break into separate flex columns.
 
 ## [0.5.0-alpha.2] - 2026-12-10
 

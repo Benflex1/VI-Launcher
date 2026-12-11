@@ -526,7 +526,9 @@ main { position: relative; overflow: auto; }
 .stat-strip > div:nth-child(1) strong { color: var(--yellow); }
 .stat-strip > div:nth-child(2) strong { color: var(--coral-pink); }
 .stat-strip > div:nth-child(3) strong { color: var(--orange); }
-.panel-note { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--color-muted); font-size: 13px; overflow-wrap: anywhere; }
+.panel-note { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; color: var(--color-muted); font-size: 13px; overflow-wrap: anywhere; }
+.panel-note.flow { display: block; line-height: 1.55; }
+.panel-note.flow code { white-space: normal; }
 .panel-note svg { flex-shrink: 0; color: var(--soft-text); }
 .system-panel .panel-note:first-of-type { margin-top: 18px; }
 .good, .section-title .good { color: var(--teal); }

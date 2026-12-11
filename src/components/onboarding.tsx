@@ -146,7 +146,7 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
         {setup.unsupportedHost && <Notice error>{setup.unsupportedHost}</Notice>}
         {setup.legacyData && !report && <div className="panel padded">
           <div className="section-title"><h3><Import size={16} /> Existing setup found</h3></div>
-          <p className="panel-note">Data from a previous installation was found at <code>{setup.legacyData}</code>. Import settings, saves, backups and history without changing the original.</p>
+          <p className="panel-note flow">Data from a previous installation was found at <code>{setup.legacyData}</code>. Import settings, saves, backups and history without changing the original.</p>
           <div className="actions">
             <Button disabled={busy} onClick={importLegacy}><Import /> Import existing setup</Button>
             <Button variant="outline" disabled={busy} onClick={next}>Start fresh</Button>

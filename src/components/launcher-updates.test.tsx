@@ -96,9 +96,10 @@ describe('Launcher update notifications', () => {
     mount(makeLauncherUpdate())
     const text = document.body.textContent ?? ''
     expect(text).toContain('api.github.com/repos/Benflex1/VI-Launcher/releases')
-    expect(text).toMatch(/no identifiers, installed versions, usage data or file paths/)
+    expect(text).toMatch(/no identifiers, versions, usage data or paths/)
     expect(text).toMatch(/no telemetry/)
     expect(text).toMatch(/Nothing is downloaded or run/)
+    expect(screen.getByText('Network use.').closest('p')).toHaveClass('flow')
     expect(screen.getByRole('checkbox')).not.toBeChecked()
   })
 
