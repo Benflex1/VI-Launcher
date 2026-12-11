@@ -24,7 +24,8 @@ runtime installation, mod management and launcher self-update are not included.
 The release workflow retains the exact attested bytes and re-verifies their
 checksums and GitHub build provenance. The artifacts are unsigned; attestations
 plus SHA-256 are the supported integrity checks. Do not publish locally rebuilt
-files in their place.
+files in their place. The owner-run Play/Stop and disposable-save checklist is
+in [v0.5.0-alpha.3-owner-acceptance.md](v0.5.0-alpha.3-owner-acceptance.md).
 
 ## Highlights
 
