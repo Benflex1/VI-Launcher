@@ -1,6 +1,6 @@
 # VI Launcher alpha testing guide
 
-**Pinned to:** `v0.5.0-alpha.2` (pre-release). Test the exact artifacts named
+**Pinned to:** `v0.5.0-alpha.3` (pre-release). Test the exact artifacts named
 below; results from other builds belong in a separate report.
 
 **Status of this milestone:** alpha. The launcher is import-first. It does not
@@ -31,21 +31,21 @@ prove or disprove four things:
 
 | Artifact | File |
 | --- | --- |
-| Portable AppImage | `vi-launcher-0.5.0-alpha.2-x86_64.AppImage` |
-| Arch package | `vi-launcher-0.5.0_alpha.2-1-x86_64.pkg.tar.zst` |
-| Source tarball | `vi-launcher-0.5.0_alpha.2.tar.gz` |
+| Portable AppImage | `vi-launcher-0.5.0-alpha.3-x86_64.AppImage` |
+| Arch package | `vi-launcher-0.5.0_alpha.3-1-x86_64.pkg.tar.zst` |
+| Source tarball | `vi-launcher-0.5.0_alpha.3.tar.gz` |
 | Checksums | `SHA256SUMS` |
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.5.0-alpha.2-x86_64.AppImage
+chmod +x vi-launcher-0.5.0-alpha.3-x86_64.AppImage
 ```
 
-`v0.5.0-alpha.2` artifacts are built by the release workflow and carry GitHub
+`v0.5.0-alpha.3` artifacts are built by the release workflow and carry GitHub
 build-provenance attestations. If `gh` is available:
 
 ```bash
-gh attestation verify vi-launcher-0.5.0-alpha.2-x86_64.AppImage --repo Benflex1/VI-Launcher
+gh attestation verify vi-launcher-0.5.0-alpha.3-x86_64.AppImage --repo Benflex1/VI-Launcher
 ```
 
 If a checksum or attestation does not match, stop and report it. Do not run the
@@ -109,7 +109,7 @@ answer; say why.
 If you have `v0.5.0-alpha.1` data, this is the single most valuable report:
 
 1. Copy `~/.config/vi-launcher` and `~/.local/share/vi-launcher` aside.
-2. Install `v0.5.0-alpha.2` over the old version.
+2. Install `v0.5.0-alpha.3` over the old version.
 3. Start once. Confirm a `migrations/` backup directory and a dataset marker
    appear in `~/.local/share/vi-launcher`.
 4. Start a second time. It must start normally with no further migration.

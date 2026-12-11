@@ -1,4 +1,4 @@
-# Known limitations — v0.5.0-alpha.2
+# Known limitations — v0.5.0-alpha.3
 
 This is an alpha. The list below is what the build deliberately does not do, and
 which known risks remain. It is the list referenced by the
@@ -28,9 +28,9 @@ and remain open here until a beta release ships them.
 ## Security and trust
 
 - Artifacts are unsigned. Provenance relies on GitHub OIDC build attestations
-  and published SHA-256 checksums. `v0.5.0-alpha.1` artifacts predate
-  attestations; `v0.5.0-alpha.2` artifacts are attested by the release
-  workflow.
+  and published SHA-256 checksums. `v0.5.0-alpha.1` and `v0.5.0-alpha.2`
+  artifacts have their own published checksums; `v0.5.0-alpha.3` candidate
+  artifacts are attested by the release workflow.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -104,7 +104,7 @@ and remain open here until a beta release ships them.
 
 ## Data migration
 
-- Supported upgrade path: `v0.5.0-alpha.1` data → `v0.5.0-alpha.2`. The
+- Supported upgrade path: `v0.5.0-alpha.1` or `v0.5.0-alpha.2` data → `v0.5.0-alpha.3`. The
   migration takes a byte-for-byte backup, writes a journal, rewrites known
   documents, and writes the dataset marker last.
 - Supported downgrade path: none automatic. Restore the pre-migration backup;

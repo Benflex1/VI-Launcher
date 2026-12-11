@@ -4,10 +4,10 @@ Notable changes to VI Launcher. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 Semantic Versioning once it reaches a public release.
 
-## [Unreleased] — v0.6 public beta hardening
+## [0.5.0-alpha.3] - 2026-12-11
 
-Work on `v0.6.x-beta-hardening`; the version is not bumped until a release is
-approved.
+Import, session, save-safety and support hardening. Linux x86_64; import-first
+runtime workflow; publication remains owner-approved.
 
 ### Added
 
@@ -25,6 +25,8 @@ approved.
   save location. Reports stay local and never include logs or save contents.
 - A write-ahead journal for runtime imports, replayed before migration on the
   next start.
+- Commit-message guards that reject unwanted AI co-author trailers in CI and in
+  an optional local `commit-msg` hook.
 
 ### Changed
 

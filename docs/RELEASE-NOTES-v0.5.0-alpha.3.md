@@ -1,9 +1,10 @@
-# VI Launcher v0.5.0-alpha.3 — draft release notes
+# VI Launcher v0.5.0-alpha.3 — release candidate notes
 
-**Status:** draft. The version has not been bumped, no tag exists and nothing has
-been published. Creating the tag, building attested artifacts and publishing a
-pre-release are separate owner-approved steps. Artifact links below are the
-expected names for the approved `v0.5.0-alpha.3` tag.
+**Status:** release candidate. Every manifest is bumped to `0.5.0-alpha.3` and
+the candidate artifacts are built from the final commit. No tag has been created
+and nothing has been published; tagging and publication remain owner-approved
+steps. The owner also runs the real Play/Stop and disposable-save acceptance
+before confirming publication.
 
 VI Launcher is an independent desktop launcher and runtime manager for Xbox
 Series compatibility runtimes. It does not bundle or redistribute runtimes,
@@ -11,7 +12,7 @@ game files or shaders. This alpha hardens recovery, first-run and save-safety
 paths found in the beta-hardening review. It is still **import-first**: managed
 runtime installation, mod management and launcher self-update are not included.
 
-## Expected artifacts
+## Candidate artifacts
 
 | Artifact | Name |
 | --- | --- |
@@ -98,8 +99,8 @@ testers:
 - Independent compatibility reports across distributions, GPUs, sessions and
   desktops (B04).
 - Update-notification acceptance against a newer published beta; none exists yet.
-- A version bump to `0.5.0-alpha.3`, a tag and publication of the new artifacts;
-  the current CI artifacts are still labelled `0.5.0-alpha.2`.
+- Owner confirmation after the real Play/Stop and disposable-save acceptance
+  run; no tag or publication is made before that confirmation.
 
 ## Upgrade notes
 
