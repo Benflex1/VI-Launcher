@@ -27,6 +27,6 @@ pkgbase = vi-launcher
 	options = !debug
 	options = !lto
 	source = vi-launcher-0.5.0_alpha.3.tar.gz
-	sha256sums = 3cff10cc655c14688839ca5ce5296b8943d137c7c92c75fc1bdb2f17dc9513dc
+	sha256sums = c6b22ba7569b74cd7c4ff6b0e42e8481bb3629161c946b6fea9140295fe205d5
 
 pkgname = vi-launcher
