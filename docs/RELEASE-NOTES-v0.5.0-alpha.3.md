@@ -74,12 +74,13 @@ files in their place.
   real installations.
 - A real `ENOSPC` backup/restore test on a disposable 4 MiB tmpfs; live saves
   remained byte-identical.
-- CI-built AppImage verified against `SHA256SUMS` and GitHub attestations, then
-  used for clean-HOME/XDG first-run acceptance: missing-folder creation,
-  onboarding finish and reopen. The external runtime import under a path with
-  spaces passed end to end on the prior CI AppImage; the new artifact's Wayland
-  desktop rejected synthetic typing, so that UI step was not repeated (the
-  import command and journal are covered by Rust tests).
+- The final alpha.3 CI-built AppImage matched `SHA256SUMS` and its GitHub
+  attestation, and repeated clean-HOME/XDG first-run acceptance: missing-folder
+  creation, onboarding finish and reopen. The external runtime import under a
+  path with spaces passed end to end on the prior alpha.2 candidate; the Wayland
+  desktop rejects synthetic typing into the path field, so that UI step was not
+  repeated on the final candidate (the import command and journal are covered by
+  Rust tests).
 - CI-built Arch package installed and started in an isolated `archlinux:latest`
   container with a clean HOME; `--mock-smoke` passed.
 - A CI-built AppImage opened a copy of alpha.2 data with no changes to
