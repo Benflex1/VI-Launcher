@@ -32,7 +32,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Current dataset schema. Individual documents also carry their own version.
-pub const DATA_VERSION: u32 = 3;
+pub const DATA_VERSION: u32 = 4;
 /// Current preferences schema. Version 0 is the oldest unversioned format.
 pub const PREFERENCES_VERSION: u32 = crate::PREFERENCES_VERSION;
 
@@ -42,6 +42,8 @@ const REGISTRY: &str = "registry.json";
 const RECORDINGS: &str = "recordings.json";
 const ACTIVE_VERSIONS: &str = "active-versions.json";
 const MARKER: &str = "data-version.json";
+/// Dataset 4 (M03): mod profiles, owned by `mods::profiles`.
+const MOD_PROFILES: &str = crate::mods::profiles::DOCUMENT;
 const MIGRATIONS: &str = "migrations";
 const JOURNAL: &str = "pending.json";
 const MIGRATION_LOCK: &str = "migrations.lock";
@@ -97,7 +99,7 @@ enum Fault {
 
 /// Document inventory, backed up and journaled together. The marker is
 /// written last.
-const DOCUMENTS: [(&str, &str); 8] = [
+const DOCUMENTS: [(&str, &str); 9] = [
     ("preferences", PREFERENCES),
     ("sessions", SESSIONS),
     ("registry", REGISTRY),
@@ -105,12 +107,13 @@ const DOCUMENTS: [(&str, &str); 8] = [
     ("host", HOST_CONFIG),
     ("activeVersions", ACTIVE_VERSIONS),
     ("installations", INSTALLATIONS),
+    ("modProfiles", MOD_PROFILES),
     ("marker", MARKER),
 ];
 
 /// Documents added after the journal format was introduced. A journal from an
 /// older launcher does not list them.
-const ADDED_DOCUMENTS: [&str; 1] = ["installations"];
+const ADDED_DOCUMENTS: [&str; 2] = ["installations", "modProfiles"];
 
 /// `registry.json` as found on disk.
 #[derive(Clone, Debug)]
@@ -150,6 +153,10 @@ struct Inspected {
     host: Option<HostConfig>,
     active: Option<ActivePointers>,
     installations: Option<Installations>,
+    /// Validated only: dataset 4 adds the document and nothing older wrote
+    /// it, so there is nothing to transform. It is backed up and journaled
+    /// with every other document.
+    mod_profiles: Option<crate::mods::profiles::ModProfiles>,
     marker: Option<Marker>,
 }
 
@@ -162,6 +169,7 @@ impl Inspected {
             || self.host.is_some()
             || self.active.is_some()
             || self.installations.is_some()
+            || self.mod_profiles.is_some()
     }
 
     fn lowest_version(&self, marker: u32) -> u32 {
@@ -358,6 +366,17 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
         Err(error) => return Err(unsafe_document(&installations_path, error)),
     };
 
+    // Newer, malformed or inconsistent mod profiles stop the migration with
+    // every file unchanged.
+    let mod_profiles_path = paths.data.join(MOD_PROFILES);
+    let mod_profiles = match fs::symlink_metadata(&mod_profiles_path) {
+        Ok(_) => Some(crate::mods::profiles::ModProfiles::load(
+            &mod_profiles_path,
+        )?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unsafe_document(&mod_profiles_path, error)),
+    };
+
     Ok(Inspected {
         preferences,
         preference_version,
@@ -367,6 +386,7 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
         host,
         active,
         installations,
+        mod_profiles,
         marker: read_marker(&paths.data)?,
     })
 }
@@ -1374,7 +1394,7 @@ mod tests {
 
         let report = run(&paths).unwrap();
         assert!(report.migrated);
-        assert_eq!((report.from, report.to), (2, 3));
+        assert_eq!((report.from, report.to), (2, 4));
         assert!(report.files.contains(&"installations"));
         assert!(report.files.contains(&"registry"));
 
@@ -1469,7 +1489,10 @@ mod tests {
         storage::private_dir(&paths.data.join(MIGRATIONS)).unwrap();
         storage::private_dir(&backup).unwrap();
         let mut files = BTreeMap::new();
-        for (key, _) in DOCUMENTS.iter().filter(|(key, _)| *key != "installations") {
+        for (key, _) in DOCUMENTS
+            .iter()
+            .filter(|(key, _)| !ADDED_DOCUMENTS.contains(key))
+        {
             let source = document_path(&paths, key).unwrap();
             let existed = source.is_file();
             if existed {
@@ -1492,6 +1515,81 @@ mod tests {
         fs::write(paths.data.join(PREFERENCES), b"{\"partial\": true}").unwrap();
         recover_pending(&paths).unwrap();
         assert_eq!(snapshot(&paths), original);
+    }
+
+    /// A dataset-3 data directory as the lifecycle release leaves it, with a
+    /// valid mod-profiles document present.
+    fn stage_dataset3_with_mod_profiles(temp: &tempfile::TempDir) -> (AppPaths, Vec<u8>) {
+        let (paths, _) = stage_alpha3(temp);
+        run(&paths).unwrap();
+        let mut marker: Value = storage::json(&paths.data.join(MARKER)).unwrap();
+        marker["version"] = json!(3);
+        storage::write_json(&paths.data.join(MARKER), &marker).unwrap();
+        let installation =
+            crate::installations::Installations::load(&paths.data.join(INSTALLATIONS))
+                .unwrap()
+                .records
+                .into_keys()
+                .next()
+                .unwrap();
+        let mut profiles = crate::mods::profiles::ModProfiles::default();
+        profiles
+            .create_profile(installation.as_str(), "default", "Default", 1)
+            .unwrap();
+        profiles.save(&paths.data.join(MOD_PROFILES)).unwrap();
+        let bytes = fs::read(paths.data.join(MOD_PROFILES)).unwrap();
+        (paths, bytes)
+    }
+
+    #[test]
+    fn dataset_3_moves_to_4_and_keeps_mod_profiles_byte_for_byte() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, profiles) = stage_dataset3_with_mod_profiles(&temp);
+        let report = run(&paths).unwrap();
+        assert!(report.migrated);
+        // `from` is the lowest document schema seen (sessions are schema 2),
+        // not the marker; only the target is asserted here.
+        assert_eq!(report.to, 4);
+        assert_eq!(fs::read(paths.data.join(MOD_PROFILES)).unwrap(), profiles);
+        let backup = report.backup.unwrap();
+        assert_eq!(fs::read(backup.join("modProfiles")).unwrap(), profiles);
+        let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
+        assert_eq!(marker.version, 4);
+        // Already current: nothing more happens.
+        assert!(!run(&paths).unwrap().migrated);
+    }
+
+    #[test]
+    fn an_interrupted_dataset_4_migration_restores_mod_profiles() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, profiles) = stage_dataset3_with_mod_profiles(&temp);
+        let original = snapshot(&paths);
+        assert!(run_with(&paths, Some(Fault::AfterBackup)).is_err());
+        // A partial write of the profiles document is undone by recovery.
+        fs::write(paths.data.join(MOD_PROFILES), b"{").unwrap();
+        recover_pending(&paths).unwrap();
+        assert_eq!(snapshot(&paths), original);
+        assert!(run_with(&paths, Some(Fault::AfterMarker)).is_err());
+        let report = run(&paths).unwrap();
+        assert!(report.recovered);
+        assert_eq!(fs::read(paths.data.join(MOD_PROFILES)).unwrap(), profiles);
+    }
+
+    #[test]
+    fn newer_or_malformed_mod_profiles_block_migration_without_changes() {
+        for document in [
+            br#"{"version": 9, "installations": {}}"#.as_slice(),
+            br#"{"version": 1, "installations": {"not an id": {}}}"#.as_slice(),
+            b"[]".as_slice(),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let (paths, _) = stage_dataset3_with_mod_profiles(&temp);
+            fs::write(paths.data.join(MOD_PROFILES), document).unwrap();
+            let before = snapshot(&paths);
+            assert!(run(&paths).is_err());
+            assert_eq!(snapshot(&paths), before);
+            assert!(!paths.data.join(MIGRATIONS).join(JOURNAL).exists());
+        }
     }
 
     #[test]
@@ -1528,7 +1626,12 @@ mod tests {
             ACTIVE_VERSIONS_VERSION,
             crate::lifecycle::ACTIVE_VERSIONS_VERSION
         );
-        assert_eq!(DATA_VERSION, 3);
+        assert_eq!(DATA_VERSION, 4);
+        assert_eq!(
+            crate::mods::profiles::MOD_PROFILES_VERSION,
+            1,
+            "mod-profiles.json schema changes need a dataset migration"
+        );
         assert_eq!(
             crate::installations::INSTALLATIONS_VERSION,
             1,

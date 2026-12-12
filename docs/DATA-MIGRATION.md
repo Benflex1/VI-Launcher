@@ -13,7 +13,7 @@ serialized with a dedicated lock.
 
 | Document | Location | Schema in v0.5.0-alpha.1 | Current | Mutability |
 | --- | --- | --- | --- | --- |
-| `data-version.json` | data | absent | 3 (dataset marker) | Migration-owned |
+| `data-version.json` | data | absent | 4 (dataset marker) | Migration-owned |
 | `preferences.json` | data | 1 (`version`) | 2 | Read/write |
 | `sessions.json` | data | bare array (unversioned) | 2 (`{version, sessions}`) | Read/write |
 | `registry.json` | data | 1 (`version`) | 3 (active `InstallationId` and rollback history per runtime) | Read/write |
@@ -21,6 +21,7 @@ serialized with a dedicated lock.
 | `recordings.json` | data | bare string array | Covered by the dataset marker, unversioned document | Read/write (dev UI) |
 | `active-versions.json` | data | unversioned | 2, frozen: folded into `registry.json` by dataset 3 and kept unchanged as a backup | Read by the migration only |
 | `host.json` | config | unversioned | 2 (`version`, legacy defaults to 1) | Read/write |
+| `mod-profiles.json` | data | absent (added in dataset 4) | 1 (`version`, strict) | Read/write (mod management) |
 | `runtimes/*.json` | config | manifest 1 or 2 | 2 | User descriptors, never rewritten |
 | `imports/legacy-v1.json` | data | unversioned marker | Same | Importer-owned |
 | `backups/*/metadata.json` | data | unversioned | 1 (`version`, defaults to 1) | Immutable snapshots |
@@ -143,11 +144,15 @@ loses no user data.
 ## Future extensibility
 
 New features add a new versioned document rather than overloading an existing
-one. A mod profile store, for example, would add a `mod-profiles.json` document
-with its own schema number, a `DOCUMENTS` entry, a backup and journal entry, and
-a migration step with a v0.5.0-alpha.1 or later fixture. Mod profiles are
-dataset 4 and are keyed by `InstallationId` (see
-[RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)). Unsupported future
+one, with its own schema number, a `DOCUMENTS` entry (and an `ADDED_DOCUMENTS`
+entry, so journals written by older launchers still recover), a backup and
+journal entry, and a migration step with a previous-release fixture.
+
+Dataset 4 adds `mod-profiles.json` this way. It is keyed by `InstallationId`
+(see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)). No earlier release
+wrote it, so the step only validates it: a newer, malformed or inconsistent
+document stops the migration with every file unchanged, and an existing
+document is backed up, journaled and kept byte for byte. Unsupported future
 documents are rejected without touching the rest of the dataset.
 
 ## Fixtures

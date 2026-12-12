@@ -106,8 +106,8 @@ $XDG_DATA_HOME/vi-launcher/transactions/               shared TransactionStore j
   `archive::extract` with `Policy::MOD` (2048 entries, 256 MiB per file,
   512 MiB total, depth 8, case-insensitive file collisions) into a private
   shared staging folder, then scanned and imported like a folder. Folders
-  that differ only in case pass the extractor (distinct names) and are
-  blocked by the package scan.
+  that differ only in case are refused by the extractor and, for folder
+  imports, by the package scan.
 - **Record:** source kind (`folder` | `archive`), original name only (no
   absolute path, for privacy), byte size, file list with per-file SHA-256 and
   classification, the validated manifest or `None`.
@@ -324,6 +324,7 @@ support mods") and the library only.
 | File classification, x64 PE32+ inspection, package scan (no links/special files, limits, per-file SHA-256) | `mods::domain` | 7 |
 | Content digest, ID derivation, wrapper-folder unwrapping, case-variant folder and file-versus-folder detection | `mods::domain` | 3 |
 | Content-addressed library on the shared `StagingArea`: folder and archive (shared extractor) preview, preview-bound import, isolated read-only copy, dedupe, update detection, verification, reference-checked removal, startup sweep | `mods::library` | 10 |
+| Dataset 4: `mod-profiles.json` joins the migration set; 3→4 keeps it byte for byte, interrupted runs restore it, newer or malformed documents block migration unchanged | `data_migration` | 3 |
 | Transactional deployment generations on the shared `TransactionStore`: sealed isolated copies, pointer swap, keep-two pruning, verification, rollback and roll-forward, undeploy, injected-failure rollback, crash recovery, deployment references, `ModLaunch` contribution checked by `ModLaunch::authorize` | `mods::deploy` | 5 |
 | Digest-bound consent with metadata-sensitive identity and revocation | `mods::consent` | 4 |
 | `mod-profiles.json` v1 model: per-installation profiles, vanilla default, add/update/enable/remove, resolutions, detached status, explicit relocation, modded state slots, strict persistence | `mods::profiles` | 6 |
@@ -331,8 +332,7 @@ support mods") and the library only.
 | Mocked Mods page with import preview, consent dialog listing code files, consent-changed state, detached-profile notice and new issue kinds (not in navigation, no IPC) | `src/components/mods-prototype.tsx` | 13 |
 
 The module is declared in `main.rs` with `allow(dead_code)` outside tests.
-Not implemented yet, by design: the dataset v4 migration entry (waits for the
-lifecycle's v3), IPC, navigation and launch integration.
+Not implemented yet, by design: IPC, navigation and launch integration.
 
 ## Shared dependencies (Phase 2)
 
@@ -346,7 +346,7 @@ lifecycle's v3), IPC, navigation and launch integration.
 | `ModLaunch` / `authorize` | **Produced** by `Deployments::launch`; authorization refuses today (no reviewed contract). Not wired into sessions. |
 | `PathPolicy` | Not needed by deployment: generations live in launcher data, never in the runtime tree. Needed by M07 only for the reviewed mount. |
 | `Engine::exclusive()` | Required by every mod mutation; wired with IPC in M06. |
-| Dataset migration v4 | **Waiting** for the lifecycle's v3, then add `mod-profiles.json` to `DOCUMENTS`. |
+| Dataset migration v4 | **Done** on top of the lifecycle's v3 (`bf5d2fc`): `mod-profiles.json` is in `DOCUMENTS` and `ADDED_DOCUMENTS`, validated strictly, backed up and recovered. |
 | `InstallationEvents` | Implemented with IPC (M06); deployments live in launcher data, so no lifecycle change is refused for them. |
 
 ## Execution plan M02–M07 (after the checkpoint)
