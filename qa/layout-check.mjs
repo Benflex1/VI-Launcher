@@ -51,7 +51,6 @@ writeFileSync(fixturePath, template)
 const chromium = process.env.CHROMIUM || '/usr/bin/chromium'
 const profile = join(tmpdir(), `vi-layout-${Date.now()}`)
 mkdirSync(profile, { recursive: true })
-const port = 9333 + (Date.now() % 200)
 const types = { '.css': 'text/css', '.html': 'text/html', '.woff2': 'font/woff2', '.woff': 'font/woff',
   '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.jpg': 'image/jpeg' }
 const dist = join(root, 'dist')
@@ -68,25 +67,42 @@ const server = createServer((req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r))
 const url = `http://127.0.0.1:${server.address().port}/layout-fixture.html`
 
+// Port 0 lets Chromium pick a free port and announce it on stderr, so the
+// check never guesses a port that another process already holds.
 const chrome = spawn(chromium, [
-  '--headless=new', `--remote-debugging-port=${port}`,
+  '--headless=new', '--remote-debugging-port=0',
   `--user-data-dir=${profile}`, '--no-sandbox', '--disable-gpu',
   '--hide-scrollbars', '--window-size=1440,900', 'about:blank',
 ], { stdio: ['ignore', 'pipe', 'pipe'] })
+let chromeOutput = ''
+let chromeExit = null
+chrome.stdout.on('data', d => { chromeOutput += d })
+chrome.stderr.on('data', d => { chromeOutput += d })
+chrome.on('exit', (code, signal) => { chromeExit = signal ?? code })
 
 const sleep = ms => new Promise(r => setTimeout(r, ms))
 
+// A cold hosted runner can take well over ten seconds to start Chrome, so
+// allow a minute, but stop at once if Chromium exits, and show its output.
 async function getWsUrl() {
-  for (let i = 0; i < 40; i++) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${port}/json/list`)
-      const tabs = await res.json()
-      const page = tabs.find(t => t.type === 'page')
-      if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl
-    } catch { /* not up yet */ }
+  const deadline = Date.now() + 60_000
+  while (Date.now() < deadline) {
+    if (chromeExit !== null) {
+      throw new Error(`Chromium exited (${chromeExit}) before DevTools started:\n${chromeOutput}`)
+    }
+    const port = chromeOutput.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//)?.[1]
+    if (port) {
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/json/list`)
+        const tabs = await res.json()
+        const page = tabs.find(t => t.type === 'page')
+        if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl
+      } catch { /* not ready yet */ }
+    }
     await sleep(250)
   }
-  throw new Error('Chromium DevTools did not start')
+  chrome.kill('SIGKILL')
+  throw new Error(`Chromium DevTools did not start within 60 s:\n${chromeOutput}`)
 }
 
 // Minimal WebSocket CDP client using the global WebSocket (Node 22+).
