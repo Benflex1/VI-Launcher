@@ -173,15 +173,7 @@ pub struct SaveIsolation {
     pub shared_risk: bool,
 }
 
-/// Mod support declared by a runtime contract. C01 reserves the field; M01
-/// decides which mechanisms exist. A runtime without a declared mod contract
-/// must be shown as having mod support unavailable, never as compatible.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum ModSupport {
-    #[default]
-    Undeclared,
-}
+pub use crate::mod_contract::ModSupport;
 
 /// Capabilities declared by a descriptor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -225,13 +217,6 @@ impl RuntimeCapabilities {
 }
 
 /// How a runtime-relative path is treated by the launcher.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "shared interface for C02 staging and M02/M05 mod deployment"
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PathClass {
@@ -301,13 +286,6 @@ impl PathPolicy {
 
     /// Classifies a runtime-relative path. Unsafe paths (absolute, `..`,
     /// empty) are an error rather than a class.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "shared interface for C02 staging and M02/M05 mod deployment"
-        )
-    )]
     pub fn classify(&self, relative: &str) -> Result<PathClass, String> {
         if !safe_relative(relative) {
             return Err(format!("Unsafe runtime-relative path: {relative}"));
@@ -423,7 +401,15 @@ impl RuntimeContract {
             version: RUNTIME_CONTRACT_VERSION,
             installation_id: InstallationId::derive(&runtime.id, runtime.origin, &runtime.root),
             source,
-            capabilities: RuntimeCapabilities::of(runtime),
+            capabilities: RuntimeCapabilities {
+                mods: ModSupport::derive(
+                    source,
+                    runtime,
+                    crate::mod_contract::ModPolicy::CURRENT,
+                    &crate::mod_contract::reviewed_contracts(),
+                ),
+                ..RuntimeCapabilities::of(runtime)
+            },
             paths: PathPolicy::of(runtime),
             managed_install: ManagedInstall::decide(policy, source, runtime),
         }
@@ -522,7 +508,7 @@ mod tests {
         let stream = RuntimeCapabilities::of(&adapter("cnf-v118-stream"));
         assert!(stream.telemetry);
         let json = serde_json::to_value(&v117).unwrap();
-        assert_eq!(json["mods"], "undeclared");
+        assert_eq!(json["mods"]["state"], "undeclared");
         assert_eq!(json["launch"]["record"], true);
     }
 

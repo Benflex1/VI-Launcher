@@ -23,6 +23,10 @@ mod launcher_update;
 mod layout;
 mod lifecycle;
 mod migration;
+// Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
+// only by tests until C02a and M02-M05 consume them.
+#[cfg_attr(not(test), allow(dead_code))]
+mod mod_contract;
 mod native;
 mod paths;
 mod platform;

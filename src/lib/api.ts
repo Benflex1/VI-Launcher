@@ -40,7 +40,7 @@ export type RuntimeContract = {
     telemetry: boolean
     saves: { profile: string; savePath: string; sharedRisk: boolean }
     nativeInstall: boolean
-    mods: 'undeclared'
+    mods: { state: 'undeclared' } | { state: 'unavailable'; why: string; reason: string } | { state: 'available'; contract: unknown }
   }
   paths: { protected: string[]; state: string[]; conflicts: [string, string][] }
   managedInstall: { eligible: boolean; reason: string | null }

@@ -10,7 +10,7 @@ pub const CONTRACT_VERSION: u32 = 1;
 /// Highest manifest schema the loader understands. v1 manifests remain valid.
 pub const MANIFEST_VERSION: u32 = 2;
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Family {
     Cnf,
     Victory,

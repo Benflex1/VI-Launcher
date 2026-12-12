@@ -57,7 +57,7 @@ export const runtime: Runtime = {
       telemetry: false,
       saves: { profile: 'cnf', savePath: 'state/data', sharedRisk: false },
       nativeInstall: false,
-      mods: 'undeclared',
+      mods: { state: 'undeclared' },
     },
     paths: { protected: ['launch.sh', 'app/game.exe'], state: ['state/cache', 'state/data'], conflicts: [] },
     managedInstall: { eligible: false, reason: 'Managed installation is not available yet.' },
