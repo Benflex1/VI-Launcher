@@ -100,6 +100,21 @@ include:
   name to a 64-character SHA-256. This archive pin is separate from the
   executable pin (`binaryHash`), which is checked after extraction. Both are
   ignored outside bundled reviewed descriptors.
+- **Upstream authorization.** `nativeInstall.authorization` records why the
+  launcher may download and install the upstream archives:
+  - `repository`: an `owner/name` GitHub repository;
+  - `license`: an SPDX identifier;
+  - `review`: where the review is recorded.
+
+  It must be well formed. It counts only in a bundled reviewed descriptor, and
+  only for that descriptor's own upstream repository.
+- **Managed installation, per contract.** When managed installation is
+  enabled, each runtime is still judged on its own reviewed contract. It needs
+  reviewed metadata, a native install contract, an upstream authorization for
+  its own repository, at least one reviewed archive pin and the executable pin.
+  A checksum published next to a download is checked when present. It only
+  proves that the download matches that checksum, not who published it, so it
+  never replaces the reviewed pin.
 
 ## Where descriptors live
 

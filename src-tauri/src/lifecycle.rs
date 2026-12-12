@@ -5,9 +5,12 @@
 //! - The launcher never bundles or hosts runtime binaries. Packages come from
 //!   an explicit upstream release or a user-selected local archive.
 //! - A digest proves integrity, not safety. Provenance is recorded separately:
-//!   [`Provenance::UpstreamVerified`] when the upstream published a matching
-//!   checksum/signature, [`Provenance::LauncherPinned`] when it matches a
-//!   bundled adapter pin, and [`Provenance::LocallyRecorded`] for TOFU/local.
+//!   [`Provenance::LauncherPinned`] when it matches a reviewed pin in a
+//!   bundled adapter, [`Provenance::UpstreamVerified`] when only a checksum
+//!   published next to the archive matched, and [`Provenance::LocallyRecorded`]
+//!   for TOFU/local. A published checksum shows integrity against that
+//!   checksum, not who published the archive, so managed installation requires
+//!   the reviewed pin.
 //! - Installed files are never executed during install or extraction.
 //! - Managed versions live under the launcher data root. External runtime
 //!   directories are referenced in place and are never deleted by removal.
@@ -36,12 +39,14 @@ pub enum Provenance {
 impl Provenance {
     /// Classifies an actual archive digest against an upstream checksum and an
     /// optional launcher pin. A match proves integrity/provenance, not safety.
+    /// The reviewed pin is independent evidence and is reported first; a
+    /// published checksum only shows the download matches it.
     pub fn classify(actual: &str, upstream: Option<&str>, pinned: Option<&str>) -> Self {
-        if upstream.is_some_and(|expected| verify_digest(actual, expected)) {
-            return Self::UpstreamVerified;
-        }
         if pinned.is_some_and(|expected| verify_digest(actual, expected)) {
             return Self::LauncherPinned;
+        }
+        if upstream.is_some_and(|expected| verify_digest(actual, expected)) {
+            return Self::UpstreamVerified;
         }
         Self::LocallyRecorded
     }
@@ -623,8 +628,12 @@ mod tests {
     }
 
     #[test]
-    fn provenance_classification_prefers_upstream_then_pin_then_local() {
+    fn provenance_classification_prefers_pin_then_upstream_then_local() {
         let actual = "abc";
+        assert_eq!(
+            Provenance::classify(actual, Some("ABC"), Some("abc")),
+            Provenance::LauncherPinned
+        );
         assert_eq!(
             Provenance::classify(actual, Some("ABC"), Some("zzz")),
             Provenance::UpstreamVerified

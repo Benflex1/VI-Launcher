@@ -4996,6 +4996,7 @@ mod tests {
         let archive = state.data.join("fixture.tar.gz");
         fs::write(&archive, &bytes).unwrap();
         let sha = import_journal::digest(&bytes);
+        let executable = import_journal::digest(b"MZ synthetic");
         let contract = native::InstallContract {
             entry_point: "start.sh".into(),
             required_files: vec!["runtime.exe".into()],
@@ -5010,9 +5011,9 @@ mod tests {
                     archive: &archive,
                     archive_name: "fixture.tar.gz",
                     upstream_sha256: Some(&sha),
-                    reviewed_sha256: None,
+                    reviewed_sha256: Some(&sha),
                     executable: "runtime.exe",
-                    executable_sha256: None,
+                    executable_sha256: Some(&executable),
                     contract: Some(&contract),
                     cancel: &cancel::CancelToken::new(),
                 })

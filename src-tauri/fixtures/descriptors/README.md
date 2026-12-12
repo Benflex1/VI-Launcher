@@ -9,6 +9,9 @@ tests. None describes a real runtime. File names say the expected outcome:
 | `warning-` | Accepted with a warning. |
 | `invalid-` | Rejected with an error naming the problem. Discovery skips it. |
 
+`invalid-authorization.json` has a malformed `nativeInstall.authorization`
+(the repository is not `owner/name`).
+
 Try one:
 
 ```bash

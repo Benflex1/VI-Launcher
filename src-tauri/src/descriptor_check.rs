@@ -256,6 +256,10 @@ mod tests {
                 "neither a Recommended nor a Balanced",
             ),
             ("invalid-archive-digest.json", "invalid archive digest"),
+            (
+                "invalid-authorization.json",
+                "invalid upstream authorization",
+            ),
         ] {
             let report = fixture(name);
             assert!(!report.valid, "{name}");

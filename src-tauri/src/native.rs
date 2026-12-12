@@ -77,6 +77,24 @@ pub struct InstallContract {
     /// eligible, so a user descriptor's values never grant trust.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub archives: std::collections::BTreeMap<String, String>,
+    /// Reviewed record that the upstream project's distribution terms allow
+    /// the launcher to download and install these archives. Like the pins, it
+    /// only counts in a bundled reviewed descriptor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization: Option<UpstreamAuthorization>,
+}
+
+/// Why the launcher may install a runtime's upstream archives for the user.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct UpstreamAuthorization {
+    /// `owner/name` of the GitHub repository the archives come from. It must
+    /// equal the descriptor's upstream repository.
+    pub repository: String,
+    /// SPDX identifier of the licence the archives are distributed under.
+    pub license: String,
+    /// Where the review of the distribution terms is recorded.
+    pub review: String,
 }
 
 /// Selects the single best fresh-install asset from a real upstream release.
@@ -391,6 +409,7 @@ mod tests {
             game_dir_env: Some("LARP_GAME_DIR".into()),
             save_dir_env: Some("LARP_SAVE_DIR".into()),
             archives: Default::default(),
+            authorization: None,
         }
     }
 

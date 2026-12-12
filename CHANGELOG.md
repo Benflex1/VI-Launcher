@@ -38,6 +38,12 @@ Semantic Versioning once it reaches a public release.
   - archive and executable digests are separate;
   - repair swaps in a verified replacement generation;
   - removal keeps saves, which now live outside the runtime files.
+- Managed installation is decided per reviewed contract, not only by the
+  global switch. It needs an upstream authorization record for the runtime's
+  own repository (`nativeInstall.authorization`), a reviewed archive pin and
+  the executable pin. A checksum published next to an archive is still
+  checked, but no longer suffices without the reviewed pin. Install records
+  name the reviewed pin as their provenance.
 - An unreadable, newer or failed operation journal now blocks the operations
   that may depend on it: new managed installs, repairs, removals and mod
   deployments, and launching or activating the affected managed installation.

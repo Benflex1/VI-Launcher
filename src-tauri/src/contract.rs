@@ -355,17 +355,46 @@ pub const MANAGED_INSTALL_DISABLED: &str = "Managed installation is not availabl
 pub const MANAGED_INSTALL_UNREVIEWED: &str = "Only runtimes with reviewed compatibility metadata can be installed or launched from the managed store.";
 pub const MANAGED_INSTALL_NO_CONTRACT: &str =
     "This runtime has no reviewed native install contract, so it is import-only.";
+pub const MANAGED_INSTALL_UNAUTHORIZED: &str = "This runtime's install contract has no reviewed permission from its upstream project to download and install its releases, so it is import-only.";
+pub const MANAGED_INSTALL_UNPINNED: &str = "This runtime's install contract has no reviewed archive and executable digests, so it is import-only. A checksum published next to a download is not independent evidence of who published it.";
 
 impl ManagedInstall {
+    /// The global switch is only the first gate. Each runtime is then judged
+    /// on its own reviewed contract: reviewed metadata, a native install
+    /// contract, a reviewed upstream authorization for the descriptor's own
+    /// repository, at least one reviewed archive pin and the executable pin.
     pub fn decide(policy: LifecyclePolicy, source: ContractSource, adapter: &Adapter) -> Self {
+        let sha256 =
+            |digest: &str| digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
         let reason = if !policy.managed_install {
             Some(MANAGED_INSTALL_DISABLED)
         } else if !source.reviewed() {
             Some(MANAGED_INSTALL_UNREVIEWED)
-        } else if adapter.native_install.is_none() {
-            Some(MANAGED_INSTALL_NO_CONTRACT)
+        } else if let Some(contract) = &adapter.native_install {
+            let repository = adapter
+                .upstream
+                .as_deref()
+                .and_then(crate::lifecycle::github_repo);
+            let authorized = contract
+                .authorization
+                .as_ref()
+                .is_some_and(|authorization| {
+                    repository.as_deref() == Some(authorization.repository.as_str())
+                        && !authorization.license.trim().is_empty()
+                        && !authorization.review.trim().is_empty()
+                });
+            let pinned = !contract.archives.is_empty()
+                && contract.archives.values().all(|digest| sha256(digest))
+                && sha256(&adapter.binary_hash);
+            if !authorized {
+                Some(MANAGED_INSTALL_UNAUTHORIZED)
+            } else if !pinned {
+                Some(MANAGED_INSTALL_UNPINNED)
+            } else {
+                None
+            }
         } else {
-            None
+            Some(MANAGED_INSTALL_NO_CONTRACT)
         };
         Self {
             eligible: reason.is_none(),
@@ -627,6 +656,25 @@ mod tests {
         }
     }
 
+    /// A native contract that passes every per-contract check.
+    fn authorized_contract(adapter: &Adapter) -> crate::native::InstallContract {
+        let repository = adapter
+            .upstream
+            .as_deref()
+            .and_then(crate::lifecycle::github_repo)
+            .expect("reviewed CNF descriptors name their upstream");
+        crate::native::InstallContract {
+            entry_point: "run".into(),
+            archives: [("runtime-linux-FULL.tar.gz".to_owned(), "a".repeat(64))].into(),
+            authorization: Some(crate::native::UpstreamAuthorization {
+                repository,
+                license: "GPL-3.0-only".into(),
+                review: "synthetic review record".into(),
+            }),
+            ..Default::default()
+        }
+    }
+
     #[test]
     fn an_enabled_policy_still_requires_reviewed_metadata_and_a_contract() {
         let enabled = LifecyclePolicy {
@@ -637,10 +685,7 @@ mod tests {
             ManagedInstall::decide(enabled, ContractSource::Reviewed, &adapter).reason,
             Some(MANAGED_INSTALL_NO_CONTRACT)
         );
-        adapter.native_install = Some(crate::native::InstallContract {
-            entry_point: "run".into(),
-            ..Default::default()
-        });
+        adapter.native_install = Some(authorized_contract(&adapter));
         for source in [
             ContractSource::Imported,
             ContractSource::UserSupplied,
@@ -653,6 +698,60 @@ mod tests {
         }
         let decision = ManagedInstall::decide(enabled, ContractSource::Reviewed, &adapter);
         assert!(decision.eligible && decision.require().is_ok());
+    }
+
+    #[test]
+    fn an_enabled_policy_judges_each_contract_on_its_authorization_and_pins() {
+        let enabled = LifecyclePolicy {
+            managed_install: true,
+        };
+        let base = adapter("cnf-v117-amd");
+        let decide = |change: &dyn Fn(&mut Adapter)| {
+            let mut adapter = base.clone();
+            adapter.native_install = Some(authorized_contract(&adapter));
+            change(&mut adapter);
+            ManagedInstall::decide(enabled, ContractSource::Reviewed, &adapter).reason
+        };
+        fn contract(adapter: &mut Adapter) -> &mut crate::native::InstallContract {
+            adapter.native_install.as_mut().unwrap()
+        }
+        assert_eq!(decide(&|_| {}), None);
+        // No permission record, or one for another repository.
+        assert_eq!(
+            decide(&|a| contract(a).authorization = None),
+            Some(MANAGED_INSTALL_UNAUTHORIZED)
+        );
+        assert_eq!(
+            decide(
+                &|a| contract(a).authorization.as_mut().unwrap().repository = "someone/else".into()
+            ),
+            Some(MANAGED_INSTALL_UNAUTHORIZED)
+        );
+        assert_eq!(
+            decide(&|a| contract(a).authorization.as_mut().unwrap().review = " ".into()),
+            Some(MANAGED_INSTALL_UNAUTHORIZED)
+        );
+        assert_eq!(
+            decide(&|a| a.upstream = None),
+            Some(MANAGED_INSTALL_UNAUTHORIZED)
+        );
+        // No reviewed archive pin, a malformed one, or no executable pin.
+        assert_eq!(
+            decide(&|a| contract(a).archives.clear()),
+            Some(MANAGED_INSTALL_UNPINNED)
+        );
+        assert_eq!(
+            decide(&|a| {
+                contract(a)
+                    .archives
+                    .insert("other.tar.gz".into(), "upstream".into());
+            }),
+            Some(MANAGED_INSTALL_UNPINNED)
+        );
+        assert_eq!(
+            decide(&|a| a.binary_hash.clear()),
+            Some(MANAGED_INSTALL_UNPINNED)
+        );
     }
 
     #[test]

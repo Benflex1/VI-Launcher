@@ -228,6 +228,20 @@ impl ManagedStore {
         let format = Format::from_name(request.archive_name)
             .ok_or("Unsupported archive format (expected .zip or .tar.gz)")?;
 
+        // A checksum published next to the archive proves only that the
+        // download matches that checksum, not who published it. Installing
+        // needs an independently reviewed archive pin and executable pin.
+        let Some(reviewed) = request.reviewed_sha256 else {
+            return Err(
+                "This release archive has no reviewed digest. A checksum published next to it is not independent evidence of who published it, so nothing was installed."
+                    .into(),
+            );
+        };
+        if request.executable_sha256.is_none() {
+            return Err(
+                "This runtime has no reviewed executable digest, so nothing was installed.".into(),
+            );
+        }
         let actual = crate::adapters::hash_file(request.archive).map_err(|e| e.to_string())?;
         if let Some(expected) = request.upstream_sha256
             && !verify_digest(&actual, expected)
@@ -236,21 +250,12 @@ impl ManagedStore {
                 "The archive does not match its upstream checksum; nothing was installed.".into(),
             );
         }
-        if let Some(expected) = request.reviewed_sha256
-            && !verify_digest(&actual, expected)
-        {
+        if !verify_digest(&actual, reviewed) {
             return Err(
                 "The archive does not match its reviewed digest; nothing was installed.".into(),
             );
         }
-        let provenance =
-            Provenance::classify(&actual, request.upstream_sha256, request.reviewed_sha256);
-        if provenance == Provenance::LocallyRecorded {
-            return Err(
-                "The archive has no upstream checksum or reviewed digest to verify; nothing was installed."
-                    .into(),
-            );
-        }
+        let provenance = Provenance::classify(&actual, request.upstream_sha256, Some(reviewed));
 
         let size = fs::metadata(request.archive)
             .map_err(|e| e.to_string())?
@@ -291,8 +296,9 @@ impl ManagedStore {
             .find(|file| file.path == request.executable)
             .cloned()
             .ok_or_else(|| format!("The archive does not contain {}", request.executable))?;
-        if let Some(expected) = request.executable_sha256
-            && !verify_digest(&executable.sha256, expected)
+        if !request
+            .executable_sha256
+            .is_some_and(|expected| verify_digest(&executable.sha256, expected))
         {
             return Err("The extracted executable does not match its reviewed digest; nothing was installed.".into());
         }
@@ -713,6 +719,7 @@ mod tests {
         store: ManagedStore,
         archive: PathBuf,
         sha256: String,
+        executable_sha256: String,
     }
 
     fn sha(bytes: &[u8]) -> String {
@@ -738,6 +745,7 @@ mod tests {
         let store = ManagedStore::new(&temp.path().join("data"));
         Fixture {
             sha256: sha(&bytes),
+            executable_sha256: sha(EXE),
             temp,
             store,
             archive,
@@ -768,9 +776,9 @@ mod tests {
                 archive: &self.archive,
                 archive_name: ASSET,
                 upstream_sha256: Some(&self.sha256),
-                reviewed_sha256: None,
+                reviewed_sha256: Some(&self.sha256),
                 executable: "runtime.exe",
-                executable_sha256: None,
+                executable_sha256: Some(&self.executable_sha256),
                 contract: Some(contract),
                 cancel,
             }
@@ -799,7 +807,8 @@ mod tests {
         assert_eq!(fs::read(root.join("runtime.exe")).unwrap(), EXE);
 
         let record = f.store.record(RUNTIME, RELEASE).unwrap().unwrap();
-        assert_eq!(record.provenance, Provenance::UpstreamVerified);
+        // Both matched; the reviewed pin is the independent evidence.
+        assert_eq!(record.provenance, Provenance::LauncherPinned);
         assert_eq!(record.archive.sha256, f.sha256);
         assert_eq!(record.executable.path, "runtime.exe");
         assert_eq!(record.executable.sha256, sha(EXE));
@@ -833,7 +842,10 @@ mod tests {
         let wrong: &'static str = Box::leak("0".repeat(64).into_boxed_str());
         type Case = Box<dyn Fn(&mut InstallRequest)>;
         let cases: Vec<Case> = vec![
-            Box::new(|r| r.upstream_sha256 = None),
+            // A matching upstream checksum alone is not independent evidence.
+            Box::new(|r| r.reviewed_sha256 = None),
+            Box::new(|r| r.executable_sha256 = None),
+            // A published checksum that disagrees is still a refusal.
             Box::new(|r| r.upstream_sha256 = Some(wrong)),
             Box::new(|r| r.reviewed_sha256 = Some(wrong)),
             Box::new(|r| r.executable_sha256 = Some(wrong)),
@@ -854,12 +866,10 @@ mod tests {
             );
             assert!(f.staging_is_empty(), "case {index}");
         }
-        // A reviewed archive pin alone is enough.
+        // Reviewed archive and executable pins are enough without any
+        // upstream checksum, and the record names the reviewed pin.
         let mut request = f.request(&contract, &cancel);
         request.upstream_sha256 = None;
-        request.reviewed_sha256 = Some(&f.sha256);
-        let exe_sha = sha(EXE);
-        request.executable_sha256 = Some(&exe_sha);
         let installed = f.store.install(&request).unwrap();
         let record = f.store.record(RUNTIME, RELEASE).unwrap().unwrap();
         assert_eq!(record.provenance, Provenance::LauncherPinned);

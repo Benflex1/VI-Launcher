@@ -588,6 +588,17 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
                 ));
             }
         }
+        if let Some(authorization) = &native.authorization {
+            let text = |value: &str| !value.trim().is_empty() && value.len() <= 512;
+            let repository = crate::lifecycle::github_repo(&format!(
+                "https://github.com/{}",
+                authorization.repository
+            ))
+            .is_some_and(|repo| repo == authorization.repository);
+            if !repository || !text(&authorization.license) || !text(&authorization.review) {
+                return Err("descriptor has an invalid upstream authorization".into());
+            }
+        }
     }
     for key in adapter.fixed_env.keys() {
         if dangerous_env(key) {
