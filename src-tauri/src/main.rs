@@ -3763,6 +3763,65 @@ mod tests {
         }
     }
 
+    /// Regression for the lifecycle gate: an ordinary imported runtime still
+    /// launches through its accepted wrapper, and a planted ready marker in
+    /// its folder neither blocks nor redirects that launch.
+    #[test]
+    fn an_accepted_imported_runtime_still_launches_through_its_wrapper() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let external = home.join("external runtime");
+        write_import_fixture(&external, "imported-runtime", "Imported");
+        let ran = home.join("wrapper-ran");
+        fs::write(
+            external.join("wrap.sh"),
+            format!(
+                "#!/bin/bash\nprintf ok > '{}'\nexit 0\n",
+                ran.to_str().unwrap()
+            ),
+        )
+        .unwrap();
+        fs::write(external.join("install-ready.json"), b"{\"version\":1}").unwrap();
+        fs::create_dir_all(home.join("Games")).unwrap();
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let id = state.import_runtime(&external, None).unwrap();
+        // Unaccepted bytes are refused before anything runs.
+        state.select(id.clone()).unwrap();
+        let refused = state.launch(LaunchKind::Play).unwrap_err();
+        assert!(!refused.is_empty());
+        assert!(!ran.exists());
+
+        let (runtime, digest, wrapper) = {
+            let adapter = state.adapter(&id).unwrap();
+            (
+                adapter.clone(),
+                adapters::hash_file(&adapter.path(&adapter.binary)).unwrap(),
+                adapters::hash_file(&adapter.path(&adapter.wrapper)).ok(),
+            )
+        };
+        state.registry.accept(&runtime, &digest, wrapper).unwrap();
+        // Game files live under the runtime's own layout in this fixture.
+        state.game_directory = state.adapter(&id).unwrap().root.clone();
+        state
+            .launch(LaunchKind::Play)
+            .expect("imported runtime launches");
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while state.active.is_some() && Instant::now() < deadline {
+            state.tick();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(state.active.is_none(), "the session did not finish");
+        assert_eq!(fs::read_to_string(&ran).unwrap(), "ok");
+        assert!(state.status.history[0].kind == LaunchKind::Play);
+
+        // Acceptance covers those exact bytes only.
+        fs::remove_file(&ran).unwrap();
+        fs::write(external.join("game.exe"), b"MZ replaced").unwrap();
+        assert!(state.launch(LaunchKind::Play).is_err());
+        assert!(state.active.is_none() && !ran.exists());
+    }
+
     #[test]
     fn synthetic_mode_enables_the_development_workflow() {
         assert!(development_mode(true));

@@ -1352,10 +1352,13 @@ impl Active {
             if kind == LaunchKind::Capture {
                 command.env("VICTORY_EXP_CAPTURE", "1");
             }
-            if hash_file(&runtime_root.join(&adapter.binary))
-                .ok()
-                .as_deref()
-                != Some(&adapter.binary_hash)
+            // Re-hash right before spawning. The bytes must still be the
+            // reviewed build or the build the user accepted for this runtime,
+            // the same rule the launch view applied above.
+            let actual = hash_file(&runtime_root.join(&adapter.binary)).ok();
+            if actual.is_none()
+                || (actual.as_deref() != Some(&adapter.binary_hash)
+                    && actual.as_deref() != acceptance.exe_digest)
             {
                 return Err("Runtime executable changed during preflight".into());
             }
