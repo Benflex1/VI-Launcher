@@ -150,10 +150,16 @@ journal entry, and a migration step with a previous-release fixture.
 
 Dataset 4 adds `mod-profiles.json` this way. It is keyed by `InstallationId`
 (see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)). No earlier release
-wrote it, so the step only validates it: a newer, malformed or inconsistent
-document stops the migration with every file unchanged, and an existing
-document is backed up, journaled and kept byte for byte. Unsupported future
-documents are rejected without touching the rest of the dataset.
+wrote it, so the step does not convert or validate it: an existing document is
+backed up, journaled and kept byte for byte, and a newer or malformed one never
+blocks migration or startup. Mod management reads it strictly on its own; an
+unreadable document disables only mod-profile edits and is reported on the
+Mods page, while vanilla play and the rest of the dataset are unaffected.
+
+The upgrade path is tested from both directions: the dataset-3 release fixture
+(`src-tauri/fixtures/dataset-3/`) upgrades directly to 4 with every document
+byte for byte, and a 2→3→4 chain produces the same documents as the direct
+upgrade (normalizing only timestamps, the data path and derived IDs).
 
 ## Fixtures
 

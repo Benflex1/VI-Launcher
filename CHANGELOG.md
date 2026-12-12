@@ -29,6 +29,19 @@ Semantic Versioning once it reaches a public release.
 - Shared foundation for runtime lifecycle and mod management: archive
   extraction, unique staging, no-replace commits, free-space checks,
   cancellation and a recoverable filesystem transaction journal.
+- Mods page (Alt+4): a mod library with folder and archive import, a preview
+  before anything is copied, several versions per mod, per-installation
+  profiles, enable and disable, update and uninstall, conflict resolution,
+  compatibility and dependency checks, the effective load order, and code
+  consent bound to each exact version. Deployment verification, rollback and
+  recovery controls are in place for a future reviewed runtime.
+- Mods are organize-only on every current runtime: the page explains why and
+  never deploys or loads mods, and vanilla play does not depend on mod state.
+  Installation switching, relocation and removal never transfer enabled mods
+  or consent; a relocated installation with a different executable has its
+  mods disabled and consent cleared. Profiles of missing installations are
+  kept until moved or deleted on request.
+- Dataset 4 adds `mod-profiles.json`; it never blocks migration or startup.
 
 ### Changed
 

@@ -99,6 +99,21 @@ are in [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md) and
 - `transaction.rs`: a filesystem journal recovered at startup;
 - `cancel.rs`.
 
+**Mod management** (`mods/`, design in `docs/MOD-MANAGEMENT-DESIGN.md`):
+- `library.rs`: content-addressed, read-only mod versions under
+  `<data>/mods/library`, imported only after a preview;
+- `profiles.rs`: `mod-profiles.json`, keyed by installation ID;
+- `plan.rs`: conflicts, dependencies, compatibility and load order;
+- `consent.rs`: code consent bound to the exact version's digest;
+- `deploy.rs`: transactional deployment generations under
+  `<data>/mods/deploy` on the shared journal, never in runtime or game files;
+- `service.rs` and `commands.rs`: the Mods page IPC. Every change holds the
+  operation lease and is refused during a session. `ModEvents` subscribes to
+  installation changes; nothing transfers between installations.
+- Availability comes only from the shared `ModSupport`. No runtime has it
+  today, so deployment and modded launch are refused and vanilla play never
+  reads mod state.
+
 **Managed store** (`managed.rs`):
 - Install, repair and removal are transactions.
 - Launcher records live in `managed-records/`, outside runtime files.
