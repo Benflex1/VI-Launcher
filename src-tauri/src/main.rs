@@ -1766,80 +1766,87 @@ pub(crate) fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
 
 #[tauri::command]
 fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
-    let state = engine(&app)?;
-    serde_json::to_value(Setup {
-        version: adapters::CONTRACT_VERSION,
-        mock: state.mock,
-        dev_tools: state.dev,
-        prefs: &state.prefs,
-        runtimes: state
-            .adapters
-            .iter()
-            .map(|a| registry::RuntimeSummary {
-                view: a.view(&a.root, &state.acceptance(a)),
-                trust: a.trust,
-                origin: a.origin,
-                distribution: a.distribution,
-                version: &a.version,
-                root: a.root.display().to_string(),
-                contract: contract::RuntimeContract::of(a, contract::LifecyclePolicy::CURRENT),
-            })
-            .collect(),
-        installations: state.registry.installation_views(&state.adapters),
-        detached: state.registry.detached(),
-        discovered: if state.dev {
-            let mut seen = std::collections::BTreeSet::new();
-            state
-                .runtime_roots
-                .iter()
-                .flat_map(|root| adapters::dev_discover_forks(root))
-                .filter(|item| seen.insert(item.path.clone()))
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        },
-        health: state.capabilities.items().to_vec(),
-        gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
-        recommendation: {
-            let selected = state
+    engine(&app)?.setup_json()
+}
+
+impl Engine {
+    /// The setup payload the frontend renders.
+    fn setup_json(&self) -> Result<serde_json::Value> {
+        let state = self;
+        serde_json::to_value(Setup {
+            version: adapters::CONTRACT_VERSION,
+            mock: state.mock,
+            dev_tools: state.dev,
+            prefs: &state.prefs,
+            runtimes: state
                 .adapters
                 .iter()
-                .find(|runtime| runtime.id == state.prefs.selected);
-            match selected {
-                Some(runtime) => recommend::recommend(&runtime.adapter, state.gpu.as_ref()),
-                None => recommend::Recommendation {
-                    mode_id: String::new(),
-                    preset: String::new(),
-                    hardware_aware: false,
-                    reason: "No runtime is selected.".into(),
-                },
-            }
-        },
-        runtime_root: state
-            .runtime_roots
-            .first()
-            .map(|root| root.display().to_string())
-            .unwrap_or_default(),
-        runtime_roots: state
-            .runtime_roots
-            .iter()
-            .map(|root| root.display().to_string())
-            .collect(),
-        game_directory: state.game_directory.display().to_string(),
-        execution: state.execution,
-        needs_setup: !state.prefs.onboarded,
-        legacy_data: importer::detect_legacy_data(&state.home, &state.data)
-            .map(|path| path.display().to_string()),
-        snapshot_limit: state.prefs.snapshot_limit(),
-        snapshot_limits: SNAPSHOT_LIMITS,
-        keep_awake: state.prefs.keep_awake.unwrap_or(true),
-        keep_awake_available: host::keep_awake_available(&state.tools),
-        performance_profile: state.prefs.performance_profile,
-        performance_available: host::performance_available(&state.tools),
-        watchdog_enabled: state.prefs.watchdog_enabled.unwrap_or(true),
-        unsupported_host: platform::unsupported_reason(),
-    })
-    .map_err(err)
+                .map(|a| registry::RuntimeSummary {
+                    view: a.view(&a.root, &state.acceptance(a)),
+                    trust: a.trust,
+                    origin: a.origin,
+                    distribution: a.distribution,
+                    version: &a.version,
+                    root: a.root.display().to_string(),
+                    contract: contract::RuntimeContract::of(a, contract::LifecyclePolicy::CURRENT),
+                })
+                .collect(),
+            installations: state.registry.installation_views(&state.adapters),
+            detached: state.registry.detached(),
+            discovered: if state.dev {
+                let mut seen = std::collections::BTreeSet::new();
+                state
+                    .runtime_roots
+                    .iter()
+                    .flat_map(|root| adapters::dev_discover_forks(root))
+                    .filter(|item| seen.insert(item.path.clone()))
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            },
+            health: state.capabilities.items().to_vec(),
+            gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
+            recommendation: {
+                let selected = state
+                    .adapters
+                    .iter()
+                    .find(|runtime| runtime.id == state.prefs.selected);
+                match selected {
+                    Some(runtime) => recommend::recommend(&runtime.adapter, state.gpu.as_ref()),
+                    None => recommend::Recommendation {
+                        mode_id: String::new(),
+                        preset: String::new(),
+                        hardware_aware: false,
+                        reason: "No runtime is selected.".into(),
+                    },
+                }
+            },
+            runtime_root: state
+                .runtime_roots
+                .first()
+                .map(|root| root.display().to_string())
+                .unwrap_or_default(),
+            runtime_roots: state
+                .runtime_roots
+                .iter()
+                .map(|root| root.display().to_string())
+                .collect(),
+            game_directory: state.game_directory.display().to_string(),
+            execution: state.execution,
+            needs_setup: !state.prefs.onboarded,
+            legacy_data: importer::detect_legacy_data(&state.home, &state.data)
+                .map(|path| path.display().to_string()),
+            snapshot_limit: state.prefs.snapshot_limit(),
+            snapshot_limits: SNAPSHOT_LIMITS,
+            keep_awake: state.prefs.keep_awake.unwrap_or(true),
+            keep_awake_available: host::keep_awake_available(&state.tools),
+            performance_profile: state.prefs.performance_profile,
+            performance_available: host::performance_available(&state.tools),
+            watchdog_enabled: state.prefs.watchdog_enabled.unwrap_or(true),
+            unsupported_host: platform::unsupported_reason(),
+        })
+        .map_err(err)
+    }
 }
 
 #[tauri::command]
@@ -5109,6 +5116,44 @@ mod tests {
         state
             .select_installation("cnf-v124-amd", &v124_root)
             .unwrap();
+    }
+
+    #[test]
+    fn the_setup_payload_reports_persisted_identity_and_missing_installations() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let old = home.join("Old drive/Example");
+        write_import_fixture(&old, "example-runtime", "Example");
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        state.import_runtime(&old, None).unwrap();
+        let original = state.active_installation("example-runtime").unwrap();
+        drop(state);
+        let moved = home.join("Moved example");
+        fs::rename(&old, &moved).unwrap();
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        state.import_runtime(&moved, None).unwrap();
+
+        let setup = state.setup_json().unwrap();
+        assert_eq!(setup["detached"][0]["installationId"], original.as_str());
+        let current = state.active_installation("example-runtime").unwrap();
+        assert_ne!(current, original);
+        state.relocate_installation(&original, &current).unwrap();
+
+        // The contract carries the persisted identity, not one derived from
+        // the new folder, so the frontend and mod management agree.
+        let setup = state.setup_json().unwrap();
+        assert!(setup["detached"].as_array().unwrap().is_empty());
+        let runtime = setup["runtimes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|runtime| runtime["id"] == "example-runtime")
+            .unwrap();
+        assert_eq!(runtime["contract"]["installationId"], original.as_str());
+        assert_eq!(
+            runtime["contract"]["managedInstall"]["reason"],
+            contract::MANAGED_INSTALL_DISABLED
+        );
     }
 
     #[test]

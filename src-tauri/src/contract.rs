@@ -428,7 +428,8 @@ impl RuntimeContract {
         let source = ContractSource::of(runtime.trust, runtime.origin);
         Self {
             version: RUNTIME_CONTRACT_VERSION,
-            installation_id: InstallationId::derive(&runtime.id, runtime.origin, &runtime.root),
+            // The persisted identity, which survives an explicit relocation.
+            installation_id: runtime.installation_id(),
             source,
             capabilities: RuntimeCapabilities {
                 mods: ModSupport::derive(
