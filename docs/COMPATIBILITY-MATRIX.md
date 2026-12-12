@@ -1,7 +1,7 @@
 # Compatibility matrix
 
-**Artifact:** `v0.5.0-alpha.3` (release candidate). This matrix records observed
-results only. A row without evidence is not a claim of support.
+**Artifact:** `v0.5.0-alpha.3` (pre-release, published 2026-12-12). This matrix
+records observed results only. A row without evidence is not a claim of support.
 
 How to add a row: open a **Compatibility report** issue from the repository's
 issue templates, test with disposable state as described in the

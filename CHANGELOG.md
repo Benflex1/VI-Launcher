@@ -4,7 +4,7 @@ Notable changes to VI Launcher. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 Semantic Versioning once it reaches a public release.
 
-## [0.5.0-alpha.3] - 2026-12-11
+## [0.5.0-alpha.3] - 2026-12-12
 
 Import, session, save-safety and support hardening. Linux x86_64; import-first
 runtime workflow; publication remains owner-approved.

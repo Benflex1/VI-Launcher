@@ -1,10 +1,9 @@
-# VI Launcher v0.5.0-alpha.3 — release candidate notes
+# VI Launcher v0.5.0-alpha.3
 
-**Status:** release candidate. Every manifest is bumped to `0.5.0-alpha.3` and
-the candidate artifacts are built from the final commit. No tag has been created
-and nothing has been published; tagging and publication remain owner-approved
-steps. The owner also runs the real Play/Stop and disposable-save acceptance
-before confirming publication.
+**Release:** 2026-12-12 as a **pre-release** Linux alpha. Tagged
+`v0.5.0-alpha.3` at merge commit `c359bfa`. The artifacts were built, attested
+and retained by the tagged release workflow; the owner Play/Stop and
+disposable-save acceptance passed before publication.
 
 VI Launcher is an independent desktop launcher and runtime manager for Xbox
 Series compatibility runtimes. It does not bundle or redistribute runtimes,
@@ -12,14 +11,14 @@ game files or shaders. This alpha hardens recovery, first-run and save-safety
 paths found in the beta-hardening review. It is still **import-first**: managed
 runtime installation, mod management and launcher self-update are not included.
 
-## Candidate artifacts
+## Download
 
-| Artifact | Name |
+| Artifact | Link |
 | --- | --- |
-| Portable AppImage | `vi-launcher-0.5.0-alpha.3-x86_64.AppImage` |
-| Arch package | `vi-launcher-0.5.0_alpha.3-1-x86_64.pkg.tar.zst` |
-| Source tarball | `vi-launcher-0.5.0_alpha.3.tar.gz` |
-| Checksums | `SHA256SUMS` |
+| Portable AppImage | [vi-launcher-0.5.0-alpha.3-x86_64.AppImage](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.3/vi-launcher-0.5.0-alpha.3-x86_64.AppImage) |
+| Arch package | [vi-launcher-0.5.0_alpha.3-1-x86_64.pkg.tar.zst](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.3/vi-launcher-0.5.0_alpha.3-1-x86_64.pkg.tar.zst) |
+| Source tarball | [vi-launcher-0.5.0_alpha.3.tar.gz](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.3/vi-launcher-0.5.0_alpha.3.tar.gz) |
+| Checksums | [SHA256SUMS](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.3/SHA256SUMS) |
 
 The release workflow retains the exact attested bytes and re-verifies their
 checksums and GitHub build provenance. The artifacts are unsigned; attestations
@@ -75,34 +74,36 @@ in [v0.5.0-alpha.3-owner-acceptance.md](v0.5.0-alpha.3-owner-acceptance.md).
   real installations.
 - A real `ENOSPC` backup/restore test on a disposable 4 MiB tmpfs; live saves
   remained byte-identical.
-- The final alpha.3 CI-built AppImage matched `SHA256SUMS` and its GitHub
-  attestation, and repeated clean-HOME/XDG first-run acceptance: missing-folder
-  creation, onboarding finish and reopen. The external runtime import under a
-  path with spaces passed end to end on the prior alpha.2 candidate; the Wayland
-  desktop rejects synthetic typing into the path field, so that UI step was not
-  repeated on the final candidate (the import command and journal are covered by
-  Rust tests).
-- CI-built Arch package installed and started in an isolated `archlinux:latest`
-  container with a clean HOME; `--mock-smoke` passed.
-- A CI-built AppImage opened a copy of alpha.2 data with no changes to
+- The tagged AppImage matched `SHA256SUMS` and its GitHub attestation; the
+  certificate names `refs/tags/v0.5.0-alpha.3` at commit `c359bfa`. It repeated
+  clean-HOME/XDG first-run acceptance: missing-folder creation, onboarding
+  finish and reopen. The external runtime import under a path with spaces passed
+  end to end on the prior alpha.2 candidate; the Wayland desktop rejects
+  synthetic typing into the path field, so that UI step was not repeated on the
+  final candidate (the import command and journal are covered by Rust tests).
+- The tagged Arch package installed and started in an isolated
+  `archlinux:latest` container with a clean HOME; `--mock-smoke` passed.
+- The tagged AppImage opened a copy of alpha.2 data with no changes to
   `host.json`, `registry.json`, `preferences.json`, `data-version.json` or the
   imported descriptor.
-- Hosted push CI passed every job, and a five-job release candidate run built,
-  attested and re-verified the AppImage, Arch package and source tarball.
+- Owner Play/Stop acceptance passed on the validated candidate: the runtime
+  entered `Running`, stopped cleanly, no descendants remained, coordination
+  locks were released, and an unrelated sentinel survived. Disposable manual
+  backup/restore and corrupted-backup refusal also passed.
+- Hosted push CI passed every job, and the tagged five-job release workflow
+  built, attested and re-verified the AppImage, Arch package and source tarball.
 
 ## Not verified
 
-This is not a beta. The following still need owner approval or independent
-testers:
+This is not a beta. The owner Play/Stop and disposable-save acceptance passed,
+but the following remain open:
 
-- Real gameplay acceptance: real Play/Stop, real runtime and launcher crashes,
-  real descendant cleanup and a real watchdog auto-stop.
-- Real-game save restore/interruption/disk-full acceptance.
+- Real runtime crash, real launcher-crash recovery, real remaining-descendant
+  behaviour and a real watchdog auto-stop; these remain beta requirements.
+- A real interrupted save restore and real-game disk-full acceptance.
 - Independent compatibility reports across distributions, GPUs, sessions and
   desktops (B04).
 - Update-notification acceptance against a newer published beta; none exists yet.
-- Owner confirmation after the real Play/Stop and disposable-save acceptance
-  run; no tag or publication is made before that confirmation.
 
 ## Upgrade notes
 

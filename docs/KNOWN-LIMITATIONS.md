@@ -29,8 +29,8 @@ and remain open here until a beta release ships them.
 
 - Artifacts are unsigned. Provenance relies on GitHub OIDC build attestations
   and published SHA-256 checksums. `v0.5.0-alpha.1` and `v0.5.0-alpha.2`
-  artifacts have their own published checksums; `v0.5.0-alpha.3` candidate
-  artifacts are attested by the release workflow.
+  artifacts have their own published checksums; the published
+  `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -118,7 +118,7 @@ and remain open here until a beta release ships them.
 ## Resolved on the beta-hardening branch
 
 These were open in alpha.2 and are fixed on `v0.6.x-beta-hardening` with
-regression tests. They ship with the next pre-release.
+regression tests. They shipped in `v0.5.0-alpha.3` (published 2026-12-12).
 
 - **Import rollback.** A failed runtime import restored `host.json` with a
   best-effort write and left the active-runtime pointer changed. Both
