@@ -28,6 +28,7 @@ use crate::contract::InstallationId;
 use crate::mod_contract::{InstallationChange, InstallationEvents};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 /// One discovered installation, as the registry and the shared contract
@@ -324,8 +325,46 @@ impl ModService {
         self.data.join(profiles::DOCUMENT)
     }
 
+    /// The profile document. A newer, malformed or inconsistent document is
+    /// an error and is never rewritten. Disarms recorded while it could not
+    /// be read are applied first, so stale consent never returns.
     pub fn profiles(&self) -> Result<ModProfiles, String> {
-        ModProfiles::load(&self.document())
+        let mut document = ModProfiles::load(&self.document())?;
+        let pending = self.pending_disarms()?;
+        if !pending.is_empty() {
+            for id in &pending {
+                Self::disarm(&mut document, id);
+            }
+            self.save(&document)?;
+            for id in &pending {
+                fs::remove_file(self.disarm_dir().join(id)).map_err(|error| error.to_string())?;
+            }
+        }
+        Ok(document)
+    }
+
+    /// `<data>/mods/disarm/<installation-id>`: installations whose mods must
+    /// be disabled and consent cleared as soon as the document is readable.
+    fn disarm_dir(&self) -> PathBuf {
+        self.data.join("mods").join("disarm")
+    }
+
+    fn pending_disarms(&self) -> Result<Vec<String>, String> {
+        let entries = match fs::read_dir(self.disarm_dir()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+            Err(error) => return Err(format!("Cannot read pending mod changes: {error}")),
+        };
+        let mut ids = vec![];
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let name = entry.file_name();
+            let id = InstallationId::parse(name.to_str().unwrap_or_default())
+                .map_err(|_| "The pending mod changes contain an unexpected entry".to_string())?;
+            ids.push(id.as_str().to_string());
+        }
+        ids.sort();
+        Ok(ids)
     }
 
     fn save(&self, document: &ModProfiles) -> Result<(), String> {
@@ -823,6 +862,12 @@ impl ModService {
         profile: &str,
     ) -> Result<Pointer, String> {
         let target = Self::target(targets, installation)?;
+        // Rolling back re-activates content, so it needs the same conditions
+        // as deploying: a supported installation and a readable document.
+        if target.availability.contract().is_none() {
+            return Err(format!("{UNSUPPORTED} Nothing was changed."));
+        }
+        self.profiles()?;
         self.deployments.rollback(&target.installation, profile)
     }
 
@@ -889,7 +934,20 @@ impl ModService {
     /// to a different executable): disable every mod, clear consent and
     /// remove its deployments. Profiles and their contents are kept.
     pub fn runtime_changed(&self, installation: &InstallationId) -> Result<usize, String> {
-        let mut document = self.profiles()?;
+        let mut document = match self.profiles() {
+            Ok(document) => document,
+            Err(error) => {
+                // Fail closed without touching the unreadable document: every
+                // deployment goes now, and the disarm is applied once the
+                // document can be read again.
+                crate::storage::private_dir(&self.disarm_dir())
+                    .map_err(|error| error.to_string())?;
+                fs::write(self.disarm_dir().join(installation.as_str()), b"")
+                    .map_err(|error| error.to_string())?;
+                self.deployments.undeploy_installation(installation)?;
+                return Err(error);
+            }
+        };
         let key = installation.as_str();
         let Some(entry) = document.installations.get(key) else {
             return Ok(0);

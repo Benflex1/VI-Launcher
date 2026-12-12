@@ -644,6 +644,175 @@ fn an_unreadable_profile_document_affects_only_mod_edits() {
     );
 }
 
+/// A supported installation with a deployed, consented profile and two
+/// generations, so every mod operation has something to act on.
+fn deployed_fixture() -> (Fixture, [Target; 1], ModRecord, ModRecord) {
+    let f = fixture();
+    let targets = [target(A, true)];
+    let (overlay, hud) = setup_profile(&f, &targets);
+    f.edit(
+        &targets,
+        A,
+        Edit::Resolve {
+            profile: "default".into(),
+            path: "shared/config.ini".into(),
+            winner: Some(hud.id.clone()),
+        },
+    )
+    .unwrap();
+    grant(&f, &targets, A, &overlay);
+    grant(&f, &targets, A, &hud);
+    f.service.deploy(&targets, A, "default", 10).unwrap();
+    f.service.deploy(&targets, A, "default", 11).unwrap();
+    (f, targets, overlay, hud)
+}
+
+#[test]
+fn malformed_or_newer_documents_are_kept_byte_for_byte_and_operations_fail_closed() {
+    let (f, targets, overlay, hud) = deployed_fixture();
+    let path = f.data.join(profiles::DOCUMENT);
+    let good = fs::read(&path).unwrap();
+    let mut newer: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    newer["version"] = 99.into();
+    newer["addedByNewerLauncher"] = serde_json::json!({"keep": true});
+    let mut inconsistent: serde_json::Value = serde_json::from_slice(&good).unwrap();
+    inconsistent["installations"][A]["selected"] = "missing-profile".into();
+    let variants: [(&str, Vec<u8>); 4] = [
+        ("malformed", b"{ not json".to_vec()),
+        ("newer", serde_json::to_vec_pretty(&newer).unwrap()),
+        ("inconsistent", serde_json::to_vec(&inconsistent).unwrap()),
+        ("no version", b"{\"installations\": {}}".to_vec()),
+    ];
+    let installation = &targets[0].installation;
+    for (name, bytes) in variants {
+        fs::write(&path, &bytes).unwrap();
+        let view = f.service.view(&targets, None);
+        assert!(view.problem.is_some(), "{name}");
+        assert!(view.profiles.is_none(), "{name}");
+        assert_eq!(view.library.len(), 2, "{name}: the library stays visible");
+
+        let refused: Vec<(&str, Result<(), String>)> = vec![
+            (
+                "edit",
+                f.edit(
+                    &targets,
+                    A,
+                    Edit::SetEnabled {
+                        profile: "default".into(),
+                        mod_id: hud.id.clone(),
+                        enabled: false,
+                    },
+                ),
+            ),
+            (
+                "consent request",
+                f.service
+                    .consent_request(&targets, A, &overlay.digest)
+                    .map(drop),
+            ),
+            (
+                "grant",
+                f.service
+                    .grant(&targets, A, &overlay.digest, &"e".repeat(64), 20),
+            ),
+            (
+                "revoke",
+                f.service.revoke(&targets, A, &overlay.id).map(drop),
+            ),
+            (
+                "deploy",
+                f.service.deploy(&targets, A, "default", 20).map(drop),
+            ),
+            (
+                "rollback",
+                f.service.rollback(&targets, A, "default").map(drop),
+            ),
+            ("remove version", f.service.remove_version(&overlay.digest)),
+            ("adopt", f.service.adopt(&targets, B, A).map(drop)),
+            ("forget detached", f.service.forget_detached(&targets, B)),
+        ];
+        for (operation, result) in refused {
+            assert!(result.is_err(), "{name}: {operation} must fail closed");
+        }
+        // The library version a profile might still use is kept.
+        assert!(f.service.library.record(&overlay.digest).is_ok(), "{name}");
+        // Read-only checks still work and the deployment is untouched.
+        f.service.verify_deployment(&targets, A, "default").unwrap();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            bytes,
+            "{name}: kept byte for byte"
+        );
+    }
+
+    // Once the document is readable again everything is as before.
+    fs::write(&path, &good).unwrap();
+    let pointer = f.service.rollback(&targets, A, "default").unwrap();
+    assert_eq!(pointer.current.name, "g000001");
+    assert!(
+        Deployments::new(&f.data)
+            .pointer(installation, "default")
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
+fn a_changed_executable_disarms_even_while_the_document_is_unreadable() {
+    let (f, targets, _, _) = deployed_fixture();
+    let path = f.data.join(profiles::DOCUMENT);
+    let good = fs::read(&path).unwrap();
+    let installation = targets[0].installation.clone();
+    fs::write(&path, b"{ not json").unwrap();
+
+    let events = ModEvents {
+        service: ModService::new(&f.data),
+    };
+    events.after_change(
+        &installation,
+        &installation,
+        InstallationChange::Relocate {
+            executable_identical: false,
+        },
+    );
+    // Nothing deployed remains, and the unreadable document is untouched.
+    assert!(
+        Deployments::new(&f.data)
+            .pointer(&installation, "default")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"{ not json");
+
+    // Repairing the document cannot bring back mods or consent: the pending
+    // disarm is applied on the first read.
+    fs::write(&path, &good).unwrap();
+    let document = f.service.profiles().unwrap();
+    let entry = &document.installations[A];
+    assert!(entry.profiles["default"].mods.iter().all(|m| !m.enabled));
+    assert!(entry.consent.0.is_empty());
+    assert_eq!(entry.selected, None);
+    assert_eq!(entry.profiles["default"].mods.len(), 2, "contents are kept");
+    assert!(
+        fs::read_dir(f.data.join("mods/disarm"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    // Applied once: later reads change nothing.
+    let saved = fs::read(&path).unwrap();
+    f.service.profiles().unwrap();
+    assert_eq!(fs::read(&path).unwrap(), saved);
+}
+
+#[test]
+fn rollback_needs_a_supported_installation() {
+    let (f, _, _, _) = deployed_fixture();
+    let unsupported = [target(A, false)];
+    let error = f.service.rollback(&unsupported, A, "default").unwrap_err();
+    assert!(error.contains("Nothing was changed"), "{error}");
+}
+
 #[test]
 fn archives_import_through_the_service() {
     use crate::archive::tests::zip_bytes;

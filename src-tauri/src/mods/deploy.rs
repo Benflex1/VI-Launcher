@@ -353,6 +353,22 @@ impl Deployments {
         tx.commit().map_err(io)
     }
 
+    /// Removes every generation of every profile of one installation, in one
+    /// transaction. Used when the installation can no longer be trusted with
+    /// its deployments and the profile document cannot say which exist.
+    pub fn undeploy_installation(&self, installation: &InstallationId) -> Result<(), String> {
+        let dir = crate::archive::resolve_below(&self.root(), installation.as_str())?;
+        if fs::symlink_metadata(&dir).is_err() {
+            return Ok(());
+        }
+        let store = self.store()?;
+        let mut tx = store
+            .begin(TRANSACTION_KIND, Some(installation))
+            .map_err(io)?;
+        tx.remove(&dir).map_err(io)?;
+        tx.commit().map_err(io)
+    }
+
     /// Library versions any kept generation uses. A library version in this
     /// set must not be removed. An unreadable record refuses the answer
     /// rather than under-reporting.
