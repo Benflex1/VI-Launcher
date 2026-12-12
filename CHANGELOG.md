@@ -60,6 +60,9 @@ Semantic Versioning once it reaches a public release.
   self-built harmless plugin in an independent test host under Wine and
   bubblewrap, and checks load order and that vanilla and modded saves, caches
   and Wine prefixes stay apart.
+- A backup of modded saves belongs to the installation whose modded state it
+  was taken from, so the Saves page tells two installations' modded
+  backups apart, as it does for vanilla backups.
 - A harmless plugin for real-runtime acceptance (`qa/mod-e2e/real-plugin.c`,
   KERNEL32 only) and a prepared acceptance plan. Mod support research now
   covers the pinned larp v1.3.1 release and which runtime can carry the

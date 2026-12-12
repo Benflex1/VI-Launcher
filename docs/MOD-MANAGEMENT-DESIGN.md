@@ -474,21 +474,22 @@ identical. No real save is opened by a modded session.
 Only when every case passes is `ModPolicy::CURRENT.verified` proposed for
 review, together with the registered contract.
 
-**Open decisions before the run:**
+**Open decision before the run (the owner's call):**
 
 - **Acceptance gating.** Cases 2, 6 and 7 need a build in which the contract
   is available, while production modded execution must stay off. Proposed:
   the acceptance candidate (0.8.0-dev.1, attested, not published) is the only
   build that registers the contract. Ordinary builds keep
   `reviewed_contracts()` empty.
-- **Modded backup owner (case 6).** Backups are given an owner only when
-  their recorded folder lies inside an installation. Modded saves live in
-  `<data>/mod-state/<installation>/…`, so their backups have no owner, and
-  two installations' modded backups would look the same on the Saves page.
-  Restore is already safe: the profile name differs from vanilla, so a
-  modded backup is refused for vanilla saves. Assigning the owner from the
-  `mod-state` path is a change to PR #3's backup ownership and has been
-  proposed there.
+
+**Modded backup owner (case 6), resolved.** Backups were given an owner
+only when their recorded folder lay inside an installation, so backups of
+modded saves (in `<data>/mod-state/<installation>/…`) had none, and two
+installations' modded backups looked the same on the Saves page. A backup
+recorded below `<data>/mod-state/<id>/` now belongs to `<id>` while that
+record exists (`installations::containing`, agreed with PR #3). Restore was
+already safe: the profile name differs from vanilla, so a modded backup is
+refused for vanilla saves.
 
 ## Implementation status
 

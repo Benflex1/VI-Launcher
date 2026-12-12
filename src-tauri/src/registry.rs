@@ -498,10 +498,14 @@ impl Registry {
 
     /// The installation a backup belongs to, by the same rule that assigns
     /// backups when the launcher starts. `None` for shared or legacy backups.
+    /// `data` is the launcher data directory, which holds modded state.
     pub fn backup_owner(
         &self,
         backup: &crate::storage::Backup,
+        data: &Path,
     ) -> Option<crate::contract::InstallationId> {
+        let mod_state =
+            crate::storage::canonical_or_given(&data.join(crate::mods::deploy::MOD_STATE));
         let profiles: std::collections::BTreeSet<(&str, &str)> = self
             .installations
             .iter()
@@ -511,6 +515,7 @@ impl Registry {
             id: &backup.id,
             profile: &backup.profile,
             root: backup.root.as_deref().map(Path::new),
+            mod_state: Some(&mod_state),
         };
         self.records.backup_owner(&source, &profiles)
     }

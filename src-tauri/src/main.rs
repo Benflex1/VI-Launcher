@@ -474,12 +474,14 @@ impl Engine {
             let records =
                 installations::Installations::load(&data.join(installations::INSTALLATIONS))?;
             let backups = storage::backups(data);
+            let mod_state = storage::canonical_or_given(&data.join(mods::deploy::MOD_STATE));
             let sources: Vec<installations::BackupSource> = backups
                 .iter()
                 .map(|backup| installations::BackupSource {
                     id: &backup.id,
                     profile: &backup.profile,
                     root: backup.root.as_deref().map(Path::new),
+                    mod_state: Some(&mod_state),
                 })
                 .collect();
             let mut registry = Registry::discover(
@@ -1027,7 +1029,7 @@ impl Engine {
             .map(|backup| BackupView {
                 installation_id: self
                     .registry
-                    .backup_owner(&backup)
+                    .backup_owner(&backup, &self.data)
                     .map(|id| id.as_str().to_owned()),
                 backup,
             })
@@ -1062,7 +1064,7 @@ impl Engine {
             // The restore itself reports the missing or unreadable backup.
             return Ok(Vec::new());
         };
-        let owner = self.registry.backup_owner(&backup);
+        let owner = self.registry.backup_owner(&backup, &self.data);
         match (owner, target) {
             (Some(owner), Some(target)) if owner == *target => Ok(self
                 .registry
@@ -5030,6 +5032,19 @@ mod tests {
             mods::domain::tests::x64_dll()
         );
         fs::remove_file(&modded_env).unwrap();
+        // The pre-session backup of the modded saves uses the modded profile
+        // and belongs to this installation, although the saves live in
+        // launcher data rather than in the installation's folder.
+        let modded_backup = state
+            .backup_views()
+            .into_iter()
+            .find(|view| view.backup.profile == "imported-modded-default")
+            .expect("a pre-session backup of the modded saves");
+        assert_eq!(
+            modded_backup.installation_id.as_deref(),
+            Some(inst),
+            "the modded backup names its installation"
+        );
 
         // Revoked consent is refused at launch, not only at deploy.
         service.revoke(&targets, inst, &record.id).unwrap();

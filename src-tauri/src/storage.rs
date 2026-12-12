@@ -185,6 +185,13 @@ pub fn socket(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.file_type().is_socket())
 }
 
+/// The canonical form of `path`, or `path` itself when it cannot be
+/// resolved (for example before it exists). Backups record their source
+/// this way, so paths compared with a recorded root go through it too.
+pub fn canonical_or_given(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 pub fn checked_dir(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     let mut cursor = root.to_path_buf();
     if !fs::symlink_metadata(&cursor)?.is_dir() {

@@ -93,6 +93,9 @@ fn io(error: std::io::Error) -> String {
     error.to_string()
 }
 
+/// Folder below the launcher data directory that holds all modded state.
+pub const MOD_STATE: &str = "mod-state";
+
 pub struct Deployments {
     data: PathBuf,
 }
@@ -112,7 +115,7 @@ impl Deployments {
     /// `<data>/mod-state`: modded saves, caches and other mutable state live
     /// in `<installation>/<mod profile>` below it, never in vanilla state.
     pub fn state_base(&self) -> PathBuf {
-        self.data.join("mod-state")
+        self.data.join(MOD_STATE)
     }
 
     fn store(&self) -> Result<TransactionStore, String> {

@@ -119,6 +119,10 @@ pub struct BackupSource<'a> {
     /// Save profile the backup was taken from.
     pub profile: &'a str,
     pub root: Option<&'a Path>,
+    /// The launcher's modded state folder (`<data>/mod-state`, canonical).
+    /// A backup taken below `<mod-state>/<installation-id>/` belongs to that
+    /// installation: modded saves never live inside an installation's root.
+    pub mod_state: Option<&'a Path>,
 }
 
 /// A discovered installation as reconciliation sees it.
@@ -218,6 +222,21 @@ impl Installations {
         let Some(root) = backup.root else {
             return Vec::new();
         };
+        if let Some(rest) = backup
+            .mod_state
+            .and_then(|base| root.strip_prefix(base).ok())
+        {
+            // `<mod-state>/<installation-id>/<mod profile>/<slot>`: the folder
+            // names the owner, if that record still exists.
+            return rest
+                .components()
+                .next()
+                .and_then(|first| first.as_os_str().to_str())
+                .and_then(|id| InstallationId::parse(id).ok())
+                .filter(|id| self.records.contains_key(id))
+                .map(|id| vec![id])
+                .unwrap_or_default();
+        }
         self.records
             .iter()
             .filter(|(_, record)| {
@@ -426,6 +445,7 @@ mod tests {
                 id,
                 profile,
                 root: root.map(Path::new),
+                mod_state: None,
             };
         // Not yet recorded: the single installation containing the root.
         let fresh = source("2-new", "cnf", Some("/srv/games/b/saves"));
@@ -446,6 +466,47 @@ mod tests {
             document.backup_owner(&moved, &profiles),
             Some(ids[0].clone())
         );
+    }
+
+    #[test]
+    fn a_modded_backup_belongs_to_the_installation_its_state_folder_names() {
+        let mut document = Installations::default();
+        let (a, b) = (Path::new("/srv/games/a"), Path::new("/srv/games/b"));
+        let exe = || Some("e".repeat(64));
+        let discovered = [found("cnf", a, &exe), found("cnf", b, &exe)];
+        let (ids, _) = document.reconcile(&discovered, &[]);
+        let profiles = BTreeSet::from([("cnf", "cnf")]);
+        let base = Path::new("/data/mod-state");
+        let saves = |id: &str| base.join(id).join("night/00-saves");
+        let (saves_a, saves_b) = (saves(ids[0].as_str()), saves(ids[1].as_str()));
+        let unknown = saves("cnf.00000000000000ff");
+        fn modded<'a>(id: &'a str, root: &'a Path, base: &'a Path) -> BackupSource<'a> {
+            BackupSource {
+                id,
+                // `<contract profile>-<mod profile>`, never a vanilla profile.
+                profile: "cnf-modded-night",
+                root: Some(root),
+                mod_state: Some(base),
+            }
+        }
+        // The same profile name for two installations, told apart by folder.
+        assert_eq!(
+            document.backup_owner(&modded("1-a", &saves_a, base), &profiles),
+            Some(ids[0].clone())
+        );
+        assert_eq!(
+            document.backup_owner(&modded("2-b", &saves_b, base), &profiles),
+            Some(ids[1].clone())
+        );
+        // A forgotten or unknown installation: no owner, never another one.
+        assert_eq!(
+            document.backup_owner(&modded("3-gone", &unknown, base), &profiles),
+            None
+        );
+        // Start-up assignment uses the same rule.
+        document.reconcile(&discovered, &[modded("2-b", &saves_b, base)]);
+        assert!(document.records[&ids[1]].backups.contains("2-b"));
+        assert!(!document.records[&ids[0]].backups.contains("2-b"));
     }
 
     #[test]
@@ -625,16 +686,19 @@ mod tests {
                 id: "1-b",
                 profile: "cnf",
                 root: Some(save_a),
+                mod_state: None,
             },
             BackupSource {
                 id: "2-nested",
                 profile: "cnf",
                 root: Some(save_nested),
+                mod_state: None,
             },
             BackupSource {
                 id: "3-legacy",
                 profile: "cnf",
                 root: None,
+                mod_state: None,
             },
         ];
         let (ids, _) = document.reconcile(
@@ -682,11 +746,13 @@ mod tests {
                 id: "1-alpha",
                 profile: "alpha",
                 root: Some(saves),
+                mod_state: None,
             },
             BackupSource {
                 id: "2-unknown",
                 profile: "retired",
                 root: Some(saves),
+                mod_state: None,
             },
         ];
         let (ids, _) = document.reconcile(
