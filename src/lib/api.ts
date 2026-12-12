@@ -34,6 +34,9 @@ export type Installation = {
   active: boolean
 }
 
+/** A runtime whose selected installation was not found; launches use another one. */
+export type MissingActive = { runtimeId: string; root: string; using: string }
+
 /** An installation record whose folder was not found. Kept, never deleted. */
 export type DetachedInstallation = {
   installationId: string
@@ -111,6 +114,8 @@ export type Setup = {
   runtimes: Runtime[]
   installations: Installation[]
   detached: DetachedInstallation[]
+  /** Runtimes whose selected installation was not found, and the one used instead. */
+  missingActive: MissingActive[]
   discovered: { name: string; kind: string; path: string }[]
   health: Capability[]
   gpuName: string | null
@@ -230,7 +235,11 @@ export type Session = {
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
 export type Profile = { id: string; runtime: string[]; isolated: boolean; available: boolean; inventory: Inventory | null; newestSave: number | null }
-export type Backup = { id: string; profile: string; created: number; reason: string; inventory: Inventory }
+export type Backup = {
+  id: string; profile: string; created: number; reason: string; inventory: Inventory
+  /** The installation this backup belongs to; null for shared or legacy backups. */
+  installationId?: string | null
+}
 export type MigrationItem = { container: string; action: 'Add' | 'Identical' | 'Skip'; fromVersion: number; toVersion: number | null; bytes: number; reason: string }
 export type MigrationPlan = { items: MigrationItem[]; additions: number }
 export type MigrationOutcome = { plan: MigrationPlan; backup: Backup | null; copied: number }

@@ -101,6 +101,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     runtimes,
     installations: [],
     detached: [],
+    missingActive: [],
     discovered: [],
     health: [{ id: 'wayland', label: 'Wayland', available: true, detail: 'Wayland socket available', hint: '' }],
     gpuName: 'Fixture GPU',

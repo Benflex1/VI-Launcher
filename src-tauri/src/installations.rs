@@ -185,6 +185,49 @@ impl Installations {
         id
     }
 
+    /// The installation a backup belongs to: the record that lists it, or
+    /// else the one installation whose root contains the profile it was
+    /// taken from and whose runtime uses that profile. `profiles` holds the
+    /// `(runtime id, save profile)` pairs of the known installations.
+    pub fn backup_owner(
+        &self,
+        backup: &BackupSource,
+        profiles: &BTreeSet<(&str, &str)>,
+    ) -> Option<InstallationId> {
+        if let Some((id, _)) = self
+            .records
+            .iter()
+            .find(|(_, record)| record.backups.contains(backup.id))
+        {
+            return Some(id.clone());
+        }
+        match self.containing(backup, profiles).as_slice() {
+            [owner] => Some(owner.clone()),
+            _ => None,
+        }
+    }
+
+    /// Records whose root contains the backup's recorded profile and whose
+    /// runtime uses that profile. Two descriptors can match one folder, so
+    /// the root alone is not enough.
+    fn containing(
+        &self,
+        backup: &BackupSource,
+        profiles: &BTreeSet<(&str, &str)>,
+    ) -> Vec<InstallationId> {
+        let Some(root) = backup.root else {
+            return Vec::new();
+        };
+        self.records
+            .iter()
+            .filter(|(_, record)| {
+                root.starts_with(&record.root)
+                    && profiles.contains(&(record.runtime_id.as_str(), backup.profile))
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Gives every discovered installation a persisted record and resolves
     /// unambiguous legacy data. Returns the identifier of each discovered
     /// installation in order, and whether the document changed.
@@ -256,20 +299,7 @@ impl Installations {
             if owned.contains(backup.id) {
                 continue;
             }
-            let owners: Vec<InstallationId> = backup
-                .root
-                .map(|root| {
-                    self.records
-                        .iter()
-                        .filter(|(_, record)| {
-                            root.starts_with(&record.root)
-                                && profiles.contains(&(record.runtime_id.as_str(), backup.profile))
-                        })
-                        .map(|(id, _)| id.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            match owners.as_slice() {
+            match self.containing(backup, &profiles).as_slice() {
                 [owner] => {
                     if let Some(record) = self.records.get_mut(owner) {
                         record.backups.insert(backup.id.to_owned());
@@ -381,6 +411,41 @@ mod tests {
             root,
             executable: exe,
         }
+    }
+
+    #[test]
+    fn a_backup_owner_is_its_record_or_the_one_installation_that_contains_it() {
+        let mut document = Installations::default();
+        let (a, b) = (Path::new("/srv/games/a"), Path::new("/srv/games/b"));
+        let exe = || Some("e".repeat(64));
+        let discovered = [found("cnf", a, &exe), found("cnf", b, &exe)];
+        let (ids, _) = document.reconcile(&discovered, &[]);
+        let profiles = BTreeSet::from([("cnf", "cnf")]);
+        let source =
+            |id: &'static str, profile: &'static str, root: Option<&'static str>| BackupSource {
+                id,
+                profile,
+                root: root.map(Path::new),
+            };
+        // Not yet recorded: the single installation containing the root.
+        let fresh = source("2-new", "cnf", Some("/srv/games/b/saves"));
+        assert_eq!(
+            document.backup_owner(&fresh, &profiles),
+            Some(ids[1].clone())
+        );
+        // Outside every installation, or another runtime's profile: none.
+        let outside = source("3-out", "cnf", Some("/srv/other/saves"));
+        assert_eq!(document.backup_owner(&outside, &profiles), None);
+        let foreign = source("4-foreign", "victory", Some("/srv/games/a/saves"));
+        assert_eq!(document.backup_owner(&foreign, &profiles), None);
+        // A recorded backup keeps its owner, even after the folder moved.
+        let recorded = source("1-old", "cnf", Some("/srv/games/a/saves"));
+        document.reconcile(&discovered, &[recorded]);
+        let moved = source("1-old", "cnf", Some("/srv/elsewhere/saves"));
+        assert_eq!(
+            document.backup_owner(&moved, &profiles),
+            Some(ids[0].clone())
+        );
     }
 
     #[test]

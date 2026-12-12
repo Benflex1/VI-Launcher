@@ -4,6 +4,7 @@ import { api, type Preflight, type Runtime, type Setup, type Status, type Settin
 import { Button } from './ui/button'
 import { availablePresets, duration, Empty, formatBytes, formatDate, metric, Notice, Select, SessionLogDialog } from './shared'
 import type { Preset } from '@/lib/api'
+import { fallbackNotice } from '@/lib/catalogue'
 
 interface Props {
   setup: Setup
@@ -81,6 +82,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
       </div>
     </section>
     {issue && <Notice error>{issue}</Notice>}
+    {fallbackNotice(setup, runtime?.id) && <Notice>{fallbackNotice(setup, runtime?.id)}</Notice>}
     {active?.explanation && <Notice error>{active.explanation}</Notice>}
     {!active?.explanation && active?.metrics.pressure && <Notice error>{active.metrics.pressure}</Notice>}
     {!active && last?.explanation && <Notice error>{last.explanation}</Notice>}

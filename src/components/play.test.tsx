@@ -98,3 +98,13 @@ describe('Play page session states', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled())
   })
 })
+
+describe('Missing selected installation', () => {
+  it('says which installation Play uses when the selected one is missing', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const setup = makeSetup({ missingActive: [{ runtimeId: runtime.id, root: '/srv/games/b', using: '/srv/Games' }] })
+    render(playPage({ setup }))
+    expect(await screen.findByText(/The selected installation at \/srv\/games\/b was not found\. Play uses \/srv\/Games instead\./)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
+  })
+})

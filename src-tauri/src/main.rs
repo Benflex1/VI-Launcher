@@ -124,6 +124,7 @@ struct Setup<'a> {
     installations: Vec<registry::InstallationView>,
     /// Installation records whose folder was not found. Kept, never deleted.
     detached: Vec<registry::DetachedView>,
+    missing_active: Vec<registry::MissingActive>,
     discovered: Vec<adapters::Discovered>,
     health: Vec<Capability>,
     gpu_name: Option<String>,
@@ -998,6 +999,21 @@ impl Engine {
     fn profile(&self, id: &str) -> Result<PathBuf> {
         let adapter = self.profile_owner(id)?;
         storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).map_err(err)
+    }
+
+    /// Every backup, with the installation it belongs to. Several
+    /// installations can share one save profile name.
+    fn backup_views(&self) -> Vec<BackupView> {
+        storage::backups(&self.data)
+            .into_iter()
+            .map(|backup| BackupView {
+                installation_id: self
+                    .registry
+                    .backup_owner(&backup)
+                    .map(|id| id.as_str().to_owned()),
+                backup,
+            })
+            .collect()
     }
 
     /// The installation whose save profile `id` names. Several installations
@@ -1898,6 +1914,7 @@ impl Engine {
                 .collect(),
             installations: state.registry.installation_views(&state.adapters),
             detached: state.registry.detached(),
+            missing_active: state.registry.missing_active(),
             discovered: if state.dev {
                 let mut seen = std::collections::BTreeSet::new();
                 state
@@ -2570,8 +2587,17 @@ fn gpu_capture(app: State<'_, App>) -> Result<()> {
         .trigger_capture(&adapter.root)
 }
 
+/// A backup with the installation it belongs to, when that is known.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupView {
+    #[serde(flatten)]
+    backup: storage::Backup,
+    installation_id: Option<String>,
+}
+
 #[tauri::command]
-fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<storage::Backup>)> {
+fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView>)> {
     let state = engine(&app)?;
     let mut seen = BTreeSet::new();
     let profiles = state
@@ -2597,7 +2623,7 @@ fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<storage::Backup>)> {
             }
         })
         .collect();
-    Ok((profiles, storage::backups(&state.data)))
+    Ok((profiles, state.backup_views()))
 }
 
 fn save_operation<T: Send + 'static>(
@@ -5201,6 +5227,60 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&marker).unwrap(),
             b.root.to_str().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_missing_selected_installation_is_reported_not_silently_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (mut state, a, b) = two_installations(home);
+        state.select_installation("multi-runtime", &b.root).unwrap();
+        assert!(state.registry.missing_active().is_empty());
+        drop(state);
+
+        fs::rename(&b.root, home.join("moved-away")).unwrap();
+        let state = test_engine(home, home.join("data"), false).unwrap();
+        // Launching falls back to the installation that is present, and the
+        // fallback is reported so the UI can say so.
+        assert_eq!(state.adapter("multi-runtime").unwrap().root, a.root);
+        let missing = state.registry.missing_active();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].runtime_id, "multi-runtime");
+        assert_eq!(missing[0].root, b.root.display().to_string());
+        assert_eq!(missing[0].using, a.root.display().to_string());
+    }
+
+    #[test]
+    fn each_backup_names_the_installation_it_belongs_to() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (state, a, b) = two_installations(home);
+        let mut made = vec![];
+        for installation in [&a, &b] {
+            let saves = installation.root.join("saves");
+            fs::create_dir_all(&saves).unwrap();
+            fs::write(saves.join("slot.sav"), installation.root.to_str().unwrap()).unwrap();
+            made.push(
+                storage::backup(&state.data, &saves, "multi-runtime", "Manual backup").unwrap(),
+            );
+        }
+        // Both share the profile name; the owner tells them apart, also
+        // before the next start records them.
+        let views = state.backup_views();
+        let owner = |id: &str| {
+            views
+                .iter()
+                .find(|view| view.backup.id == id)
+                .and_then(|view| view.installation_id.clone())
+        };
+        assert_eq!(
+            owner(&made[0].id),
+            Some(a.installation_id().as_str().to_owned())
+        );
+        assert_eq!(
+            owner(&made[1].id),
+            Some(b.installation_id().as_str().to_owned())
         );
     }
 

@@ -2,7 +2,7 @@ import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, GitMer
 import { useEffect, useRef, useState } from 'react'
 import { api, type LauncherUpdate, type Backup, type BackupFile, type Candidate, type DiskUsage, type InstalledVersion, type MigrationPlan, type Profile, type ReleaseAsset, type ReleaseInfo, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
 import { Button } from './ui/button'
-import { catalogue } from '@/lib/catalogue'
+import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { LauncherUpdates } from './launcher-updates'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
@@ -72,6 +72,7 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
             {runtime.expectedHash && runtime.expectedHash !== runtime.hash && <div className="fact-full"><dt>Expected SHA-256</dt><dd className="mono">{runtime.expectedHash}</dd></div>}
           </dl>
           {runtime.launchIssue && <Notice error>{runtime.launchIssue}</Notice>}
+          {fallbackNotice(setup, runtime.id) && <Notice>{fallbackNotice(setup, runtime.id)}</Notice>}
           {runtime.launchIssue && runtime.upstream && <p className="panel-note flow">
             Get or verify this runtime from its upstream project:{' '}
             <a href={runtime.upstream} target="_blank" rel="noreferrer">{runtime.upstream}</a>.
@@ -194,6 +195,14 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
     setAction({ kind: 'migrate', target })
   }
   const automatic = backups.filter(backup => backup.reason === 'Before session').length
+  // Installations of one runtime share a save profile name; the folder tells
+  // their backups apart.
+  const owner = (backup: Backup) => {
+    const present = setup.installations.find(item => item.installationId === backup.installationId)
+    if (present) return present.active ? `${present.root} · active` : present.root
+    const missing = setup.detached.find(item => item.installationId === backup.installationId)
+    return missing ? `${missing.root} · missing` : null
+  }
 
   return <>
     <Header title="Saves" description="Profile snapshots, recovery and disk usage" actions={
@@ -235,7 +244,8 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
         </Select>
       </Row>
       {backups.map(backup => <details className="backup" key={backup.id}>
-        <summary><span><strong>{backup.profile}</strong><small>{backup.reason} · {formatDate(backup.created)}</small></span><span>{formatBytes(backup.inventory.bytes)}</span></summary>
+        <summary><span><strong>{backup.profile}</strong><small>{backup.reason} · {formatDate(backup.created)}</small>
+          {owner(backup) && <small>Installation: {owner(backup)}</small>}</span><span>{formatBytes(backup.inventory.bytes)}</span></summary>
         <div className="flat-row">
           <div><p>{backup.inventory.files} {backup.inventory.files === 1 ? 'file' : 'files'} · {backup.id}</p></div>
           <div className="actions">

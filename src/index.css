@@ -692,7 +692,8 @@ main { position: relative; overflow: auto; }
 .backup { margin-top: 10px; border-top: 1px solid var(--line); }
 .backup summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; color: white; font-size: 13px; list-style: none; }
 .backup summary::-webkit-details-marker { display: none; }
-.backup small { display: block; margin-top: 4px; color: var(--color-muted); }
+.backup summary > span { min-width: 0; }
+.backup small { display: block; margin-top: 4px; color: var(--color-muted); overflow-wrap: anywhere; }
 .backup-files { max-height: 205px; overflow: auto; margin: 0 0 9px; padding: 9px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: #12001d99; color: var(--color-muted); font: 11.5px/1.6 ui-monospace, monospace; }
 .backup-files li { display: flex; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
 

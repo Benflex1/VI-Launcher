@@ -74,6 +74,13 @@ describe('Integrity acceptance', () => {
   })
 })
 
+describe('Missing selected installation on the runtime card', () => {
+  it('explains the fallback on the card', () => {
+    render(runtimesPage({ setup: makeSetup({ missingActive: [{ runtimeId: runtime.id, root: '/srv/games/b', using: '/srv/Games' }] }) }))
+    expect(screen.getByText(/The selected installation at \/srv\/games\/b was not found/)).toBeInTheDocument()
+  })
+})
+
 describe('Compatibility catalogue and missing installations', () => {
   it('labels each runtime from its backend contract', () => {
     const imported = { ...alternateRuntime, launchIssue: 'Executable changed', contract: { ...alternateRuntime.contract, source: 'imported' as const } }
@@ -244,5 +251,30 @@ describe('Destructive save confirmations', () => {
     expect(restore).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
     await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf', '100-fixture'))
+  })
+})
+
+describe('Backup ownership', () => {
+  it('names the installation each backup belongs to', async () => {
+    const installation = (id: string, root: string, active: boolean) => ({
+      installationId: id, runtimeId: runtime.id, version: 'fixture-1', root, origin: 'external' as const,
+      source: 'reviewed' as const, active,
+    })
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile()], [
+      makeBackup({ id: '1-a', installationId: 'cnf.aaaaaaaaaaaaaaaa' }),
+      makeBackup({ id: '2-b', installationId: 'cnf.bbbbbbbbbbbbbbbb' }),
+      makeBackup({ id: '3-moved', installationId: 'cnf.cccccccccccccccc' }),
+      makeBackup({ id: '4-shared', installationId: null }),
+    ]])
+    const setup = makeSetup({
+      installations: [installation('cnf.aaaaaaaaaaaaaaaa', '/srv/games/a', true), installation('cnf.bbbbbbbbbbbbbbbb', '/srv/games/b', false)],
+      detached: [{ installationId: 'cnf.cccccccccccccccc', runtimeId: runtime.id, root: '/srv/games/old', origin: 'external', backups: 1, accepted: false }],
+    })
+    render(<SavesPage setup={setup} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+
+    expect(await screen.findByText(/\/srv\/games\/a · active/)).toBeInTheDocument()
+    expect(screen.getByText(/\/srv\/games\/b$/)).toBeInTheDocument()
+    expect(screen.getByText(/\/srv\/games\/old · missing/)).toBeInTheDocument()
+    expect(screen.getAllByText(/Installation:/)).toHaveLength(3)
   })
 })

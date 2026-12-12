@@ -1,4 +1,4 @@
-import type { Runtime } from './api'
+import type { Runtime, Setup } from './api'
 
 export type Tone = 'good' | 'neutral' | 'warn' | 'bad'
 export type CatalogueTag = { id: string; label: string; tone: Tone; detail: string }
@@ -40,4 +40,15 @@ export function catalogue(runtime: Runtime): CatalogueTag[] {
     tags.push({ id: 'no-mods', label: 'No mod support', tone: 'neutral', detail: 'No reviewed mod contract covers this build.' })
   }
   return tags
+}
+
+/**
+ * Explains that the selected installation of a runtime was not found and
+ * which one launches use instead, or null when the selection is present.
+ */
+export function fallbackNotice(setup: Setup, runtimeId: string | undefined): string | null {
+  const missing = setup.missingActive.find(item => item.runtimeId === runtimeId)
+  return missing
+    ? `The selected installation at ${missing.root} was not found. Play uses ${missing.using} instead. If you moved it, relocate it under Runtimes → Missing installations.`
+    : null
 }

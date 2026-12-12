@@ -262,6 +262,17 @@ pub struct Registry {
     dirty: bool,
 }
 
+/// A runtime whose selected installation was not found.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingActive {
+    pub runtime_id: String,
+    /// Where the selected installation was recorded.
+    pub root: String,
+    /// The installation launches use instead.
+    pub using: String,
+}
+
 /// Installation details for one that is no longer found where its record
 /// says. Its data is kept; it can be relocated or remains detached.
 #[derive(Serialize)]
@@ -454,6 +465,46 @@ impl Registry {
         id: &crate::contract::InstallationId,
     ) -> Option<&crate::installations::InstallationRecord> {
         self.records.records.get(id)
+    }
+
+    /// The installation a backup belongs to, by the same rule that assigns
+    /// backups when the launcher starts. `None` for shared or legacy backups.
+    pub fn backup_owner(
+        &self,
+        backup: &crate::storage::Backup,
+    ) -> Option<crate::contract::InstallationId> {
+        let profiles: std::collections::BTreeSet<(&str, &str)> = self
+            .installations
+            .iter()
+            .map(|runtime| (runtime.id.as_str(), runtime.profile.as_str()))
+            .collect();
+        let source = crate::installations::BackupSource {
+            id: &backup.id,
+            profile: &backup.profile,
+            root: backup.root.as_deref().map(Path::new),
+        };
+        self.records.backup_owner(&source, &profiles)
+    }
+
+    /// Runtimes whose selected installation was not found, with the
+    /// installation used instead. Launching falls back to a present
+    /// installation; this lets the UI say so instead of switching silently.
+    pub fn missing_active(&self) -> Vec<MissingActive> {
+        let active = self.active();
+        self.state
+            .active
+            .iter()
+            .filter(|(_, id)| self.find(id).is_none())
+            .filter_map(|(runtime_id, id)| {
+                let record = self.records.records.get(id)?;
+                let using = active.iter().find(|runtime| &runtime.id == runtime_id)?;
+                Some(MissingActive {
+                    runtime_id: runtime_id.clone(),
+                    root: record.root.display().to_string(),
+                    using: using.root.display().to_string(),
+                })
+            })
+            .collect()
     }
 
     /// Records whose installation was not found at their root.

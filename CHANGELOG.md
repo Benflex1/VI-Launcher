@@ -61,6 +61,13 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- The Saves page names the installation each backup belongs to. Installations
+  of one runtime share a save profile name, so their backups could not be
+  told apart. Found during the 0.7 owner acceptance.
+- When the selected installation of a runtime is missing, the Play page and
+  the runtime card say so, and say which installation Play uses instead.
+  Previously the launcher switched to the other installation silently. Found
+  during the 0.7 owner acceptance.
 - A user or imported runtime whose launch wrapper changed after its
   executable was accepted can be accepted again from the Runtimes page.
   Previously Play was refused with "accept the current wrapper", but the
