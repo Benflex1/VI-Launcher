@@ -6,7 +6,7 @@ import { Archive, Check, FolderOpen, Layers, ListOrdered, Package, RotateCcw, Sh
 import { useEffect, useRef, useState } from 'react'
 import { Button } from './ui/button'
 import { Empty, formatBytes, formatDate, Header, Notice, Row, Select } from './shared'
-import type { Declaration, Issue, LibraryMod, ModsState } from './mods-prototype-data'
+import type { ConsentState, ConsentSubject, Declaration, ImportPreview, Issue, LibraryMod, ModsState, PackageProblem } from './mods-prototype-data'
 
 const declarationLabel: Record<Declaration, string> = {
   thisRelease: 'Declared for this release',
@@ -36,13 +36,84 @@ function issueText(issue: Issue, name: (id: string) => string): string {
     case 'unknownCompatibility': return `${name(issue.id)}: compatibility with this release is unknown.`
     case 'consentRequired': return `${name(issue.id)} contains native code you have not allowed to run.`
     case 'staleResolution': return `A saved choice for ${issue.path} no longer applies.`
+    case 'folderCaseMismatch': return `${issue.mods.map(name).join(' and ')} use the folders ${issue.spellings.join(' and ')}, which differ only in letter case. The runtime treats them as one folder.`
+    case 'duplicateMod': return `${name(issue.id)} is enabled more than once.`
+    case 'missingFromLibrary': return `${name(issue.id)} (${issue.digest.slice(0, 12)}) is no longer in the library. Import it again or remove it from this profile.`
   }
 }
 
-export function ModsPrototypePage({ initial }: { initial: ModsState }) {
+const problemText = (problem: PackageProblem): string => {
+  switch (problem.kind) {
+    case 'rejectedFile': return {
+      installer: `${problem.path} is an installer or script. VI Launcher never runs it.`,
+      protectedName: `${problem.path} would replace a module the runtime depends on.`,
+      shaderReplacement: `${problem.path} would replace reviewed shaders.`,
+      gameArchive: `${problem.path} is a game archive and cannot be loaded as a mod.`,
+    }[problem.class]
+    case 'notX64Plugin': return `${problem.path}: ${problem.detail}.`
+    case 'nestedPlugin': return `${problem.path} is below the top folder, where the runtime does not load plugins.`
+    case 'caseCollision': return `${problem.paths.join(' and ')} differ only in letter case.`
+    case 'invalidManifest': return `vi-mod.json: ${problem.problems.join('; ')}`
+    case 'noPlugins': return 'The folder contains no .dll or .asi plugin.'
+  }
+}
+
+const consentLabel: Record<ConsentState, string> = {
+  notRequired: 'No native code',
+  granted: 'Allowed',
+  required: 'Review code',
+  changedSinceConsent: 'Changed · review again',
+}
+
+const validId = (value: string) => /^[A-Za-z0-9_-]{1,100}$/.test(value)
+
+/** Import preview: nothing is copied until the user confirms. */
+export function ImportPreviewPanel({ preview, onImport, onCancel }: {
+  preview: ImportPreview
+  onImport: (id: string) => void
+  onCancel: () => void
+}) {
+  const [id, setId] = useState(preview.proposedId ?? '')
+  const importable = preview.problems.length === 0 && validId(id) && !preview.existing
+  return <section className="panel padded" aria-label="Import preview">
+    <div className="section-title"><h2><FolderOpen size={18} /> Import preview</h2>
+      <span className={preview.problems.length ? 'attention' : 'good'}>{preview.problems.length ? 'Cannot import' : 'Ready to import'}</span>
+    </div>
+    <div className="setting-list">
+      <Row title="Source" description={`${preview.source.name}${preview.packageRoot ? ` · uses the folder ${preview.packageRoot}` : ''}`}>
+        <span className="row-value mono">{preview.digest.slice(0, 12)}</span>
+      </Row>
+      <Row title="Mod id" description={preview.idEditable ? 'No vi-mod.json was found. Choose the id this mod is stored under.' : 'Declared by the mod in vi-mod.json.'}>
+        <input aria-label="Mod id" value={id} readOnly={!preview.idEditable} onChange={event => setId(event.target.value)} />
+      </Row>
+    </div>
+    {preview.existing && <Notice>This exact content is already in the library as {preview.existing}.</Notice>}
+    {preview.otherVersions.length > 0 && <Notice>This adds a new version of {id}. Profiles keep using their current version until you update them, and code consent is asked again.</Notice>}
+    {!validId(id) && <Notice error>A mod id may only contain letters, digits, - and _.</Notice>}
+    {preview.problems.length > 0 && <ul className="setting-list" aria-label="Import problems">
+      {preview.problems.map((problem, index) => <li key={index} className="flat-row compact">{problemText(problem)}</li>)}
+    </ul>}
+    <ul className="setting-list" aria-label="Files">
+      {preview.files.map(file => <li key={file.path} className="flat-row compact"><span className="mono">{file.path}</span><span>{file.class} · {formatBytes(file.size)}</span></li>)}
+    </ul>
+    <p className="panel-note">The files are copied into the launcher's library. Nothing is run, and the original folder is not changed.</p>
+    <div className="actions">
+      <Button variant="outline" onClick={onCancel}>Cancel</Button>
+      <Button disabled={!importable} onClick={() => onImport(id)}>Import to library</Button>
+    </div>
+  </section>
+}
+
+export function ModsPrototypePage({ initial, preview, subjects = {} }: {
+  initial: ModsState
+  preview?: ImportPreview
+  subjects?: Record<string, ConsentSubject>
+}) {
   const [state, setState] = useState(initial)
   const [profileId, setProfileId] = useState(initial.profiles[0]?.id ?? '')
   const [consentFor, setConsentFor] = useState<LibraryMod | null>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const [imported, setImported] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => { if (consentFor && !dialog.current?.open) dialog.current?.showModal() }, [consentFor])
 
@@ -53,13 +124,14 @@ export function ModsPrototypePage({ initial }: { initial: ModsState }) {
   const issues = available ? state.issues : []
   const deployable = available && issues.every(issue => !blocking(issue))
 
-  const updateProfileMod = (id: string, change: { enabled?: boolean; consented?: boolean }) => setState(current => ({
+  const updateProfileMod = (id: string, change: { enabled?: boolean; consent?: ConsentState }) => setState(current => ({
     ...current,
     profiles: current.profiles.map(item => item.id !== profileId ? item : {
       ...item, mods: item.mods.map(mod => mod.id === id ? { ...mod, ...change } : mod),
     }),
-    issues: change.consented ? current.issues.filter(issue => !(issue.kind === 'consentRequired' && issue.id === id)) : current.issues,
+    issues: change.consent === 'granted' ? current.issues.filter(issue => !(issue.kind === 'consentRequired' && issue.id === id)) : current.issues,
   }))
+  const subject = consentFor ? subjects[consentFor.id] : undefined
   const chooseWinner = (path: string, winner: string) => setState(current => ({
     ...current,
     issues: current.issues.map(issue => issue.kind === 'fileCollision' && issue.path === path ? { ...issue, winner } : issue),
@@ -68,11 +140,15 @@ export function ModsPrototypePage({ initial }: { initial: ModsState }) {
 
   return <>
     <Header title="Mods" description={`${state.installation.runtimeName} · ${state.installation.root}`} actions={<>
-      <Button variant="outline" disabled={!available}><FolderOpen /> Import folder</Button>
+      <Button variant="outline" disabled={!available || !preview} onClick={() => { setImported(''); setPreviewing(true) }}><FolderOpen /> Import folder</Button>
       <Button variant="outline" disabled={!available}><Archive /> Import archive</Button>
     </>} />
 
     {state.availability.state !== 'available' && <Notice>{state.availability.reason} Vanilla play is unaffected.</Notice>}
+    {state.detached.length > 0 && <Notice>Mod profiles for {state.detached.length === 1 ? 'an installation that is' : `${state.detached.length} installations that are`} no longer found are kept unchanged ({state.detached.map(item => `${item.profiles} profile${item.profiles === 1 ? '' : 's'}`).join(', ')}). Relocate the installation to use them again; they are never deleted automatically.</Notice>}
+    {imported && <Notice>{imported} was added to the library.</Notice>}
+    {previewing && preview && <ImportPreviewPanel preview={preview} onCancel={() => setPreviewing(false)}
+      onImport={id => { setPreviewing(false); setImported(id) }} />}
 
     <section className="panel padded" aria-label="Session type">
       <div className="section-title"><h2><Layers size={18} /> Session</h2>
@@ -103,9 +179,9 @@ export function ModsPrototypePage({ initial }: { initial: ModsState }) {
           return <Row key={mod.id} title={`${mod.name}${mod.version ? ` ${mod.version}` : ''}`}
             description={`${declarationLabel[mod.declaration]} · ${mod.plugins.join(', ')} · ${mod.digest.slice(0, 12)}`}>
             <span className="actions">
-              {entry.consented
-                ? <span className="subtag" title="You allowed this exact version to run"><Check size={12} /> Allowed</span>
-                : <Button size="sm" variant="outline" onClick={() => setConsentFor(mod)}>Review code</Button>}
+              {entry.consent === 'granted' || entry.consent === 'notRequired'
+                ? <span className="subtag" title={entry.consent === 'granted' ? 'You allowed this exact version to run' : 'This version contains no native code'}><Check size={12} /> {consentLabel[entry.consent]}</span>
+                : <Button size="sm" variant="outline" aria-label={`${consentLabel[entry.consent]}: ${mod.name}`} onClick={() => setConsentFor(mod)}>{consentLabel[entry.consent]}</Button>}
               <label className="check">
                 <input type="checkbox" checked={entry.enabled} aria-label={`Enable ${mod.name}`}
                   onChange={event => updateProfileMod(mod.id, { enabled: event.target.checked })} /> Enabled
@@ -172,11 +248,20 @@ export function ModsPrototypePage({ initial }: { initial: ModsState }) {
       {consentFor && <>
         <h2>Allow {consentFor.name} to run?</h2>
         <p>This mod contains native code ({consentFor.plugins.join(', ')}) that the runtime loads into the game process. It runs inside the runtime sandbox with access to this installation's saves and caches. VI Launcher does not review mods.</p>
-        <p className="mono">SHA-256 {consentFor.digest}</p>
-        <p>Your choice applies to this exact version only. Any change to its files asks again.</p>
+        <p className="mono">Version {consentFor.digest}</p>
+        {subject && <ul className="setting-list" aria-label="Code files">
+          {subject.codeFiles.map(file => <li key={file.path} className="flat-row compact">
+            <span className="mono">{file.path}</span>
+            <span className="mono">{file.machine === 0x8664 ? 'x64' : 'unknown machine'} · {file.sha256.slice(0, 16)}</span>
+          </li>)}
+        </ul>}
+        {subject?.declared
+          ? <p>Declared by the mod, not verified: {subject.declared.name}{subject.declared.version ? ` ${subject.declared.version}` : ''}{subject.declared.authors.length ? ` by ${subject.declared.authors.join(', ')}` : ''}{subject.declared.homepage ? ` · ${subject.declared.homepage}` : ''}.</p>
+          : <p>This mod has no vi-mod.json, so its author and version are unknown.</p>}
+        <p>Your choice applies to this exact version and this installation only. Any change to its files or its declared details asks again.</p>
         <div className="actions">
           <Button variant="outline" onClick={closeConsent} autoFocus>Cancel</Button>
-          <Button onClick={() => { updateProfileMod(consentFor.id, { consented: true }); closeConsent() }}>Allow this version</Button>
+          <Button onClick={() => { updateProfileMod(consentFor.id, { consent: 'granted' }); closeConsent() }}>Allow this version</Button>
         </div>
       </>}
     </dialog>
