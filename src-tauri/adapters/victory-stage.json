@@ -7,6 +7,7 @@
   "provenance": "lobomfz/VIctory-xmem · locally pinned stage build",
   "wrapper": "victory-xmem-runtime-97c995c/launch-final-t14.sh",
   "wrapperHash": "215846040dfa9bfc6a66ed0869680518d62fa99db8c64456fe03f5c737995411",
+  "launchRoot": { "home": "Games" },
   "binary": "victory-xmem-runtime-97c995c-fg/app-stage/victory-stage.exe",
   "binaryHash": "1c4138520d3e2a3f9701893187e0ba118cc1fe6989ad61d17217697da6fc745f",
   "cacheRoot": "victory-xmem-runtime-97c995c-fg/sets/t14/cache",

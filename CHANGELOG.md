@@ -6,6 +6,33 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Security
+
+- A wrapper launch now starts only the installation the launcher verified.
+  Wrappers run as a copy in the launcher's data folder, so a wrapper that
+  names a fixed folder, such as `$HOME/Games/cnf-eval/runtime`, started that
+  copy even when the verified installation was elsewhere, for example a
+  reviewed layout imported from another folder. The launcher verified and
+  backed up one installation while the wrapper ran another executable and
+  wrote other saves. Found during the 0.7 owner acceptance.
+  - Descriptors declare `launchRoot`: `"environment"` for a wrapper that
+    reads the new `VI_INSTALLATION_ROOT` variable, or `{"home": "<folder>"}`
+    for a wrapper that always starts one folder. Other installations are
+    refused before the wrapper runs. Bundled descriptors declare
+    `{"home": "Games"}`, reviewed with their pinned wrapper digests; a
+    reviewed descriptor without a declaration does not launch.
+  - User descriptors without `launchRoot` keep a text check that the wrapper
+    mentions `VI_INSTALLATION_ROOT` or the selected folder. It catches
+    configuration mistakes and is not a security guarantee.
+  - Descriptors can no longer set variables starting with `VI_`.
+
+### Fixed
+
+- A user or imported runtime whose launch wrapper changed after its
+  executable was accepted could not be accepted again: Play asked to accept
+  the current wrapper, but the Runtimes page offered no button. It now does.
+  Official runtimes still never accept a changed wrapper.
+
 ## [0.5.0-alpha.4] - 2026-12-12
 
 Security maintenance pre-release on top of alpha.3. No data, descriptor or UI

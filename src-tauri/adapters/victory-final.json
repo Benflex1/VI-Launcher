@@ -7,6 +7,7 @@
   "provenance": "lobomfz/VIctory-xmem · locally pinned final build",
   "wrapper": "victory-xmem-runtime-97c995c/launch-final-t14.sh",
   "wrapperHash": "215846040dfa9bfc6a66ed0869680518d62fa99db8c64456fe03f5c737995411",
+  "launchRoot": { "home": "Games" },
   "binary": "victory-xmem-runtime-97c995c-fg/app-exp/victory-exp.exe",
   "binaryHash": "3dbcd451a8061e809c83fdd0e4a36bb6a4d8ff4a3b79c6e1a50253368007392e",
   "cacheRoot": "victory-xmem-runtime-97c995c-fg/sets/t14/cache",

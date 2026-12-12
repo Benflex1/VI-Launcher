@@ -42,6 +42,15 @@ and remain open here until a beta release ships them.
   for unsafe paths, reserved environment variables and missing presets, and
   recognition never grants launch trust. A descriptor is still configuration,
   not a security boundary.
+- Launch wrappers run as a copy in the launcher's data folder and start the
+  installation their descriptor declares in `launchRoot`:
+  `"environment"` (the folder in `VI_INSTALLATION_ROOT`) or
+  `{"home": "<folder>"}` (always that folder below the home directory). The
+  bundled CNF and Victory runtimes declare `{"home": "Games"}`, so a reviewed
+  layout imported from any other folder is recognised but cannot be played.
+  For a user descriptor without `launchRoot`, the launcher only checks that
+  the wrapper text mentions `VI_INSTALLATION_ROOT` or the selected folder; this
+  catches configuration mistakes but does not prove what the wrapper does.
 - The launcher reads telemetry from the descriptor-declared `telemetryRoot`
   only. Values shown are runtime-reported, not authenticated.
 - Diagnostic reports omit runtime log lines and environment variables by

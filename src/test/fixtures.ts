@@ -47,6 +47,7 @@ export const runtime: Runtime = {
   origin: 'external',
   hashMismatch: false,
   accepted: false,
+  wrapperChanged: false,
   distribution: 'legacy',
   nativeInstall: null,
 }

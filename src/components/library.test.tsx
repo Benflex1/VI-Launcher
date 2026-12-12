@@ -11,6 +11,7 @@ function runtimesPage(overrides: {
   setup?: ReturnType<typeof makeSetup>
   select?: (id: string) => void
   importRuntime?: (folder: string, descriptor?: string) => void
+  accept?: (id: string) => void
 } = {}) {
   return <RuntimesPage
     setup={overrides.setup ?? makeSetup()}
@@ -19,7 +20,7 @@ function runtimesPage(overrides: {
     select={overrides.select ?? vi.fn()}
     rollback={vi.fn()}
     refresh={vi.fn()}
-    accept={vi.fn()}
+    accept={overrides.accept ?? vi.fn()}
     installation={vi.fn()}
     importRuntime={overrides.importRuntime ?? vi.fn()}
   />
@@ -135,5 +136,23 @@ describe('Destructive save confirmations', () => {
     expect(restore).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
     await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf', '100-fixture'))
+  })
+})
+
+describe('Integrity acceptance', () => {
+  it('offers acceptance for a changed wrapper under an accepted executable', async () => {
+    const accept = vi.fn()
+    const changed = {
+      ...runtime, trust: 'user' as const, hashMismatch: true, accepted: true, wrapperChanged: true,
+      launchIssue: 'The launch wrapper changed since it was reviewed.',
+    }
+    render(runtimesPage({ setup: makeSetup({ runtimes: [changed] }), accept }))
+    await userEvent.click(screen.getByRole('button', { name: 'Accept this build' }))
+    expect(accept).toHaveBeenCalledWith(runtime.id)
+  })
+
+  it('offers no acceptance when the accepted build is unchanged', () => {
+    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, accepted: true }] }) }))
+    expect(screen.queryByRole('button', { name: 'Accept this build' })).toBeNull()
   })
 })

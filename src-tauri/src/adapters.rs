@@ -38,6 +38,23 @@ pub struct GameDirArg {
     pub subpath: Option<String>,
 }
 
+/// Which installation a runtime's launch wrapper starts. It is part of the
+/// descriptor, so for a reviewed runtime it is reviewed together with the
+/// pinned wrapper digest: the declaration states what those exact bytes do.
+///
+/// In JSON this is `"launchRoot": "environment"` or
+/// `"launchRoot": {"home": "Games"}`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LaunchRoot {
+    /// The wrapper starts the installation named by `VI_INSTALLATION_ROOT`,
+    /// so it can start any installation of the runtime.
+    Environment,
+    /// The wrapper always starts the installation at this folder below the
+    /// home directory, whichever installation is selected.
+    Home(String),
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mode {
@@ -384,6 +401,10 @@ pub struct Adapter {
     /// value is the game build folder (containing the executable).
     #[serde(default)]
     pub game_dir_arg: Option<GameDirArg>,
+    /// Which installation the launch, recording and task wrappers start.
+    /// Required for reviewed runtimes; see [`LaunchRoot`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_root: Option<LaunchRoot>,
     /// Clean upstream native install/launch contract. Absent for legacy
     /// customized adapters, which stay on the reviewed-wrapper path.
     #[serde(default)]
@@ -449,6 +470,9 @@ pub struct RuntimeView<'a> {
     pub hash_mismatch: bool,
     /// The user accepted this exact executable digest.
     pub accepted: bool,
+    /// The launch wrapper changed since it was reviewed or accepted, and the
+    /// user may accept the current one for this installation.
+    pub wrapper_changed: bool,
 }
 
 pub fn hash_file(path: &Path) -> io::Result<String> {
@@ -501,6 +525,7 @@ pub fn dangerous_env(name: &str) -> bool {
         || upper.starts_with("PYTHON")
         || upper.starts_with("NODE_")
         || upper.starts_with("GIO_")
+        || upper.starts_with("VI_")
 }
 
 /// A descriptor path must stay inside its runtime root: relative, with only
@@ -578,6 +603,13 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
                 return Err(format!("descriptor has an unsafe path: {relative}"));
             }
         }
+    }
+    if let Some(LaunchRoot::Home(relative)) = &adapter.launch_root
+        && !safe_relative(relative)
+    {
+        return Err(format!(
+            "descriptor has an unsafe launchRoot folder: {relative:?}"
+        ));
     }
     for key in adapter.fixed_env.keys() {
         if dangerous_env(key) {
@@ -807,14 +839,7 @@ impl Adapter {
         root: &Path,
         acceptance: &crate::registry::Acceptance<'_>,
     ) -> Result<Vec<u8>, String> {
-        let path = root.join(&self.wrapper);
-        let file = crate::storage::regular_file(&path)
-            .map_err(|error| format!("Cannot read launch wrapper {}: {error}", self.wrapper))?;
-        let mut bytes = Vec::new();
-        file.take(128 * 1024)
-            .read_to_end(&mut bytes)
-            .map_err(|error| error.to_string())?;
-        let actual = format!("{:x}", Sha256::digest(&bytes));
+        let (bytes, actual) = self.read_wrapper(root)?;
         if actual == self.wrapper_hash {
             return Ok(bytes);
         }
@@ -826,6 +851,19 @@ impl Adapter {
              or open Runtime details and accept the current wrapper for this installation."
                 .to_owned(),
         )
+    }
+
+    /// The launch wrapper's bytes, as they would run, and their digest.
+    fn read_wrapper(&self, root: &Path) -> Result<(Vec<u8>, String), String> {
+        let path = root.join(&self.wrapper);
+        let file = crate::storage::regular_file(&path)
+            .map_err(|error| format!("Cannot read launch wrapper {}: {error}", self.wrapper))?;
+        let mut bytes = Vec::new();
+        file.take(128 * 1024)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        Ok((bytes, digest))
     }
 
     pub fn view(
@@ -848,6 +886,13 @@ impl Adapter {
         } else {
             self.wrapper_bytes(games, acceptance).err()
         };
+        // A readable wrapper that differs from both the pin and the accepted
+        // digest, where the user may accept wrapper changes.
+        let wrapper_changed = real
+            && acceptance.allow_wrapper_change
+            && self.read_wrapper(games).is_ok_and(|(_, digest)| {
+                digest != self.wrapper_hash && acceptance.wrapper_digest != Some(digest.as_str())
+            });
         let launch_issue = if !real {
             None
         } else if hash_mismatch && !accepted {
@@ -931,6 +976,7 @@ impl Adapter {
             required_files: &self.required_files,
             hash_mismatch,
             accepted,
+            wrapper_changed,
         }
     }
 }
@@ -1006,6 +1052,51 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launcher_environment_namespace_is_reserved() {
+        for name in [
+            "VI_INSTALLATION_ROOT",
+            "vi_installation_root",
+            "VI_MOD_MOUNT",
+            "VI_SESSION",
+        ] {
+            assert!(dangerous_env(name), "{name}");
+        }
+        assert!(!dangerous_env("LARP_FRAME_RATE"));
+    }
+
+    #[test]
+    fn launch_roots_parse_and_stay_below_home() {
+        let parse = |json: &str| serde_json::from_str::<LaunchRoot>(json).unwrap();
+        assert_eq!(parse(r#""environment""#), LaunchRoot::Environment);
+        assert_eq!(
+            parse(r#"{"home":"Games/cnf"}"#),
+            LaunchRoot::Home("Games/cnf".into())
+        );
+        let mut adapter = roster(false).remove(0);
+        adapter.wrapper_hash.clear();
+        adapter.binary_hash.clear();
+        for bad in ["/abs", "../up", "", "Games/../x"] {
+            adapter.launch_root = Some(LaunchRoot::Home(bad.into()));
+            let error = validate_user_descriptor(&adapter).unwrap_err();
+            assert!(error.contains("launchRoot"), "{bad}: {error}");
+        }
+        adapter.launch_root = Some(LaunchRoot::Home("Games/cnf-eval/runtime".into()));
+        assert!(validate_user_descriptor(&adapter).is_ok());
+    }
+
+    #[test]
+    fn every_reviewed_adapter_declares_its_launch_root() {
+        for adapter in roster(false) {
+            assert_eq!(
+                adapter.launch_root,
+                Some(LaunchRoot::Home("Games".into())),
+                "{}",
+                adapter.id
+            );
+        }
+    }
 
     #[test]
     fn only_retained_builds_are_registered_for_real_launches() {
@@ -1319,6 +1410,31 @@ mod tests {
             ..Default::default()
         };
         assert!(adapter.view(root.path(), &wrong).launch_issue.is_some());
+
+        // A wrapper changed under an accepted executable can be accepted
+        // again, but only where wrapper changes are allowed at all.
+        fs::write(&wrapper, b"#!/usr/bin/bash\nexit 1\n").unwrap();
+        let changed = format!("{:x}", Sha256::digest(fs::read(&wrapper).unwrap()));
+        let user = crate::registry::Acceptance {
+            exe_digest: Some(&actual),
+            wrapper_digest: None,
+            allow_wrapper_change: true,
+        };
+        let view = adapter.view(root.path(), &user);
+        assert!(view.accepted && view.wrapper_changed);
+        assert!(view.launch_issue.unwrap().contains("wrapper changed"));
+        let official = crate::registry::Acceptance {
+            allow_wrapper_change: false,
+            ..user
+        };
+        assert!(!adapter.view(root.path(), &official).wrapper_changed);
+        let accepted_again = crate::registry::Acceptance {
+            wrapper_digest: Some(&changed),
+            ..user
+        };
+        let view = adapter.view(root.path(), &accepted_again);
+        assert!(!view.wrapper_changed);
+        assert_eq!(view.launch_issue, None);
     }
 
     #[test]

@@ -3592,7 +3592,7 @@ mod tests {
         fs::write(
             external.join("wrap.sh"),
             format!(
-                "#!/bin/bash\nprintf ok > '{}'\nexit 0\n",
+                "#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" && test -f game.exe && printf ok > '{}'\nexit 0\n",
                 ran.to_str().unwrap()
             ),
         )
@@ -3634,6 +3634,64 @@ mod tests {
         fs::remove_file(&ran).unwrap();
         fs::write(external.join("game.exe"), b"MZ replaced").unwrap();
         assert!(state.launch(LaunchKind::Play).is_err());
+        assert!(state.active.is_none() && !ran.exists());
+    }
+
+    /// A wrapper runs as a copy in the launcher's data folder, so it starts
+    /// whichever installation it names. It must not start another copy than
+    /// the one whose executable and saves the launcher verified.
+    #[test]
+    fn a_wrapper_starts_only_the_installation_the_launcher_verified() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let ran = home.join("wrapper-ran");
+        fs::create_dir_all(home.join("Games")).unwrap();
+        let import = |state: &mut Engine, folder: &str, id: &str, launch_root, script: &str| {
+            let dir = home.join(folder);
+            write_import_fixture(&dir, id, id);
+            let path = dir.join("vi-runtime.json");
+            let mut manifest: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            manifest["launchRoot"] = launch_root;
+            fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+            fs::write(dir.join("wrap.sh"), script).unwrap();
+            let id = state.import_runtime(&dir, None).unwrap();
+            state.select(id.clone()).unwrap();
+            let adapter = state.adapter(&id).unwrap();
+            let digest = adapters::hash_file(&adapter.path(&adapter.binary)).unwrap();
+            let wrapper = adapters::hash_file(&adapter.path(&adapter.wrapper)).ok();
+            state.game_directory = adapter.root.clone();
+            state.registry.accept(&id, &digest, wrapper).unwrap();
+        };
+        let marker = format!("printf ok > '{}'", ran.display());
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+
+        // An undeclared wrapper that names another folder is refused.
+        import(
+            &mut state,
+            "fixed",
+            "fixed-runtime",
+            serde_json::Value::Null,
+            &format!("#!/bin/bash\ncd \"$HOME/Games\" && {marker}\n"),
+        );
+        let refused = state.launch(LaunchKind::Play).unwrap_err();
+        assert!(refused.contains("names a different folder"), "{refused}");
+        assert!(state.active.is_none() && !ran.exists());
+
+        // A declared folder is compared before the wrapper runs, whatever
+        // the wrapper's text says.
+        import(
+            &mut state,
+            "declared",
+            "declared-runtime",
+            serde_json::json!({"home": "Games"}),
+            &format!("#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" && {marker}\n"),
+        );
+        let refused = state.launch(LaunchKind::Play).unwrap_err();
+        assert!(
+            refused.contains("always starts the installation in"),
+            "{refused}"
+        );
         assert!(state.active.is_none() && !ran.exists());
     }
 
