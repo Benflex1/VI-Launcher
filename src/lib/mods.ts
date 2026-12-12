@@ -50,7 +50,7 @@ export type InstallationView = {
   installationId: string; runtimeId: string; name: string; version: string; root: string
   active: boolean; availability: Availability; supported: boolean; profiles: number
 }
-export type DetachedView = { installationId: string; runtimeId: string; profiles: string[]; enabledMods: number; consents: number }
+export type DetachedView = { installationId: string; runtimeId: string; profiles: string[]; enabledMods: number; consents: number; root: string | null }
 export type UsedBy = { installationId: string; profile: string; detached: boolean }
 export type VersionView = {
   digest: string; name: string; version: string | null; source: Source; importedAt: number; totalBytes: number

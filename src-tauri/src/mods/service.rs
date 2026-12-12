@@ -76,6 +76,9 @@ pub struct DetachedView {
     pub profiles: Vec<String>,
     pub enabled_mods: usize,
     pub consents: usize,
+    /// Where the launcher last found the installation, while it still has
+    /// a record (Runtimes → Missing installations); `None` once forgotten.
+    pub root: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -423,10 +426,7 @@ impl ModService {
                 document
                     .installations
                     .iter()
-                    .filter(|(id, entry)| {
-                        !attached.contains(id.as_str())
-                            && (!entry.profiles.is_empty() || !entry.consent.0.is_empty())
-                    })
+                    .filter(|(id, entry)| !attached.contains(id.as_str()) && keeps_state(entry))
                     .map(|(id, entry)| DetachedView {
                         installation_id: id.clone(),
                         runtime_id: InstallationId::parse(id)
@@ -440,6 +440,7 @@ impl ModService {
                             .filter(|m| m.enabled)
                             .count(),
                         consents: entry.consent.0.len(),
+                        root: None,
                     })
                     .collect()
             })
@@ -978,6 +979,13 @@ impl ModService {
     }
 }
 
+/// Whether an installation's entry holds anything the user would lose or
+/// that could apply again: profiles or code consent. The Mods page lists a
+/// detached installation exactly when this holds.
+fn keeps_state(entry: &crate::mods::profiles::InstallationProfiles) -> bool {
+    !entry.profiles.is_empty() || !entry.consent.0.is_empty()
+}
+
 fn plugins(record: &ModRecord) -> Vec<String> {
     record
         .files
@@ -987,9 +995,6 @@ fn plugins(record: &ModRecord) -> Vec<String> {
         .collect()
 }
 
-/// Mod management's response to runtime lifecycle changes
-/// (RUNTIME-MOD-CONTRACT §installation events), registered through
-/// `Engine::installation_events`.
 /// What a modded session would load: the live generation of the selected
 /// profile. Rollback deliberately makes an older generation live, so this is
 /// the deployment, not a fresh analysis of the profile. Nothing selected is
@@ -1014,14 +1019,45 @@ impl LaunchContribution for ModService {
     }
 }
 
+/// Why Forget of a missing installation is refused while it has profiles.
+pub const FORGET_HAS_PROFILES: &str = "Mod profiles still belong to this installation. Delete them under Profiles of missing installations on the Mods page, then forget it.";
+
+/// Mod management's response to runtime lifecycle changes
+/// (RUNTIME-MOD-CONTRACT §installation events), registered through
+/// `Engine::installation_events`.
 pub struct ModEvents {
     pub service: ModService,
 }
 
 impl InstallationEvents for ModEvents {
-    /// Mod state never blocks a lifecycle change: deployments live in
-    /// launcher data and vanilla play does not depend on them.
-    fn before_change(&self, _: &InstallationId, _: InstallationChange) -> Result<(), String> {
+    /// Mod state blocks only Forget. Deployments live in launcher data and
+    /// vanilla play does not depend on them, so activation, repair and
+    /// removal go ahead and leave the profiles detached.
+    ///
+    /// Forget removes the installation's identity, but installation ids are
+    /// derived from the folder, so importing that folder again would bring
+    /// back the same id. Profiles and code consent kept under it would then
+    /// apply to a copy nobody has accepted. So Forget is refused while
+    /// profiles remain, and the user deletes them on the Mods page first.
+    /// An unreadable profile document refuses too: it may hold them.
+    fn before_change(
+        &self,
+        installation: &InstallationId,
+        change: InstallationChange,
+    ) -> Result<(), String> {
+        if change != InstallationChange::Forget {
+            return Ok(());
+        }
+        let document = self.service.profiles().map_err(|error| {
+            format!("Mod profiles could not be read, so this installation is kept: {error}")
+        })?;
+        if document
+            .installations
+            .get(installation.as_str())
+            .is_some_and(keeps_state)
+        {
+            return Err(FORGET_HAS_PROFILES.into());
+        }
         Ok(())
     }
 
@@ -1036,12 +1072,19 @@ impl InstallationEvents for ModEvents {
         // Nothing is transferred in any of them. A relocation whose
         // executable is not known to be identical disarms the installation:
         // its mods are disabled and code consent is cleared.
-        if change
-            == (InstallationChange::Relocate {
+        match change {
+            InstallationChange::Relocate {
                 executable_identical: false,
-            })
-        {
-            let _ = self.service.runtime_changed(new);
+            } => {
+                let _ = self.service.runtime_changed(new);
+            }
+            // No profile is left (before_change checked), so any deployment
+            // still under the id is unreferenced and must not outlive it.
+            // Modded state is kept without an owner, like vanilla backups.
+            InstallationChange::Forget => {
+                let _ = self.service.deployments.undeploy_installation(new);
+            }
+            _ => {}
         }
     }
 }

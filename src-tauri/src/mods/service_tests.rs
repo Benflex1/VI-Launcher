@@ -780,6 +780,78 @@ fn deployed_fixture() -> (Fixture, [Target; 1], ModRecord, ModRecord) {
 }
 
 #[test]
+fn forget_is_refused_while_profiles_remain_and_reimport_starts_clean() {
+    let (f, targets, overlay, _) = deployed_fixture();
+    let events = ModEvents {
+        service: ModService::new(&f.data),
+    };
+    let a = InstallationId::parse(A).unwrap();
+    // Only Forget can be refused; the other changes leave profiles detached.
+    for change in [
+        InstallationChange::Activate,
+        InstallationChange::Repair,
+        InstallationChange::Remove,
+    ] {
+        events.before_change(&a, change).unwrap();
+    }
+    assert_eq!(
+        events.before_change(&a, InstallationChange::Forget),
+        Err(FORGET_HAS_PROFILES.to_string())
+    );
+
+    // An unreadable document may hold profiles: refused, bytes untouched.
+    let path = f.data.join(profiles::DOCUMENT);
+    let good = fs::read(&path).unwrap();
+    fs::write(&path, b"{ not json").unwrap();
+    assert!(
+        events
+            .before_change(&a, InstallationChange::Forget)
+            .is_err()
+    );
+    assert_eq!(fs::read(&path).unwrap(), b"{ not json");
+    fs::write(&path, &good).unwrap();
+
+    // Modded saves are user data and stay, like vanilla backups.
+    let modded_saves = f.data.join("mod-state").join(A).join("default");
+    fs::create_dir_all(&modded_saves).unwrap();
+    fs::write(modded_saves.join("slot.sav"), b"modded progress").unwrap();
+
+    // The installation goes missing; the user deletes its profiles first.
+    let none: [Target; 0] = [];
+    f.service.forget_detached(&none, A).unwrap();
+    events
+        .before_change(&a, InstallationChange::Forget)
+        .unwrap();
+    // A deployment left without a profile does not outlive the record.
+    let stale = f.data.join("mods/deploy").join(A).join("orphan");
+    fs::create_dir_all(&stale).unwrap();
+    events.after_change(&a, &a, InstallationChange::Forget);
+    assert!(!f.data.join("mods/deploy").join(A).exists());
+    assert_eq!(
+        fs::read(modded_saves.join("slot.sav")).unwrap(),
+        b"modded progress"
+    );
+
+    // Importing the same folder again derives the same id. Nothing from
+    // before applies to it: no profile, no selection, consent required.
+    let view = f.service.view(&targets, Some(A));
+    let profiles = view.profiles.unwrap();
+    assert!(profiles.profiles.is_empty());
+    assert!(profiles.selected.is_none());
+    assert_eq!(
+        f.service
+            .consent_request(&targets, A, &overlay.digest)
+            .unwrap()
+            .state,
+        ConsentState::Required
+    );
+    assert_eq!(
+        f.service.for_launch(&a).unwrap(),
+        crate::mod_contract::ModLaunch::Vanilla
+    );
+}
+
+#[test]
 fn malformed_or_newer_documents_are_kept_byte_for_byte_and_operations_fail_closed() {
     let (f, targets, overlay, hud) = deployed_fixture();
     let path = f.data.join(profiles::DOCUMENT);

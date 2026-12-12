@@ -45,6 +45,12 @@ Semantic Versioning once it reaches a public release.
   or consent; a relocated installation with a different executable has its
   mods disabled and consent cleared. Profiles of missing installations are
   kept until moved or deleted on request.
+- Forget of a missing installation is refused while it still has mod
+  profiles or code consent: installation IDs come from the folder, so a
+  later import of the same folder would otherwise inherit them. The Mods
+  page now names each missing installation's folder and says to delete its
+  profiles first. Deployments left under a forgotten installation are
+  removed; its modded saves are kept without an owner, like vanilla backups.
 - Dataset 4 adds `mod-profiles.json`; it never blocks migration or startup.
 - The Play page shows a Session field. Modded can be chosen only on a runtime
   whose contract supports mods and with a deployed mod profile, and the

@@ -80,11 +80,24 @@ async fn blocking<T: Send + 'static>(
 
 #[tauri::command]
 pub(crate) fn mods_state(app: State<'_, App>, installation: Option<String>) -> Result<ModsView> {
-    let (targets, service) = {
+    let (targets, service, missing) = {
         let state = engine(app.inner())?;
-        (targets(&state), ModService::new(&state.data))
+        (
+            targets(&state),
+            ModService::new(&state.data),
+            state.registry.detached(),
+        )
     };
-    Ok(service.view(&targets, installation.as_deref()))
+    let mut view = service.view(&targets, installation.as_deref());
+    // Name the folder of each detached installation the launcher still has
+    // a record of, as Runtimes → Missing installations does.
+    for item in &mut view.detached {
+        item.root = missing
+            .iter()
+            .find(|record| record.installation_id.as_str() == item.installation_id)
+            .map(|record| record.root.clone());
+    }
+    Ok(view)
 }
 
 #[tauri::command]

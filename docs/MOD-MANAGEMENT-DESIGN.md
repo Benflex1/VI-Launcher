@@ -359,8 +359,16 @@ and update chips.
 | Relocate, executable identical | Profiles stay attached under the kept ID. |
 | Relocate, executable changed or unknown | Mods disabled, consent cleared, deployments removed; the profile contents stay. |
 | Explicit "Move here" of detached profiles | Mods disabled, consent cleared, old deployments removed. |
+| Forget a missing installation | Refused while it has profiles or code consent; the Mods page shows them under its folder and deletes them on request. Afterwards any remaining deployment under the ID is removed and modded state is kept without an owner. |
 
 Enabled mods and consent never move to another installation silently.
+
+Forget is refused rather than cleaning up, because installation IDs are
+derived from the folder: importing the same folder again after a Forget
+yields the same ID, and profiles or consent kept under it would apply to a
+copy nobody has accepted since. When launches fall back from a missing
+selected installation to another one, the modded contribution is the
+fallback installation's own selection, never the missing one's.
 
 ## Modded state
 
@@ -435,7 +443,7 @@ the installation at a fixed sandbox path and does not cover this.
 | Mod service: views, preview and import, edits, consent grant and revoke, deploy, verify, rollback, undeploy, adopt and forget detached profiles, startup sweep; organize-only on unsupported installations; tampered content, changed consent, interrupted and disk-full operations; unreadable documents kept and fail closed; consent not reused after metadata or data changes | `mods::service` | 13 |
 | Synthetic Wine end-to-end acceptance (ignored by default) | `mods::service`, `qa/mod-e2e` | 1 |
 | IPC commands (lease-held, refused during a session) and missing-path errors | `mods::commands` | 1 |
-| Installation-change subscriber: no transfer on any change, disarm on a changed executable | `mods::service::ModEvents`, engine test in `main.rs` | 2 |
+| Installation-change subscriber: no transfer on any change, disarm on a changed executable, Forget refused while profiles or consent remain, a re-import of the same folder starts clean, a fallback installation never uses the missing one's selection | `mods::service::ModEvents`, engine tests in `main.rs` | 4 |
 | Mods page in navigation, on IPC | `src/components/mods.tsx` | 15 + 1 app test |
 | Play session field and modded launch call, gated on contract support and a deployed profile | `src/components/play.tsx`, `src/app.tsx` | 5 + 1 app test |
 | Registered launch contribution (selected live deployment, fail-closed) | `mods::service`, engine test in `main.rs` | 2 |

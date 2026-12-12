@@ -5734,6 +5734,75 @@ mod tests {
     }
 
     #[test]
+    fn mod_profiles_stay_with_their_installation_and_block_forget() {
+        use mod_contract::{LaunchContribution, ModLaunch};
+        use mods::service::{Edit, FORGET_HAS_PROFILES, ModService};
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (mut state, a, b) = two_installations(home);
+        state.select_installation("multi-runtime", &b.root).unwrap();
+        let service = ModService::new(&state.data);
+        // Selecting a profile needs mod support. Any reviewed contract
+        // stands in for it here; nothing is deployed or launched.
+        let reviewed = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == "cnf-v124-amd")
+            .unwrap();
+        let mut targets = mods::commands::targets(&state);
+        for target in &mut targets {
+            target.availability = mods::domain::Availability::Available {
+                contract: Box::new(mod_contract::tests::synthetic(&reviewed)),
+            };
+        }
+        let b_id = b.installation_id();
+        for edit in [
+            Edit::CreateProfile {
+                profile: "night".into(),
+                name: "Night".into(),
+            },
+            Edit::Select {
+                profile: Some("night".into()),
+            },
+        ] {
+            service.edit(&targets, b_id.as_str(), edit, 1).unwrap();
+        }
+        drop(state);
+
+        // B goes missing and launches fall back to A. A modded launch of A
+        // never picks up B's selected profile.
+        fs::rename(&b.root, home.join("moved-away")).unwrap();
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        assert_eq!(state.adapter("multi-runtime").unwrap().root, a.root);
+        assert_eq!(
+            service.for_launch(&a.installation_id()).unwrap(),
+            ModLaunch::Vanilla
+        );
+        let view = service.view(&mods::commands::targets(&state), None);
+        assert_eq!(view.detached.len(), 1);
+        assert_eq!(view.detached[0].installation_id, b_id.as_str());
+
+        // Forget is refused through the registered subscriber while B's
+        // profiles remain, and nothing changes.
+        let refused = state.forget_installation(&b_id).unwrap_err();
+        assert_eq!(refused.to_string(), FORGET_HAS_PROFILES);
+        assert_eq!(state.registry.detached().len(), 1);
+        assert_eq!(
+            service
+                .view(&mods::commands::targets(&state), None)
+                .detached
+                .len(),
+            1
+        );
+
+        // Deleting them on the Mods page lets Forget go ahead.
+        service
+            .forget_detached(&mods::commands::targets(&state), b_id.as_str())
+            .unwrap();
+        state.forget_installation(&b_id).unwrap();
+        assert!(state.registry.detached().is_empty());
+    }
+
+    #[test]
     fn a_missing_selected_installation_is_reported_not_silently_replaced() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();

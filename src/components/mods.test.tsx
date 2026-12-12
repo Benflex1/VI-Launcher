@@ -273,12 +273,13 @@ describe('Library and installation changes', () => {
     renderPage(makeView({
       installations: [{ ...makeView().installations[0], profiles: 0 }],
       profiles: { installationId: INSTALLATION, supported: false, selected: null, profiles: [] },
-      detached: [{ installationId: 'cnf-v124-amd.00000000000000b0', runtimeId: 'cnf-v124-amd', profiles: ['Old'], enabledMods: 2, consents: 1 }],
+      detached: [{ installationId: 'cnf-v124-amd.00000000000000b0', runtimeId: 'cnf-v124-amd', profiles: ['Old'], enabledMods: 2, consents: 1, root: '/srv/games/moved' }],
     }))
     const adopt = vi.spyOn(modsApi, 'adopt').mockResolvedValue(2)
     expect(await screen.findByText('Profiles of missing installations')).toBeInTheDocument()
     expect(screen.getByText(/never deleted automatically/)).toBeInTheDocument()
-    expect(screen.getByText(/2 enabled mods · 1 code consent/)).toBeInTheDocument()
+    expect(screen.getByText(/^\/srv\/games\/moved · 1 profile · 2 enabled mods · 1 code consent/)).toBeInTheDocument()
+    expect(screen.getByText(/delete its profiles here first/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Move here' }))
     const dialog = await screen.findByRole('dialog')
     expect(within(dialog).getByText(/Every mod in them is disabled and all code consent is cleared/)).toBeInTheDocument()
