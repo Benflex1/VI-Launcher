@@ -12,6 +12,7 @@ mod capabilities;
 mod contract;
 mod coordination;
 mod data_migration;
+mod descriptor_check;
 mod execution;
 mod folders;
 mod gpu;
@@ -3461,6 +3462,7 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Some("--mock-smoke") => return run_mock_smoke(),
+        Some("--validate-descriptor") => return descriptor_check::run(args),
         Some("--import-legacy") => {
             let source = args
                 .next()

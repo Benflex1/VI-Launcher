@@ -1,0 +1,111 @@
+# Runtime descriptors and the validator
+
+A runtime descriptor (`vi-runtime.json`) tells VI Launcher how to launch a
+runtime installation you already have. This page covers the fields the launcher
+reads, the rules it enforces, how to check a descriptor before importing it, and
+what a descriptor can never do.
+
+## Check a descriptor
+
+```bash
+vi-launcher --validate-descriptor path/to/vi-runtime.json          # readable report
+vi-launcher --validate-descriptor path/to/vi-runtime.json --json   # machine-readable
+```
+
+From a source checkout, run:
+
+```bash
+cargo run --manifest-path src-tauri/Cargo.toml -- --validate-descriptor <file>
+```
+
+The validator:
+
+- reads only the file you name;
+- does not touch launcher data, runtime folders or the network;
+- applies exactly the rules used by import and discovery. A test keeps the two
+  in agreement over every fixture.
+
+The exit status is 0 for a valid descriptor and 1 otherwise. Findings come in
+three levels:
+
+| Level | Meaning |
+| --- | --- |
+| `error` | The launcher refuses the descriptor. |
+| `warning` | Accepted, but probably not what you want. |
+| `note` | How the launcher will treat it. |
+
+Synthetic examples of every outcome are in
+[`src-tauri/fixtures/descriptors/`](../src-tauri/fixtures/descriptors/README.md).
+
+## Trust: what a descriptor cannot do
+
+The launcher decides where a descriptor came from. A descriptor cannot declare
+it. A descriptor you import is **user-supplied**, and one carried over from an
+earlier setup is **imported**. Neither can:
+
+- become **reviewed**. Only descriptors bundled with the launcher are reviewed.
+  Copying a reviewed descriptor's ID gives a warning and no trust.
+- qualify for **managed installation**. Only bundled reviewed descriptors can
+  pin release archives (`nativeInstall.archives`). Managed installation is
+  disabled in this release in any case.
+- declare **mod support**. Mod capability comes only from compiled-in,
+  reviewed contracts (see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)).
+  No descriptor field enables it.
+- skip **integrity checks**. Without a pinned `wrapperHash` or `binaryHash`,
+  you are asked to accept the executable digest before the first launch.
+  Acceptance belongs to that one installation. It is not shared with other
+  installations of the same runtime, and it does not survive a changed
+  executable.
+
+## Required fields
+
+| Field | Meaning |
+| --- | --- |
+| `version` | Manifest schema. `2` is current. `1` is accepted and filled with schema-2 defaults. |
+| `id` | Lowercase letters, digits, `.`, `-`, `_`. It must start with a letter or digit. |
+| `family` | `Cnf` or `Victory`. Selects the launch profile and telemetry defaults. |
+| `name`, `revision`, `provenance` | Shown in the UI. `provenance` should say where the build came from. |
+| `wrapper`, `wrapperHash` | Launch script, relative to the installation, and an optional SHA-256 pin (empty string for none). |
+| `binary`, `binaryHash` | Runtime executable and an optional SHA-256 pin. |
+| `cacheRoot`, `cacheCompatibility` | Shader cache folder and the key that decides whether caches can be shared. |
+| `profile`, `savePath` | Save profile name and its folder, relative to the installation. |
+| `modes`, `presets`, `options` | Graphics modes, named presets and launch options. A `Recommended` or `Balanced` preset is required. |
+| `marker`, `rayTracing`, `shaderSet`, `recording`, `benchmark`, `shaderPreparation`, `updateReview` | Optional feature blocks. Use `null` when absent. |
+
+Unknown fields are an error, so a typo is not silently ignored. Optional fields
+include:
+
+- `upstream`, a project URL shown to the user and never fetched automatically;
+- `fixedEnv`;
+- `requiredFiles`;
+- `requires`;
+- `conflictProcesses`;
+- `nativeInstall`.
+
+## Rules
+
+- **Paths** stay inside the installation. That covers every path field,
+  including `nativeInstall` paths. Each must be relative and contain only
+  normal components: no leading `/` and no `..`.
+- **Environment.** `fixedEnv` and option variables cannot set launcher- or
+  loader-affecting variables:
+  - `PATH`, `HOME`, `SHELL`, `BASH_ENV`, `ENV`;
+  - display and session variables;
+  - `XDG_*` directories;
+  - `SSL_CERT_*`;
+  - anything starting with `LD_`, `DYLD_`, `BASH_FUNC_`, `PYTHON`, `NODE_` or
+    `GIO_`.
+- **Size.** At most 2 MiB.
+- **Archive pins.** `nativeInstall.archives` maps an exact release asset file
+  name to a 64-character SHA-256. This archive pin is separate from the
+  executable pin (`binaryHash`), which is checked after extraction. Both are
+  ignored outside bundled reviewed descriptors.
+
+## Where descriptors live
+
+- `~/.config/vi-launcher/runtimes/*.json` holds user-supplied descriptors.
+- `runtimes/legacy/*.json` holds imported ones.
+- Importing a folder copies its `vi-runtime.json` there. A different descriptor
+  with the same ID is refused.
+- Invalid files in these folders are skipped at startup. One bad file never
+  blocks the launcher.
