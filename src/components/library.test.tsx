@@ -90,6 +90,27 @@ describe('Compatibility catalogue and missing installations', () => {
     expect(await screen.findByText(/accept it again before launching/)).toBeInTheDocument()
     expect(refresh).toHaveBeenCalled()
   })
+
+  it('keeps the relocation result once the last missing installation is resolved', async () => {
+    vi.spyOn(api, 'relocateInstallation').mockResolvedValue(true)
+    const installations = [
+      { installationId: `${runtime.id}.00000000000000aa`, runtimeId: runtime.id, version: '1', root: '/srv/games/moved', origin: 'external' as const, source: 'reviewed' as const, active: true },
+    ]
+    const before = makeSetup({
+      installations,
+      detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', origin: 'external', backups: 0, accepted: true }],
+    })
+    const after = makeSetup({ installations, detached: [] })
+    const page = (setup: typeof before, refresh: () => void) => <RuntimesPage setup={setup} pending={false} active={false}
+      select={vi.fn()} rollback={vi.fn()} refresh={refresh} accept={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />
+    const view = render(page(before, () => view.rerender(page(after, vi.fn()))))
+
+    await userEvent.selectOptions(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')
+    await userEvent.click(screen.getByRole('button', { name: 'Relocate' }))
+
+    await waitFor(() => expect(screen.queryByText('Missing installations')).not.toBeInTheDocument())
+    expect(screen.getByText(/executable acceptance were kept/)).toBeInTheDocument()
+  })
 })
 
 describe('Updates developer-only visibility', () => {

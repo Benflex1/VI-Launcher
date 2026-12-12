@@ -14,6 +14,9 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
 }) {
   const [folder, setFolder] = useState('')
   const [descriptor, setDescriptor] = useState('')
+  // Kept here, not in the panel: a successful relocation usually resolves the
+  // last missing installation, which unmounts the panel on refresh.
+  const [relocation, setRelocation] = useState<{ text: string; error: boolean } | null>(null)
   return <>
     <Header title="Runtimes" description={`Adapter interface v${setup.version}`} actions={<>
       <Button variant="outline" disabled={pending || active || !setup.prefs.previous} onClick={rollback}><RotateCcw /> Roll back selection</Button>
@@ -90,7 +93,9 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
         </article>
       })}
     </div>
-    {setup.detached.length > 0 && <DetachedPanel setup={setup} pending={pending || active} refresh={refresh} />}
+    {relocation && setup.detached.length === 0 && <Notice error={relocation.error}>{relocation.text}</Notice>}
+    {setup.detached.length > 0 && <DetachedPanel setup={setup} pending={pending || active} refresh={refresh}
+      message={relocation} setMessage={setRelocation} />}
   </>
 }
 
@@ -99,9 +104,12 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
  * and acceptance are kept. If the folder was moved, the user can attach the
  * record to the installation now found elsewhere; the launcher verifies it.
  */
-function DetachedPanel({ setup, pending, refresh }: { setup: Setup; pending: boolean; refresh: () => void }) {
+function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
+  setup: Setup; pending: boolean; refresh: () => void
+  message: { text: string; error: boolean } | null
+  setMessage: (message: { text: string; error: boolean } | null) => void
+}) {
   const [targets, setTargets] = useState<Record<string, string>>({})
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
   const relocate = async (detached: string) => {
     const current = targets[detached]
     if (!current) return
