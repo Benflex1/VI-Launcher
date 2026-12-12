@@ -269,8 +269,10 @@ tree or prefix is ever written.
 
 ## Vanilla / modded session selection (M03, M06)
 
-- Play shows a session-type control per installation: **Vanilla** (default)
-  or the selected mod profile.
+- The Mods page holds the session type per installation: **Vanilla**
+  (default) or a mod profile. Choosing a profile is refused unless the
+  installation supports mods, so on every current runtime only Vanilla can be
+  chosen. A Play-page control follows with S7.
 - Vanilla: today's launch path, unchanged.
 - Modded: requires (a) a mods capability for the installation, (b) a
   deployable plan, (c) consent for every enabled plugin digest, (d) a
@@ -295,25 +297,58 @@ These are requests, not changes made by this branch.
 | S7 | **Launch extension** | Modded Play | `LaunchContext` gains an optional, reviewed "extra read-only bind" handed only to the S3 wrapper (never a free-form env/arg). |
 | S8 | **Migration slot** | `mod-profiles.json` | Agreement on adding the document to `data_migration::DOCUMENTS` and the dataset version bump ordering relative to C-series changes. |
 
-## UI (M06)
+## UI (M06, implemented)
 
-`src/components/mods-prototype.tsx` is a mocked prototype (not in navigation)
-following the existing page anatomy: `Header` with actions, `panel` sections,
-`setting-row`/`facts`, `Notice` for warnings, `confirm-dialog` for consent.
-Sections:
+`src/components/mods.tsx` is in the navigation (Alt+4) and talks to the mod
+service over IPC (`src/lib/mods.ts`); there is no mock data. It follows the
+existing page anatomy (`Header`, `panel` sections, `setting-row`, `Notice`,
+`confirm-dialog`) and sections:
 
-1. Installation and session type (Vanilla / profile), capability status.
-2. Profile selector with mod list: name, declared version, digest (short),
-   compatibility badge (Declared / Unknown / Incompatible), enabled toggle,
-   consent state.
-3. Issues: conflicts with "choose winner", missing dependencies, declared
-   incompatibilities, structural problems.
-4. Effective load order (read-only, explained).
-5. Library: import folder/archive (preview before adding), update, uninstall.
-6. Recovery: current/previous generation, roll back, return to vanilla.
+1. Installation picker and availability. Unsupported installations show why
+   (from the shared `ModSupport`), what still works (import, profiles,
+   conflicts, load order) and that mods are never deployed or loaded and
+   vanilla play is unaffected, marked **Organize only**.
+2. Profiles of missing installations: kept unchanged, moved here only on
+   request (mods disabled, consent cleared) or deleted after confirmation.
+3. Import preview: files with their class, problems that block import, the
+   mod ID (editable without `vi-mod.json`), existing and other versions.
+4. Profiles: session type, create, rename, delete; each mod with version,
+   declared compatibility, plugins, consent state, update, enable and remove.
+5. Conflicts and compatibility, with an explicit winner per collision.
+6. Effective load order (read-only, explained).
+7. Deployment and recovery: live and previous generation, verify, roll back
+   and remove; Deploy is disabled with the reason when unsupported.
+8. Library: folder or archive import, versions with their users, use a
+   version, and uninstall (only when nothing uses it, after confirmation).
 
-Runtimes without the capability show one `Notice` ("This runtime does not
-support mods") and the library only.
+Every change is refused while a session runs, and the controls are disabled.
+The page was checked in the packaged release build under Xvfb with a synthetic
+user runtime and synthetic plugin packages, and the real `App` was rendered in
+headless Chromium from 740 to 2560 px wide, with and without the live-session
+and update chips.
+
+## Installation changes (implemented)
+
+`mods::service::ModEvents` is registered in `Engine::installation_events`.
+
+| Change | Mod management |
+| --- | --- |
+| Activate (switch installation) | Nothing moves; each installation keeps its own profiles, consent and deployments. |
+| Repair | Nothing changes; the reviewed contract and identity stay. |
+| Remove | Profiles stay, shown as detached and read-only, until moved or deleted on request. |
+| Relocate, executable identical | Profiles stay attached under the kept ID. |
+| Relocate, executable changed or unknown | Mods disabled, consent cleared, deployments removed; the profile contents stay. |
+| Explicit "Move here" of detached profiles | Mods disabled, consent cleared, old deployments removed. |
+
+Enabled mods and consent never move to another installation silently.
+
+## Modded state
+
+A modded session gets `<data>/mod-state/<installation-id>/<mod profile>`
+(`Deployments::state_base`), resolved by `ModLaunch::authorize` against the
+contract's `ModdedState` declaration: one directory per declared slot (saves,
+caches, Wine prefix and so on), never the vanilla save path, and a separate
+save-backup profile. No runtime declares it yet.
 
 ## Implementation status
 
@@ -324,15 +359,19 @@ support mods") and the library only.
 | File classification, x64 PE32+ inspection, package scan (no links/special files, limits, per-file SHA-256) | `mods::domain` | 7 |
 | Content digest, ID derivation, wrapper-folder unwrapping, case-variant folder and file-versus-folder detection | `mods::domain` | 3 |
 | Content-addressed library on the shared `StagingArea`: folder and archive (shared extractor) preview, preview-bound import, isolated read-only copy, dedupe, update detection, verification, reference-checked removal, startup sweep | `mods::library` | 10 |
-| Dataset 4: `mod-profiles.json` joins the migration set; 3→4 keeps it byte for byte, interrupted runs restore it, newer or malformed documents block migration unchanged | `data_migration` | 3 |
+| Dataset 4: `mod-profiles.json` joins the migration set; 3→4 keeps it byte for byte, interrupted runs restore it, newer or malformed documents never block migration or startup; direct upgrade from the dataset-3 release fixture and a 2→3→4 chain | `data_migration` | 5 |
 | Transactional deployment generations on the shared `TransactionStore`: sealed isolated copies, pointer swap, keep-two pruning, verification, rollback and roll-forward, undeploy, injected-failure rollback, crash recovery, deployment references, `ModLaunch` contribution checked by `ModLaunch::authorize` | `mods::deploy` | 5 |
 | Digest-bound consent with metadata-sensitive identity and revocation | `mods::consent` | 4 |
 | `mod-profiles.json` v1 model: per-installation profiles, vanilla default, add/update/enable/remove, resolutions, detached status, explicit relocation, modded state slots, strict persistence | `mods::profiles` | 6 |
 | Conflict, dependency, incompatibility, consent, structural, folder-case, duplicate, missing-version and load-order analysis | `mods::plan` | 10 |
-| Mocked Mods page with import preview, consent dialog listing code files, consent-changed state, detached-profile notice and new issue kinds (not in navigation, no IPC) | `src/components/mods-prototype.tsx` | 13 |
+| Mod service: views, preview and import, edits, consent grant and revoke, deploy, verify, rollback, undeploy, adopt and forget detached profiles, startup sweep; organize-only on unsupported installations; tampered content, changed consent, interrupted and disk-full operations | `mods::service` | 9 |
+| IPC commands (lease-held, refused during a session) and missing-path errors | `mods::commands` | 1 |
+| Installation-change subscriber: no transfer on any change, disarm on a changed executable | `mods::service::ModEvents`, engine test in `main.rs` | 2 |
+| Mods page in navigation, on IPC | `src/components/mods.tsx` | 14 + 1 app test |
 
-The module is declared in `main.rs` with `allow(dead_code)` outside tests.
-Not implemented yet, by design: IPC, navigation and launch integration.
+Not implemented, by design: modded launch. `ModLaunch` is produced and
+authorized, but sessions never receive it until S3, S7 and a reviewed,
+verified `ModContract` exist.
 
 ## Shared dependencies (Phase 2)
 
@@ -343,11 +382,12 @@ Not implemented yet, by design: IPC, navigation and launch integration.
 | `archive::extract` (`Policy::MOD`), `cancel::CancelToken` | **Used** for archive import. |
 | `staging` (`StagingArea`, `move_noreplace`, `remove_tree`, `ensure_free_space`) | **Used** by the library and deployments; the private helpers were removed. |
 | `transaction::TransactionStore` | **Used** for deployment generations, rollback, undeploy and recovery. |
-| `ModLaunch` / `authorize` | **Produced** by `Deployments::launch`; authorization refuses today (no reviewed contract). Not wired into sessions. |
+| `ModLaunch` / `authorize` | **Produced** by `Deployments::launch` with the mod profile and authorized against `<data>/mod-state`; authorization refuses today (no reviewed contract). Not wired into sessions. |
 | `PathPolicy` | Not needed by deployment: generations live in launcher data, never in the runtime tree. Needed by M07 only for the reviewed mount. |
-| `Engine::exclusive()` | Required by every mod mutation; wired with IPC in M06. |
-| Dataset migration v4 | **Done** on top of the lifecycle's v3 (`bf5d2fc`): `mod-profiles.json` is in `DOCUMENTS` and `ADDED_DOCUMENTS`, validated strictly, backed up and recovered. |
-| `InstallationEvents` | Implemented with IPC (M06); deployments live in launcher data, so no lifecycle change is refused for them. |
+| `Engine::exclusive()` | **Used** by every mod IPC mutation, which is also refused during a session. |
+| Dataset migration v4 | **Done** on top of the lifecycle's v3: `mod-profiles.json` is in `DOCUMENTS` and `ADDED_DOCUMENTS`, backed up and recovered, and never validated by migration. |
+| `InstallationEvents` | **Used**: `ModEvents` is registered in `Engine::installation_events`; deployments live in launcher data, so no lifecycle change is refused for them. |
+| Transaction journal gate | **Inherited**: deployments use the shared `TransactionStore`, whose `begin()` refuses while any journal is unresolved. |
 
 ## Execution plan M02–M07 (after the checkpoint)
 
