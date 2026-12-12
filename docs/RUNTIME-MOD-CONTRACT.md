@@ -141,8 +141,12 @@ pub struct ModdedLaunch { wrapper, wrapper_hash, mount: SandboxMount, state: Mod
 pub struct ModContract {
     adapter_id, family, release, binary_hash, reviewed_wrapper_hash, revision,
     mechanism, formats, architecture, load_order, asi_hosts, modded: ModdedLaunch,
-    requires_consent, review,
+    protected_inputs: Vec<ProtectedInput>, requires_consent, review,
 }
+pub enum InputKind { File, Tree }
+pub struct ProtectedInput { kind: InputKind, path, files, digest }  // relative to the installation
+impl ProtectedInput { pub fn verify(&self, root: &Path) -> Result<(), String>; }
+pub fn protected_inputs_digest(inputs: &[ProtectedInput]) -> String;
 impl ModContract {
     pub fn key(&self) -> String;  // "<adapter>@<revision>"
     pub fn validate(&self, adapter: &Adapter) -> Result<(), String>;
@@ -150,11 +154,12 @@ impl ModContract {
 
 /// Exact record of a successful real-runtime acceptance of one revision.
 pub struct ContractVerification {
-    adapter_id, release, binary_hash, wrapper_hash, modded_wrapper_hash, revision, acceptance,
+    adapter_id, release, binary_hash, wrapper_hash, modded_wrapper_hash,
+    protected_inputs /* protected_inputs_digest */, revision, acceptance,
 }
 pub fn verified_contracts() -> Vec<ContractVerification>;  // empty today
 pub fn reviewed_contracts() -> Vec<ModContract>;           // empty today
-pub fn candidate_contracts() -> Vec<ModContract>;          // cnf-v124-amd@2
+pub fn candidate_contracts() -> Vec<ModContract>;          // cnf-v124-amd@3
 pub fn registered_contracts() -> Vec<ModContract>;         // reviewed + candidates
 
 pub struct ModPolicy { pub verified: Vec<ContractVerification>, pub candidate: Option<String> }
@@ -197,6 +202,48 @@ pub enum ModUnavailable { WrapperMismatch, ExecutableMismatch, NotReviewed, NotV
 - `AuthorizedModLaunch.binary_hash`: right before spawning, a modded session
   requires the executable to hash to the contract's digest. The vanilla
   fallback to a user-accepted executable does not apply.
+- **Protected runtime inputs** (revision 3 of `cnf-v124-amd`). The contract
+  also pins every other runtime-local file its modded wrapper binds into the
+  sandbox. Each one is either a file, pinned by its SHA-256, or a tree, pinned
+  by `adapters::shader_digest` (the same digest the descriptor's `shaderSet`
+  uses: file count, every relative path, size and byte). Links and special
+  files are refused, and so is a link anywhere on the path below the
+  installation root. Right before a modded spawn, after the executable check,
+  the session builder verifies each input
+  (`AuthorizedModLaunch.protected_inputs`). An input that is missing, linked,
+  changed, or a tree with a file added or removed, refuses the session before
+  the wrapper runs. Vanilla sessions do not use the list.
+  `ContractVerification.protected_inputs` binds `protected_inputs_digest` of
+  the list in order, so a verification record covers exactly the reviewed
+  inputs. `qa/mod-acceptance/protected-inputs.py` reproduces the values from
+  an installation.
+
+  For `cnf-v124-amd@3` the list holds:
+  - the shader-replace tree (equal to the descriptor's `shaderSet`);
+  - the VIctory `d3d12`, `d3d12core`, `dxgi` and `d3dcompiler_47` DLLs;
+  - the `dxc` tree;
+  - the `mesa-inst` tree (RADV and its ICD and drirc files);
+  - the three FidelityFX DLLs (the wrapper also checks these itself).
+
+  The check closes the window up to the start of the wrapper. A process that
+  can write the installation while the session starts could still swap a file
+  between the check and the bind. That is the same boundary as for the
+  executable, and it is outside this contract's threat model: changed or
+  missing files.
+- **System trust dependencies.** Not pinned by the contract, and trusted as
+  part of the host system:
+  - Proton CachyOS SLR at
+    `/usr/share/steam/compatibilitytools.d/proton-cachyos-slr`, bound
+    read-only;
+  - the host's `/usr`, bound read-only. This covers glibc, the Vulkan loader,
+    the Wayland and PulseAudio client libraries, `bash` and `udevadm`;
+  - `/etc/ld.so.cache`, `nsswitch.conf`, `fonts` and `os-release`;
+  - bubblewrap and `systemd-run` on the host.
+
+  They come from the distribution's package manager, which verifies them
+  (`pacman -Qkk`). Acceptance records the tested versions; see the current
+  acceptance record. A different version is not refused, so a regression
+  after a system update is a compatibility issue, not an integrity one.
 
 ### Modded mutable state
 

@@ -377,7 +377,7 @@ A modded session gets `<data>/mod-state/<installation-id>/<mod profile>`
 contract's `ModdedState` declaration: one directory per declared slot (saves,
 caches, Wine prefix and so on), never the vanilla save path, and a separate
 save-backup profile. Only the unverified acceptance candidate
-`cnf-v124-amd@2` declares one (seven slots, see below).
+`cnf-v124-amd@3` declares one (seven slots, see below).
 
 ## Acceptance (M07)
 
@@ -433,8 +433,11 @@ the installation at a fixed sandbox path and does not cover this.
 
 **Result:** run on `0.8.0-dev.4` against `cnf-v124-amd@2`. Cases 0–11 pass and the
 production manifests match; see
-[v0.8.0-dev.4-m07-acceptance.md](v0.8.0-dev.4-m07-acceptance.md), which also
-proposes the `ContractVerification` for review. The contract stays a
+[v0.8.0-dev.4-m07-acceptance.md](v0.8.0-dev.4-m07-acceptance.md). The owner
+approved that functional acceptance, including its deviations. Revision 3 adds
+only the protected runtime inputs (note f). It gets a focused regression
+acceptance on `0.8.0-dev.5` (R1–R6 in `qa/mod-acceptance/README.md`), and
+the `ContractVerification` is proposed for revision 3. The contract stays a
 candidate until that record is approved.
 
 Runs jointly with the runtime lifecycle session, with the owner at the
@@ -463,12 +466,13 @@ locks are free.
    launcher's CNF memory watchdog and its stop handling. Modded sessions
    therefore show no live telemetry, which is accepted as a limitation.
    Revision 2 passed an independent byte review as an acceptance candidate
-   ([MOD-WRAPPER-REVIEW.md](MOD-WRAPPER-REVIEW.md)). That review's note f
-   (installation inputs that are not hash-pinned) is settled before the
-   contract is proposed as verified.
-3. The candidate contract `cnf-v124-amd@2` (`candidate_contracts()`), bound
+   ([MOD-WRAPPER-REVIEW.md](MOD-WRAPPER-REVIEW.md)). The owner accepted
+   notes c–e. Contract revision 3 resolves note f by pinning the
+   runtime-local inputs (protected inputs, see
+   [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)).
+3. The candidate contract `cnf-v124-amd@3` (`candidate_contracts()`), bound
    to release `1.2.4-amd`, the executable digest, the vanilla and modded
-   wrapper digests and revision 2. It is registered in every build but
+   wrapper digests, the protected inputs and revision 3. It is registered in every build but
    available only under the candidate gate below, and always reported as
    "Mod acceptance candidate · Not verified". A modded session starts only
    the exact executable the contract names, with no fallback to a build the
@@ -503,8 +507,8 @@ after, and the two must be identical.
 
 Only when every case passes, and the before and after production manifests
 match, is an acceptance record written. A `ContractVerification` for exactly
-`cnf-v124-amd@2` (adapter, release, executable digest, vanilla and modded
-wrapper digests, revision) is then proposed for review in
+the accepted revision (adapter, release, executable digest, vanilla and
+modded wrapper digests, protected inputs, revision) is then proposed for review in
 `verified_contracts()`, and the contract moves to `reviewed_contracts()`.
 Any change to the contract or the modded wrapper is a new revision and needs
 its own acceptance.
@@ -533,6 +537,14 @@ record exists (`installations::containing`, agreed with PR #3). Restore was
 already safe: the profile name differs from vanilla, so a modded backup is
 refused for vanilla saves.
 
+**Accepted limitations, tracked for v0.9** (owner decision, 2026-12-13):
+- modded sessions show no live telemetry in the launcher;
+- a backup of modded saves cannot be restored from the Saves page;
+- an executable acceptance cannot be withdrawn, so a moved copy that was
+  accepted before relocating blocks the relocation;
+- modded sessions compile their own pipeline and shader caches, separate from
+  vanilla.
+
 ## Implementation status
 
 | Item | Location | Tests |
@@ -557,7 +569,7 @@ refused for vanilla saves.
 
 Disabled, by design: modded launch in production. The whole path is wired
 (S7 session builder, registered contribution, Play field). The candidate
-contract `cnf-v124-amd@2` and its S3 wrapper are prepared for internal
+contract `cnf-v124-amd@3` and its S3 wrapper are prepared for internal
 acceptance only, behind the candidate gate. Production needs an exact
 acceptance record in `verified_contracts()`, which comes only after
 real-runtime acceptance and review.

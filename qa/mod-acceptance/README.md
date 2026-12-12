@@ -1,7 +1,7 @@
 # Real-runtime mod acceptance (M07), CNF v1.2.4-amd
 
 A focused, interactive session that runs the candidate mod contract
-`cnf-v124-amd@2` on a lawful CNF v1.2.4-amd runtime with a self-built
+`cnf-v124-amd@3` on a lawful CNF v1.2.4-amd runtime with a self-built
 harmless plugin and disposable state. It is the acceptance in
 [docs/MOD-MANAGEMENT-DESIGN.md](../../docs/MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan),
 run jointly with the runtime lifecycle owner and with the owner at the machine
@@ -10,7 +10,7 @@ for Play.
 The candidate is **not verified**. Attesting the acceptance build does not
 verify it either. Production builds never offer it: the contract is
 available only in a `-dev` launcher version started with
-`VI_LAUNCHER_DEV=1` and `VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@2`. The UI
+`VI_LAUNCHER_DEV=1` and `VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@3`. The UI
 labels it "Mod acceptance candidate · Not verified". The launcher also logs
 one line at start-up and names it in diagnostic reports.
 
@@ -23,6 +23,7 @@ one line at start-up and names it in diagnostic reports.
 | `start.sh` | Starts the acceptance build as a transient user service with an isolated `HOME` and XDG directories. It sets the candidate opt-in for that service only. |
 | `manifest.sh` | Writes a read-only SHA-256 manifest of production launcher data, the real CNF save profiles and the vanilla pins. |
 | `evidence.sh` | Run after each case. It records evidence and prints automated verdicts: process and scope cleanup (it waits up to 30 s), the CNF lock, plugin output only in modded state, no plugin file in an installation tree, and what changed since the previous case in deployments, modded saves, each installation's vanilla saves and the pins. |
+| `protected-inputs.py` | Prints the contract's protected runtime inputs (file SHA-256s and tree digests, as the launcher computes them) for an installation, to check the pinned values independently. |
 | `finish.sh` | Stops the launcher, runs a final `evidence.sh`, and compares the production fingerprint with the one taken before. |
 
 ## Prerequisites
@@ -45,7 +46,7 @@ Set up (the agent runs this part):
 export VI_ACCEPT=~/.cache/vi-accept/m07          # must not exist yet, or be empty
 qa/mod-acceptance/manifest.sh > "$VI_ACCEPT.before.sha"
 qa/mod-acceptance/prepare.sh
-qa/mod-acceptance/start.sh vi-m07 <path>/vi-launcher-0.8.0-dev.3-x86_64.AppImage
+qa/mod-acceptance/start.sh vi-m07 <path>/vi-launcher-0.8.0-dev.5-x86_64.AppImage
 ```
 
 Then go through the cases in order. **You** carry out the launcher and game
@@ -56,7 +57,7 @@ summary.
 
 | # | You do | Pass when (you see) | Pass when (summary) |
 | --- | --- | --- | --- |
-| 0 | Open the launcher. Look at the Runtimes page tags for CNF v1.2.4-amd, and at the Mods page for installation P. | "Mod acceptance candidate" and "Not verified", with no verified or trusted label anywhere. | The launcher log tail has `mod contract candidate cnf-v124-amd@2 is enabled …`. |
+| 0 | Open the launcher. Look at the Runtimes page tags for CNF v1.2.4-amd, and at the Mods page for installation P. | "Mod acceptance candidate" and "Not verified", with no verified or trusted label anywhere. | The launcher log tail has `mod contract candidate cnf-v124-amd@3 is enabled …`. |
 | 1 | Mods page, P: import the folder `$VI_ACCEPT/plugin/vi-test-plugin`. Check the preview, add it to the default profile and try **Deploy**. Then allow it and deploy again, then **Verify**. | The preview lists `vi-test-plugin.dll` as x64 code. Deploy is refused before consent. After consent, deploy and Verify succeed. | `deployments.sha` changed (first generation); no plugin file in either installation tree. |
 | 2 | Select the profile for modded sessions. On Play, choose Session **Modded · Default** and Play. Reach the game menu, then quit the game. | The game starts and quits normally. | `plugin: PASS output only below mod-state` with at least one line. `loader-lines.txt` names the plugin below `/app-cnf/mods`. Vanilla P, vanilla S and the pins are unchanged. Processes and lock PASS. |
 | 3 | On Play, choose **Vanilla** and Play, then quit. Then choose **Modded** again, Play and quit. | Both start. | After vanilla: no new plugin line and modded saves unchanged. After modded again: one more plugin line, and the earlier modded saves are still there. |
@@ -68,6 +69,33 @@ summary.
 | 9 | Start **Deploy** on P and have the agent kill the launcher during it (`kill-during-deploy` below). Start the launcher again with `start.sh`. | P shows either the previous or the new generation as live, and it verifies, with no partial deployment. A one-file deployment may finish before the kill; that is recorded, not failed. Interrupted deployment is also covered by the synthetic tests. | Deployments show no partial generation. |
 | 10 | The agent moves S to a new folder and changes its executable copy (`relocate` below). In the launcher, relocate S. Then try Forget on the old record. | Mods on S are disabled and consent is cleared. Forget is refused while S still has mod profiles. | P unchanged. |
 | 11 | Start a modded session and stop it from the launcher with **Stop** (do not quit in game). | The session ends. | `processes: PASS none left`, `lock: PASS free`. A vanilla Play then starts at once. |
+
+Cases 0–11 passed for revision 2 on `0.8.0-dev.4`
+([record](../../docs/v0.8.0-dev.4-m07-acceptance.md)). Revision 3 only adds
+the protected runtime inputs, so it gets the focused regression below on
+`0.8.0-dev.5` instead of a full rerun. The regression reuses the same prepared
+folder: P with its deployed `default` profile, and S as left by case 10. Take
+a fresh `manifest.sh > "$VI_ACCEPT.before.sha"` first.
+
+| # | You do | Pass when (you see) | Agent checks |
+| --- | --- | --- | --- |
+| R0 | Open the launcher. | Mods for P: "Mod acceptance candidate · Not verified". | Log line names `cnf-v124-amd@3`. |
+| R1 | Modded Play on P, reach the menu, Stop. | The game starts. | Plugin line in P's modded prefix. Processes and lock PASS. |
+| R2 | The agent changes one protected input (`protect` below). Try modded Play on P after each of the three changes. | Refused before anything starts, naming the changed path. | No session, no new plugin line. |
+| R3 | After the agent restores the inputs, Vanilla Play on P, then modded Play on P, Stop each. | Both start. | Pins and protected inputs as reviewed. |
+| R4 | Mods page, P: **Deploy** again, then **Roll back**, then **Verify**, then modded Play and Stop. | The rollback succeeds to `g000001`, Verify passes, and the plugin loads. | `current.json` names `g000001` with `g000002` as previous. Both are intact. |
+
+Agent-run steps for R2 (only inside `VI_ACCEPT`, on P's reflink copy;
+replacing files never writes into shared extents):
+
+- `protect` 1: append a newline to
+  `victory-xmem-build-97c995c/deps/mesa-inst/share/drirc.d/00-mesa-defaults.conf`
+  (changed file in a tree);
+- `protect` 2: restore it, and add an empty `extra.dll` to
+  `victory-xmem-runtime-97c995c/app/dxc` (added file in a tree);
+- `protect` 3: remove it, and move `victory-xmem-runtime-97c995c/app/d3d12.dll`
+  aside (missing file);
+- then move it back and check `protected-inputs.py` against the contract.
 
 Finish with `qa/mod-acceptance/finish.sh vi-m07`. It must print
 `production: PASS fingerprint identical`.

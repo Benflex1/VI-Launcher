@@ -7,7 +7,7 @@ verified only by real-runtime acceptance of that exact contract revision
 (`verified_contracts()`, see
 [MOD-MANAGEMENT-DESIGN.md](MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan)).
 
-## `launch-cnf-v124-modded.sh` (cnf-v124-amd@2)
+## `launch-cnf-v124-modded.sh` (cnf-v124-amd@2, used unchanged by @3)
 
 | Field | Value |
 | --- | --- |
@@ -17,6 +17,7 @@ verified only by real-runtime acceptance of that exact contract revision
 | Executable, launch root | unchanged from revision 1 |
 | Reviewed at | `8937765` on `feat/mod-management`, 2026-12-12, by the runtime lifecycle owner, who read the bytes from the branch and diffed them against revision 1 at `8460047` |
 | Result | **Passes as an acceptance candidate.** Not verified. Notes a and b of revision 1 are resolved. |
+| Contract revision 3 | Uses these wrapper bytes unchanged. It adds the protected runtime inputs that resolve note f. |
 
 **Change from revision 1 (resolves note a; note b becomes a documented limitation)**
 
@@ -45,7 +46,11 @@ verified only by real-runtime acceptance of that exact contract revision
 
 c–e. As in revision 1: `passwd`, `group` and `machine-id` under `<installation>/cnf-eval/runtime/etc`; `mkdir -p` and bubblewrap mount points inside the launcher-owned slots; the CNF lock is per user (`XDG_RUNTIME_DIR`), not per installation.
 
+  **Accepted by the owner on 2026-12-13**, after the M07 acceptance on `0.8.0-dev.4` observed all three as described.
+
 f. Some installation inputs are not hash-pinned. These are the shader-replace tree, the VIctory `d3d12`, `d3d12core`, `dxgi` and `d3dcompiler_47` DLLs and `dxc` folder, `mesa-inst`, and Proton CachyOS SLR from `/usr/share`. Only `larp-v124.exe` and the three FidelityFX DLLs are pinned, as in the vanilla wrapper. Before the contract is proposed as verified, either pin these or record them as trusted installation contents.
+
+  **Resolved by contract revision 3.** The runtime-local inputs are pinned in the contract's `protected_inputs`, and the launcher verifies them before every modded spawn. A missing, linked or changed input refuses the session. That covers shader-replace (equal to the descriptor's `shaderSet`), the four VIctory DLLs, the `dxc` and `mesa-inst` trees and the FidelityFX DLLs. Proton and the host's `/usr` are documented as system trust dependencies with the tested versions ([RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md#2-mod-capability-typed-reviewed)). The wrapper still binds the same paths; only the launcher's check is new, so these bytes did not change.
 
 ## `launch-cnf-v124-modded.sh` (cnf-v124-amd@1, superseded)
 

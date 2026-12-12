@@ -4445,6 +4445,7 @@ mod tests {
                     profile: "imported-modded".into(),
                 },
             },
+            protected_inputs: vec![],
             requires_consent: true,
             review: "synthetic test contract".into(),
         };
@@ -4562,6 +4563,66 @@ mod tests {
                 .unwrap_err()
                 .contains("mod contract was reviewed for")
         );
+        state.mod_support = reviewed.clone();
+
+        // The contract's protected runtime inputs: intact, the session starts;
+        // changed, missing or added to, it is refused before anything runs.
+        fs::create_dir_all(external.join("deps/mesa/lib")).unwrap();
+        fs::write(external.join("deps/d3d12.dll"), b"reviewed d3d12").unwrap();
+        fs::write(external.join("deps/mesa/lib/radv.so"), b"reviewed radv").unwrap();
+        let (files, tree) = adapters::shader_digest(&external.join("deps/mesa")).unwrap();
+        let protected = vec![
+            mod_contract::ProtectedInput {
+                kind: mod_contract::InputKind::File,
+                path: "deps/d3d12.dll".into(),
+                files: 1,
+                digest: adapters::hash_file(&external.join("deps/d3d12.dll")).unwrap(),
+            },
+            mod_contract::ProtectedInput {
+                kind: mod_contract::InputKind::Tree,
+                path: "deps/mesa".into(),
+                files,
+                digest: tree,
+            },
+        ];
+        if let Some(ModSupport::Available { contract, .. }) = &mut state.mod_support {
+            contract.protected_inputs = protected;
+        }
+        fs::remove_file(&modded_env).ok();
+        state
+            .launch_session(LaunchKind::Play, SessionKind::Modded)
+            .expect("modded session starts with intact protected inputs");
+        wait_for_session(&mut state);
+        assert!(modded_env.exists());
+        fs::remove_file(&modded_env).unwrap();
+        for (path, bytes) in [
+            ("deps/d3d12.dll", Some(&b"changed d3d12"[..])),
+            ("deps/mesa/lib/radv.so", Some(&b"changed radv"[..])),
+            ("deps/mesa/lib/extra.so", Some(&b""[..])),
+            ("deps/d3d12.dll", None),
+        ] {
+            let target = external.join(path);
+            let original = fs::read(&target).ok();
+            match bytes {
+                Some(bytes) => fs::write(&target, bytes).unwrap(),
+                None => fs::remove_file(&target).unwrap(),
+            }
+            let error = state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .unwrap_err();
+            assert!(error.contains("mod contract protects"), "{path}: {error}");
+            assert!(!modded_env.exists() && state.active.is_none(), "{path}");
+            match original {
+                Some(original) => fs::write(&target, original).unwrap(),
+                None => fs::remove_file(&target).unwrap(),
+            }
+        }
+        // Vanilla play does not depend on them.
+        fs::write(external.join("deps/d3d12.dll"), b"changed d3d12").unwrap();
+        state
+            .launch(LaunchKind::Play)
+            .expect("vanilla ignores the mod contract's inputs");
+        wait_for_session(&mut state);
         state.mod_support = reviewed;
 
         // A deployment changed after it was prepared is refused.
@@ -4952,6 +5013,7 @@ mod tests {
                     profile: "imported-modded".into(),
                 },
             },
+            protected_inputs: vec![],
             requires_consent: true,
             review: "synthetic test contract".into(),
         };

@@ -1557,6 +1557,13 @@ impl Active {
                         .into(),
                 );
             }
+            // Likewise every other runtime-local file the modded wrapper binds
+            // into the sandbox: missing, linked or changed refuses the session.
+            if let Some(modded) = modded {
+                for input in &modded.protected_inputs {
+                    input.verify(runtime_root)?;
+                }
+            }
             if let Some(Err(error)) = adapter
                 .shader_set
                 .as_ref()

@@ -270,10 +270,99 @@ pub struct ModContract {
     /// Lower-case plugin hosts that load `.asi` files beside them.
     pub asi_hosts: Vec<String>,
     pub modded: ModdedLaunch,
+    /// Runtime-local inputs the modded wrapper binds into the sandbox besides
+    /// the executable. A modded session starts only while every one of them
+    /// is present with exactly these bytes (`session.rs`, before spawn).
+    pub protected_inputs: Vec<ProtectedInput>,
     /// Native code always needs explicit, digest-bound consent.
     pub requires_consent: bool,
     /// Review record (e.g. a document and commit) for the contract.
     pub review: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InputKind {
+    /// One regular file; `digest` is its SHA-256.
+    File,
+    /// A folder of regular files only; `digest` is
+    /// [`crate::adapters::shader_digest`] over every path, size and byte, so
+    /// an added, removed, changed or linked file is a mismatch.
+    Tree,
+}
+
+/// One runtime-local input of a mod contract, relative to the installation
+/// root. No part of the path may be a link.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProtectedInput {
+    pub kind: InputKind,
+    pub path: String,
+    pub files: usize,
+    pub digest: String,
+}
+
+impl ProtectedInput {
+    fn tree(path: &str, files: usize, digest: &str) -> Self {
+        Self {
+            kind: InputKind::Tree,
+            path: path.into(),
+            files,
+            digest: digest.into(),
+        }
+    }
+
+    fn file(path: &str, digest: &str) -> Self {
+        Self {
+            kind: InputKind::File,
+            path: path.into(),
+            files: 1,
+            digest: digest.into(),
+        }
+    }
+
+    /// Fails closed when the input is missing, linked or has other bytes.
+    pub fn verify(&self, root: &Path) -> Result<(), String> {
+        let refused = || {
+            format!(
+                "A runtime file the mod contract protects is missing or changed: {}. \
+                 Restore the installation's reviewed files; vanilla play is unaffected.",
+                self.path
+            )
+        };
+        let path = Path::new(&self.path);
+        let matches = match self.kind {
+            InputKind::File => {
+                let parent = path.parent().unwrap_or(Path::new(""));
+                let name = path.file_name().ok_or_else(refused)?;
+                crate::storage::checked_dir(root, parent)
+                    .and_then(|dir| crate::adapters::hash_file(&dir.join(name)))
+                    .is_ok_and(|digest| digest == self.digest)
+            }
+            InputKind::Tree => crate::storage::checked_dir(root, path)
+                .and_then(|dir| crate::adapters::shader_digest(&dir))
+                .is_ok_and(|(files, digest)| files == self.files && digest == self.digest),
+        };
+        if matches { Ok(()) } else { Err(refused()) }
+    }
+}
+
+/// SHA-256 over a contract's protected inputs in order, one line each:
+/// `<file|tree> <path> <files> <digest>`. A verification record binds it.
+pub fn protected_inputs_digest(inputs: &[ProtectedInput]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut sha = Sha256::new();
+    for input in inputs {
+        let kind = match input.kind {
+            InputKind::File => "file",
+            InputKind::Tree => "tree",
+        };
+        sha.update(format!(
+            "{kind} {} {} {}\n",
+            input.path, input.files, input.digest
+        ));
+    }
+    format!("{:x}", sha.finalize())
 }
 
 /// The exact record of a successful real-runtime acceptance (M07) of one
@@ -285,6 +374,8 @@ pub struct ContractVerification {
     pub binary_hash: String,
     pub wrapper_hash: String,
     pub modded_wrapper_hash: String,
+    /// [`protected_inputs_digest`] of the contract's protected inputs.
+    pub protected_inputs: String,
     pub revision: u32,
     /// Where the acceptance evidence is recorded.
     pub acceptance: String,
@@ -299,6 +390,7 @@ impl ContractVerification {
             binary_hash: contract.binary_hash.clone(),
             wrapper_hash: contract.reviewed_wrapper_hash.clone(),
             modded_wrapper_hash: contract.modded.wrapper_hash.clone(),
+            protected_inputs: protected_inputs_digest(&contract.protected_inputs),
             revision: contract.revision,
             acceptance: acceptance.into(),
         }
@@ -328,7 +420,7 @@ pub struct ModPolicy {
     pub candidate: Option<String>,
 }
 
-/// Names the candidate contract revision to test, e.g. `cnf-v124-amd@2`.
+/// Names the candidate contract revision to test, e.g. `cnf-v124-amd@3`.
 pub const CANDIDATE_ENV: &str = "VI_LAUNCHER_MOD_CANDIDATE";
 
 impl ModPolicy {
@@ -404,7 +496,8 @@ pub fn candidate_contracts() -> Vec<ModContract> {
         reviewed_wrapper_hash: "a592fc2700797efbcae4952aa82939029ce8394feff61593e585883d89acd91f"
             .into(),
         // Revision 2: the modded wrapper runs no host-side helper.
-        revision: 2,
+        // Revision 3: the runtime-local inputs below are pinned.
+        revision: 3,
         mechanism: ModMechanism::CnfNativePlugins,
         formats: vec!["dll".into(), "asi".into()],
         architecture: "x64",
@@ -429,11 +522,69 @@ pub fn candidate_contracts() -> Vec<ModContract> {
                 profile: "cnf-v124-modded".into(),
             },
         },
+        protected_inputs: cnf_v124_protected_inputs(),
         requires_consent: true,
-        review: "Candidate revision 2 for internal acceptance: docs/MOD-MANAGEMENT-DESIGN.md \
-                 (Acceptance (M07)) and qa/mod-acceptance/launch-cnf-v124-modded.sh. Not verified."
+        review: "Candidate revision 3 for internal acceptance: docs/MOD-MANAGEMENT-DESIGN.md \
+                 (Acceptance (M07)), docs/MOD-WRAPPER-REVIEW.md and \
+                 qa/mod-acceptance/launch-cnf-v124-modded.sh. Not verified."
             .into(),
     }]
+}
+
+/// Every runtime-local input `launch-cnf-v124-modded.sh` binds into the
+/// sandbox, except the executable (`binary_hash`). Taken from the reviewed
+/// installation with `qa/mod-acceptance/protected-inputs.py`. The shader
+/// tree equals the descriptor's `shaderSet` and the FidelityFX files equal
+/// the wrapper's own pins. Proton and the host's `/usr` are system trust
+/// dependencies, documented in docs/RUNTIME-MOD-CONTRACT.md.
+fn cnf_v124_protected_inputs() -> Vec<ProtectedInput> {
+    let victory = "victory-xmem-runtime-97c995c/app";
+    let sdk = "victory-amd/fidelityfx";
+    vec![
+        ProtectedInput::tree(
+            "cnf-eval/runtime/app-cnf-v124/shader-replace",
+            247,
+            "38d6babcfc62fd2f4d87e4a90274762159d04d16a714a9e0a7f6a14952d59d8b",
+        ),
+        ProtectedInput::file(
+            &format!("{victory}/d3d12.dll"),
+            "bb98f11f37154bc0eb048f9759a88a2e93f6bf4135c7293dad6934a6e55ef390",
+        ),
+        ProtectedInput::file(
+            &format!("{victory}/d3d12core.dll"),
+            "117e549b5a67835addcd4d9530928e6b4a96afa1f1d44e74d0bd5249884b3f4a",
+        ),
+        ProtectedInput::file(
+            &format!("{victory}/dxgi.dll"),
+            "e3c1178eb7f0dd59f91bcfcc257549e5b9cfdb5e8508719293de7f8704f53160",
+        ),
+        ProtectedInput::file(
+            &format!("{victory}/d3dcompiler_47.dll"),
+            "4432bbd1a390874f3f0a503d45cc48d346abc3a8c0213c289f4b615bf0ee84f3",
+        ),
+        ProtectedInput::tree(
+            &format!("{victory}/dxc"),
+            2,
+            "55bc93f961dafa334b671830b3d96f1ff75ce6ade638ea222889df7dd5f2e012",
+        ),
+        ProtectedInput::tree(
+            "victory-xmem-build-97c995c/deps/mesa-inst",
+            5,
+            "9cdb4143ea39e008263ca80dc9866d763b974ee8d673e1d92b07ece06e837fc8",
+        ),
+        ProtectedInput::file(
+            &format!("{sdk}/amd_fidelityfx_loader_dx12.dll"),
+            "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+        ),
+        ProtectedInput::file(
+            &format!("{sdk}/amd_fidelityfx_upscaler_dx12.dll"),
+            "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+        ),
+        ProtectedInput::file(
+            &format!("{sdk}/amd_fidelityfx_framegeneration_dx12.dll"),
+            "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6",
+        ),
+    ]
 }
 
 /// Every contract the launcher knows: reviewed ones and candidates. Which of
@@ -598,6 +749,22 @@ impl ModContract {
         if modded.wrapper == adapter.wrapper || modded.wrapper_hash == adapter.wrapper_hash {
             return Err("The modded wrapper must differ from the vanilla wrapper".into());
         }
+        let mut seen = std::collections::HashSet::new();
+        for input in &self.protected_inputs {
+            let shape = match input.kind {
+                InputKind::File => input.files == 1,
+                InputKind::Tree => input.files >= 1,
+            };
+            if !safe_relative(&input.path)
+                || !is_sha256(&input.digest)
+                || !shape
+                || !seen.insert(input.path.as_str())
+            {
+                return Err(
+                    "Protected runtime inputs must be pinned, distinct relative paths".into(),
+                );
+            }
+        }
         modded.state.validate(adapter)
     }
 }
@@ -641,6 +808,9 @@ pub struct AuthorizedModLaunch {
     /// The runtime executable the contract was reviewed for. The session
     /// builder starts a modded session only with exactly these bytes.
     pub binary_hash: String,
+    /// The contract's protected runtime inputs. The session builder checks
+    /// every one right before spawning.
+    pub protected_inputs: Vec<ProtectedInput>,
     pub state: ModdedState,
     /// `<data>/mod-state/<installation>/<mod profile>`, checked to be free
     /// of links. Every binding source is below it.
@@ -775,6 +945,7 @@ impl ModLaunch {
             wrapper: contract.modded.wrapper.clone(),
             wrapper_hash: contract.modded.wrapper_hash.clone(),
             binary_hash: contract.binary_hash.clone(),
+            protected_inputs: contract.protected_inputs.clone(),
             bindings: state.bindings(&state_root),
             state: state.clone(),
             state_root,
@@ -897,6 +1068,7 @@ pub(crate) mod tests {
                 mount: SandboxMount::CnfAppMods,
                 state: synthetic_state(adapter),
             },
+            protected_inputs: vec![],
             requires_consent: true,
             review: "synthetic test contract".into(),
         }
@@ -1027,6 +1199,120 @@ pub(crate) mod tests {
         }
     }
 
+    /// The pinned list agrees with the two pins the launcher already had: the
+    /// descriptor's reviewed shader set and the wrapper's FidelityFX checks.
+    #[test]
+    fn the_candidate_protects_every_runtime_input_its_wrapper_binds() {
+        let adapter = adapter();
+        let contract = candidate_contracts().remove(0);
+        let inputs = &contract.protected_inputs;
+        let set = adapter.shader_set.as_ref().unwrap();
+        assert!(inputs.contains(&ProtectedInput::tree(&set.path, set.files, &set.digest)));
+        let wrapper = include_str!("../../qa/mod-acceptance/launch-cnf-v124-modded.sh");
+        let fidelityfx: Vec<_> = inputs
+            .iter()
+            .filter(|input| input.path.starts_with("victory-amd/fidelityfx/"))
+            .collect();
+        assert_eq!(fidelityfx.len(), 3);
+        for input in fidelityfx {
+            let name = input.path.rsplit('/').next().unwrap();
+            assert!(
+                wrapper.contains(&format!("{}  {name}", input.digest)),
+                "{name}"
+            );
+        }
+        // Every bind source below the installation besides the executable,
+        // the generated etc files and the game directory is protected.
+        for bound in [
+            "$base/app-cnf-v124/shader-replace",
+            "$pinned_victory/app/d3d12.dll",
+            "$pinned_victory/app/d3d12core.dll",
+            "$pinned_victory/app/dxgi.dll",
+            "$pinned_victory/app/d3dcompiler_47.dll",
+            "$pinned_victory/app/dxc",
+            "$sdk/amd_fidelityfx_loader_dx12.dll",
+            "$sdk/amd_fidelityfx_upscaler_dx12.dll",
+            "$sdk/amd_fidelityfx_framegeneration_dx12.dll",
+            "$mesa_inst",
+        ] {
+            assert!(
+                wrapper.contains(&format!("--ro-bind \"{bound}\"")),
+                "{bound}"
+            );
+        }
+        assert_eq!(inputs.len(), 10);
+    }
+
+    #[test]
+    fn protected_inputs_must_be_pinned_distinct_relative_paths() {
+        let adapter = adapter();
+        let good = ProtectedInput::file("dir/a.dll", &"a".repeat(64));
+        let bad = [
+            vec![ProtectedInput::file("/abs/a.dll", &"a".repeat(64))],
+            vec![ProtectedInput::file("../a.dll", &"a".repeat(64))],
+            vec![ProtectedInput::file("dir/a.dll", "short")],
+            vec![ProtectedInput::tree("dir/t", 0, &"a".repeat(64))],
+            vec![ProtectedInput {
+                files: 2,
+                ..good.clone()
+            }],
+            vec![good.clone(), good.clone()],
+        ];
+        for inputs in bad {
+            let mut contract = synthetic(&adapter);
+            contract.protected_inputs = inputs;
+            assert!(contract.validate(&adapter).is_err());
+        }
+        let mut contract = synthetic(&adapter);
+        contract.protected_inputs = vec![good];
+        contract.validate(&adapter).unwrap();
+    }
+
+    #[test]
+    fn a_protected_input_fails_closed_when_missing_changed_added_or_linked() {
+        use std::fs;
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path();
+        fs::create_dir_all(base.join("app/dxc")).unwrap();
+        fs::write(base.join("app/d3d12.dll"), b"reviewed").unwrap();
+        fs::write(base.join("app/dxc/dxil.dll"), b"one").unwrap();
+        fs::write(base.join("app/dxc/dxcompiler.dll"), b"two").unwrap();
+        let file = ProtectedInput::file(
+            "app/d3d12.dll",
+            &crate::adapters::hash_file(&base.join("app/d3d12.dll")).unwrap(),
+        );
+        let (files, digest) = crate::adapters::shader_digest(&base.join("app/dxc")).unwrap();
+        let tree = ProtectedInput::tree("app/dxc", files, &digest);
+        file.verify(base).unwrap();
+        tree.verify(base).unwrap();
+
+        fs::write(base.join("app/d3d12.dll"), b"reviewee").unwrap();
+        let error = file.verify(base).unwrap_err();
+        assert!(error.contains("app/d3d12.dll"), "{error}");
+        fs::write(base.join("app/d3d12.dll"), b"reviewed").unwrap();
+
+        fs::write(base.join("app/dxc/extra.dll"), b"").unwrap();
+        assert!(tree.verify(base).is_err());
+        fs::remove_file(base.join("app/dxc/extra.dll")).unwrap();
+        fs::write(base.join("app/dxc/dxil.dll"), b"One").unwrap();
+        assert!(tree.verify(base).is_err());
+        fs::write(base.join("app/dxc/dxil.dll"), b"one").unwrap();
+        tree.verify(base).unwrap();
+
+        // A link to identical bytes is refused, for the file and on the path.
+        fs::write(base.join("elsewhere.dll"), b"reviewed").unwrap();
+        fs::rename(base.join("app/d3d12.dll"), base.join("moved.dll")).unwrap();
+        std::os::unix::fs::symlink(base.join("elsewhere.dll"), base.join("app/d3d12.dll")).unwrap();
+        assert!(file.verify(base).is_err());
+        fs::remove_file(base.join("app/d3d12.dll")).unwrap();
+        assert!(file.verify(base).is_err(), "missing");
+        fs::rename(base.join("moved.dll"), base.join("app/d3d12.dll")).unwrap();
+        fs::rename(base.join("app"), base.join("real")).unwrap();
+        std::os::unix::fs::symlink(base.join("real"), base.join("app")).unwrap();
+        assert!(file.verify(base).is_err());
+        assert!(tree.verify(base).is_err());
+    }
+
     fn environment<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |name| {
             vars.iter()
@@ -1039,7 +1325,7 @@ pub(crate) mod tests {
     fn a_candidate_needs_a_dev_build_developer_mode_and_the_exact_revision() {
         let adapter = adapter();
         let contracts = registered_contracts();
-        let opted = [("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@2")];
+        let opted = [("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@3")];
         let derive = |version: &str, vars: &[(&str, &str)]| {
             let policy = ModPolicy::from_environment(version, environment(vars));
             ModSupport::derive(ContractSource::Reviewed, &adapter, &policy, &contracts)
@@ -1073,8 +1359,8 @@ pub(crate) mod tests {
         for key in [
             "cnf-v124-amd",
             "cnf-v124-amd@1",
-            "cnf-v124-amd@3",
-            "cnf-v124-amd@2 ",
+            "cnf-v124-amd@2",
+            "cnf-v124-amd@3 ",
             "*",
         ] {
             assert!(not_verified(derive(
@@ -1133,6 +1419,26 @@ pub(crate) mod tests {
         let mut changed = contract.clone();
         changed.adapter_id = "cnf-v125-amd".into();
         changes.push(changed);
+        // The protected inputs are bound too: one more, one changed, or the
+        // same ones in another order.
+        let mut pinned = contract.clone();
+        pinned.protected_inputs = vec![
+            ProtectedInput::file("a/one.dll", &"a".repeat(64)),
+            ProtectedInput::tree("a/tree", 2, &"b".repeat(64)),
+        ];
+        let pinned_record = ContractVerification::of(&pinned, "acceptance record");
+        assert!(pinned_record.verifies(&pinned));
+        assert!(!record.verifies(&pinned));
+        assert!(!pinned_record.verifies(&contract));
+        let mut changed = pinned.clone();
+        changed.protected_inputs[1].digest = "c".repeat(64);
+        assert!(!pinned_record.verifies(&changed));
+        let mut changed = pinned.clone();
+        changed.protected_inputs[1].files = 3;
+        assert!(!pinned_record.verifies(&changed));
+        let mut changed = pinned.clone();
+        changed.protected_inputs.reverse();
+        assert!(!pinned_record.verifies(&changed));
         for changed in changes {
             assert!(!record.verifies(&changed));
         }
