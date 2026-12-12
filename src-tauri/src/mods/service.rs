@@ -257,7 +257,12 @@ pub struct IntegrityProblem {
 
 /// A profile edit. Every variant is validated against the document.
 #[derive(Clone, Debug, serde::Deserialize)]
-#[serde(rename_all = "camelCase", tag = "action", deny_unknown_fields)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "action",
+    deny_unknown_fields
+)]
 pub enum Edit {
     CreateProfile {
         profile: String,

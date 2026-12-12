@@ -61,6 +61,12 @@ fn absolute(path: String) -> Result<PathBuf> {
     if !path.is_absolute() {
         return Err("Choose a folder or archive with an absolute path".into());
     }
+    if path.symlink_metadata().is_err() {
+        return Err(format!(
+            "Nothing was found at {}. Choose an existing mod folder or archive.",
+            path.display()
+        ));
+    }
     Ok(path)
 }
 
@@ -231,4 +237,27 @@ pub(crate) fn mods_adopt_profiles(app: State<'_, App>, from: String, to: String)
 pub(crate) fn mods_forget_detached(app: State<'_, App>, installation: String) -> Result<()> {
     let (targets, service, _lease) = mutation(app.inner())?;
     service.forget_detached(&targets, &installation)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::absolute;
+
+    #[test]
+    fn import_paths_must_be_absolute_and_exist() {
+        let temp = tempfile::tempdir().unwrap();
+        assert!(
+            absolute("relative/mod".into())
+                .unwrap_err()
+                .contains("absolute path")
+        );
+        let missing = temp.path().join("missing-mod");
+        let error = absolute(missing.display().to_string()).unwrap_err();
+        assert!(error.contains("Nothing was found at"), "{error}");
+        assert!(error.contains("missing-mod"), "{error}");
+        assert_eq!(
+            absolute(temp.path().display().to_string()).unwrap(),
+            temp.path()
+        );
+    }
 }

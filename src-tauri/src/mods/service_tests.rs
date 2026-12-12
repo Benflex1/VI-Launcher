@@ -658,3 +658,31 @@ fn archives_import_through_the_service() {
         .unwrap();
     assert_eq!(record.id, "overlay-pack");
 }
+
+#[test]
+fn views_and_edits_use_the_page_field_names() {
+    let issue = Issue::MissingDependency {
+        id: "a".into(),
+        requires: "b".into(),
+        installed_but_disabled: true,
+    };
+    let value = serde_json::to_value(IssueView {
+        issue,
+        blocking: true,
+    })
+    .unwrap();
+    assert_eq!(value["kind"], "missingDependency");
+    assert_eq!(value["installedButDisabled"], true);
+    assert_eq!(value["blocking"], true);
+    let edit: Edit = serde_json::from_value(serde_json::json!({
+        "action": "setEnabled", "profile": "default", "modId": "overlay", "enabled": true
+    }))
+    .unwrap();
+    assert!(matches!(edit, Edit::SetEnabled { ref mod_id, .. } if mod_id == "overlay"));
+    assert!(
+        serde_json::from_value::<Edit>(serde_json::json!({
+            "action": "select", "profile": null, "launch": true
+        }))
+        .is_err()
+    );
+}
