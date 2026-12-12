@@ -2,6 +2,7 @@ import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, GitMer
 import { useEffect, useRef, useState } from 'react'
 import { api, type LauncherUpdate, type Backup, type BackupFile, type Candidate, type DiskUsage, type InstalledVersion, type MigrationPlan, type Profile, type ReleaseAsset, type ReleaseInfo, type Setup, type Runtime, type Staged, type StagedUsage, type Upstream } from '@/lib/api'
 import { Button } from './ui/button'
+import { catalogue } from '@/lib/catalogue'
 import { LauncherUpdates } from './launcher-updates'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
@@ -53,6 +54,11 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
               onClick={() => select(runtime.id)}>{selected ? <><Check /> Selected</> : 'Select build'}</Button>
           </div>
           <p>{runtime.provenance}</p>
+          <ul className="catalogue" aria-label={`${runtime.name} compatibility`}>
+            {catalogue(runtime).map(tag => <li key={tag.id} className={tag.tone} title={tag.detail}>{tag.label}</li>)}
+          </ul>
+          {!runtime.contract.managedInstall.eligible && runtime.contract.capabilities.nativeInstall && runtime.contract.managedInstall.reason &&
+            <p className="panel-note">{runtime.contract.managedInstall.reason}</p>}
           <dl className="facts">
             <div><dt>Version</dt><dd>{runtime.version}</dd></div>
             <div><dt>Origin</dt><dd>{runtime.origin} · {runtime.trust}</dd></div>
@@ -71,7 +77,7 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
           {runtime.hashMismatch && !runtime.accepted && <div className="actions">
             <Button size="sm" variant="outline" disabled={pending || active} onClick={() => accept(runtime.id)}>Accept this build</Button>
           </div>}
-          {runtime.accepted && <p className="panel-note"><ShieldCheck size={15} /> You accepted this executable digest for this runtime.</p>}
+          {runtime.accepted && <p className="panel-note"><ShieldCheck size={15} /> You accepted this executable digest for this installation.</p>}
           {!runtime.launchIssue && runtime.family !== 'Mock' && <p className="panel-note"><ShieldCheck size={15} /> Wrapper and executable match reviewed hashes</p>}
           {setup.installations.filter(item => item.runtimeId === runtime.id).length > 1 &&
             <Row title="Installation" description="Several installations of this runtime were found. The active one is used for launching.">
@@ -84,7 +90,56 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
         </article>
       })}
     </div>
+    {setup.detached.length > 0 && <DetachedPanel setup={setup} pending={pending || active} refresh={refresh} />}
   </>
+}
+
+/**
+ * Installation records whose folder was not found. Their settings, backups
+ * and acceptance are kept. If the folder was moved, the user can attach the
+ * record to the installation now found elsewhere; the launcher verifies it.
+ */
+function DetachedPanel({ setup, pending, refresh }: { setup: Setup; pending: boolean; refresh: () => void }) {
+  const [targets, setTargets] = useState<Record<string, string>>({})
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
+  const relocate = async (detached: string) => {
+    const current = targets[detached]
+    if (!current) return
+    try {
+      const kept = await api.relocateInstallation(detached, current)
+      setMessage({ error: false, text: kept
+        ? 'Installation moved. Its settings, backups and executable acceptance were kept.'
+        : 'Installation moved. Its settings and backups were kept; the executable differs, so accept it again before launching.' })
+      refresh()
+    } catch (error) {
+      setMessage({ error: true, text: String(error) })
+    }
+  }
+  return <details className="panel advanced" open>
+    <summary>Missing installations <span>{setup.detached.length}</span></summary>
+    <p className="panel-note flow">These installations were not found in their folders. Their settings and backups are kept and nothing is deleted. If you moved one, choose where it is now.</p>
+    {message && <Notice error={message.error}>{message.text}</Notice>}
+    <div className="setting-list">
+      {setup.detached.map(item => {
+        const candidates = setup.installations.filter(installation =>
+          installation.runtimeId === item.runtimeId && installation.origin === 'external' && item.origin === 'external')
+        return <Row key={item.installationId} title={item.runtimeId}
+          description={`${item.root}${item.backups ? ` · ${item.backups} backup${item.backups === 1 ? '' : 's'}` : ''}${item.accepted ? ' · executable accepted' : ''}`}>
+          {candidates.length > 0
+            ? <div className="actions">
+              <Select aria-label={`New location of ${item.root}`} value={targets[item.installationId] ?? ''} disabled={pending}
+                onChange={event => setTargets({ ...targets, [item.installationId]: event.target.value })}>
+                <option value="">Moved to…</option>
+                {candidates.map(candidate => <option key={candidate.installationId} value={candidate.installationId}>{candidate.root}</option>)}
+              </Select>
+              <Button size="sm" variant="outline" disabled={pending || !targets[item.installationId]}
+                onClick={() => void relocate(item.installationId)}>Relocate</Button>
+            </div>
+            : <span className="row-value">Not found</span>}
+        </Row>
+      })}
+    </div>
+  </details>
 }
 
 type SaveAction =

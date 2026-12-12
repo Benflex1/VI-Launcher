@@ -55,6 +55,43 @@ describe('Runtime import and selection', () => {
   })
 })
 
+describe('Compatibility catalogue and missing installations', () => {
+  it('labels each runtime from its backend contract', () => {
+    const imported = { ...alternateRuntime, launchIssue: 'Executable changed', contract: { ...alternateRuntime.contract, source: 'imported' as const } }
+    render(runtimesPage({ setup: makeSetup({ runtimes: [runtime, imported] }) }))
+    const first = screen.getByRole('list', { name: `${runtime.name} compatibility` })
+    expect(first).toHaveTextContent(/Supported/)
+    const second = screen.getByRole('list', { name: `${imported.name} compatibility` })
+    expect(second).toHaveTextContent(/Unsupported here/)
+    expect(second).toHaveTextContent(/Imported/)
+    expect(second).not.toHaveTextContent(/Reviewed/)
+  })
+
+  it('relocates a missing installation only to one of the same runtime', async () => {
+    const relocate = vi.spyOn(api, 'relocateInstallation').mockResolvedValue(false)
+    const refresh = vi.fn()
+    const setup = makeSetup({
+      installations: [
+        { installationId: `${runtime.id}.00000000000000aa`, runtimeId: runtime.id, version: '1', root: '/srv/games/moved', origin: 'external', source: 'reviewed', active: true },
+        { installationId: 'other.00000000000000bb', runtimeId: 'other', version: '1', root: '/srv/games/other', origin: 'external', source: 'reviewed', active: true },
+      ],
+      detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', origin: 'external', backups: 2, accepted: true }],
+    })
+    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()} rollback={vi.fn()}
+      refresh={refresh} accept={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
+
+    expect(screen.getByText('Missing installations')).toBeInTheDocument()
+    expect(screen.getByText(/2 backups · executable accepted/)).toBeInTheDocument()
+    const target = screen.getByLabelText('New location of /srv/games/old')
+    expect(screen.queryByRole('option', { name: '/srv/games/other' })).not.toBeInTheDocument()
+    await userEvent.selectOptions(target, '/srv/games/moved')
+    await userEvent.click(screen.getByRole('button', { name: 'Relocate' }))
+    expect(relocate).toHaveBeenCalledWith(`${runtime.id}.00000000000000cc`, `${runtime.id}.00000000000000aa`)
+    expect(await screen.findByText(/accept it again before launching/)).toBeInTheDocument()
+    expect(refresh).toHaveBeenCalled()
+  })
+})
+
 describe('Updates developer-only visibility', () => {
   it('hides the internal runtime update workflow in release mode', async () => {
     vi.spyOn(api, 'managedVersions').mockResolvedValue([])
