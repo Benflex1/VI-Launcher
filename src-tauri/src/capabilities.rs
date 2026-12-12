@@ -289,8 +289,17 @@ impl HostCapabilities {
 }
 
 /// Finds a Proton-compatible directory: explicit override, Steam
-/// compatibility tools, then Steam's common Proton installs.
+/// compatibility tools (user and system-wide), then Steam's common Proton
+/// installs. Used only to report availability; wrappers choose their own Proton.
 pub fn discover_proton(override_path: Option<&Path>, home: &Path) -> Option<PathBuf> {
+    discover_proton_in(override_path, home, Path::new("/usr/share/steam"))
+}
+
+fn discover_proton_in(
+    override_path: Option<&Path>,
+    home: &Path,
+    system_steam: &Path,
+) -> Option<PathBuf> {
     let usable = |dir: &Path| dir.join("proton").is_file() || dir.join("files/bin/wine").is_file();
     if let Some(path) = override_path {
         return (path.is_dir() && usable(path)).then(|| path.to_path_buf());
@@ -299,9 +308,16 @@ pub fn discover_proton(override_path: Option<&Path>, home: &Path) -> Option<Path
     for base in [
         home.join(".steam/steam"),
         home.join(".local/share/Steam"),
-        PathBuf::from("/usr/share/steam"),
+        system_steam.to_path_buf(),
     ] {
-        for folder in ["steamapps/compatibilitytools.d", "steamapps/common"] {
+        // `compatibilitytools.d` in the Steam root is where Steam, ProtonUp-Qt
+        // and distribution packages put custom builds (GE-Proton,
+        // proton-cachyos); `steamapps/common` holds Valve's own Proton.
+        for folder in [
+            "compatibilitytools.d",
+            "steamapps/compatibilitytools.d",
+            "steamapps/common",
+        ] {
             let Ok(entries) = fs::read_dir(base.join(folder)) else {
                 continue;
             };
@@ -368,6 +384,43 @@ mod tests {
             discover_proton(Some(Path::new("/nonexistent")), home.path()),
             None
         );
+    }
+
+    /// Steam and ProtonUp-Qt install custom tools such as GE-Proton in
+    /// `<steam>/compatibilitytools.d`, not below `steamapps`.
+    #[test]
+    fn proton_discovery_finds_custom_tools_in_the_steam_root() {
+        let home = tempfile::tempdir().unwrap();
+        let system = tempfile::tempdir().unwrap();
+        let ge = home
+            .path()
+            .join(".local/share/Steam/compatibilitytools.d/GE-Proton11-6");
+        fs::create_dir_all(&ge).unwrap();
+        fs::write(ge.join("proton"), b"#!/bin/sh\n").unwrap();
+        assert_eq!(
+            discover_proton_in(None, home.path(), system.path()),
+            Some(ge)
+        );
+    }
+
+    /// Distribution packages such as proton-cachyos install system-wide in
+    /// `/usr/share/steam/compatibilitytools.d`.
+    #[test]
+    fn proton_discovery_finds_system_wide_compatibility_tools() {
+        let home = tempfile::tempdir().unwrap();
+        let system = tempfile::tempdir().unwrap();
+        let packaged = system
+            .path()
+            .join("compatibilitytools.d/proton-cachyos-slr");
+        fs::create_dir_all(packaged.join("files/bin")).unwrap();
+        fs::write(packaged.join("files/bin/wine"), b"fixture").unwrap();
+        assert_eq!(
+            discover_proton_in(None, home.path(), system.path()),
+            Some(packaged.clone())
+        );
+        // A folder without a Proton entry point is not a Proton installation.
+        fs::remove_file(packaged.join("files/bin/wine")).unwrap();
+        assert_eq!(discover_proton_in(None, home.path(), system.path()), None);
     }
 
     #[test]

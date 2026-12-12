@@ -61,6 +61,11 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- Proton detection also searches `compatibilitytools.d` in the Steam root and
+  `/usr/share/steam/compatibilitytools.d`. GE-Proton installed through Steam
+  or ProtonUp-Qt, and distribution packages such as `proton-cachyos`, were
+  reported missing, and runtimes that require Proton were refused. Found
+  during the alpha.4 owner acceptance.
 - Backups taken before an installation was relocated can be restored into it
   at its new folder. Previously the restore was refused because the backup
   recorded the old path.
