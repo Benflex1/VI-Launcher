@@ -13,11 +13,14 @@
 #              vanilla saves and home, compared with the previous case
 # The interactive observations (what the launcher showed) are recorded by the
 # tester next to it in notes.txt.
+# VI_ACCEPT_SECOND names S's folder below VI_ACCEPT (default: second), for the
+# cases after S was relocated. Its fingerprints keep the name "second".
 set -euo pipefail
 : "${VI_ACCEPT:?set VI_ACCEPT to the prepared directory}"
 accept="$(realpath -e -- "$VI_ACCEPT")"; label="${1:?case label}"
 data="$accept/data/vi-launcher"
 mod_state="$data/mod-state"
+second="${VI_ACCEPT_SECOND:-second}"
 count=$(find "$accept/evidence" -mindepth 1 -maxdepth 1 -type d | wc -l)
 out="$accept/evidence/$(printf %02d "$count")-$label"
 previous="$(find "$accept/evidence" -mindepth 1 -maxdepth 1 -type d | sort | tail -n 1)"
@@ -77,14 +80,14 @@ if [[ -n "$outside" ]]; then
 else
     note "plugin: PASS output only below mod-state ($(grep -c . "$out/plugin-lines.txt" || true) lines in total)"
 fi
-in_tree="$(find "$accept/home/Games" "$accept/second" -iname 'vi-test-plugin*' -print)"
+in_tree="$(find "$accept/home/Games" "$accept/$second" -iname 'vi-test-plugin*' -print)"
 if [[ -n "$in_tree" ]]; then
     note "plugin: FAIL plugin file in an installation tree: $in_tree"
 else
     note "plugin: PASS no plugin file in either installation tree"
 fi
 grep -rHa -e 'vi-test-plugin' "$accept/home/Games/cnf-eval/runtime/state/logs" \
-    "$accept/second/cnf-eval/runtime/state/logs" "$mod_state" 2>/dev/null \
+    "$accept/$second/cnf-eval/runtime/state/logs" "$mod_state" 2>/dev/null \
     | grep -v 'vi-test-plugin.log:' > "$out/loader-lines.txt" || true
 note "loader: $(grep -c . "$out/loader-lines.txt" || true) larp log lines name the plugin (see loader-lines.txt)"
 
@@ -102,8 +105,9 @@ fingerprint() { # fingerprint <dir> <relative paths...>; paths that do not exist
 fingerprint "$data" mods/deploy > "$out/deployments.sha"
 if [[ -d "$mod_state" ]]; then find "$mod_state" -maxdepth 3 | sort; fi > "$out/mod-state.txt"
 fingerprint "$mod_state" . | grep -e '-saves/' > "$out/modded-saves.sha" || true
-for inst in home/Games second; do
+for inst in home/Games "$second"; do
     name="${inst//\//-}"
+    if [[ "$inst" == "$second" ]]; then name=second; fi
     fingerprint "$accept/$inst/cnf-eval/runtime" state/data-v124 home > "$out/vanilla-$name.sha"
     ( cd "$accept/$inst" && sha256sum cnf-eval/runtime/launch-cnf-v124.sh \
         cnf-eval/runtime/launch-cnf-v124-modded.sh cnf-eval/runtime/app-cnf-v124/larp-v124.exe ) \
