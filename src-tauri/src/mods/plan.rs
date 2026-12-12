@@ -5,7 +5,8 @@
 //! order, and a second file with the same case-insensitive name is silently
 //! skipped. Load order is therefore reported, never edited.
 
-use super::domain::{Declaration, FileClass, ModCapability, ModManifest, ScannedFile};
+use super::domain::{Declaration, FileClass, ManifestFamily, ModManifest, ScannedFile};
+use crate::mod_contract::ModContract;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -152,7 +153,7 @@ fn deployed_files(files: &[ScannedFile]) -> impl Iterator<Item = &ScannedFile> {
 /// collided path to the mod ID the user chose for it.
 pub fn analyse(
     mods: &[ModInput<'_>],
-    capability: Option<&ModCapability>,
+    capability: Option<&ModContract>,
     resolutions: &BTreeMap<String, String>,
 ) -> Plan {
     let mut issues = Vec::new();
@@ -210,9 +211,11 @@ pub fn analyse(
             }
         }
         if let Some(capability) = capability {
-            let declaration = item.manifest.map_or(Declaration::Silent, |m| {
-                m.declares(capability.family, &capability.release)
-            });
+            let declaration = match (item.manifest, ManifestFamily::of(capability.family)) {
+                (Some(manifest), Some(family)) => manifest.declares(family, &capability.release),
+                (Some(_), None) => Declaration::OtherRuntimes,
+                (None, _) => Declaration::Silent,
+            };
             if declaration != Declaration::ThisRelease {
                 issues.push(Issue::UnknownCompatibility {
                     id: item.id.into(),
@@ -337,7 +340,7 @@ pub fn analyse(
 /// CNF loads the top-level `.dll`/`.asi` files of the folder sorted by file
 /// name bytes. From v1.3.0, `.asi` files beside a plugin host are loaded by
 /// that host (capability `asiHosts`).
-fn load_order(staged: &[StagedFile], capability: Option<&ModCapability>) -> Vec<LoadEntry> {
+fn load_order(staged: &[StagedFile], capability: Option<&ModContract>) -> Vec<LoadEntry> {
     let mut plugins: Vec<&StagedFile> = staged
         .iter()
         .filter(|f| super::domain::classify(&f.path) == FileClass::NativePlugin)
@@ -365,9 +368,7 @@ fn load_order(staged: &[StagedFile], capability: Option<&ModCapability>) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::super::domain::tests::{fake_pe, x64_dll};
-    use super::super::domain::{
-        MACHINE_I386, ManifestFamily, Mechanism, classify, inspect_pe, parse_manifest,
-    };
+    use super::super::domain::{MACHINE_I386, classify, inspect_pe, parse_manifest};
     use super::*;
     use std::fs;
     use std::io::Cursor;
@@ -388,13 +389,15 @@ mod tests {
         }
     }
 
-    fn capability(asi_hosts: &[&str]) -> ModCapability {
-        ModCapability {
-            mechanism: Mechanism::CnfNativePlugins,
-            family: ManifestFamily::Cnf,
-            release: "1.2.4-amd".into(),
-            asi_hosts: asi_hosts.iter().map(|s| s.to_string()).collect(),
-        }
+    /// The synthetic (unregistered) shared contract for `cnf-v124-amd`.
+    fn capability(asi_hosts: &[&str]) -> ModContract {
+        let adapter = crate::adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == "cnf-v124-amd")
+            .unwrap();
+        let mut contract = crate::mod_contract::tests::synthetic(&adapter);
+        contract.asi_hosts = asi_hosts.iter().map(|s| s.to_string()).collect();
+        contract
     }
 
     fn manifest(json: &str) -> ModManifest {

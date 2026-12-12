@@ -6,8 +6,9 @@
 //! mods/library/<content-digest>/          0500, immutable once committed
 //!   content/…                             0500 dirs, 0400 files: an isolated copy
 //!   record.json                           0400: ModRecord
-//! mods/staging/<random>/                  import in progress, swept at startup
-//! mods/.trash-<digest>-<random>/          removal in progress, swept at startup
+//! mods/staging/op-<pid>-…/               shared StagingArea: import in progress,
+//!                                         swept at startup when its owner is gone
+//! mods/.trash-<digest>-<time>/            removal in progress, swept at startup
 //! ```
 //!
 //! - A version is identified by its content digest
@@ -19,16 +20,22 @@
 //!   library bytes through a shared inode.
 //! - An import is bound to the preview the user saw: the expected digest must
 //!   match the source at import time and the copy must match it again.
-//! - Commit is a single no-replace rename of a fully built staging folder.
-//!   This is the same pattern save backups use; it is not a transaction
-//!   engine. Deployment generations (M05) will use the shared lifecycle
-//!   transaction primitives instead.
+//! - Archives are unpacked only by the shared extractor
+//!   ([`crate::archive::extract`] with [`crate::archive::Policy::MOD`]) into
+//!   a private shared staging folder ([`crate::staging::StagingArea`]), then
+//!   scanned and imported exactly like a folder.
+//! - Commit is a single [`crate::staging::StagingDir::commit`] (no-replace
+//!   rename) of a fully built staging folder; it is not a transaction engine.
+//!   Deployment generations use the shared [`crate::transaction`] journal.
 //!
 //! Nothing here executes, loads or links mod content.
 
 use super::domain::{
     self, FileClass, ModManifest, PackageProblem, PackageScan, ScannedFile, scan_package,
 };
+use crate::archive::{self, Format, Policy};
+use crate::cancel::CancelToken;
+use crate::staging::{self, StagingArea, StagingDir};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -41,6 +48,8 @@ use std::path::{Path, PathBuf};
 pub const RECORD_SCHEMA: u32 = 1;
 const RECORD_FILE: &str = "record.json";
 const CONTENT_DIR: &str = "content";
+/// Archive content inside its staging folder.
+const UNPACKED: &str = "package";
 const MAX_RECORD_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Where a library version came from. Only the selected item's own name is
@@ -180,11 +189,87 @@ impl Library {
         Ok(self.object(digest)?.join(CONTENT_DIR))
     }
 
+    fn area(&self) -> Result<StagingArea, String> {
+        crate::storage::private_dir(&self.root).map_err(|error| error.to_string())?;
+        crate::storage::private_dir(&self.objects()).map_err(|error| error.to_string())?;
+        StagingArea::new(&self.staging()).map_err(|error| error.to_string())
+    }
+
     /// Scans a selected folder without copying anything.
     pub fn preview_folder(&self, selected: &Path) -> Result<ImportPreview, String> {
+        let source = Source {
+            kind: SourceKind::Folder,
+            name: display_name(selected)?,
+        };
+        self.preview_tree(selected, source)
+    }
+
+    /// Unpacks an archive into a private staging folder with the shared
+    /// extractor and scans it. Nothing reaches the library; the staging
+    /// folder is removed when this returns.
+    pub fn preview_archive(
+        &self,
+        archive: &Path,
+        cancel: &CancelToken,
+    ) -> Result<ImportPreview, String> {
+        self.unpack(archive, cancel)
+            .map(|(_stage, preview)| preview)
+    }
+
+    /// Imports the previewed archive. It is unpacked again and must produce
+    /// exactly the previewed digest; `chosen_id` as for
+    /// [`Self::import_folder`].
+    pub fn import_archive(
+        &self,
+        archive: &Path,
+        expected_digest: &str,
+        chosen_id: Option<&str>,
+        now: u64,
+        cancel: &CancelToken,
+    ) -> Result<ImportOutcome, String> {
+        let (stage, preview) = self.unpack(archive, cancel)?;
+        let unpacked = stage.path().join(UNPACKED);
+        let outcome = self.import_tree(&unpacked, preview, expected_digest, chosen_id, now);
+        drop(stage);
+        outcome
+    }
+
+    fn unpack(
+        &self,
+        archive: &Path,
+        cancel: &CancelToken,
+    ) -> Result<(StagingDir, ImportPreview), String> {
+        let name = display_name(archive)?;
+        let format = Format::from_name(&name).ok_or("Choose a .zip, .tar.gz or .tgz archive")?;
+        let metadata = fs::symlink_metadata(archive).map_err(|error| error.to_string())?;
+        if !metadata.is_file() {
+            return Err("Choose an archive file, not a folder or a link".into());
+        }
+        let area = self.area()?;
+        // The archive's size is a lower bound for its unpacked content; the
+        // extractor's limits bound the rest and report a full disk cleanly.
+        staging::ensure_free_space(area.root(), metadata.len())?;
+        let stage = area
+            .create("mod-archive")
+            .map_err(|error| error.to_string())?;
+        let unpacked = stage.path().join(UNPACKED);
+        fs::create_dir(&unpacked).map_err(|error| error.to_string())?;
+        archive::extract(archive, format, &unpacked, Policy::MOD, cancel)?;
+        cancel.check()?;
+        let preview = self.preview_tree(
+            &unpacked,
+            Source {
+                kind: SourceKind::Archive,
+                name,
+            },
+        )?;
+        Ok((stage, preview))
+    }
+
+    fn preview_tree(&self, selected: &Path, source: Source) -> Result<ImportPreview, String> {
         let root = domain::package_root(selected).map_err(|error| error.to_string())?;
         let scan = scan_package(&root).map_err(|error| error.to_string())?;
-        let name = display_name(selected)?;
+        let name = source.name.clone();
         let package_root = root
             .strip_prefix(selected)
             .ok()
@@ -208,10 +293,7 @@ impl Library {
             .map(|record| record.digest.clone())
             .collect();
         Ok(ImportPreview {
-            source: Source {
-                kind: SourceKind::Folder,
-                name,
-            },
+            source,
             package_root,
             proposed_id,
             id_editable,
@@ -232,10 +314,25 @@ impl Library {
         now: u64,
     ) -> Result<ImportOutcome, String> {
         let preview = self.preview_folder(selected)?;
+        self.import_tree(selected, preview, expected_digest, chosen_id, now)
+    }
+
+    fn import_tree(
+        &self,
+        selected: &Path,
+        preview: ImportPreview,
+        expected_digest: &str,
+        chosen_id: Option<&str>,
+        now: u64,
+    ) -> Result<ImportOutcome, String> {
         if preview.scan.digest != expected_digest {
-            return Err(
-                "The folder changed after the preview. Review it again before importing.".into(),
-            );
+            return Err(format!(
+                "The {} changed after the preview. Review it again before importing.",
+                match preview.source.kind {
+                    SourceKind::Folder => "folder",
+                    SourceKind::Archive => "archive",
+                }
+            ));
         }
         if !preview.scan.importable() {
             return Err(describe_problems(&preview.scan.problems));
@@ -292,13 +389,9 @@ impl Library {
 
     fn commit(&self, source_root: &Path, record: ModRecord) -> Result<ModRecord, String> {
         let io = |error: io::Error| error.to_string();
-        crate::storage::private_dir(&self.root).map_err(io)?;
-        crate::storage::private_dir(&self.objects()).map_err(io)?;
-        crate::storage::private_dir(&self.staging()).map_err(io)?;
-        let stage = tempfile::Builder::new()
-            .prefix("import-")
-            .tempdir_in(self.staging())
-            .map_err(io)?;
+        let area = self.area()?;
+        staging::ensure_free_space(area.root(), record.total_bytes)?;
+        let stage = area.create("mod-import").map_err(io)?;
         let content = stage.path().join(CONTENT_DIR);
         fs::create_dir(&content).map_err(io)?;
         for file in &record.files {
@@ -324,18 +417,14 @@ impl Library {
         write_new(&stage.path().join(RECORD_FILE), &bytes).map_err(io)?;
         seal(&content).map_err(io)?;
         let target = self.object(&record.digest)?;
-        let stage = stage.keep();
-        if let Err(error) = rename_noreplace(&stage, &target) {
-            let _ = force_remove(&stage);
+        // On failure the staging folder is dropped (and removed) here.
+        if let Err(error) = stage.commit(None, &target) {
             return match self.record(&record.digest) {
                 Ok(existing) if existing.id == record.id => Ok(existing),
                 _ => Err(format!("Cannot add the mod to the library: {error}")),
             };
         }
         fs::set_permissions(&target, fs::Permissions::from_mode(0o500)).map_err(io)?;
-        File::open(self.objects())
-            .and_then(|dir| dir.sync_all())
-            .map_err(io)?;
         Ok(record)
     }
 
@@ -412,19 +501,17 @@ impl Library {
         let trash = self
             .root
             .join(format!(".trash-{digest}-{}", crate::storage::now()));
-        fs::set_permissions(&object, fs::Permissions::from_mode(0o700))
-            .map_err(|error| error.to_string())?;
-        fs::rename(&object, &trash).map_err(|error| error.to_string())?;
-        force_remove(&trash).map_err(|error| error.to_string())
+        staging::move_noreplace(&object, &trash).map_err(|error| error.to_string())?;
+        staging::remove_tree(&trash).map_err(|error| error.to_string())
     }
 
     /// Removes interrupted imports and removals. Called at startup, before any
     /// mod operation, under the operation lease.
     pub fn sweep(&self) {
-        if let Ok(entries) = fs::read_dir(self.staging()) {
-            for entry in entries.flatten() {
-                let _ = force_remove(&entry.path());
-            }
+        if self.staging().is_dir()
+            && let Ok(area) = StagingArea::new(&self.staging())
+        {
+            area.sweep();
         }
         if let Ok(entries) = fs::read_dir(&self.root) {
             for entry in entries.flatten() {
@@ -433,7 +520,7 @@ impl Library {
                     .to_str()
                     .is_some_and(|name| name.starts_with(".trash-"))
                 {
-                    let _ = force_remove(&entry.path());
+                    let _ = staging::remove_tree(&entry.path());
                 }
             }
         }
@@ -549,42 +636,6 @@ fn seal(root: &Path) -> io::Result<()> {
         }
     }
     fs::set_permissions(root, fs::Permissions::from_mode(0o500))
-}
-
-/// Deletes a launcher-owned tree that may have been sealed read-only. Links
-/// are removed, never followed.
-fn force_remove(path: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.is_dir() {
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-        for entry in fs::read_dir(path)? {
-            force_remove(&entry?.path())?;
-        }
-        fs::remove_dir(path)
-    } else {
-        fs::remove_file(path)
-    }
-}
-
-fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-    use std::ffi::CString;
-    use std::os::unix::ffi::OsStrExt;
-    let from = CString::new(from.as_os_str().as_bytes()).map_err(io::Error::other)?;
-    let to = CString::new(to.as_os_str().as_bytes()).map_err(io::Error::other)?;
-    if unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            from.as_ptr(),
-            libc::AT_FDCWD,
-            to.as_ptr(),
-            libc::RENAME_NOREPLACE,
-        )
-    } == 0
-    {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
-    }
 }
 
 #[cfg(test)]
@@ -807,11 +858,179 @@ mod tests {
         assert!(library.record(&record.digest).is_err());
     }
 
+    fn staging_is_empty(data: &Path) -> bool {
+        fs::read_dir(data.join("mods/staging")).map_or(true, |mut entries| entries.next().is_none())
+    }
+
+    fn archive_file(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = dir.join(name);
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn archives_are_unpacked_by_the_shared_extractor_and_bound_to_the_preview() {
+        use crate::archive::tests::zip_bytes;
+        let data = tempfile::tempdir().unwrap();
+        let library = Library::new(data.path());
+        let downloads = tempfile::tempdir().unwrap();
+        let dll = x64_dll();
+        let zip = archive_file(
+            downloads.path(),
+            "Example Overlay 1.0.zip",
+            &zip_bytes(&[
+                ("Example Overlay/", None),
+                ("Example Overlay/overlay.asi", Some(&dll)),
+                ("Example Overlay/overlay/config.ini", Some(b"enabled=1\n")),
+            ]),
+        );
+        let cancel = CancelToken::new();
+        let preview = library.preview_archive(&zip, &cancel).unwrap();
+        assert!(preview.importable(), "{:?}", preview.scan.problems);
+        assert_eq!(preview.source.kind, SourceKind::Archive);
+        assert_eq!(preview.source.name, "Example Overlay 1.0.zip");
+        assert_eq!(preview.package_root, "Example Overlay");
+        assert_eq!(preview.proposed_id.as_deref(), Some("example-overlay-1-0"));
+        // Previewing leaves nothing behind.
+        assert!(staging_is_empty(data.path()) && library.records().is_empty());
+
+        let record = library
+            .import_archive(
+                &zip,
+                &preview.scan.digest,
+                Some("example-overlay"),
+                3,
+                &cancel,
+            )
+            .unwrap()
+            .record()
+            .clone();
+        assert_eq!(record.source.kind, SourceKind::Archive);
+        library.verify(&record.digest).unwrap();
+        assert!(staging_is_empty(data.path()));
+
+        // The same bytes from a folder are the same library version.
+        let (_temp, folder) = package("example-overlay");
+        let folder_preview = library.preview_folder(&folder).unwrap();
+        assert_eq!(folder_preview.scan.digest, record.digest);
+        assert_eq!(folder_preview.existing.as_deref(), Some("example-overlay"));
+
+        // An archive replaced after the preview is refused.
+        fs::write(
+            &zip,
+            zip_bytes(&[("overlay.asi", Some(&dll)), ("extra.ini", Some(b"x"))]),
+        )
+        .unwrap();
+        let error = library
+            .import_archive(&zip, &preview.scan.digest, None, 4, &cancel)
+            .unwrap_err();
+        assert!(
+            error.contains("archive changed after the preview"),
+            "{error}"
+        );
+        assert_eq!(library.records().len(), 1);
+        assert!(staging_is_empty(data.path()));
+    }
+
+    #[test]
+    fn unsafe_colliding_unsupported_or_cancelled_archives_add_nothing() {
+        use crate::archive::tests::{targz_bytes, zip_bytes};
+        use tar::EntryType;
+        let data = tempfile::tempdir().unwrap();
+        let library = Library::new(data.path());
+        let downloads = tempfile::tempdir().unwrap();
+        let dll = x64_dll();
+        let cancel = CancelToken::new();
+        let cases = [
+            archive_file(
+                downloads.path(),
+                "traversal.zip",
+                &zip_bytes(&[("../escape.asi", Some(&dll))]),
+            ),
+            archive_file(
+                downloads.path(),
+                "case.zip",
+                &zip_bytes(&[("Overlay.asi", Some(&dll)), ("overlay.ASI", Some(&dll))]),
+            ),
+            archive_file(
+                downloads.path(),
+                "link.tar.gz",
+                &targz_bytes(&[
+                    ("overlay.asi", EntryType::Regular, &dll),
+                    ("passwd", EntryType::Symlink, b""),
+                ]),
+            ),
+            archive_file(downloads.path(), "plugin.rar", b"Rar!"),
+        ];
+        for archive in &cases {
+            assert!(
+                library.preview_archive(archive, &cancel).is_err(),
+                "{}",
+                archive.display()
+            );
+            assert!(
+                library
+                    .import_archive(archive, &"0".repeat(64), None, 1, &cancel)
+                    .is_err()
+            );
+        }
+        // Folders that differ only in case pass the extractor (they are
+        // distinct names) but the package scan blocks them.
+        let folders = archive_file(
+            downloads.path(),
+            "nested-case.zip",
+            &zip_bytes(&[
+                ("overlay.asi", Some(&dll)),
+                ("Data/a.ini", Some(b"a")),
+                ("data/b.ini", Some(b"b")),
+            ]),
+        );
+        let preview = library.preview_archive(&folders, &cancel).unwrap();
+        assert!(!preview.importable());
+        assert!(
+            preview
+                .scan
+                .problems
+                .contains(&PackageProblem::CaseCollision {
+                    paths: vec!["Data/".into(), "data/".into()]
+                })
+        );
+        let error = library
+            .import_archive(&folders, &preview.scan.digest, None, 1, &cancel)
+            .unwrap_err();
+        assert!(error.contains("differ only in letter case"), "{error}");
+
+        // A folder is not an archive, even with an archive name.
+        let fake = downloads.path().join("folder.zip");
+        fs::create_dir(&fake).unwrap();
+        assert!(library.preview_archive(&fake, &cancel).is_err());
+
+        let good = archive_file(
+            downloads.path(),
+            "good.tgz",
+            &targz_bytes(&[("overlay.asi", EntryType::Regular, &dll)]),
+        );
+        let cancelled = CancelToken::new();
+        cancelled.cancel();
+        assert!(library.preview_archive(&good, &cancelled).is_err());
+        assert!(library.records().is_empty());
+        assert!(staging_is_empty(data.path()));
+        assert!(
+            library
+                .preview_archive(&good, &cancel)
+                .unwrap()
+                .importable()
+        );
+    }
+
     #[test]
     fn interrupted_imports_and_removals_are_swept() {
         let data = tempfile::tempdir().unwrap();
         let library = Library::new(data.path());
-        let stage = data.path().join("mods/staging/import-crashed/content");
+        // A staging folder of a process that no longer exists.
+        let stage = data
+            .path()
+            .join("mods/staging/op-999999999-0-0-mod-import/content");
         write(&stage, "a.asi", b"x");
         fs::set_permissions(&stage, fs::Permissions::from_mode(0o500)).unwrap();
         let trash = data.path().join("mods/.trash-abc-1");
@@ -820,7 +1039,12 @@ mod tests {
         let (_temp, folder) = package("overlay");
         let kept = import(&library, &folder);
         library.sweep();
-        assert!(!data.path().join("mods/staging/import-crashed").exists());
+        assert!(
+            !data
+                .path()
+                .join("mods/staging/op-999999999-0-0-mod-import")
+                .exists()
+        );
         assert!(!trash.exists());
         library.verify(&kept.digest).unwrap();
     }

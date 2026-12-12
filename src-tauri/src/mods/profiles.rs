@@ -21,9 +21,10 @@
 //! nothing in the application reads or writes it.
 
 use super::consent::ConsentLedger;
-use super::domain::{self, ModCapability};
+use super::domain;
 use super::library::ModRecord;
 use super::plan::{self, Issue, ModInput, Plan};
+use crate::mod_contract::ModContract;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -37,15 +38,10 @@ const MAX_DOCUMENT_BYTES: u64 = 16 * 1024 * 1024;
 /// Reserved: "vanilla" is the absence of a profile, never a profile ID.
 pub const VANILLA: &str = "vanilla";
 
-/// Validates the shared installation identifier format `<runtime-id>.<hex16>`.
+/// Validates an installation key with the shared C01 parser
+/// ([`crate::contract::InstallationId::parse`]); there is no second format.
 pub fn valid_installation_key(value: &str) -> bool {
-    value.rsplit_once('.').is_some_and(|(runtime, suffix)| {
-        crate::storage::id(runtime)
-            && suffix.len() == 16
-            && suffix
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+    crate::contract::InstallationId::parse(value).is_ok()
 }
 
 /// The mutable-state slot a modded session of this profile uses. Distinct
@@ -520,7 +516,7 @@ impl ModProfiles {
         installation: &str,
         profile: &str,
         library: &[ModRecord],
-        capability: Option<&ModCapability>,
+        capability: Option<&ModContract>,
     ) -> Result<Plan, String> {
         let entry = self
             .installations
