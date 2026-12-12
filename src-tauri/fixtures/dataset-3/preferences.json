@@ -1,0 +1,27 @@
+{
+  "approved": [],
+  "keepAwake": true,
+  "onboarded": true,
+  "performanceProfile": false,
+  "previous": null,
+  "selected": "cnf-v117-amd",
+  "settings": {
+    "cnf-v117-amd": {
+      "mode": "1440p-fsr-qual",
+      "options": {
+        "alias": "1",
+        "console": "series-x",
+        "display": "borderless",
+        "exposure": "1",
+        "fg-generator": "fsr",
+        "fps": "240",
+        "sparse": "0",
+        "stream-budget": ""
+      },
+      "preset": "Quality"
+    }
+  },
+  "snapshotLimit": 10,
+  "version": 2,
+  "watchdogEnabled": true
+}

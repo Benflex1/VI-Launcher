@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "records": {
+    "cnf-v117-amd.b73f159fa872b220": {
+      "runtimeId": "cnf-v117-amd",
+      "origin": "external",
+      "root": "/srv/games/example-cnf",
+      "created": 1797042766,
+      "settings": {
+        "preset": "Quality",
+        "mode": "1440p-fsr-qual",
+        "options": {
+          "alias": "1",
+          "console": "series-x",
+          "display": "borderless",
+          "exposure": "1",
+          "fg-generator": "fsr",
+          "fps": "240",
+          "sparse": "0",
+          "stream-budget": ""
+        }
+      },
+      "accepted": {
+        "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "at": 1765000000
+      }
+    },
+    "cnf-v124-amd.6c16bfde5942615f": {
+      "runtimeId": "cnf-v124-amd",
+      "origin": "managed",
+      "root": "/home/example/.local/share/vi-launcher/runtimes/cnf-v124-amd/v1.2.4",
+      "created": 1797042766
+    },
+    "cnf-v124-amd.9875cd747b6e3b22": {
+      "runtimeId": "cnf-v124-amd",
+      "origin": "managed",
+      "root": "/home/example/.local/share/vi-launcher/runtimes/cnf-v124-amd/v1.2.3",
+      "created": 1797042766
+    }
+  },
+  "unassigned": {
+    "accepted": {
+      "custom-runtime": {
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "wrapperSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "at": 1765000001
+      }
+    }
+  }
+}

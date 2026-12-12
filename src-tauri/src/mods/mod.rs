@@ -14,9 +14,11 @@
 //! reach a session only through `ModLaunch::authorize`, which refuses while
 //! no reviewed, verified mod contract exists.
 
+pub mod commands;
 pub mod consent;
 pub mod deploy;
 pub mod domain;
 pub mod library;
 pub mod plan;
 pub mod profiles;
+pub mod service;

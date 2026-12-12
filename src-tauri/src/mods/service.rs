@@ -1,0 +1,960 @@
+//! Mod-management service (M06): the one place the Mods page's IPC commands
+//! go through. It composes the library, profiles, consent and deployments
+//! for the installations the registry reports, and returns plain views.
+//!
+//! - **Organizing is always allowed.** Users may import, preview, remove
+//!   versions and edit profiles (including which mods are enabled) for any
+//!   attached installation.
+//! - **Activation needs a reviewed, verified mod contract.** Selecting a
+//!   profile for modded sessions and deploying are refused unless the
+//!   installation's [`Availability`] is `Available`, which no runtime is
+//!   today. Launch is not reachable from here at all.
+//! - **Nothing moves between installations implicitly.** Detached profiles
+//!   are kept read-only. Moving them is an explicit action that disables every
+//!   mod and clears consent.
+//! - **Vanilla never depends on this.** An unreadable `mod-profiles.json` is
+//!   reported in the view and blocks only mod edits.
+//!
+//! Callers hold `Engine::exclusive()` for every mutating call.
+
+use super::consent::{ConsentState, ConsentSubject, consent_identity};
+use super::deploy::{Deployments, Pointer};
+use super::domain::{Availability, Declaration, FileClass, ManifestFamily, ModManifest};
+use super::library::{ImportOutcome, ImportPreview, Library, ModRecord, Source, SourceKind};
+use super::plan::{Issue, LoadEntry, Severity};
+use super::profiles::{self, ModProfiles};
+use crate::cancel::CancelToken;
+use crate::contract::InstallationId;
+use crate::mod_contract::{InstallationChange, InstallationEvents};
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// One discovered installation, as the registry and the shared contract
+/// describe it.
+#[derive(Clone, Debug)]
+pub struct Target {
+    pub installation: InstallationId,
+    pub runtime_id: String,
+    pub name: String,
+    pub version: String,
+    pub root: String,
+    pub active: bool,
+    /// For displaying declared compatibility, even without mod support.
+    pub family: Option<ManifestFamily>,
+    pub release: Option<String>,
+    pub availability: Availability,
+}
+
+impl Target {
+    fn supported(&self) -> bool {
+        self.availability.contract().is_some()
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallationView {
+    pub installation_id: String,
+    pub runtime_id: String,
+    pub name: String,
+    pub version: String,
+    pub root: String,
+    pub active: bool,
+    pub availability: Availability,
+    pub supported: bool,
+    pub profiles: usize,
+}
+
+/// Profiles kept for an installation that is no longer discovered.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetachedView {
+    pub installation_id: String,
+    pub runtime_id: String,
+    pub profiles: Vec<String>,
+    pub enabled_mods: usize,
+    pub consents: usize,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsedBy {
+    pub installation_id: String,
+    pub profile: String,
+    pub detached: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionView {
+    pub digest: String,
+    pub name: String,
+    pub version: Option<String>,
+    pub source: Source,
+    pub imported_at: u64,
+    pub total_bytes: u64,
+    pub files: usize,
+    pub plugins: Vec<String>,
+    pub data_files: usize,
+    pub manifest: Option<ModManifest>,
+    pub used_by: Vec<UsedBy>,
+    pub deployed: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryModView {
+    pub id: String,
+    pub name: String,
+    /// Newest first.
+    pub versions: Vec<VersionView>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileModView {
+    pub id: String,
+    pub digest: String,
+    pub enabled: bool,
+    pub name: String,
+    pub version: Option<String>,
+    /// `None` when the version is missing from the library.
+    pub consent: Option<ConsentState>,
+    pub declaration: Option<Declaration>,
+    pub plugins: Vec<String>,
+    pub missing: bool,
+    /// A newer library version of the same mod, if one was imported later.
+    pub newer: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueView {
+    #[serde(flatten)]
+    pub issue: Issue,
+    pub blocking: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanView {
+    pub issues: Vec<IssueView>,
+    pub load_order: Vec<LoadEntry>,
+    pub staged: usize,
+    pub deployable: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileView {
+    pub id: String,
+    pub name: String,
+    pub created: u64,
+    pub updated: u64,
+    pub mods: Vec<ProfileModView>,
+    pub plan: PlanView,
+    pub deployment: Option<Pointer>,
+    pub deployment_problem: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfilesView {
+    pub installation_id: String,
+    pub supported: bool,
+    pub selected: Option<String>,
+    pub profiles: Vec<ProfileView>,
+}
+
+/// Everything the Mods page shows.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModsView {
+    /// Set when `mod-profiles.json` cannot be read. Profiles are then shown
+    /// as unavailable and cannot be edited; nothing else is affected.
+    pub problem: Option<String>,
+    pub installations: Vec<InstallationView>,
+    pub detached: Vec<DetachedView>,
+    /// The installation whose profiles are shown.
+    pub installation: Option<String>,
+    pub library: Vec<LibraryModView>,
+    pub profiles: Option<ProfilesView>,
+}
+
+/// The import preview as the page shows it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewView {
+    pub source: Source,
+    pub package_root: String,
+    pub proposed_id: Option<String>,
+    pub id_editable: bool,
+    pub digest: String,
+    pub total_bytes: u64,
+    pub files: Vec<PreviewFile>,
+    pub problems: Vec<super::domain::PackageProblem>,
+    pub manifest: Option<ModManifest>,
+    pub existing: Option<String>,
+    pub other_versions: Vec<String>,
+    pub importable: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFile {
+    pub path: String,
+    pub size: u64,
+    pub class: FileClass,
+}
+
+impl From<ImportPreview> for PreviewView {
+    fn from(preview: ImportPreview) -> Self {
+        let importable = preview.importable();
+        Self {
+            files: preview
+                .scan
+                .files
+                .iter()
+                .map(|file| PreviewFile {
+                    path: file.path.clone(),
+                    size: file.size,
+                    class: file.class,
+                })
+                .collect(),
+            source: preview.source,
+            package_root: preview.package_root,
+            proposed_id: preview.proposed_id,
+            id_editable: preview.id_editable,
+            digest: preview.scan.digest,
+            total_bytes: preview.scan.total_bytes,
+            problems: preview.scan.problems,
+            manifest: preview.scan.manifest,
+            existing: preview.existing,
+            other_versions: preview.other_versions,
+            importable,
+        }
+    }
+}
+
+/// The consent dialog's content: exactly what a grant is bound to.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentRequest {
+    pub subject: ConsentSubject,
+    /// Must be sent back unchanged to grant.
+    pub identity: String,
+    pub state: ConsentState,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrityProblem {
+    pub digest: String,
+    pub id: String,
+    pub problem: String,
+}
+
+/// A profile edit. Every variant is validated against the document.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase", tag = "action", deny_unknown_fields)]
+pub enum Edit {
+    CreateProfile {
+        profile: String,
+        name: String,
+    },
+    RenameProfile {
+        profile: String,
+        name: String,
+    },
+    DeleteProfile {
+        profile: String,
+    },
+    /// `None` returns to vanilla.
+    Select {
+        profile: Option<String>,
+    },
+    AddMod {
+        profile: String,
+        digest: String,
+    },
+    UpdateMod {
+        profile: String,
+        digest: String,
+    },
+    SetEnabled {
+        profile: String,
+        mod_id: String,
+        enabled: bool,
+    },
+    RemoveMod {
+        profile: String,
+        mod_id: String,
+    },
+    Resolve {
+        profile: String,
+        path: String,
+        winner: Option<String>,
+    },
+}
+
+pub struct ModService {
+    data: PathBuf,
+    library: Library,
+    deployments: Deployments,
+}
+
+const UNSUPPORTED: &str = "Mods cannot be activated for this installation.";
+
+impl ModService {
+    pub fn new(data: &Path) -> Self {
+        Self {
+            data: data.to_path_buf(),
+            library: Library::new(data),
+            deployments: Deployments::new(data),
+        }
+    }
+
+    fn document(&self) -> PathBuf {
+        self.data.join(profiles::DOCUMENT)
+    }
+
+    pub fn profiles(&self) -> Result<ModProfiles, String> {
+        ModProfiles::load(&self.document())
+    }
+
+    fn save(&self, document: &ModProfiles) -> Result<(), String> {
+        document.save(&self.document())
+    }
+
+    /// Startup work that must never block the launcher: removes library
+    /// staging left by exited processes. Deployment journals are recovered
+    /// by the shared transaction store with the managed store's journals.
+    pub fn startup(&self) {
+        self.library.sweep();
+    }
+
+    fn target<'a>(targets: &'a [Target], installation: &str) -> Result<&'a Target, String> {
+        targets
+            .iter()
+            .find(|target| target.installation.as_str() == installation)
+            .ok_or_else(|| {
+                "That installation is not available. Its mod profiles are kept unchanged.".into()
+            })
+    }
+
+    // ---------------------------------------------------------------------
+    // Views
+
+    pub fn view(&self, targets: &[Target], chosen: Option<&str>) -> ModsView {
+        let records = self.library.records();
+        let (document, problem) = match self.profiles() {
+            Ok(document) => (Some(document), None),
+            Err(error) => (None, Some(error)),
+        };
+        let attached: BTreeSet<&str> = targets.iter().map(|t| t.installation.as_str()).collect();
+        let deployed = self.deployments.referenced_digests().unwrap_or_default();
+
+        let installations = targets
+            .iter()
+            .map(|target| InstallationView {
+                installation_id: target.installation.as_str().to_owned(),
+                runtime_id: target.runtime_id.clone(),
+                name: target.name.clone(),
+                version: target.version.clone(),
+                root: target.root.clone(),
+                active: target.active,
+                availability: target.availability.clone(),
+                supported: target.supported(),
+                profiles: document
+                    .as_ref()
+                    .and_then(|d| d.installations.get(target.installation.as_str()))
+                    .map_or(0, |entry| entry.profiles.len()),
+            })
+            .collect();
+
+        let detached = document
+            .as_ref()
+            .map(|document| {
+                document
+                    .installations
+                    .iter()
+                    .filter(|(id, entry)| {
+                        !attached.contains(id.as_str())
+                            && (!entry.profiles.is_empty() || !entry.consent.0.is_empty())
+                    })
+                    .map(|(id, entry)| DetachedView {
+                        installation_id: id.clone(),
+                        runtime_id: InstallationId::parse(id)
+                            .map(|id| id.runtime_id().to_owned())
+                            .unwrap_or_default(),
+                        profiles: entry.profiles.values().map(|p| p.name.clone()).collect(),
+                        enabled_mods: entry
+                            .profiles
+                            .values()
+                            .flat_map(|p| &p.mods)
+                            .filter(|m| m.enabled)
+                            .count(),
+                        consents: entry.consent.0.len(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let mut used: BTreeMap<&str, Vec<UsedBy>> = BTreeMap::new();
+        if let Some(document) = &document {
+            for (installation, entry) in &document.installations {
+                for profile in entry.profiles.values() {
+                    for item in &profile.mods {
+                        used.entry(item.digest.as_str()).or_default().push(UsedBy {
+                            installation_id: installation.clone(),
+                            profile: profile.name.clone(),
+                            detached: !attached.contains(installation.as_str()),
+                        });
+                    }
+                }
+            }
+        }
+        let mut library: Vec<LibraryModView> = vec![];
+        for record in &records {
+            let version = VersionView {
+                digest: record.digest.clone(),
+                name: record.name.clone(),
+                version: record.version.clone(),
+                source: record.source.clone(),
+                imported_at: record.imported_at,
+                total_bytes: record.total_bytes,
+                files: record.files.len(),
+                plugins: plugins(record),
+                data_files: record
+                    .files
+                    .iter()
+                    .filter(|file| file.class == FileClass::Data)
+                    .count(),
+                manifest: record.manifest.clone(),
+                used_by: used.remove(record.digest.as_str()).unwrap_or_default(),
+                deployed: deployed.contains(&record.digest),
+            };
+            match library.iter_mut().find(|item| item.id == record.id) {
+                Some(item) => {
+                    item.name.clone_from(&record.name);
+                    item.versions.insert(0, version);
+                }
+                None => library.push(LibraryModView {
+                    id: record.id.clone(),
+                    name: record.name.clone(),
+                    versions: vec![version],
+                }),
+            }
+        }
+
+        let installation = chosen
+            .filter(|id| attached.contains(id))
+            .map(str::to_owned)
+            .or_else(|| {
+                targets
+                    .iter()
+                    .find(|t| t.active)
+                    .or(targets.first())
+                    .map(|t| t.installation.as_str().to_owned())
+            });
+        let profiles = match (&document, &installation) {
+            (Some(document), Some(installation)) => Self::target(targets, installation)
+                .ok()
+                .map(|target| self.profiles_view(document, target, &records)),
+            _ => None,
+        };
+        ModsView {
+            problem,
+            installations,
+            detached,
+            installation,
+            library,
+            profiles,
+        }
+    }
+
+    fn profiles_view(
+        &self,
+        document: &ModProfiles,
+        target: &Target,
+        records: &[ModRecord],
+    ) -> ProfilesView {
+        let key = target.installation.as_str();
+        let entry = document.installations.get(key);
+        let contract = target.availability.contract();
+        let profiles = entry
+            .map(|entry| {
+                entry
+                    .profiles
+                    .iter()
+                    .map(|(id, profile)| {
+                        let mods = profile
+                            .mods
+                            .iter()
+                            .map(|item| {
+                                let record = records
+                                    .iter()
+                                    .find(|r| r.digest == item.digest && r.id == item.id);
+                                let newest = records
+                                    .iter()
+                                    .filter(|r| r.id == item.id)
+                                    .max_by_key(|r| (r.imported_at, r.digest.clone()));
+                                ProfileModView {
+                                    id: item.id.clone(),
+                                    digest: item.digest.clone(),
+                                    enabled: item.enabled,
+                                    name: record
+                                        .map_or_else(|| item.id.clone(), |r| r.name.clone()),
+                                    version: record.and_then(|r| r.version.clone()),
+                                    consent: record.map(|r| entry.consent.state(r)),
+                                    declaration: record.map(|r| {
+                                        match (&r.manifest, target.family, &target.release) {
+                                            (Some(m), Some(family), Some(release)) => {
+                                                m.declares(family, release)
+                                            }
+                                            (Some(_), _, _) => Declaration::OtherRuntimes,
+                                            (None, _, _) => Declaration::Silent,
+                                        }
+                                    }),
+                                    plugins: record.map(plugins).unwrap_or_default(),
+                                    missing: record.is_none(),
+                                    newer: newest
+                                        .filter(|r| {
+                                            r.digest != item.digest
+                                                && record.is_none_or(|current| {
+                                                    r.imported_at > current.imported_at
+                                                })
+                                        })
+                                        .map(|r| r.digest.clone()),
+                                }
+                            })
+                            .collect();
+                        let plan = document
+                            .analyse(key, id, records, contract)
+                            .map(|plan| PlanView {
+                                deployable: plan.deployable(),
+                                staged: plan.staged.len(),
+                                load_order: plan.load_order,
+                                issues: plan
+                                    .issues
+                                    .into_iter()
+                                    .map(|issue| IssueView {
+                                        blocking: issue.severity() == Severity::Blocking,
+                                        issue,
+                                    })
+                                    .collect(),
+                            })
+                            .unwrap_or_else(|_| PlanView {
+                                issues: vec![],
+                                load_order: vec![],
+                                staged: 0,
+                                deployable: false,
+                            });
+                        let (deployment, deployment_problem) =
+                            match self.deployments.pointer(&target.installation, id) {
+                                Ok(pointer) => (pointer, None),
+                                Err(error) => (None, Some(error)),
+                            };
+                        ProfileView {
+                            id: id.clone(),
+                            name: profile.name.clone(),
+                            created: profile.created,
+                            updated: profile.updated,
+                            mods,
+                            plan,
+                            deployment,
+                            deployment_problem,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        ProfilesView {
+            installation_id: key.to_owned(),
+            supported: target.supported(),
+            // A selection is only meaningful where it can be used.
+            selected: entry
+                .and_then(|entry| entry.selected.clone())
+                .filter(|_| target.supported()),
+            profiles,
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Library
+
+    pub fn preview(
+        &self,
+        path: &Path,
+        kind: SourceKind,
+        cancel: &CancelToken,
+    ) -> Result<PreviewView, String> {
+        match kind {
+            SourceKind::Folder => self.library.preview_folder(path),
+            SourceKind::Archive => self.library.preview_archive(path, cancel),
+        }
+        .map(PreviewView::from)
+    }
+
+    pub fn import(
+        &self,
+        path: &Path,
+        kind: SourceKind,
+        digest: &str,
+        id: Option<&str>,
+        now: u64,
+        cancel: &CancelToken,
+    ) -> Result<ModRecord, String> {
+        let outcome = match kind {
+            SourceKind::Folder => self.library.import_folder(path, digest, id, now),
+            SourceKind::Archive => self.library.import_archive(path, digest, id, now, cancel),
+        }?;
+        Ok(match outcome {
+            ImportOutcome::Added { record } | ImportOutcome::AlreadyPresent { record } => *record,
+        })
+    }
+
+    /// Removes one library version. Refused while any profile (attached or
+    /// detached) or kept deployment uses it. Grants for it are dropped.
+    pub fn remove_version(&self, digest: &str) -> Result<(), String> {
+        let mut document = self.profiles()?;
+        let mut referenced = document.referenced_digests();
+        referenced.extend(self.deployments.referenced_digests()?);
+        self.library.remove(digest, &referenced)?;
+        let records = self.library.records();
+        let mut pruned = 0;
+        for entry in document.installations.values_mut() {
+            pruned += entry.consent.prune(&records);
+        }
+        if pruned > 0 {
+            self.save(&document)?;
+        }
+        Ok(())
+    }
+
+    /// Re-hashes every library version. Returns the versions whose content
+    /// no longer matches their record.
+    pub fn verify_library(&self) -> Vec<IntegrityProblem> {
+        self.library
+            .records()
+            .into_iter()
+            .filter_map(|record| {
+                self.library
+                    .verify(&record.digest)
+                    .err()
+                    .map(|problem| IntegrityProblem {
+                        digest: record.digest.clone(),
+                        id: record.id.clone(),
+                        problem,
+                    })
+            })
+            .collect()
+    }
+
+    // ---------------------------------------------------------------------
+    // Profiles
+
+    pub fn edit(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        edit: Edit,
+        now: u64,
+    ) -> Result<(), String> {
+        let target = Self::target(targets, installation)?;
+        let mut document = self.profiles()?;
+        let record = |digest: &str| self.library.record(digest);
+        match edit {
+            Edit::CreateProfile { profile, name } => {
+                document.create_profile(installation, &profile, &name, now)?
+            }
+            Edit::RenameProfile { profile, name } => {
+                document.rename_profile(installation, &profile, &name, now)?
+            }
+            Edit::DeleteProfile { profile } => {
+                document.delete_profile(installation, &profile)?;
+                // Its generations go with it; vanilla never used them.
+                self.deployments.undeploy(&target.installation, &profile)?;
+            }
+            Edit::Select { profile } => {
+                if profile.is_some() && !target.supported() {
+                    return Err(format!(
+                        "{UNSUPPORTED} Vanilla stays selected. You can still organize profiles."
+                    ));
+                }
+                document.select(installation, profile.as_deref())?
+            }
+            Edit::AddMod { profile, digest } => {
+                document.add_mod(installation, &profile, &record(&digest)?, now)?
+            }
+            Edit::UpdateMod { profile, digest } => {
+                document.update_mod(installation, &profile, &record(&digest)?, now)?;
+            }
+            Edit::SetEnabled {
+                profile,
+                mod_id,
+                enabled,
+            } => document.set_enabled(installation, &profile, &mod_id, enabled, now)?,
+            Edit::RemoveMod { profile, mod_id } => {
+                document.remove_mod(installation, &profile, &mod_id, now)?
+            }
+            Edit::Resolve {
+                profile,
+                path,
+                winner,
+            } => document.resolve(installation, &profile, &path, winner.as_deref(), now)?,
+        }
+        self.save(&document)
+    }
+
+    // ---------------------------------------------------------------------
+    // Consent
+
+    pub fn consent_request(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        digest: &str,
+    ) -> Result<ConsentRequest, String> {
+        Self::target(targets, installation)?;
+        let record = self.library.record(digest)?;
+        let document = self.profiles()?;
+        let state = document
+            .installations
+            .get(installation)
+            .map_or(ConsentState::Required, |entry| entry.consent.state(&record));
+        let subject = ConsentSubject::of(&record);
+        Ok(ConsentRequest {
+            identity: subject.identity(),
+            subject,
+            state,
+        })
+    }
+
+    /// Records consent for exactly the subject the user reviewed: `identity`
+    /// must still match the version's current identity.
+    pub fn grant(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        digest: &str,
+        identity: &str,
+        now: u64,
+    ) -> Result<(), String> {
+        Self::target(targets, installation)?;
+        let record = self.library.record(digest)?;
+        self.library.verify(digest)?;
+        if consent_identity(&record) != identity {
+            return Err("This mod changed after you reviewed it. Review it again.".into());
+        }
+        if !ConsentSubject::of(&record).runs_code() {
+            return Err("This mod contains no native code; no consent is needed.".into());
+        }
+        let mut document = self.profiles()?;
+        document
+            .installations
+            .entry(installation.to_owned())
+            .or_default()
+            .consent
+            .grant(&record, now);
+        self.save(&document)
+    }
+
+    pub fn revoke(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        mod_id: &str,
+    ) -> Result<usize, String> {
+        Self::target(targets, installation)?;
+        let mut document = self.profiles()?;
+        let removed = document
+            .installations
+            .get_mut(installation)
+            .map_or(0, |entry| entry.consent.revoke_mod(mod_id));
+        self.save(&document)?;
+        Ok(removed)
+    }
+
+    // ---------------------------------------------------------------------
+    // Deployment
+
+    pub fn deploy(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        profile: &str,
+        now: u64,
+    ) -> Result<Pointer, String> {
+        let target = Self::target(targets, installation)?;
+        let Some(contract) = target.availability.contract() else {
+            return Err(format!("{UNSUPPORTED} Nothing was deployed."));
+        };
+        let document = self.profiles()?;
+        let records = self.library.records();
+        let plan = document.analyse(installation, profile, &records, Some(contract))?;
+        self.deployments
+            .deploy(&target.installation, profile, &plan, &self.library, now)
+    }
+
+    /// Re-hashes the live generation of one profile.
+    pub fn verify_deployment(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        profile: &str,
+    ) -> Result<Pointer, String> {
+        let target = Self::target(targets, installation)?;
+        self.deployments
+            .verify(&target.installation, profile)
+            .map(|(pointer, _)| pointer)
+    }
+
+    pub fn rollback(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        profile: &str,
+    ) -> Result<Pointer, String> {
+        let target = Self::target(targets, installation)?;
+        self.deployments.rollback(&target.installation, profile)
+    }
+
+    pub fn undeploy(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        profile: &str,
+    ) -> Result<(), String> {
+        let target = Self::target(targets, installation)?;
+        self.deployments.undeploy(&target.installation, profile)
+    }
+
+    // ---------------------------------------------------------------------
+    // Installation changes
+
+    /// Explicitly moves the profiles of a detached installation to an
+    /// attached one. Every mod is disabled, consent is cleared and the old
+    /// deployments are removed: nothing that could run carries over.
+    pub fn adopt(&self, targets: &[Target], from: &str, to: &str) -> Result<usize, String> {
+        let target = Self::target(targets, to)?;
+        if targets.iter().any(|t| t.installation.as_str() == from) {
+            return Err("Those profiles belong to an installation that is still available".into());
+        }
+        let from_id = InstallationId::parse(from)?;
+        let mut document = self.profiles()?;
+        let profile_ids: Vec<String> = document
+            .installations
+            .get(from)
+            .map(|entry| entry.profiles.keys().cloned().collect())
+            .unwrap_or_default();
+        document.relocate(from, target.installation.as_str())?;
+        let disabled = Self::disarm(&mut document, to);
+        self.save(&document)?;
+        for profile in profile_ids {
+            self.deployments.undeploy(&from_id, &profile)?;
+        }
+        Ok(disabled)
+    }
+
+    /// Deletes the kept profiles, grants and deployments of an installation
+    /// that is no longer discovered. Only on explicit request.
+    pub fn forget_detached(&self, targets: &[Target], installation: &str) -> Result<(), String> {
+        if targets
+            .iter()
+            .any(|t| t.installation.as_str() == installation)
+        {
+            return Err("That installation is still available".into());
+        }
+        let id = InstallationId::parse(installation)?;
+        let mut document = self.profiles()?;
+        let entry = document
+            .installations
+            .remove(installation)
+            .ok_or("No mod profiles belong to that installation")?;
+        self.save(&document)?;
+        for profile in entry.profiles.keys() {
+            self.deployments.undeploy(&id, profile)?;
+        }
+        Ok(())
+    }
+
+    /// The installation's runtime changed in place (for example a relocation
+    /// to a different executable): disable every mod, clear consent and
+    /// remove its deployments. Profiles and their contents are kept.
+    pub fn runtime_changed(&self, installation: &InstallationId) -> Result<usize, String> {
+        let mut document = self.profiles()?;
+        let key = installation.as_str();
+        let Some(entry) = document.installations.get(key) else {
+            return Ok(0);
+        };
+        let profile_ids: Vec<String> = entry.profiles.keys().cloned().collect();
+        let disabled = Self::disarm(&mut document, key);
+        self.save(&document)?;
+        for profile in profile_ids {
+            self.deployments.undeploy(installation, &profile)?;
+        }
+        Ok(disabled)
+    }
+
+    fn disarm(document: &mut ModProfiles, installation: &str) -> usize {
+        let Some(entry) = document.installations.get_mut(installation) else {
+            return 0;
+        };
+        entry.consent.0.clear();
+        entry.selected = None;
+        let mut disabled = 0;
+        for profile in entry.profiles.values_mut() {
+            for item in &mut profile.mods {
+                disabled += usize::from(item.enabled);
+                item.enabled = false;
+            }
+        }
+        disabled
+    }
+}
+
+fn plugins(record: &ModRecord) -> Vec<String> {
+    record
+        .files
+        .iter()
+        .filter(|file| file.class == FileClass::NativePlugin)
+        .map(|file| file.path.clone())
+        .collect()
+}
+
+/// Mod management's response to runtime lifecycle changes
+/// (RUNTIME-MOD-CONTRACT §installation events). `executable_kept` reports,
+/// after a relocation, whether the installation kept its acceptance (the
+/// executable is byte-identical).
+pub struct ModEvents<'a, F: Fn(&InstallationId) -> bool> {
+    pub service: &'a ModService,
+    pub executable_kept: F,
+}
+
+impl<F: Fn(&InstallationId) -> bool> InstallationEvents for ModEvents<'_, F> {
+    /// Mod state never blocks a lifecycle change: deployments live in
+    /// launcher data and vanilla play does not depend on them.
+    fn before_change(&self, _: &InstallationId, _: InstallationChange) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn after_change(
+        &self,
+        _old: &InstallationId,
+        new: &InstallationId,
+        change: InstallationChange,
+    ) {
+        // Activation switches which installation's profiles apply; removal
+        // leaves the profiles detached; repair keeps the reviewed contract.
+        // Nothing is transferred in any of them.
+        if change == InstallationChange::Relocate && !(self.executable_kept)(new) {
+            let _ = self.service.runtime_changed(new);
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "service_tests.rs"]
+mod tests;
