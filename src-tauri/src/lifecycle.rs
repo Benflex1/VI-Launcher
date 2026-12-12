@@ -15,18 +15,13 @@
 use crate::adapters::{Adapter, hash_file};
 use crate::research::curl;
 use crate::tools::Tools;
-use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use tar::{Archive, EntryType};
 
 const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
-const MAX_EXTRACTED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_ENTRIES: u64 = 100_000;
-const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -291,208 +286,52 @@ pub fn validate_entry_path(path: &Path) -> Result<PathBuf, String> {
 
 /// Extracts an archive into `dest` without requiring a launcher package
 /// manifest. Supports the formats real upstream projects publish: `.zip` and
-/// `.tar.gz`. Every entry is path-validated; links, special files, traversal,
-/// absolute paths and oversized trees are rejected. Nothing is executed.
+/// `.tar.gz`. Delegates to the shared extractor ([`crate::archive`]), so
+/// links, special files, traversal, duplicates, collisions and oversized trees
+/// are rejected. Nothing is executed.
 pub fn safe_extract_generic(archive_path: &Path, dest: &Path) -> Result<u64, String> {
-    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
     let name = archive_path
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if name.ends_with(".zip") {
-        safe_extract_zip(archive_path, dest)
-    } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
-        safe_extract_targz_generic(archive_path, dest)
-    } else {
-        Err("Unsupported archive format (expected .zip or .tar.gz)".into())
-    }
-}
-
-fn safe_extract_zip(archive_path: &Path, dest: &Path) -> Result<u64, String> {
-    let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid ZIP: {e}"))?;
-    if archive.len() as u64 > MAX_ENTRIES {
-        return Err("Archive has too many entries".into());
-    }
-    let mut total = 0u64;
-    for index in 0..archive.len() {
-        let entry = archive.by_index(index).map_err(|e| e.to_string())?;
-        let raw_name: String = entry.name().map_err(|e| e.to_string())?.to_string();
-        let relative = match entry.enclosed_name() {
-            Some(path) => path.to_owned(),
-            None => {
-                let raw = PathBuf::from(&raw_name);
-                validate_entry_path(&raw)?;
-                return Err(format!("Unsafe ZIP entry: {raw_name}"));
-            }
-        };
-        validate_entry_path(&relative)?;
-        let target = dest.join(&relative);
-        if entry.is_dir() {
-            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-            continue;
-        }
-        // Reject Unix mode bits indicating a symlink or special file.
-        if let Some(mode) = entry.unix_mode() {
-            let kind = mode & 0o170000;
-            if kind != 0 && kind != 0o100000 && kind != 0o040000 {
-                return Err(format!(
-                    "ZIP entry is not a regular file or directory: {raw_name}"
-                ));
-            }
-        }
-        let size = entry.size();
-        if size > MAX_FILE_BYTES {
-            return Err(format!("File too large in archive: {raw_name}"));
-        }
-        total = total.saturating_add(size);
-        if total > MAX_EXTRACTED_BYTES {
-            return Err("Archive exceeds the extraction size limit".into());
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let mut out = File::create(&target).map_err(|e| e.to_string())?;
-        // Trust the declared size only as a budget; read one extra byte to
-        // detect an archive that lies about its uncompressed size.
-        let written = io::copy(&mut entry.take(size.saturating_add(1)), &mut out)
-            .map_err(|e| e.to_string())?;
-        if written != size {
-            return Err(format!("Truncated or oversized ZIP entry: {raw_name}"));
-        }
-        out.sync_all().ok();
-    }
-    Ok(total)
-}
-
-fn safe_extract_targz_generic(archive_path: &Path, dest: &Path) -> Result<u64, String> {
-    let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
-    let decoder = GzDecoder::new(file);
-    let mut archive = Archive::new(decoder);
-    let mut count = 0u64;
-    let mut total = 0u64;
-    for entry in archive
-        .entries()
-        .map_err(|e| format!("Cannot read archive: {e}"))?
-    {
-        let entry = entry.map_err(|e| e.to_string())?;
-        count += 1;
-        if count > MAX_ENTRIES {
-            return Err("Archive has too many entries".into());
-        }
-        let path = entry.path().map_err(|e| e.to_string())?.into_owned();
-        validate_entry_path(&path)?;
-        match entry.header().entry_type() {
-            EntryType::Regular | EntryType::Continuous => {}
-            EntryType::Directory => {
-                fs::create_dir_all(dest.join(&path)).map_err(|e| e.to_string())?;
-                continue;
-            }
-            _ => {
-                return Err(format!(
-                    "Archive contains a link or special file: {}",
-                    path.display()
-                ));
-            }
-        }
-        let size = entry.header().size().map_err(|e| e.to_string())?;
-        if size > MAX_FILE_BYTES {
-            return Err(format!("File too large in archive: {}", path.display()));
-        }
-        total = total.saturating_add(size);
-        if total > MAX_EXTRACTED_BYTES {
-            return Err("Archive exceeds the extraction size limit".into());
-        }
-        let target = dest.join(&path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let mut out = File::create(&target).map_err(|e| e.to_string())?;
-        let written = io::copy(&mut entry.take(size.saturating_add(1)), &mut out)
-            .map_err(|e| e.to_string())?;
-        if written != size {
-            return Err(format!("Truncated or oversized entry: {}", path.display()));
-        }
-        out.sync_all().ok();
-    }
-    Ok(total)
-}
-
-/// Extracts a launcher package `.tar.gz` into `dest`, rejecting traversal, absolute paths,
-/// links, special files and oversized trees. Never executes entries.
-pub fn safe_extract_targz(archive_path: &Path, dest: &Path) -> Result<ExtractedPackage, String> {
-    let file = File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
-    let decoder = GzDecoder::new(file);
-    let mut archive = Archive::new(decoder);
+        .unwrap_or_default();
+    let format = crate::archive::Format::from_name(name)
+        .ok_or("Unsupported archive format (expected .zip or .tar.gz)")?;
     fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let report = crate::archive::extract(
+        archive_path,
+        format,
+        dest,
+        crate::archive::Policy::RUNTIME,
+        &crate::cancel::CancelToken::new(),
+    )?;
+    Ok(report.total_bytes)
+}
 
-    let mut entries = archive
-        .entries()
-        .map_err(|e| format!("Cannot read archive: {e}"))?;
-    let mut count = 0u64;
-    let mut total = 0u64;
-    let mut package_json = None;
-    let mut adapter_json = None;
-
-    while let Some(entry) = entries.next().transpose().map_err(|e| e.to_string())? {
-        count += 1;
-        if count > MAX_ENTRIES {
-            return Err("Archive has too many entries".into());
-        }
-        let path = entry.path().map_err(|e| e.to_string())?.into_owned();
-        validate_entry_path(&path)?;
-        let kind = entry.header().entry_type();
-        match kind {
-            EntryType::Regular | EntryType::Continuous => {}
-            EntryType::Directory => {
-                let target = dest.join(&path);
-                fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-                continue;
-            }
-            _ => {
-                return Err(format!(
-                    "Archive contains a link or special file, which is not allowed: {}",
-                    path.display()
-                ));
-            }
-        }
-        let size = entry.header().size().map_err(|e| e.to_string())?;
-        if size > MAX_FILE_BYTES {
-            return Err(format!("File too large in archive: {}", path.display()));
-        }
-        total = total.saturating_add(size);
-        if total > MAX_EXTRACTED_BYTES {
-            return Err("Archive exceeds the extraction size limit".into());
-        }
-        let target = dest.join(&path);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        let mut limited = entry.take(size.saturating_add(1));
-        let mut out = File::create(&target).map_err(|e| e.to_string())?;
-        let written = io::copy(&mut limited, &mut out).map_err(|e| e.to_string())?;
-        if written != size {
-            return Err(format!("Truncated entry: {}", path.display()));
-        }
-        out.sync_all().ok();
-
-        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name == "vi-package.json" && package_json.is_none() {
-            package_json = Some(target.clone());
-        }
-        if name == "adapter.json" && adapter_json.is_none() {
-            adapter_json = Some(target.clone());
-        }
-    }
-
-    let package_path = package_json.ok_or("Package is missing vi-package.json")?;
+/// Extracts a launcher package `.tar.gz` into `dest` with the shared extractor
+/// and reads its package and adapter manifests. Never executes entries.
+pub fn safe_extract_targz(archive_path: &Path, dest: &Path) -> Result<ExtractedPackage, String> {
+    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let report = crate::archive::extract(
+        archive_path,
+        crate::archive::Format::TarGz,
+        dest,
+        crate::archive::Policy::RUNTIME,
+        &crate::cancel::CancelToken::new(),
+    )?;
+    let named = |wanted: &str| {
+        report
+            .files
+            .iter()
+            .find(|file| file.path.rsplit('/').next() == Some(wanted))
+            .map(|file| dest.join(&file.path))
+    };
+    let package_path = named("vi-package.json").ok_or("Package is missing vi-package.json")?;
     let package: PackageManifest =
         crate::storage::json(&package_path).map_err(|e| format!("Invalid vi-package.json: {e}"))?;
     if package.id.is_empty() || package.version.is_empty() || package.adapter_id.is_empty() {
         return Err("Package manifest is missing id, version or adapterId".into());
     }
-    let adapter_path = adapter_json.ok_or("Package is missing adapter.json")?;
+    let adapter_path = named("adapter.json").ok_or("Package is missing adapter.json")?;
     let mut adapter: Adapter =
         crate::storage::json(&adapter_path).map_err(|e| format!("Invalid adapter.json: {e}"))?;
     adapter.normalize();
@@ -934,6 +773,7 @@ impl ActivePointers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::File;
 
     fn asset(url: &str, digest: Option<&str>) -> ReleaseAsset {
         ReleaseAsset {
