@@ -9,7 +9,7 @@
 use crate::adapters::{Adapter, Family};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::FileTypeExt;
@@ -319,7 +319,7 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<ModManifest, Vec<String>> {
 // File classification
 
 /// What a file inside a mod package is, for the CNF native plugin mechanism.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FileClass {
     /// Top-level `.dll`/`.asi`: loaded by the runtime. Executes code.
@@ -405,8 +405,8 @@ pub fn classify(relative: &str) -> FileClass {
 // PE inspection
 
 /// Header facts of a Windows image. Read only; nothing is loaded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PeInfo {
     pub machine: u16,
     pub pe32_plus: bool,
@@ -466,16 +466,81 @@ pub fn inspect_pe(reader: &mut (impl Read + Seek), len: u64) -> io::Result<Optio
 // ---------------------------------------------------------------------------
 // Package scanning
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ScannedFile {
     /// Package-relative path with `/` separators.
     pub path: String,
     pub size: u64,
     pub sha256: String,
     pub class: FileClass,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pe: Option<PeInfo>,
+}
+
+/// Version identity of a mod package: SHA-256 over every file's
+/// package-relative path, size and content digest, in path byte order.
+/// Unlike a raw tree digest it ignores empty folders and file modes, which the
+/// runtime never observes, so a folder and its isolated library copy agree.
+pub fn content_digest(files: &[ScannedFile]) -> String {
+    let mut sorted: Vec<&ScannedFile> = files.iter().collect();
+    sorted.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    let mut sha = Sha256::new();
+    sha.update(b"vi-launcher/mod-content/v1\0");
+    for file in sorted {
+        sha.update((file.path.len() as u64).to_le_bytes());
+        sha.update(file.path.as_bytes());
+        sha.update(file.size.to_le_bytes());
+        sha.update(file.sha256.as_bytes());
+    }
+    format!("{:x}", sha.finalize())
+}
+
+/// A lower-case hex SHA-256 digest.
+pub fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Derives a mod ID from a folder or archive name when the package has no
+/// manifest: lower case, runs of other characters become `-`, at most 64.
+pub fn derive_mod_id(name: &str) -> Option<String> {
+    let lower = name.to_ascii_lowercase();
+    let stem = [".tar.gz", ".tgz", ".zip"]
+        .iter()
+        .find_map(|ext| lower.strip_suffix(ext))
+        .unwrap_or(&lower);
+    let mut id = String::new();
+    for c in stem.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            id.push(c);
+        } else if !id.ends_with('-') {
+            id.push('-');
+        }
+    }
+    let id: String = id.trim_matches('-').chars().take(64).collect();
+    let id = id.trim_end_matches('-').to_owned();
+    valid_id(&id).then_some(id)
+}
+
+/// The package root inside a selected folder: the folder itself, or its only
+/// entry when that is a real folder and nothing else is beside it (the common
+/// "one wrapper folder" layout). Links are never followed.
+pub fn package_root(selected: &Path) -> io::Result<std::path::PathBuf> {
+    if !fs::symlink_metadata(selected)?.is_dir() {
+        return Err(io::Error::other(
+            "Select a real folder, not a link or a file",
+        ));
+    }
+    let mut entries = fs::read_dir(selected)?
+        .take(2)
+        .collect::<io::Result<Vec<_>>>()?;
+    if entries.len() == 1 && entries[0].file_type()?.is_dir() {
+        return Ok(entries.remove(0).path());
+    }
+    Ok(selected.to_path_buf())
 }
 
 /// A reason a package cannot be imported as is. Shown in the import preview.
@@ -497,7 +562,7 @@ pub struct PackageScan {
     pub manifest: Option<ModManifest>,
     pub problems: Vec<PackageProblem>,
     pub total_bytes: u64,
-    /// `storage::tree_digest` over the package root: the version identity.
+    /// [`content_digest`] of `files`: the version identity.
     pub digest: String,
 }
 
@@ -688,6 +753,36 @@ pub fn scan_package(root: &Path) -> Result<PackageScan, ScanError> {
             _ => {}
         }
     }
+    // Folders whose names differ only in case ("Data/" and "data/"), and a
+    // file that has the same case-insensitive path as a folder ("Readme" and
+    // "README/x"). Linux keeps them apart; the Windows runtime cannot.
+    let mut folders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for file in &state.files {
+        let mut prefix = String::new();
+        let parts: Vec<&str> = file.path.split('/').collect();
+        for part in &parts[..parts.len() - 1] {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(part);
+            folders
+                .entry(prefix.to_ascii_lowercase())
+                .or_default()
+                .insert(prefix.clone());
+        }
+    }
+    for (lower, spellings) in &folders {
+        if spellings.len() > 1 {
+            problems.push(PackageProblem::CaseCollision {
+                paths: spellings.iter().map(|p| format!("{p}/")).collect(),
+            });
+        }
+        if let Some(files) = lowered.get(lower) {
+            let mut paths = files.clone();
+            paths.extend(spellings.iter().map(|p| format!("{p}/")));
+            problems.push(PackageProblem::CaseCollision { paths });
+        }
+    }
     for paths in lowered.into_values().filter(|paths| paths.len() > 1) {
         problems.push(PackageProblem::CaseCollision { paths });
     }
@@ -698,7 +793,7 @@ pub fn scan_package(root: &Path) -> Result<PackageScan, ScanError> {
     {
         problems.push(PackageProblem::NoPlugins);
     }
-    let digest = crate::storage::tree_digest(root)?;
+    let digest = content_digest(&state.files);
     Ok(PackageScan {
         files: state.files,
         manifest,
@@ -948,6 +1043,75 @@ pub(crate) mod tests {
             p,
             PackageProblem::InvalidManifest { .. }
         )));
+    }
+
+    #[test]
+    fn case_variant_folders_and_file_folder_clashes_are_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "overlay.asi", &x64_dll());
+        write(dir.path(), "Data/a.ini", b"1");
+        write(dir.path(), "data/b.ini", b"2");
+        write(dir.path(), "Readme", b"file");
+        write(dir.path(), "README/x.txt", b"folder");
+        let scan = scan_package(dir.path()).unwrap();
+        let collisions: Vec<&Vec<String>> = scan
+            .problems
+            .iter()
+            .filter_map(|p| match p {
+                PackageProblem::CaseCollision { paths } => Some(paths),
+                _ => None,
+            })
+            .collect();
+        assert!(collisions.contains(&&vec!["Data/".to_owned(), "data/".to_owned()]));
+        assert!(collisions.contains(&&vec!["Readme".to_owned(), "README/".to_owned()]));
+        assert!(!scan.importable());
+    }
+
+    #[test]
+    fn content_digest_ignores_empty_folders_and_modes_but_not_names_or_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "overlay.asi", &x64_dll());
+        let first = scan_package(dir.path()).unwrap().digest;
+        assert!(valid_digest(&first));
+        fs::create_dir(dir.path().join("empty")).unwrap();
+        fs::set_permissions(
+            dir.path().join("overlay.asi"),
+            fs::Permissions::from_mode(0o400),
+        )
+        .unwrap();
+        assert_eq!(scan_package(dir.path()).unwrap().digest, first);
+        fs::rename(
+            dir.path().join("overlay.asi"),
+            dir.path().join("Overlay.asi"),
+        )
+        .unwrap();
+        assert_ne!(scan_package(dir.path()).unwrap().digest, first);
+    }
+
+    #[test]
+    fn mod_ids_derive_from_names_and_package_roots_unwrap_one_folder() {
+        assert_eq!(
+            derive_mod_id("My Cool Mod v1.2.zip").as_deref(),
+            Some("my-cool-mod-v1-2")
+        );
+        assert_eq!(
+            derive_mod_id("overlay_pack.tar.gz").as_deref(),
+            Some("overlay_pack")
+        );
+        assert_eq!(derive_mod_id("...").as_deref(), None);
+        assert_eq!(derive_mod_id(&"a".repeat(300)).unwrap().len(), 64);
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "wrapped/overlay.asi", &x64_dll());
+        assert_eq!(
+            package_root(dir.path()).unwrap(),
+            dir.path().join("wrapped")
+        );
+        write(dir.path(), "loose.txt", b"x");
+        assert_eq!(package_root(dir.path()).unwrap(), dir.path());
+        let link = tempfile::tempdir().unwrap();
+        symlink(dir.path(), link.path().join("l")).unwrap();
+        assert!(package_root(&link.path().join("l")).is_err());
     }
 
     #[test]

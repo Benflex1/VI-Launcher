@@ -75,6 +75,21 @@ pub enum Issue {
         path: String,
         winner: String,
     },
+    /// Enabled mods use folder names that differ only in letter case. Linux
+    /// would stage two folders; the Windows runtime sees one.
+    FolderCaseMismatch {
+        spellings: Vec<String>,
+        mods: Vec<String>,
+    },
+    /// The same mod ID is enabled more than once.
+    DuplicateMod {
+        id: String,
+    },
+    /// A profile entry's library version is missing or unreadable.
+    MissingFromLibrary {
+        id: String,
+        digest: String,
+    },
 }
 
 impl Issue {
@@ -146,6 +161,14 @@ pub fn analyse(
         issues.push(Issue::CapabilityUnavailable);
     }
     let enabled_ids: BTreeSet<&str> = enabled.iter().map(|m| m.id).collect();
+    let mut counted = BTreeSet::new();
+    for item in &enabled {
+        if !counted.insert(item.id) {
+            issues.push(Issue::DuplicateMod {
+                id: item.id.to_owned(),
+            });
+        }
+    }
     let installed_ids: BTreeSet<&str> = mods.iter().map(|m| m.id).collect();
 
     for item in &enabled {
@@ -225,19 +248,35 @@ pub fn analyse(
     // Collisions on case-insensitive paths, in enabled order.
     let mut owners: BTreeMap<String, Vec<(&ModInput, &ScannedFile)>> = BTreeMap::new();
     let mut folders: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
+    let mut spellings: BTreeMap<String, BTreeMap<String, BTreeSet<&str>>> = BTreeMap::new();
     for item in &enabled {
         for file in deployed_files(item.files) {
             let lower = file.path.to_ascii_lowercase();
             let mut prefix = String::new();
-            for part in lower.split('/').collect::<Vec<_>>().split_last().unwrap().1 {
+            let parts: Vec<&str> = file.path.split('/').collect();
+            for part in &parts[..parts.len() - 1] {
                 if !prefix.is_empty() {
                     prefix.push('/');
                 }
                 prefix.push_str(part);
-                folders.entry(prefix.clone()).or_default().insert(item.id);
+                let key = prefix.to_ascii_lowercase();
+                folders.entry(key.clone()).or_default().insert(item.id);
+                spellings
+                    .entry(key)
+                    .or_default()
+                    .entry(prefix.clone())
+                    .or_default()
+                    .insert(item.id);
             }
             owners.entry(lower).or_default().push((item, file));
         }
+    }
+    for variants in spellings.into_values().filter(|v| v.len() > 1) {
+        let mods: BTreeSet<&str> = variants.values().flatten().copied().collect();
+        issues.push(Issue::FolderCaseMismatch {
+            spellings: variants.keys().cloned().collect(),
+            mods: mods.into_iter().map(str::to_owned).collect(),
+        });
     }
     let mut staged = Vec::new();
     let mut used_resolutions = BTreeSet::new();
@@ -494,6 +533,36 @@ mod tests {
                 .any(|i| matches!(i, Issue::StaleResolution { .. }))
         );
         assert!(plan.deployable());
+    }
+
+    #[test]
+    fn folder_case_variants_and_duplicate_mods_block() {
+        let dll = x64_dll();
+        let a = vec![file("a.asi", &dll), file("Data/one.ini", b"1")];
+        let b = vec![file("b.asi", &dll), file("data/two.ini", b"2")];
+        let mods = [input("a", &a, None), input("b", &b, None)];
+        let plan = analyse(&mods, Some(&capability(&[])), &BTreeMap::new());
+        assert!(plan.issues.iter().any(|issue| matches!(
+            issue,
+            Issue::FolderCaseMismatch { spellings, mods }
+                if spellings == &["Data".to_owned(), "data".to_owned()] && mods.len() == 2
+        )));
+        assert!(!plan.deployable());
+
+        let twice = [input("a", &a, None), input("a", &a, None)];
+        let plan = analyse(&twice, Some(&capability(&[])), &BTreeMap::new());
+        assert!(
+            plan.issues
+                .contains(&Issue::DuplicateMod { id: "a".into() })
+        );
+        assert_eq!(
+            Issue::MissingFromLibrary {
+                id: "a".into(),
+                digest: "d".into()
+            }
+            .severity(),
+            Severity::Blocking
+        );
     }
 
     #[test]
