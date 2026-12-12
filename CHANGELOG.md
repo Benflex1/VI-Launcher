@@ -38,6 +38,15 @@ Semantic Versioning once it reaches a public release.
   - archive and executable digests are separate;
   - repair swaps in a verified replacement generation;
   - removal keeps saves, which now live outside the runtime files.
+- The runtime import journal (version 2) also captures `installations.json`,
+  so a crash after discovery saved a new installation record is rolled back on
+  the next start. Version 1 journals are still recovered.
+
+### Fixed
+
+- An accepted build passed the launch checks and was then refused with
+  "Runtime executable changed during preflight". The final re-hash now accepts
+  the reviewed build or the exact accepted build, and nothing else.
 
 ### Security
 

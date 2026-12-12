@@ -579,6 +579,10 @@ impl Engine {
         }
         let result = (|| -> Result<String> {
             self.refresh()?;
+            #[cfg(test)]
+            if IMPORT_CRASH.with(|fault| fault.get()) == 4 {
+                panic!("injected interruption after the installation record was saved");
+            }
             self.registry.select(&found.adapter_id, &found.root)?;
             #[cfg(test)]
             if IMPORT_FAULT.with(|fault| fault.get()) {
@@ -723,6 +727,10 @@ impl Engine {
                 panic!("injected interruption after the descriptor was saved");
             }
             self.refresh()?;
+            #[cfg(test)]
+            if IMPORT_CRASH.with(|fault| fault.get()) == 4 {
+                panic!("injected interruption after the installation record was saved");
+            }
             self.registry.select(&adapter.id, folder)?;
             #[cfg(test)]
             if IMPORT_FAULT.with(|fault| fault.get()) {
@@ -782,6 +790,13 @@ impl Engine {
             .map(|before| import_journal::FileSnapshot {
                 before: before.clone(),
             });
+        journal.installations =
+            snapshot
+                .installations
+                .as_ref()
+                .map(|before| import_journal::FileSnapshot {
+                    before: before.clone(),
+                });
         journal.descriptor = descriptor;
         import_journal::write(&self.data, &journal)
     }
@@ -4664,7 +4679,9 @@ mod tests {
 
     #[test]
     fn a_process_interruption_between_import_writes_is_recovered_on_start() {
-        for crash in [1u8, 2, 3] {
+        // The writes are host.json (1), the descriptor (2), installations.json
+        // (4) and registry.json (3); a crash after each one is recovered.
+        for crash in [1u8, 2, 4, 3] {
             let root = tempfile::tempdir().unwrap();
             let home = root.path().join("home");
             fs::create_dir_all(&home).unwrap();
@@ -4685,6 +4702,8 @@ mod tests {
             let host_before = fs::read_to_string(&host).unwrap();
             let registry = data.join("registry.json");
             let registry_before = fs::read(&registry).ok();
+            let records = data.join(installations::INSTALLATIONS);
+            let records_before = fs::read(&records).ok();
 
             IMPORT_CRASH.with(|fault| fault.set(crash));
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -4707,6 +4726,7 @@ mod tests {
             );
             assert_eq!(fs::read_to_string(&host).unwrap(), host_before, "{crash}");
             assert_eq!(fs::read(&registry).ok(), registry_before, "{crash}");
+            assert_eq!(fs::read(&records).ok(), records_before, "{crash}");
             assert!(
                 !home.join("config/runtimes/crash-runtime.json").exists(),
                 "crash point {crash} left the descriptor"
@@ -4725,6 +4745,53 @@ mod tests {
                 restarted.import_runtime(&external, None).unwrap(),
                 "crash-runtime"
             );
+        }
+    }
+
+    #[test]
+    fn an_interrupted_layout_import_restores_the_installation_record_on_start() {
+        for crash in [1u8, 4, 3] {
+            let root = tempfile::tempdir().unwrap();
+            let home = root.path().join("home");
+            fs::create_dir_all(&home).unwrap();
+            let library = root.path().join("Library");
+            let adapter = adapters::roster(false)
+                .into_iter()
+                .find(|adapter| !adapter.opt_in)
+                .unwrap();
+            install_layout(&library, &adapter);
+            let data = root.path().join("data");
+            let mut state = test_engine(&home, data.clone(), false).unwrap();
+            let records = data.join(installations::INSTALLATIONS);
+            let records_before = fs::read(&records).ok();
+            let registry_before = fs::read(data.join("registry.json")).ok();
+
+            IMPORT_CRASH.with(|fault| fault.set(crash));
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                state.import_runtime(&library, None)
+            }));
+            IMPORT_CRASH.with(|fault| fault.set(0));
+            assert!(outcome.is_err(), "crash point {crash} did not interrupt");
+            if crash != 1 {
+                assert_ne!(
+                    fs::read(&records).ok(),
+                    records_before,
+                    "crash point {crash} wrote no installation record"
+                );
+            }
+
+            drop(state);
+            let restarted = test_engine(&home, data.clone(), false).unwrap();
+            let notice = restarted.status.notice.clone().unwrap_or_default();
+            assert!(notice.contains("interrupted runtime import"), "{notice}");
+            assert!(!notice.contains("was not captured"), "{notice}");
+            assert_eq!(fs::read(&records).ok(), records_before, "{crash}");
+            assert_eq!(
+                fs::read(data.join("registry.json")).ok(),
+                registry_before,
+                "{crash}"
+            );
+            assert!(!home.join("config/host.json").exists(), "{crash}");
         }
     }
 

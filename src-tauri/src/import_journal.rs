@@ -1,13 +1,13 @@
 //! Write-ahead journal for runtime imports.
 //!
-//! A runtime import changes three documents outside the descriptor: `host.json`
-//! (the registered root), the descriptor copy and `registry.json` (the active
-//! installation). The in-process rollback in `Engine` only covers a failure
+//! A runtime import changes four documents: `host.json` (the registered root),
+//! the descriptor copy, `installations.json` (the persisted installation record
+//! discovery creates) and `registry.json` (the active installation). The in-process rollback in `Engine` only covers a failure
 //! that is observed. If the process is killed between two writes, the next
 //! start must still be able to return to the previous configuration.
 //!
 //! Before the first write the import writes this journal atomically. It holds
-//! the previous bytes of the host and registry documents and the identity of
+//! the previous bytes of the host, installations and registry documents and the identity of
 //! the descriptor copy. A completed import removes the journal. A journal found
 //! at startup means the previous process did not finish: the previous documents
 //! are restored, the descriptor is removed when it is still the exact copy this
@@ -23,7 +23,9 @@ use std::io;
 use std::path::Path;
 
 pub const DOCUMENT: &str = "import-journal.json";
-const VERSION: u32 = 1;
+/// Version 2 adds the `installations.json` snapshot. Version 1 journals, written
+/// before installation records existed, are still recovered.
+const VERSION: u32 = 2;
 const MAX_JOURNAL_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Previous contents of a document. `before: None` means it did not exist.
@@ -53,6 +55,9 @@ pub struct Journal {
     pub host: Option<FileSnapshot>,
     /// Captured whenever the import may change the active-installation pointer.
     pub registry: Option<FileSnapshot>,
+    /// Captured whenever discovery may add an installation record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installations: Option<FileSnapshot>,
     pub descriptor: Option<DescriptorRecord>,
 }
 
@@ -64,6 +69,7 @@ impl Journal {
             root_changed,
             host: None,
             registry: None,
+            installations: None,
             descriptor: None,
         }
     }
@@ -189,6 +195,7 @@ pub fn recover(config: &Path, data: &Path) -> Result<Option<String>, String> {
     let mut notes = Vec::new();
     let host_path = config.join(crate::paths::HOST_CONFIG);
     let registry_path = data.join("registry.json");
+    let installations_path = data.join(crate::installations::INSTALLATIONS);
     if journal.root_changed {
         match journal.host.as_ref() {
             Some(snapshot) => {
@@ -212,6 +219,20 @@ pub fn recover(config: &Path, data: &Path) -> Result<Option<String>, String> {
             "{} was not captured and was left unchanged",
             registry_path.display()
         )),
+    }
+    // A version 1 journal predates installation records and has nothing to
+    // restore here; a version 2 journal always captures them.
+    match journal.installations.as_ref() {
+        Some(snapshot) => {
+            if let Err(error) = restore(&installations_path, snapshot) {
+                problems.push(format!("{}: {error}", installations_path.display()));
+            }
+        }
+        None if journal.version >= 2 => notes.push(format!(
+            "{} was not captured and was left unchanged",
+            installations_path.display()
+        )),
+        None => {}
     }
     if let Some(descriptor) = &journal.descriptor
         && descriptor.created
@@ -373,6 +394,41 @@ mod tests {
         assert!(notice.contains("changed after the interrupted import"));
         assert_eq!(fs::read(&descriptor).unwrap(), b"changed");
         assert!(!data.join(DOCUMENT).exists());
+    }
+
+    #[test]
+    fn recovery_restores_or_removes_the_installation_records() {
+        let (_root, config, data) = dirs();
+        let records = data.join(crate::installations::INSTALLATIONS);
+        for before in [Some(br#"{"version":1,"records":{}}"#.to_vec()), None] {
+            fs::write(&records, br#"{"version":1,"records":{"new":{}}}"#).unwrap();
+            let mut journal = Journal::new(false);
+            journal.registry = Some(FileSnapshot { before: None });
+            journal.installations = Some(FileSnapshot {
+                before: before.clone(),
+            });
+            write(&data, &journal).unwrap();
+            let notice = recover(&config, &data).unwrap().unwrap();
+            assert!(!notice.contains("not captured"), "{notice}");
+            assert_eq!(fs::read(&records).ok(), before);
+        }
+    }
+
+    #[test]
+    fn a_version_1_journal_is_recovered_without_touching_installation_records() {
+        let (_root, config, data) = dirs();
+        let records = data.join(crate::installations::INSTALLATIONS);
+        fs::write(&records, b"records").unwrap();
+        fs::write(data.join("registry.json"), b"new").unwrap();
+        fs::write(
+            data.join(DOCUMENT),
+            br#"{"version":1,"started":1,"rootChanged":false,"host":null,"registry":{"before":[111,108,100]},"descriptor":null}"#,
+        )
+        .unwrap();
+        let notice = recover(&config, &data).unwrap().unwrap();
+        assert!(!notice.contains("not captured"), "{notice}");
+        assert_eq!(fs::read(data.join("registry.json")).unwrap(), b"old");
+        assert_eq!(fs::read(&records).unwrap(), b"records");
     }
 
     #[test]
