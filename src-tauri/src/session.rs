@@ -1547,6 +1547,16 @@ impl Active {
             {
                 return Err("Runtime executable changed during preflight".into());
             }
+            // A modded session has no accepted-build fallback: it runs only
+            // the exact executable its contract was reviewed for.
+            if let Some(modded) = modded
+                && actual.as_deref() != Some(modded.binary_hash.as_str())
+            {
+                return Err(
+                    "The runtime executable is not the build the mod contract was reviewed for"
+                        .into(),
+                );
+            }
             if let Some(Err(error)) = adapter
                 .shader_set
                 .as_ref()

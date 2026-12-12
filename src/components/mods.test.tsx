@@ -34,14 +34,14 @@ const profile = (overrides: Partial<ProfileView> = {}): ProfileView => ({
   ...overrides,
 })
 
-function makeView(overrides: Partial<ModsView> = {}, supported = false): ModsView {
+function makeView(overrides: Partial<ModsView> = {}, supported = false, verification: 'verified' | 'candidate' = 'verified'): ModsView {
   return {
     problem: null,
     installations: [{
       installationId: INSTALLATION, runtimeId: 'cnf-v124-amd', name: 'CNF v1.2.4', version: '1.2.4-amd', root: '/srv/synthetic/cnf',
       active: true, supported, profiles: 1,
       availability: supported
-        ? { state: 'available', contract: { adapterId: 'cnf-v124-amd', release: '1.2.4-amd', asiHosts: [], requiresConsent: true } }
+        ? { state: 'available', contract: { adapterId: 'cnf-v124-amd', release: '1.2.4-amd', asiHosts: [], requiresConsent: true }, verification }
         : { state: 'loaderDisabled', reason: 'This build can load .dll/.asi mods, but its reviewed launch wrapper disables them (LARP_NO_MODS=1).' },
     }],
     detached: [],
@@ -233,6 +233,14 @@ describe('Deployment and recovery on a supported installation', () => {
     const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
     await userEvent.click(screen.getByRole('button', { name: 'Default' }))
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'default' })
+  })
+
+  it('labels an internal acceptance candidate as not verified', async () => {
+    renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [deployed] } }, true, 'candidate'))
+    expect(await screen.findByText('Mod acceptance candidate')).toBeInTheDocument()
+    expect(screen.getByText('Not verified')).toHaveClass('attention')
+    expect(screen.queryByText('Mods are supported')).not.toBeInTheDocument()
+    expect(screen.queryByText('Reviewed contract')).not.toBeInTheDocument()
   })
 
   it('shows a damaged deployment record', async () => {

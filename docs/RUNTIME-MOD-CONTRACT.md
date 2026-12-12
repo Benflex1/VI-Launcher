@@ -139,35 +139,64 @@ impl ModdedState {
 }
 pub struct ModdedLaunch { wrapper, wrapper_hash, mount: SandboxMount, state: ModdedState }
 pub struct ModContract {
-    adapter_id, family, release, reviewed_wrapper_hash, mechanism, formats, architecture,
-    load_order, asi_hosts, modded: ModdedLaunch, requires_consent, review,
+    adapter_id, family, release, binary_hash, reviewed_wrapper_hash, revision,
+    mechanism, formats, architecture, load_order, asi_hosts, modded: ModdedLaunch,
+    requires_consent, review,
 }
-impl ModContract { pub fn validate(&self, adapter: &Adapter) -> Result<(), String>; }
+impl ModContract {
+    pub fn key(&self) -> String;  // "<adapter>@<revision>"
+    pub fn validate(&self, adapter: &Adapter) -> Result<(), String>;
+}
 
-pub struct ModPolicy { pub verified: bool }
-impl ModPolicy { pub const CURRENT: Self = Self { verified: false }; }
-pub fn reviewed_contracts() -> Vec<ModContract>;  // empty today
+/// Exact record of a successful real-runtime acceptance of one revision.
+pub struct ContractVerification {
+    adapter_id, release, binary_hash, wrapper_hash, modded_wrapper_hash, revision, acceptance,
+}
+pub fn verified_contracts() -> Vec<ContractVerification>;  // empty today
+pub fn reviewed_contracts() -> Vec<ModContract>;           // empty today
+pub fn candidate_contracts() -> Vec<ModContract>;          // cnf-v124-amd@1
+pub fn registered_contracts() -> Vec<ModContract>;         // reviewed + candidates
 
+pub struct ModPolicy { pub verified: Vec<ContractVerification>, pub candidate: Option<String> }
+impl ModPolicy {
+    pub fn production() -> Self;          // verified_contracts(), no candidate
+    pub fn current() -> &'static Self;    // read once; see "Candidate gate"
+}
+
+pub enum Verification { Verified, Candidate }
 pub enum ModSupport {
     Undeclared,
     Unavailable { why: ModUnavailable, reason: &'static str },
-    Available { contract: Box<ModContract> },
+    Available { contract: Box<ModContract>, verification: Verification },
 }
 impl ModSupport {
     pub fn derive(source: ContractSource, adapter: &Adapter,
-                  policy: ModPolicy, contracts: &[ModContract]) -> Self;
+                  policy: &ModPolicy, contracts: &[ModContract]) -> Self;
     pub fn contract(&self) -> Option<&ModContract>;
 }
-pub enum ModUnavailable { WrapperMismatch, NotReviewed, NotVerified, Invalid }
+pub enum ModUnavailable { WrapperMismatch, ExecutableMismatch, NotReviewed, NotVerified, Invalid }
 ```
 
 - Contracts are compiled-in reviewed metadata, **not** a descriptor field. No
   user, imported or managed descriptor can declare one (A10).
 - `derive` returns `Available` only for `ContractSource::Reviewed`, a contract
-  whose `reviewed_wrapper_hash` equals the adapter's pinned wrapper, a contract
-  that passes `validate`, and `ModPolicy::CURRENT.verified`. Today
-  `reviewed_contracts()` is empty and `verified` is `false`, so every runtime
-  is `Undeclared` (tested over the whole roster).
+  whose `reviewed_wrapper_hash` and `binary_hash` equal the adapter's pins, a
+  contract that passes `validate` (revision ≥ 1, SHA-256 executable digest),
+  and either an exact `ContractVerification` (`Verified`) or the candidate
+  opt-in (`Candidate`). Today `verified_contracts()` and
+  `reviewed_contracts()` are empty. In production `cnf-v124-amd` is
+  `Unavailable { NotVerified }` and every other runtime is `Undeclared`.
+- **Candidate gate.** `ModPolicy::current()` reads the launcher's own process
+  environment once. A candidate is enabled only when the compiled-in
+  `CARGO_PKG_VERSION` contains `-dev`, `VI_LAUNCHER_DEV` is `1` or `true`, and
+  `VI_LAUNCHER_MOD_CANDIDATE` names the exact `<adapter>@<revision>` of a
+  candidate contract. Descriptors and the webview cannot set either
+  variable. An active candidate is logged at start-up and named in
+  diagnostic reports (`launcher.modCandidate`). The UI never shows it as
+  verified or trusted.
+- `AuthorizedModLaunch.binary_hash`: right before spawning, a modded session
+  requires the executable to hash to the contract's digest. The vanilla
+  fallback to a user-accepted executable does not apply.
 
 ### Modded mutable state
 
@@ -458,4 +487,5 @@ and mod files never live inside the installation.
     selected profile is deployable and deployed.
 - Next is joint work: the S3 wrapper and a registered `ModContract`, then M07
   real acceptance with a harmless test plugin.
-- `ModPolicy::CURRENT.verified` flips only after M07 real acceptance.
+- A `ContractVerification` is added to `verified_contracts()` only after M07
+  real acceptance of that exact revision, with its acceptance record.

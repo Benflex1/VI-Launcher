@@ -31,7 +31,7 @@ const unavailableTitle = (availability: Availability) => {
     case 'noLoader': return 'This runtime cannot load mods'
     case 'unknown': return 'Mod support for this runtime is unknown'
     case 'unavailable': return 'Mod loading for this runtime is not verified'
-    case 'available': return 'Mods are supported'
+    case 'available': return availability.verification === 'candidate' ? 'Mod acceptance candidate' : 'Mods are supported'
   }
 }
 
@@ -132,6 +132,13 @@ const fileClass = (value: string) => ({
 
 function AvailabilityPanel({ installation }: { installation: InstallationView }) {
   const { availability } = installation
+  if (availability.state === 'available' && availability.verification === 'candidate') {
+    return <section className="panel padded mods-availability" aria-label="Mod support">
+      <div className="section-title"><h2><ShieldOff size={18} /> {unavailableTitle(availability)}</h2><span className="attention">Not verified</span></div>
+      <p className="panel-note flow">This development build enables an unverified mod contract for internal acceptance testing only. It has not passed real-runtime acceptance and is not known to be compatible or safe. Use disposable saves.</p>
+      <p className="panel-note">Mods are staged outside the runtime and game folders and mounted read-only. Native code runs only after you allow each exact version.</p>
+    </section>
+  }
   if (availability.state === 'available') {
     return <section className="panel padded mods-availability" aria-label="Mod support">
       <div className="section-title"><h2><ShieldCheck size={18} /> {unavailableTitle(availability)}</h2><span className="good">Reviewed contract</span></div>

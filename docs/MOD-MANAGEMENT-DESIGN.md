@@ -376,7 +376,8 @@ A modded session gets `<data>/mod-state/<installation-id>/<mod profile>`
 (`Deployments::state_base`), resolved by `ModLaunch::authorize` against the
 contract's `ModdedState` declaration: one directory per declared slot (saves,
 caches, Wine prefix and so on), never the vanilla save path, and a separate
-save-backup profile. No runtime declares it yet.
+save-backup profile. Only the unverified acceptance candidate
+`cnf-v124-amd@1` declares one (seven slots, see below).
 
 ## Acceptance (M07)
 
@@ -416,8 +417,8 @@ Evidence on synthetic data only; no runtime, installation or save is used.
   still verifies.
 
 What this does not prove: behaviour of a real runtime. That needs the
-reviewed S3 wrapper, a registered `ModContract` and `ModPolicy::verified`,
-each reviewed separately. The S3 wrapper must resolve the `installation`
+reviewed S3 wrapper, a registered `ModContract` and an exact acceptance
+record in `verified_contracts()`, each reviewed separately. The S3 wrapper must resolve the `installation`
 anchor and the game binary against `VI_INSTALLATION_ROOT`, which every
 wrapper launch receives. Modded wrappers follow PR #3's fixed
 `"environment"` launch-root contract: the launcher does not read their
@@ -439,51 +440,73 @@ locks are free.
 1. A reviewed descriptor and pinned vanilla wrapper for the runtime under
    test (`cnf-v124-amd` today; v1.3.1 after its reviewed descriptor, see
    MOD-SUPPORT-RESEARCH Finding 5).
-2. The S3 modded wrapper, reviewed with the fixed `"environment"`
-   launch-root contract (the launcher does not inspect its text): it starts
-   the installation in `VI_INSTALLATION_ROOT`, does not
-   set `LARP_NO_MODS`, binds `VI_MOD_MOUNT` read-only at the larp-root `mods`
-   folder, masks the other two loader folders, binds every
-   `VI_MOD_STATE_*` slot and keeps every vanilla mount, mask and network
-   restriction.
-3. A `ModContract` for that wrapper, registered only in the acceptance
-   candidate (open decision below). `ModPolicy::CURRENT.verified` stays
-   `false` in every other build.
+2. The S3 modded wrapper `qa/mod-acceptance/launch-cnf-v124-modded.sh`
+   (candidate, pinned as `CNF_V124_MODDED_WRAPPER_HASH`), reviewed with the
+   fixed `"environment"` launch-root contract (the launcher does not inspect
+   its text). It starts the installation in `VI_INSTALLATION_ROOT` and checks
+   the pinned executable digest. It does not set `LARP_NO_MODS`, and binds the
+   deployment read-only at the loader's executable-directory `mods` folder
+   (`/app-cnf/mods`). The larp-root `mods` folder does not exist in the
+   sandbox, and the prefix `AppData\Local\larp\mods` is masked. It binds
+   exactly the seven reviewed `VI_MOD_STATE_*` slots in order (saves, cache,
+   two shader caches, Wine prefix, logs, home), mounts no vanilla state and
+   keeps every other vanilla mount, mask and network restriction.
+3. The candidate contract `cnf-v124-amd@1` (`candidate_contracts()`), bound
+   to release `1.2.4-amd`, the executable digest, the vanilla and modded
+   wrapper digests and revision 1. It is registered in every build but
+   available only under the candidate gate below, and always reported as
+   "Mod acceptance candidate · Not verified". A modded session starts only
+   the exact executable the contract names, with no fallback to a build the
+   user accepted for vanilla play.
 4. The harmless plugin `qa/mod-e2e/real-plugin.c`, built fresh for the run
    (KERNEL32 only; it appends one line with its PID and load path to
    `%TEMP%\vi-test-plugin.log` and does nothing else).
 
-**Disposable state.** The launcher runs as a transient `systemd-run --user`
-service with an isolated `HOME` and `XDG_*` directories and a reflink copy of
-the runtime tree as two installations A and B. A manifest of production
-launcher data and every save profile is taken before and after and must be
-identical. No real save is opened by a modded session.
+**Disposable state** (`qa/mod-acceptance/README.md`). The launcher runs as
+a transient `systemd-run --user` service with an isolated `HOME` and `XDG_*`
+directories. Two reflink copies of the runtime serve as installations: P in
+the isolated `~/Games`, and S outside it. No save is copied. A manifest of
+production launcher data and every real save profile is taken before and
+after, and the two must be identical.
 
 **Cases and evidence:**
 
 | # | Case | Pass when |
 | --- | --- | --- |
-| 1 | Import, preview, consent, deploy on B | Preview lists `vi-test-plugin.dll` as x64 code; deploy is refused before consent; the deployment verifies afterwards. |
-| 2 | Modded Play on B | larp logs `Mod vi-test-plugin loaded` with the path below the deployment mount; the plugin's line is in B's modded prefix under `<data>/mod-state/<B>/<profile>`; B's vanilla saves and prefix and all of A are byte-identical. |
-| 3 | Vanilla Play on B right after | No loader line and no plugin line anywhere; vanilla saves are used. |
-| 4 | Switching to A | Modded is unavailable on A; B's consent and selection do not apply; deploying on A asks for consent again. |
-| 5 | Wrong installation | A modded session on B starts B's executable, never A's (process command line and B's modded state); a vanilla launch of B under a `{"home": …}` launch root is refused because the roots differ. |
-| 6 | Save ownership | The pre-session backup of modded saves uses the profile `<contract profile>-<mod profile>`, is shown with B as its owner, and cannot be restored into vanilla saves. |
+| 0 | Candidate gate | The launcher log has the one-line candidate notice; the Mods page and the runtime tags say "Mod acceptance candidate · Not verified", never a verified or trust label. |
+| 1 | Import, preview, consent, deploy on P | Preview lists `vi-test-plugin.dll` as x64 code; deploy is refused before consent; the deployment verifies afterwards. |
+| 2 | Modded Play on P | larp logs the plugin as loaded from below the deployment mount; the plugin's line is in P's modded prefix slot under `<data>/mod-state/<P>/<profile>`; P's vanilla saves and prefix and all of S are byte-identical. |
+| 3 | Vanilla Play on P right after | No loader line and no plugin line anywhere; vanilla saves are used. |
+| 4 | Switching to S | P's consent, profiles and selection do not apply to S; Modded stays unavailable until a profile is deployed on S; deploying there asks for consent again. |
+| 5 | Wrong installation and launch root | A modded session on S starts S's executable and S's modded state, never P's (process command line, state folders). Because the modded wrapper is `"environment"`-rooted, a modded session on S is allowed although S is outside `~/Games`. Vanilla Play on S is refused before anything starts, because v1.2.4's vanilla wrapper declares `{"home": "Games"}`. |
+| 6 | Save ownership | The pre-session backup of modded saves uses the profile `<contract profile>-<mod profile>`, is shown with its installation as owner, and cannot be restored into vanilla saves. |
 | 7 | Consent | Updating the plugin bytes, or revoking consent, refuses the next modded launch until consent is granted again. |
 | 8 | Deployment integrity | A byte changed in the live deployment refuses the launch; verify reports it; rollback restores the previous generation and the launch works again. |
 | 9 | Recovery | The launcher killed during a deployment recovers on the next start, with the previous generation live and no partial files. |
-| 10 | Relocation and Forget | Relocating B to a changed executable disables its mods and clears consent; Forget of a missing B is refused until its profiles are deleted. |
+| 10 | Relocation and Forget | Relocating S to a changed executable disables its mods and clears consent; Forget of a missing S is refused until its profiles are deleted. |
 
-Only when every case passes is `ModPolicy::CURRENT.verified` proposed for
-review, together with the registered contract.
+Only when every case passes, and the before and after production manifests
+match, is an acceptance record written. A `ContractVerification` for exactly
+`cnf-v124-amd@1` (adapter, release, executable digest, vanilla and modded
+wrapper digests, revision) is then proposed for review in
+`verified_contracts()`, and the contract moves to `reviewed_contracts()`.
+Any change to the contract or the modded wrapper is a new revision and needs
+its own acceptance.
 
-**Open decision before the run (the owner's call):**
+**Candidate gate (decided).** Cases 1–10 need the contract to be available,
+while production modded execution stays off. `ModPolicy::current()` reads
+the launcher's own process environment once at start-up. A candidate is
+considered only when all of these hold:
 
-- **Acceptance gating.** Cases 2, 6 and 7 need a build in which the contract
-  is available, while production modded execution must stay off. Proposed:
-  the acceptance candidate (0.8.0-dev.1, attested, not published) is the only
-  build that registers the contract. Ordinary builds keep
-  `reviewed_contracts()` empty.
+- the compiled-in version (`CARGO_PKG_VERSION`) is a `-dev` version, so no
+  release build can enable one;
+- `VI_LAUNCHER_DEV=1` is set;
+- `VI_LAUNCHER_MOD_CANDIDATE` names the exact `<adapter>@<revision>`.
+
+Descriptors and the webview cannot set either variable. Without the gate
+the contract reports `notVerified`. The 0.8.0-dev.1 acceptance build is
+attested and retained but not published, and attestation does not verify
+the contract.
 
 **Modded backup owner (case 6), resolved.** Backups were given an owner
 only when their recorded folder lay inside an installation, so backups of
@@ -517,9 +540,11 @@ refused for vanilla saves.
 | Registered launch contribution (selected live deployment, fail-closed) | `mods::service`, engine test in `main.rs` | 2 |
 
 Disabled, by design: modded launch in production. The whole path is wired
-(S7 session builder, registered contribution, Play field), but it needs a
-reviewed S3 wrapper, a registered `ModContract` and `ModPolicy::verified`,
-which come only after real-runtime acceptance.
+(S7 session builder, registered contribution, Play field). The candidate
+contract `cnf-v124-amd@1` and its S3 wrapper are prepared for internal
+acceptance only, behind the candidate gate. Production needs an exact
+acceptance record in `verified_contracts()`, which comes only after
+real-runtime acceptance and review.
 
 ## Shared dependencies (Phase 2)
 

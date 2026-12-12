@@ -31,6 +31,7 @@ fn target(id: &str, supported: bool) -> Target {
         availability: if supported {
             Availability::Available {
                 contract: Box::new(crate::mod_contract::tests::synthetic(&adapter())),
+                verification: crate::mod_contract::Verification::Verified,
             }
         } else {
             crate::mods::domain::assess(&adapter(), &crate::mod_contract::ModSupport::Undeclared)
@@ -1190,11 +1191,12 @@ fn synthetic_plugin_runs_only_in_the_isolated_modded_session() {
     // Authorize the launch the way the session builder will.
     let installation = InstallationId::parse(A).unwrap();
     let adapter = adapter();
+    let contracts = [crate::mod_contract::tests::synthetic(&adapter)];
     let support = ModSupport::derive(
         ContractSource::Reviewed,
         &adapter,
-        ModPolicy { verified: true },
-        &[crate::mod_contract::tests::synthetic(&adapter)],
+        &ModPolicy::verifying(&contracts),
+        &contracts,
     );
     let document = f.service.profiles().unwrap();
     let ledger = &document.installations[A].consent;

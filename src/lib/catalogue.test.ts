@@ -34,8 +34,10 @@ describe('compatibility catalogue', () => {
     const runtime = base()
     runtime.contract.capabilities.mods = { state: 'unavailable', why: 'notVerified', reason: 'Mod support has not been verified.' }
     expect(catalogue(runtime).at(-1)).toMatchObject({ id: 'mods-unavailable', detail: 'Mod support has not been verified.' })
-    runtime.contract.capabilities.mods = { state: 'available', contract: {} }
+    runtime.contract.capabilities.mods = { state: 'available', contract: {}, verification: 'verified' }
     expect(catalogue(runtime).at(-1)?.id).toBe('mods')
+    runtime.contract.capabilities.mods = { state: 'available', contract: {}, verification: 'candidate' }
+    expect(catalogue(runtime).at(-1)).toMatchObject({ id: 'mods-candidate', tone: 'warn' })
     runtime.contract.managedInstall = { eligible: true, reason: null }
     expect(ids(runtime)).toContain('managed-install')
   })

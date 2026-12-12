@@ -220,11 +220,15 @@ function PreflightPanel({ preflight }: { preflight: Preflight }) {
  * deployable and deployed; the backend checks all of it again at launch. */
 export const MODDED_UNAVAILABLE = 'Modded sessions need a reviewed runtime. Play starts vanilla.'
 
+export const CANDIDATE_DETAIL = 'This mod contract is an unverified candidate enabled for internal acceptance testing only.'
+
 type ModdedSession = { profile: string | null; ready: boolean; hint: string; detail?: string }
 
 function useModdedSession(setup: Setup, runtime: Runtime | undefined): ModdedSession {
   const installation = runtime && setup.installations.find(item => item.runtimeId === runtime.id && item.active)?.installationId
-  const supported = runtime?.contract?.capabilities.mods.state === 'available'
+  const mods = runtime?.contract?.capabilities.mods
+  const supported = mods?.state === 'available'
+  const candidate = mods?.state === 'available' && mods.verification === 'candidate'
   const [selected, setSelected] = useState<ProfileView | null>(null)
   useEffect(() => {
     let current = true
@@ -244,7 +248,9 @@ function useModdedSession(setup: Setup, runtime: Runtime | undefined): ModdedSes
   if (!selected.plan.deployable || !selected.deployment || selected.deploymentProblem) {
     return { profile, ready: false, hint: `Deploy ${selected.name} on the Mods page` }
   }
-  return { profile, ready: true, hint: `${selected.name} uses its own saves` }
+  return candidate
+    ? { profile, ready: true, hint: `${selected.name} uses its own saves · unverified candidate`, detail: CANDIDATE_DETAIL }
+    : { profile, ready: true, hint: `${selected.name} uses its own saves` }
 }
 
 function SessionTypeField({ modded, value, onChange, disabled }: {

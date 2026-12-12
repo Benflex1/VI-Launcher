@@ -2,9 +2,10 @@
 // `mods::service` views; see docs/MOD-MANAGEMENT-DESIGN.md. Nothing here can
 // launch a session: modded play needs a separately reviewed runtime contract.
 import { invoke } from '@tauri-apps/api/core'
+import type { ModVerification } from './api'
 
 export type Availability =
-  | { state: 'available'; contract: { adapterId: string; release: string; asiHosts: string[]; requiresConsent: boolean } }
+  | { state: 'available'; contract: { adapterId: string; release: string; asiHosts: string[]; requiresConsent: boolean }; verification: ModVerification }
   | { state: 'unavailable'; reason: string }
   | { state: 'loaderDisabled'; reason: string }
   | { state: 'noLoader'; reason: string }

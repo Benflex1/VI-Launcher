@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
-import { MODDED_UNAVAILABLE, PlayPage } from './play'
+import { CANDIDATE_DETAIL, MODDED_UNAVAILABLE, PlayPage } from './play'
 import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
 
 function playPage(overrides: {
@@ -158,7 +158,7 @@ describe('Play page session type', () => {
     expect(screen.getByRole('combobox', { name: 'Session' })).toHaveValue('vanilla')
   })
 
-  const available = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {} } } } }
+  const available = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {}, verification: 'verified' as const } } } }
   const profile = (deployed: boolean, deployable = true) => ({
     ...view('night'),
     profiles: {
@@ -191,6 +191,17 @@ describe('Play page session type', () => {
     expect(onPlay).toHaveBeenLastCalledWith('modded')
     await userEvent.click(screen.getByRole('button', { name: /Diagnostic Play/ }))
     expect(onDiagnosticPlay).toHaveBeenLastCalledWith('modded')
+  })
+
+  it('marks a modded session on an acceptance candidate as unverified', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    vi.spyOn(modsApi, 'state').mockResolvedValue(profile(true))
+    const candidate = { ...available, contract: { ...available.contract, capabilities: { ...available.contract.capabilities, mods: { state: 'available' as const, contract: {}, verification: 'candidate' as const } } } }
+    render(playPage({ setup: setup(), runtime: candidate }))
+    const modded = await screen.findByRole('option', { name: 'Modded · Night' })
+    await waitFor(() => expect(modded).toBeEnabled())
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Session' }), 'modded')
+    expect(screen.getByText('Night uses its own saves · unverified candidate')).toHaveAttribute('title', CANDIDATE_DETAIL)
   })
 
   it.each([

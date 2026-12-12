@@ -1,5 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 
+/** `candidate`: an unverified contract enabled only for internal acceptance
+ * testing. Never presented as verified or trusted. */
+export type ModVerification = 'verified' | 'candidate'
+
 export type Preset = 'Recommended' | 'Quality' | 'Balanced' | 'Performance' | 'Custom'
 export type Kind = 'Play' | 'DiagnosticPlay' | 'Record' | 'Capture' | 'Benchmark' | 'PrepareShaders'
 export type Settings = { preset: Preset; mode: string; options: Record<string, string> }
@@ -54,7 +58,7 @@ export type RuntimeContract = {
     telemetry: boolean
     saves: { profile: string; savePath: string; sharedRisk: boolean }
     nativeInstall: boolean
-    mods: { state: 'undeclared' } | { state: 'unavailable'; why: string; reason: string } | { state: 'available'; contract: unknown }
+    mods: { state: 'undeclared' } | { state: 'unavailable'; why: string; reason: string } | { state: 'available'; contract: unknown; verification: ModVerification }
   }
   paths: { protected: string[]; state: string[]; conflicts: [string, string][] }
   managedInstall: { eligible: boolean; reason: string | null }

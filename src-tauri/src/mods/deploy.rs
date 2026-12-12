@@ -704,7 +704,7 @@ mod tests {
         let support = ModSupport::derive(
             crate::contract::ContractSource::Reviewed,
             &adapter,
-            ModPolicy { verified: true },
+            &ModPolicy::verifying(std::slice::from_ref(&contract)),
             std::slice::from_ref(&contract),
         );
         let overlay = f.import("overlay", &[("overlay.asi", &x64_dll())]);
@@ -863,7 +863,7 @@ mod tests {
         let support = ModSupport::derive(
             crate::contract::ContractSource::Reviewed,
             &adapter,
-            ModPolicy { verified: true },
+            &ModPolicy::verifying(std::slice::from_ref(&contract)),
             &[contract],
         );
         let authorized = launch

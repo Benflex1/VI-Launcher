@@ -2369,6 +2369,9 @@ fn diagnostic_context(state: &Engine) -> serde_json::Value {
             "version": launcher_update::INSTALLED,
             "dataVersion": data_migration::DATA_VERSION,
             "execution": state.execution,
+            // An internal acceptance candidate is never verified; name it so a
+            // report from such a session cannot be mistaken for production.
+            "modCandidate": mod_contract::ModPolicy::current().candidate,
         },
         "host": {
             "os": os_field("PRETTY_NAME").or_else(|| os_field("NAME")),
@@ -3950,6 +3953,12 @@ fn main() -> Result<()> {
         _ => {}
     }
     let mock = std::env::var("VI_LAUNCHER_MOCK").as_deref() == Ok("1");
+    // Read once, from this process's own environment.
+    if let Some(candidate) = &mod_contract::ModPolicy::current().candidate {
+        eprintln!(
+            "VI Launcher: mod contract candidate {candidate} is enabled for internal acceptance testing; it is not verified"
+        );
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -4404,7 +4413,9 @@ mod tests {
             adapter_id: runtime.id.clone(),
             family: runtime.family,
             release: "1.0".into(),
+            binary_hash: digest.clone(),
             reviewed_wrapper_hash: runtime.wrapper_hash.clone(),
+            revision: 1,
             mechanism: ModMechanism::CnfNativePlugins,
             formats: vec!["dll".into(), "asi".into()],
             architecture: "x64",
@@ -4439,6 +4450,7 @@ mod tests {
         };
         state.mod_support = Some(ModSupport::Available {
             contract: Box::new(contract),
+            verification: Verification::Verified,
         });
 
         // Without a deployed profile there is nothing to authorize.
@@ -4523,6 +4535,20 @@ mod tests {
                 .is_err()
         );
         fs::write(external.join("modded.sh"), &modded_wrapper).unwrap();
+
+        // A modded session runs only the executable its contract names, even
+        // when the user accepted the present one for vanilla play.
+        let reviewed = state.mod_support.clone();
+        if let Some(ModSupport::Available { contract, .. }) = &mut state.mod_support {
+            contract.binary_hash = "e".repeat(64);
+        }
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .unwrap_err()
+                .contains("mod contract was reviewed for")
+        );
+        state.mod_support = reviewed;
 
         // A deployment changed after it was prepared is refused.
         fs::write(deployment.join("B-two.dll"), b"MZ added").unwrap();
@@ -4887,7 +4913,9 @@ mod tests {
             adapter_id: runtime.id.clone(),
             family: runtime.family,
             release: "1.0".into(),
+            binary_hash: digest.clone(),
             reviewed_wrapper_hash: runtime.wrapper_hash.clone(),
+            revision: 1,
             mechanism: ModMechanism::CnfNativePlugins,
             formats: vec!["dll".into(), "asi".into()],
             architecture: "x64",
@@ -4921,6 +4949,7 @@ mod tests {
         for target in &mut targets {
             target.availability = mods::domain::Availability::Available {
                 contract: Box::new(contract.clone()),
+                verification: mod_contract::Verification::Verified,
             };
         }
         let folder = home.join("mod-source");
@@ -4975,6 +5004,7 @@ mod tests {
         );
         state.mod_support = Some(ModSupport::Available {
             contract: Box::new(contract),
+            verification: Verification::Verified,
         });
         // Deployed but not selected: still vanilla, so nothing to authorize.
         assert!(
@@ -5767,6 +5797,7 @@ mod tests {
         for target in &mut targets {
             target.availability = mods::domain::Availability::Available {
                 contract: Box::new(mod_contract::tests::synthetic(&reviewed)),
+                verification: mod_contract::Verification::Verified,
             };
         }
         let b_id = b.installation_id();

@@ -42,30 +42,24 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub enum Availability {
     Available {
         contract: Box<ModContract>,
+        /// Verified by acceptance, or only an internal acceptance candidate.
+        verification: crate::mod_contract::Verification,
     },
     /// A reviewed contract exists but is not usable (not reviewed, wrapper
     /// mismatch, not verified end to end, or invalid).
-    Unavailable {
-        reason: String,
-    },
+    Unavailable { reason: String },
     /// The build contains a loader but no reviewed wrapper enables it.
-    LoaderDisabled {
-        reason: String,
-    },
+    LoaderDisabled { reason: String },
     /// No loader exists in this build or runtime family.
-    NoLoader {
-        reason: String,
-    },
+    NoLoader { reason: String },
     /// The launcher has no research for this build (user descriptors).
-    Unknown {
-        reason: String,
-    },
+    Unknown { reason: String },
 }
 
 impl Availability {
     pub fn contract(&self) -> Option<&ModContract> {
         match self {
-            Self::Available { contract } => Some(contract),
+            Self::Available { contract, .. } => Some(contract),
             _ => None,
         }
     }
@@ -82,9 +76,13 @@ const CNF_WITHOUT_LOADER: &[&str] = &["cnf-v116", "cnf-v117-amd"];
 /// reviewed, verified contract no runtime is `Available`.
 pub fn assess(adapter: &Adapter, support: &ModSupport) -> Availability {
     match support {
-        ModSupport::Available { contract } => {
+        ModSupport::Available {
+            contract,
+            verification,
+        } => {
             return Availability::Available {
                 contract: contract.clone(),
+                verification: *verification,
             };
         }
         ModSupport::Unavailable { reason, .. } => {
@@ -917,7 +915,7 @@ pub(crate) mod tests {
         let today = ModSupport::derive(
             ContractSource::Reviewed,
             &target,
-            ModPolicy::CURRENT,
+            &ModPolicy::production(),
             &contracts,
         );
         assert!(matches!(
@@ -927,7 +925,7 @@ pub(crate) mod tests {
         let verified = ModSupport::derive(
             ContractSource::Reviewed,
             &target,
-            ModPolicy { verified: true },
+            &ModPolicy::verifying(&contracts),
             &contracts,
         );
         assert!(assess(&target, &verified).contract().is_some());
@@ -935,7 +933,7 @@ pub(crate) mod tests {
         let user = ModSupport::derive(
             ContractSource::UserSupplied,
             &target,
-            ModPolicy { verified: true },
+            &ModPolicy::verifying(&contracts),
             &contracts,
         );
         assert!(assess(&target, &user).contract().is_none());
