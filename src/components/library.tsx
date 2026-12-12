@@ -111,6 +111,17 @@ function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
   setMessage: (message: { text: string; error: boolean } | null) => void
 }) {
   const [targets, setTargets] = useState<Record<string, string>>({})
+  const [forgetting, setForgetting] = useState<string | null>(null)
+  const forget = async (id: string) => {
+    setForgetting(null)
+    try {
+      await api.forgetMissingInstallation(id)
+      setMessage({ error: false, text: 'Installation forgotten. Its backups were kept; no files were changed.' })
+      refresh()
+    } catch (error) {
+      setMessage({ error: true, text: String(error) })
+    }
+  }
   const relocate = async (detached: string) => {
     const current = targets[detached]
     if (!current) return
@@ -126,7 +137,7 @@ function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
   }
   return <details className="panel advanced" open>
     <summary>Missing installations <span>{setup.detached.length}</span></summary>
-    <p className="panel-note flow">These installations were not found in their folders. Their settings and backups are kept and nothing is deleted. If you moved one, choose where it is now.</p>
+    <p className="panel-note flow">These installations were not found in their folders. Their settings and backups are kept. If you moved one, choose where it is now. Forget removes only the launcher's record of an installation you no longer use.</p>
     {message && <Notice error={message.error}>{message.text}</Notice>}
     <div className="setting-list">
       {setup.detached.map(item => {
@@ -134,17 +145,26 @@ function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
           installation.runtimeId === item.runtimeId && installation.origin === 'external' && item.origin === 'external')
         return <Row key={item.installationId} title={item.runtimeId}
           description={`${item.root}${item.backups ? ` · ${item.backups} backup${item.backups === 1 ? '' : 's'}` : ''}${item.accepted ? ' · executable accepted' : ''}`}>
-          {candidates.length > 0
+          {forgetting === item.installationId
             ? <div className="actions">
-              <Select aria-label={`New location of ${item.root}`} value={targets[item.installationId] ?? ''} disabled={pending}
-                onChange={event => setTargets({ ...targets, [item.installationId]: event.target.value })}>
-                <option value="">Moved to…</option>
-                {candidates.map(candidate => <option key={candidate.installationId} value={candidate.installationId}>{candidate.root}</option>)}
-              </Select>
-              <Button size="sm" variant="outline" disabled={pending || !targets[item.installationId]}
-                onClick={() => void relocate(item.installationId)}>Relocate</Button>
+              <span className="row-value">Its settings and executable acceptance are removed. Backups and files are kept.</span>
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => void forget(item.installationId)}>Confirm forget</Button>
+              <Button size="sm" variant="ghost" disabled={pending} onClick={() => setForgetting(null)}>Cancel</Button>
             </div>
-            : <span className="row-value">Not found</span>}
+            : <div className="actions">
+              {candidates.length > 0
+                ? <>
+                  <Select aria-label={`New location of ${item.root}`} value={targets[item.installationId] ?? ''} disabled={pending}
+                    onChange={event => setTargets({ ...targets, [item.installationId]: event.target.value })}>
+                    <option value="">Moved to…</option>
+                    {candidates.map(candidate => <option key={candidate.installationId} value={candidate.installationId}>{candidate.root}</option>)}
+                  </Select>
+                  <Button size="sm" variant="outline" disabled={pending || !targets[item.installationId]}
+                    onClick={() => void relocate(item.installationId)}>Relocate</Button>
+                </>
+                : <span className="row-value">Not found</span>}
+              <Button size="sm" variant="ghost" disabled={pending} onClick={() => setForgetting(item.installationId)}>Forget</Button>
+            </div>}
         </Row>
       })}
     </div>

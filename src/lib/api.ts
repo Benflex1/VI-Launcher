@@ -356,6 +356,8 @@ export const api = {
   diagnosticPreview: (id: string) => invoke<unknown>('diagnostic_preview', { id }),
   selectInstallation: (id: string, root: string) => invoke<void>('select_installation', { id, root }),
   /** Returns whether executable acceptance was kept (byte-identical executable). */
+  /** Removes the launcher's record of a missing installation; backups and files are kept. */
+  forgetMissingInstallation: (id: string) => invoke<void>('forget_missing_installation', { id }),
   relocateInstallation: (detached: string, current: string) =>
     invoke<boolean>('relocate_installation', { detached, current }),
   importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),

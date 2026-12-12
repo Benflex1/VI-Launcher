@@ -287,8 +287,17 @@ pub struct DetachedView {
 }
 
 impl Registry {
-    /// Discovers installations of every descriptor in every runtime root, plus
+    /// Discovers installations of every descriptor in its runtime roots, plus
     /// managed installations below the launcher data directory.
+    ///
+    /// Reviewed and legacy descriptors are found in every runtime root. A
+    /// user descriptor applies to a root that already has its record and to
+    /// the folder `importing` names. It is looked for in every root only
+    /// while one of its recorded installations is missing, so a moved copy
+    /// can be found and relocated, or when the runtime has no record at all
+    /// (data from before installation records). So importing one runtime's
+    /// folder never registers another runtime that has files there.
+    #[allow(clippy::too_many_arguments)]
     pub fn discover(
         descriptors: &[Descriptor],
         runtime_roots: &[PathBuf],
@@ -297,6 +306,7 @@ impl Registry {
         records: crate::installations::Installations,
         backups: &[crate::installations::BackupSource],
         state_path: PathBuf,
+        importing: Option<(&str, &Path)>,
     ) -> Self {
         let mut installations: Vec<Runtime> = vec![];
         let mut push = |runtime: Runtime| {
@@ -308,10 +318,29 @@ impl Registry {
             }
         };
         for descriptor in descriptors {
+            let id = descriptor.adapter.id.as_str();
+            let present = |root: &Path| {
+                root.join(&descriptor.adapter.wrapper).is_file()
+                    || root.join(&descriptor.adapter.binary).is_file()
+            };
+            let own: Vec<_> = records
+                .records
+                .values()
+                .filter(|record| record.runtime_id == id)
+                .collect();
+            let search_everywhere = if own.is_empty() {
+                importing.is_none_or(|(importing, _)| importing != id)
+            } else {
+                own.iter()
+                    .any(|record| record.origin == Origin::External && !present(&record.root))
+            };
             for root in runtime_roots {
-                let installed = root.join(&descriptor.adapter.wrapper).is_file()
-                    || root.join(&descriptor.adapter.binary).is_file();
-                if installed {
+                let installed = present(root);
+                let applies = descriptor.trust != Trust::User
+                    || search_everywhere
+                    || records.find(id, root).is_some()
+                    || importing == Some((id, root.as_path()));
+                if installed && applies {
                     push(Runtime {
                         installation: None,
                         adapter: descriptor.adapter.clone(),
@@ -733,6 +762,30 @@ impl Registry {
         Ok(relocation)
     }
 
+    /// Removes the record of an installation that was not found: its
+    /// identity, settings, acceptance, selection and history. Its backups
+    /// stay on disk without an owner. No file changes.
+    pub fn forget_installation(
+        &mut self,
+        id: &crate::contract::InstallationId,
+    ) -> Result<(), String> {
+        if self.find(id).is_some() {
+            return Err("Only a missing installation can be forgotten".into());
+        }
+        let record = self
+            .records
+            .records
+            .remove(id)
+            .ok_or("That installation is not recorded")?;
+        self.records.unassigned.backups.extend(record.backups);
+        self.state.active.retain(|_, active| active != id);
+        for history in self.state.history.values_mut() {
+            history.retain(|item| item != id);
+        }
+        self.save_records()?;
+        self.save()
+    }
+
     /// Removes the selection, rollback history and executable acceptance of
     /// a runtime's installations. Runtime files are never touched, whether
     /// the installation is external or managed, and records are kept.
@@ -780,6 +833,7 @@ mod tests {
             crate::installations::Installations::default(),
             &[],
             state_path,
+            None,
         )
     }
 
@@ -1092,6 +1146,7 @@ mod tests {
                 crate::installations::Installations::load(&records_path).unwrap(),
                 &[],
                 state_path.clone(),
+                None,
             );
             registry.persist().unwrap();
             registry

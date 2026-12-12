@@ -93,6 +93,24 @@ describe('Compatibility catalogue and missing installations', () => {
     expect(second).not.toHaveTextContent(/Reviewed/)
   })
 
+  it('forgets a missing installation only after confirmation', async () => {
+    const forget = vi.spyOn(api, 'forgetMissingInstallation').mockResolvedValue(undefined)
+    const refresh = vi.fn()
+    const setup = makeSetup({
+      detached: [{ installationId: 'cnf-v130-import.00000000000000dd', runtimeId: 'cnf-v130-import', root: '/srv/games/alt', origin: 'external', backups: 0, accepted: false }],
+    })
+    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()} rollback={vi.fn()}
+      refresh={refresh} accept={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Forget' }))
+    expect(screen.getByText(/Backups and files are kept/)).toBeInTheDocument()
+    expect(forget).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm forget' }))
+    expect(forget).toHaveBeenCalledWith('cnf-v130-import.00000000000000dd')
+    expect(await screen.findByText(/Installation forgotten/)).toBeInTheDocument()
+    expect(refresh).toHaveBeenCalled()
+  })
+
   it('relocates a missing installation only to one of the same runtime', async () => {
     const relocate = vi.spyOn(api, 'relocateInstallation').mockResolvedValue(false)
     const refresh = vi.fn()

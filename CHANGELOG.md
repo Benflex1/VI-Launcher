@@ -19,6 +19,10 @@ Semantic Versioning once it reaches a public release.
 - Moved installations are re-attached by an explicit, verified relocation from
   the new "Missing installations" panel. Acceptance carries over only for an
   identical executable.
+- **Forget** in Missing installations removes the launcher's record of an
+  installation that is no longer used: its settings, acceptance and selection.
+  Its backups are kept without an owner, and no file changes. Mod management
+  can refuse through the new `InstallationChange::Forget` event.
 - The registry is now the only record of the active installation. It keeps a
   rollback history, and `active-versions.json` is kept as a read-only backup.
 - Compatibility catalogue on the Runtimes page: Supported / Unsupported here,
@@ -32,6 +36,12 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- A user-supplied descriptor now registers only the folders it was imported
+  from. Importing one runtime's folder no longer registers other imported
+  runtimes whose files happen to be in it. While one of a runtime's
+  installations is missing, its descriptor is still looked for in every
+  runtime folder, so a moved copy can be relocated. Reviewed and legacy
+  descriptors are unchanged. Found during the 0.7 owner acceptance.
 - The managed runtime store, which is still disabled, was rebuilt on verified
   launcher records and filesystem transactions:
   - upstream checksums are matched by exact file name;

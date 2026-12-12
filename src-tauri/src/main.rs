@@ -320,7 +320,8 @@ impl Engine {
         if can_prune {
             prune_session_traces(&data, &history);
         }
-        let (adapters, registry) = Self::detect(&runtime_roots, &config, &data, mock, &mut prefs)?;
+        let (adapters, registry) =
+            Self::detect(&runtime_roots, &config, &data, mock, &mut prefs, None)?;
         if !mock {
             for adapter in &adapters {
                 let profile = adapter.root.join(&adapter.save_path);
@@ -419,6 +420,7 @@ impl Engine {
         data: &Path,
         mock: bool,
         prefs: &mut Preferences,
+        importing: Option<(&str, &Path)>,
     ) -> Result<(Vec<Runtime>, Registry)> {
         let registry_path = data.join("registry.json");
         let (adapters, registry) = if mock {
@@ -449,6 +451,7 @@ impl Engine {
                 installations::Installations::default(),
                 &[],
                 registry_path,
+                None,
             );
             (roster, registry)
         } else {
@@ -480,6 +483,7 @@ impl Engine {
                 records,
                 &sources,
                 registry_path,
+                importing,
             );
             registry.persist()?;
             (registry.active(), registry)
@@ -795,7 +799,7 @@ impl Engine {
             if IMPORT_CRASH.with(|fault| fault.get()) == 2 {
                 panic!("injected interruption after the descriptor was saved");
             }
-            self.refresh()?;
+            self.refresh_importing(Some((&adapter.id, folder)))?;
             #[cfg(test)]
             if IMPORT_CRASH.with(|fault| fault.get()) == 4 {
                 panic!("injected interruption after the installation record was saved");
@@ -965,12 +969,19 @@ impl Engine {
     }
 
     fn refresh(&mut self) -> Result<()> {
+        self.refresh_importing(None)
+    }
+
+    /// Re-runs discovery. `importing` names a runtime and the folder it is
+    /// being imported from, which its descriptor may register.
+    fn refresh_importing(&mut self, importing: Option<(&str, &Path)>) -> Result<()> {
         let (adapters, registry) = Self::detect(
             &self.runtime_roots,
             &self.config,
             &self.data,
             self.mock,
             &mut self.prefs,
+            importing,
         )?;
         self.adapters = adapters;
         self.registry = registry;
@@ -1419,6 +1430,28 @@ impl Engine {
             },
         );
         Ok(relocation.acceptance_kept)
+    }
+
+    /// Removes the record of a missing installation at the user's request.
+    /// Subscribers may refuse. Backups are kept; no file changes.
+    fn forget_installation(&mut self, id: &contract::InstallationId) -> Result<()> {
+        if self.active.is_some() {
+            return Err("Stop the session before forgetting an installation".into());
+        }
+        let _lease = self.exclusive()?;
+        if !self
+            .registry
+            .detached()
+            .iter()
+            .any(|item| &item.installation_id == id)
+        {
+            return Err("Only a missing installation can be forgotten".into());
+        }
+        self.before_installation_change(id, mod_contract::InstallationChange::Forget)?;
+        self.registry.forget_installation(id)?;
+        self.refresh()?;
+        self.after_installation_change(id, id, mod_contract::InstallationChange::Forget);
+        Ok(())
     }
 
     /// The persisted identity of a managed version: the registry's record for
@@ -3678,6 +3711,14 @@ fn select_installation(app: State<'_, App>, id: String, root: String) -> Result<
     engine(&app)?.select_installation(&id, Path::new(&root))
 }
 
+/// Removes the record of a missing installation. Its backups are kept and
+/// nothing on disk changes.
+#[tauri::command]
+fn forget_missing_installation(app: State<'_, App>, id: String) -> Result<()> {
+    let id = contract::InstallationId::parse(&id)?;
+    engine(&app)?.forget_installation(&id)
+}
+
 /// Re-associates a detached installation record with the installation now
 /// found in another folder. The executable there is hashed; acceptance moves
 /// only if it is byte-identical. Nothing is written into either folder.
@@ -3973,6 +4014,7 @@ fn main() -> Result<()> {
             import_runtime,
             select_installation,
             forget_installation,
+            forget_missing_installation,
             save_settings,
             launch,
             stop,
@@ -4532,6 +4574,7 @@ mod tests {
             temp.path(),
             false,
             &mut prefs,
+            None,
         )
         .unwrap();
         let mut ids: Vec<_> = detected.iter().map(|a| a.id.as_str()).collect();
@@ -4668,6 +4711,7 @@ mod tests {
                 data.path(),
                 false,
                 &mut prefs,
+                None,
             )
             .unwrap();
             assert_eq!(prefs.version, PREFERENCES_VERSION);
@@ -5228,6 +5272,92 @@ mod tests {
             fs::read_to_string(&marker).unwrap(),
             b.root.to_str().unwrap()
         );
+    }
+
+    #[test]
+    fn a_user_descriptor_registers_only_the_folders_it_was_imported_from() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (first, other, copy) = (home.join("Games"), home.join("other"), home.join("copy"));
+        write_import_fixture(&first, "x-runtime", "X");
+        // Another runtime's folder that also contains X's files.
+        write_import_fixture(&other, "y-runtime", "Y");
+        write_import_fixture(&copy, "x-runtime", "X");
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        state.import_runtime(&first, None).unwrap();
+        state.import_runtime(&other, None).unwrap();
+        let roots = |state: &Engine, id: &str| -> Vec<PathBuf> {
+            state
+                .registry
+                .installations()
+                .iter()
+                .filter(|runtime| runtime.id == id)
+                .map(|runtime| runtime.root.clone())
+                .collect()
+        };
+        assert_eq!(roots(&state, "x-runtime"), std::slice::from_ref(&first));
+        assert_eq!(roots(&state, "y-runtime"), std::slice::from_ref(&other));
+        // Importing a copy of X explicitly adds it, and it survives a restart.
+        state.import_runtime(&copy, None).unwrap();
+        drop(state);
+        let state = test_engine(home, home.join("data"), false).unwrap();
+        let mut found = roots(&state, "x-runtime");
+        found.sort();
+        assert_eq!(found, [first, copy]);
+        assert_eq!(roots(&state, "y-runtime"), [other]);
+    }
+
+    #[test]
+    fn forgetting_a_missing_installation_keeps_its_backups_and_asks_subscribers() {
+        use mod_contract::InstallationChange::Forget;
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (mut state, a, b) = two_installations(home);
+        state.select_installation("multi-runtime", &b.root).unwrap();
+        let saves = b.root.join("saves");
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("slot.sav"), b"b progress").unwrap();
+        let backup =
+            storage::backup(&state.data, &saves, "multi-runtime", "Manual backup").unwrap();
+        // A present installation cannot be forgotten.
+        assert!(state.forget_installation(&b.installation_id()).is_err());
+        drop(state);
+
+        fs::rename(&b.root, home.join("moved-away")).unwrap();
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let b_id = b.installation_id();
+        assert_eq!(state.registry.detached().len(), 1);
+        // A subscriber can refuse, and then nothing changes.
+        state.event_recorder = Some(EventRecorder {
+            refuse: Some(Forget),
+            ..Default::default()
+        });
+        assert!(state.forget_installation(&b_id).is_err());
+        assert_eq!(state.registry.detached().len(), 1);
+
+        let recorder = EventRecorder::default();
+        state.event_recorder = Some(recorder.clone());
+        state.forget_installation(&b_id).unwrap();
+        assert_eq!(
+            recorder.take(),
+            [
+                format!("before {b_id} Forget"),
+                format!("after {b_id} {b_id} Forget")
+            ]
+        );
+        assert!(state.registry.detached().is_empty());
+        assert!(state.registry.missing_active().is_empty());
+        assert_eq!(state.adapter("multi-runtime").unwrap().root, a.root);
+        // The backup stays, now without an owner, and survives a restart.
+        drop(state);
+        let state = test_engine(home, home.join("data"), false).unwrap();
+        assert!(state.registry.detached().is_empty());
+        let view = state
+            .backup_views()
+            .into_iter()
+            .find(|view| view.backup.id == backup.id)
+            .expect("the backup is kept");
+        assert_eq!(view.installation_id, None);
     }
 
     #[test]

@@ -131,5 +131,10 @@ include:
 - `runtimes/legacy/*.json` holds imported ones.
 - Importing a folder copies its `vi-runtime.json` there. A different descriptor
   with the same ID is refused.
+- A user-supplied descriptor applies only to the folders it was imported
+  from. Import the descriptor from another folder to add a second
+  installation. While one of its installations is missing, the launcher also
+  looks for the runtime in every runtime folder, so a moved copy can be
+  relocated. Reviewed descriptors are found in every runtime folder.
 - Invalid files in these folders are skipped at startup. One bad file never
   blocks the launcher.

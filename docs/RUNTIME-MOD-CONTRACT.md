@@ -105,6 +105,7 @@ running-session check:
 | Managed repair | `(id, Repair)` | `(id, id, Repair)` after the new generation is committed |
 | Managed removal | `(id, Remove)`, after the launcher's own checks | `(id, id, Remove)`; the record stays and shows as detached |
 | Relocation | none | `(detached, detached, Relocate { executable_identical })` |
+| Forget a missing installation | `(id, Forget)` | `(id, id, Forget)`; the record is gone, its backups stay without an owner |
 
 - A `before_change` refusal stops the operation before anything is written.
 - The launcher's own checks (session running, active version, missing
