@@ -310,8 +310,9 @@ work. That cost belongs in the owner's decision.
 
 What still needs a decision by the owner:
 
-- Agreement, or at least no objection, from the upstream to automated
-  third-party installation.
+- Licence and distribution terms that authorize the integration, bundled
+  components included. Since 2026-12-12 these replace a separate request for
+  the upstream's agreement. See the managed installation evaluation below.
 - Stable asset naming.
 - Reviewed per-release archive pins in a bundled descriptor.
 - One real end-to-end verified install and launch.
@@ -352,6 +353,70 @@ Releases arrive several times a day, often as `-rc` pre-releases, which are
 excluded. Only stable immutable releases qualify, so each new pin is a new
 review like this one.
 
+#### Managed installation evaluation: `larpcity/larp` v1.3.1 (2026-12-12)
+
+The owner changed the authorization rule. Explicit maintainer permission is
+no longer a separate requirement where the applicable licences and
+distribution terms already authorize the integration. The launcher downloads
+official upstream release assets only and never rehosts them. This
+evaluation checks the v1.3.1 Linux/Proton archive against that rule and
+against the integrity and sandbox gates. **Result: managed installation stays
+disabled.** Integrity passes. Authorization and the launch contract do not.
+
+**Integrity: passes.** The pins above were re-verified. The real archive was
+run through `ManagedStore` by the ignored test
+`managed::tests::real_larp_archive_installs_verifies_repairs_and_removes`
+(run with `VI_REAL_ARCHIVE=<path to the zip>`). Results:
+
+| Step | Result |
+| --- | --- |
+| Wrong archive pin, then wrong executable pin | Both refused. No record and no files left behind |
+| Install | 13.1 s, generation 1. The single top-level `Larp/` folder is stripped, giving 279 recorded files. `bin/larp.exe` equals the executable pin |
+| Second install of the same version | Refused |
+| Verify after damage | Reports `missing bin/D3D12/D3D12Core.dll` and `changed README.txt` |
+| Repair | Generation 2, verifies healthy |
+| Remove | 249 937 920 bytes freed, no record left |
+
+Rollback between versions and interrupted-transaction recovery are covered by
+the synthetic suites (`transaction`, `managed`, `import_journal`). They do not
+depend on archive contents.
+
+**Authorization: not passed.** The archive is more than the GPL-3.0 runtime.
+Each bundled component was checked against its own terms:
+
+| Component in `Larp/bin/` | Terms | Assessment |
+| --- | --- | --- |
+| `larp.exe` and the project files | GPL-3.0 (`LICENSE.txt`) | Authorizes obtaining and redistributing the runtime |
+| `D3D12/D3D12Core.dll`, `D3D12/d3d12SDKLayers.dll` | DirectX 12 Agility SDK licence. Both files are listed in the SDK's `distributable files.txt`. They are byte-identical to NuGet `Microsoft.Direct3D.D3D12` 1.620.2 | Distributable with an application. The conditions bind the distributor (the upstream), including protective end-user terms the archive does not carry |
+| `fsr/amd_fidelityfx_*_dx12.dll` (signed) | AMD FidelityFX SDK licence (MIT-style) | Binary redistribution allowed if the notice is reproduced. The archive has no notice |
+| `msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | Visual Studio 2022 redistributable terms | Distributable unmodified by a licensed Visual Studio user |
+| `dlss/nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll` | NVIDIA RTX SDK licence | Distribution is allowed only inside an application, under terms at least as protective, for NVIDIA GPU systems. It must not subject the SDK to open-source licence terms (§3e). Upstream's own `docs/frame-generation.md` says larp "ships none of these third-party files, and their licences do not let us", but the FULL archive contains them |
+
+The upstream's own statement contradicts the archive's contents, and two
+notices are missing. So the terms do not clearly authorize automated
+installation of this archive as published. The launcher would not be the
+distributor, but it would automate acquiring files whose distribution the
+upstream itself calls unlicensed. Ways forward, each the owner's call:
+
+- The upstream publishes an archive without the NVIDIA files, or documents
+  the licence basis for shipping them. Either one can be checked from the
+  release itself.
+- A reviewed descriptor excludes `bin/dlss/` at extraction time. Here the
+  download would still contain the files, and the installed tree would no
+  longer match the published archive.
+
+**Launch contract and sandbox: not passed.** Upstream's Linux entry points do
+more than start the runtime. `linux/setup.sh` downloads Windows SDK media from
+`download.microsoft.com` and FidelityFX DLLs from `raw.githubusercontent.com`,
+and runs `winetricks d3dcompiler_47`. `linux/run.sh` can re-exec into
+`nix develop` and launches through `umu-launcher`. None of these are reviewed,
+pinned or sandboxed. A managed launch needs a launcher-owned reviewed wrapper
+for this layout: hash-pinned, bwrap-sandboxed, with no network fetches at
+launch, and taking the installation root explicitly (see the
+installation-root finding in Phase 2 acceptance). `install-ready.json` never
+grants a native launch while `LifecyclePolicy::CURRENT.managed_install` is
+`false`.
+
 ## 5. Recommended execution plan
 
 1. **Coordination checkpoint (now).** Agree the shared interfaces in
@@ -374,9 +439,13 @@ review like this one.
 
 ## 6. Unresolved questions
 
-1. **Authorization.** Which upstream, if any, has granted or clearly licensed
-   redistribution-free direct download and installation of its release
-   artifacts by a third-party launcher? Without that, C02b stays disabled.
+1. **Authorization.** Since 2026-12-12 the rule is that the applicable
+   licences and distribution terms, including those of bundled components,
+   must authorize the integration. Explicit maintainer permission is no
+   longer required separately. `larpcity/larp` v1.3.1 does not pass yet
+   because of its bundled NVIDIA DLSS files and missing notices (see the
+   managed installation evaluation in §4). Until it passes, C02b stays
+   disabled.
 2. **Integrity anchor.** Will reviewed descriptors pin archive digests per
    release (requires a launcher release per upstream release) or trust an
    upstream signature/attestation policy?
