@@ -30,6 +30,9 @@ mod migration;
 // only by tests until C02a and M02-M05 consume them.
 #[cfg_attr(not(test), allow(dead_code))]
 mod mod_contract;
+// Isolated v0.8 mod domain: not yet reachable from IPC (see docs/MOD-MANAGEMENT-DESIGN.md).
+#[cfg_attr(not(test), allow(dead_code))]
+mod mods;
 mod native;
 mod paths;
 mod platform;
