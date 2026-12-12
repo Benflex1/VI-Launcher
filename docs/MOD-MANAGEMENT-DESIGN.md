@@ -456,9 +456,10 @@ locks are free.
    foreground under VI Launcher's own supervision: scope memory limits, the
    launcher's CNF memory watchdog and its stop handling. Modded sessions
    therefore show no live telemetry, which is accepted as a limitation.
-   Revision 1 passed byte review as an acceptance candidate. Revision 2
-   needs its own review of the diff
-   ([MOD-WRAPPER-REVIEW.md](MOD-WRAPPER-REVIEW.md)).
+   Revision 2 passed an independent byte review as an acceptance candidate
+   ([MOD-WRAPPER-REVIEW.md](MOD-WRAPPER-REVIEW.md)). That review's note f
+   (installation inputs that are not hash-pinned) is settled before the
+   contract is proposed as verified.
 3. The candidate contract `cnf-v124-amd@2` (`candidate_contracts()`), bound
    to release `1.2.4-amd`, the executable digest, the vanilla and modded
    wrapper digests and revision 2. It is registered in every build but

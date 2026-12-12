@@ -991,7 +991,11 @@ pub(crate) mod tests {
             );
         }
         // No background job: the sandbox is the launcher's foreground child.
-        assert!(!code.iter().any(|line| line.ends_with(" &")));
+        assert!(
+            !code
+                .iter()
+                .any(|line| line.ends_with('&') && !line.ends_with("&&"))
+        );
         assert_eq!(
             code.iter()
                 .filter(|line| line.starts_with("exec \"${cmd[@]}\""))

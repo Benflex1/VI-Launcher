@@ -15,8 +15,8 @@ verified only by real-runtime acceptance of that exact contract revision
 | SHA-256 | `8fa6296ce2410b11a4e75f8026d533614da0e64e92db424393414322f7d6aa29` (`CNF_V124_MODDED_WRAPPER_HASH`) |
 | Derived from | revision 1 below (`aa29e088…`); the change is limited to the helpers |
 | Executable, launch root | unchanged from revision 1 |
-| Reviewed at | **pending an independent byte review of the diff from revision 1** |
-| Result | Acceptance candidate once that review passes. Not verified. |
+| Reviewed at | `8937765` on `feat/mod-management`, 2026-12-12, by the runtime lifecycle owner, who read the bytes from the branch and diffed them against revision 1 at `8460047` |
+| Result | **Passes as an acceptance candidate.** Not verified. Notes a and b of revision 1 are resolved. |
 
 **Change from revision 1 (resolves note a; note b becomes a documented limitation)**
 
@@ -31,7 +31,21 @@ verified only by real-runtime acceptance of that exact contract revision
   - The sandbox itself starts with `--clearenv`.
 - **Limitation, accepted for this revision:** modded sessions produce no live telemetry in the launcher.
 
-Notes c–e of revision 1 still apply unchanged.
+**Confirmed in review**
+
+- The diff consists of the five-line header note and the launch echo without its helper fields. Otherwise it is the single `exec "${cmd[@]}" <<'INNER'` and the final `run_bwrap`, plus 97 removed lines.
+- The remaining inner script is byte-identical to revision 1's exec branch, probe included.
+- The `run_bwrap` argument list is byte-identical apart from the removed `use_exec` local: scope limits, the bwrap isolation flags and `--clearenv`, every bind and mask, and the seven slot binds.
+- Every check before the sandbox is unchanged: session, root, mount, prefix, slots, the executable and FidelityFX pins, and the fd 9 lock. That lock is inherited through `exec`.
+- No `&` job, `wait`, `trap`, `kill` or `python` remains on the host. With `set -e` and `exec`, a failed start exits non-zero.
+- Supervision is equivalent to what the launcher used with revision 1. It already sent `CNF_WATCHDOG=0` and `CNF_TELEMETRY=0`, so the change removes dormant code and the default-on switches. A stray switch is now ignored.
+- The tests bind the file to its hash, check that no helper path is left, and check that the modded wrapper inherits nothing from the launcher's environment. A review nit made the background-job check also catch a trailing `&` without a space.
+
+**Notes for a "verified" proposal (not blocking the candidate)**
+
+c–e. As in revision 1: `passwd`, `group` and `machine-id` under `<installation>/cnf-eval/runtime/etc`; `mkdir -p` and bubblewrap mount points inside the launcher-owned slots; the CNF lock is per user (`XDG_RUNTIME_DIR`), not per installation.
+
+f. Some installation inputs are not hash-pinned. These are the shader-replace tree, the VIctory `d3d12`, `d3d12core`, `dxgi` and `d3dcompiler_47` DLLs and `dxc` folder, `mesa-inst`, and Proton CachyOS SLR from `/usr/share`. Only `larp-v124.exe` and the three FidelityFX DLLs are pinned, as in the vanilla wrapper. Before the contract is proposed as verified, either pin these or record them as trusted installation contents.
 
 ## `launch-cnf-v124-modded.sh` (cnf-v124-amd@1, superseded)
 
