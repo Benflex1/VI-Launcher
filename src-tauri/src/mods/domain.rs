@@ -4,9 +4,11 @@
 //! The only supported mechanism is CNF's native plugin loader (`.dll`/`.asi`
 //! from a `mods` folder, see `docs/MOD-SUPPORT-RESEARCH.md`). The reviewed
 //! wrappers disable it with `LARP_NO_MODS=1`, so [`assess`] reports every
-//! current runtime as unavailable; it never infers support.
+//! current runtime as unavailable; it never infers support and takes
+//! availability only from the shared [`crate::mod_contract::ModSupport`].
 
 use crate::adapters::{Adapter, Family};
+use crate::mod_contract::{ModContract, ModSupport};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,37 +31,22 @@ pub const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
-// Runtime capability
+// Runtime availability
 
-/// The mod-loading mechanism a runtime offers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Mechanism {
-    /// `larp.exe` loads top-level `.dll`/`.asi` files from its `mods` folders.
-    CnfNativePlugins,
-}
-
-/// Launcher-side mirror of the proposed shared capability (design S2). It is
-/// only ever constructed from a reviewed contract; nothing builds one today.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ModCapability {
-    pub mechanism: Mechanism,
-    pub family: ManifestFamily,
-    /// Reviewed runtime release, e.g. `1.2.4-amd`.
-    pub release: String,
-    /// Lower-case file names of plugin hosts that load the `.asi` files beside
-    /// them themselves (CNF v1.3.0+: `vicehook.dll`).
-    #[serde(default)]
-    pub asi_hosts: Vec<String>,
-}
-
-/// Why a runtime installation can or cannot use mods, from research findings.
+/// Why a runtime installation can or cannot use mods. `Available` is only
+/// ever derived from the shared reviewed capability
+/// ([`crate::mod_contract::ModSupport`]); the research findings below only
+/// explain why a runtime without one cannot use mods.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "state")]
 pub enum Availability {
     Available {
-        capability: ModCapability,
+        contract: Box<ModContract>,
+    },
+    /// A reviewed contract exists but is not usable (not reviewed, wrapper
+    /// mismatch, not verified end to end, or invalid).
+    Unavailable {
+        reason: String,
     },
     /// The build contains a loader but no reviewed wrapper enables it.
     LoaderDisabled {
@@ -76,9 +63,9 @@ pub enum Availability {
 }
 
 impl Availability {
-    pub fn capability(&self) -> Option<&ModCapability> {
+    pub fn contract(&self) -> Option<&ModContract> {
         match self {
-            Self::Available { capability } => Some(capability),
+            Self::Available { contract } => Some(contract),
             _ => None,
         }
     }
@@ -90,23 +77,22 @@ const CNF_WITH_LOADER: &[&str] = &["cnf-v118-stream", "cnf-v123-amd", "cnf-v124-
 /// CNF adapters built from source without the loader.
 const CNF_WITHOUT_LOADER: &[&str] = &["cnf-v116", "cnf-v117-amd"];
 
-/// Assesses mod availability for a reviewed adapter. A capability is never
-/// inferred: until a reviewed contract declares one (design S2/S3), no
-/// runtime is `Available`.
-pub fn assess(adapter: &Adapter, declared: Option<&ModCapability>) -> Availability {
-    if let Some(capability) = declared {
-        let consistent = capability.family == ManifestFamily::Cnf
-            && adapter.family == Family::Cnf
-            && CNF_WITH_LOADER.contains(&adapter.id.as_str())
-            && adapter.release.as_deref() == Some(capability.release.as_str());
-        if consistent {
+/// Assesses mod availability for one installation from the shared
+/// [`ModSupport`]. Support is never inferred from research: without a
+/// reviewed, verified contract no runtime is `Available`.
+pub fn assess(adapter: &Adapter, support: &ModSupport) -> Availability {
+    match support {
+        ModSupport::Available { contract } => {
             return Availability::Available {
-                capability: capability.clone(),
+                contract: contract.clone(),
             };
         }
-        return Availability::Unknown {
-            reason: "The declared mod capability does not match this reviewed runtime.".into(),
-        };
+        ModSupport::Unavailable { reason, .. } => {
+            return Availability::Unavailable {
+                reason: (*reason).to_owned(),
+            };
+        }
+        ModSupport::Undeclared => {}
     }
     match adapter.family {
         Family::Victory => Availability::NoLoader {
@@ -141,6 +127,18 @@ pub fn assess(adapter: &Adapter, declared: Option<&ModCapability>) -> Availabili
 pub enum ManifestFamily {
     Cnf,
     Victory,
+}
+
+impl ManifestFamily {
+    /// The manifest family a runtime family is declared as; the synthetic
+    /// runtime has none.
+    pub fn of(family: Family) -> Option<Self> {
+        match family {
+            Family::Cnf => Some(Self::Cnf),
+            Family::Victory => Some(Self::Victory),
+            Family::Mock => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -843,49 +841,59 @@ pub(crate) mod tests {
     #[test]
     fn no_reviewed_runtime_has_mods_available_without_a_declared_capability() {
         for adapter in crate::adapters::roster(true) {
-            let availability = assess(&adapter, None);
+            let availability = assess(&adapter, &ModSupport::Undeclared);
             assert!(
-                availability.capability().is_none(),
+                availability.contract().is_none(),
                 "{} must not be inferred as mod-capable",
                 adapter.id
             );
         }
         assert!(matches!(
-            assess(&adapter("cnf-v124-amd"), None),
+            assess(&adapter("cnf-v124-amd"), &ModSupport::Undeclared),
             Availability::LoaderDisabled { .. }
         ));
         assert!(matches!(
-            assess(&adapter("cnf-v117-amd"), None),
+            assess(&adapter("cnf-v117-amd"), &ModSupport::Undeclared),
             Availability::NoLoader { .. }
         ));
         assert!(matches!(
-            assess(&adapter("victory-hwrt"), None),
+            assess(&adapter("victory-hwrt"), &ModSupport::Undeclared),
             Availability::NoLoader { .. }
         ));
     }
 
     #[test]
-    fn a_declared_capability_must_match_the_reviewed_runtime() {
-        let capability = ModCapability {
-            mechanism: Mechanism::CnfNativePlugins,
-            family: ManifestFamily::Cnf,
-            release: "1.2.4-amd".into(),
-            asi_hosts: vec![],
-        };
-        assert!(
-            assess(&adapter("cnf-v124-amd"), Some(&capability))
-                .capability()
-                .is_some()
+    fn availability_comes_only_from_the_shared_mod_support() {
+        use crate::contract::ContractSource;
+        use crate::mod_contract::{ModPolicy, tests::synthetic};
+        let target = adapter("cnf-v124-amd");
+        let contracts = [synthetic(&target)];
+        // Today's policy: reviewed metadata alone is not enough.
+        let today = ModSupport::derive(
+            ContractSource::Reviewed,
+            &target,
+            ModPolicy::CURRENT,
+            &contracts,
         );
-        for other in ["cnf-v123-amd", "cnf-v117-amd", "victory-hwrt"] {
-            assert!(
-                matches!(
-                    assess(&adapter(other), Some(&capability)),
-                    Availability::Unknown { .. }
-                ),
-                "{other}"
-            );
-        }
+        assert!(matches!(
+            assess(&target, &today),
+            Availability::Unavailable { .. }
+        ));
+        let verified = ModSupport::derive(
+            ContractSource::Reviewed,
+            &target,
+            ModPolicy { verified: true },
+            &contracts,
+        );
+        assert!(assess(&target, &verified).contract().is_some());
+        // A user-supplied descriptor never gains mod support.
+        let user = ModSupport::derive(
+            ContractSource::UserSupplied,
+            &target,
+            ModPolicy { verified: true },
+            &contracts,
+        );
+        assert!(assess(&target, &user).contract().is_none());
     }
 
     #[test]
