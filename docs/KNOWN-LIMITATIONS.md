@@ -59,8 +59,10 @@ and remain open here until a beta release ships them.
   defence.
 - **beta:** `lifecycle_download` accepts the asset URL from the webview and
   constrains extraction, but does not re-derive the asset list server-side.
-  The webview loads only bundled content; a compromised webview could still
-  request a download into the managed store.
+  The webview loads only bundled content. On the `feat/runtime-lifecycle`
+  branch the backend refuses every managed download, activation and rollback,
+  whatever the webview requests, until an authorized install contract is
+  verified (see [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md)).
 - **beta:** a restore request requires an integrity digest in the backup
   metadata. Backups written by very old launchers that never recorded one cannot
   be verified and are refused rather than replacing live saves.

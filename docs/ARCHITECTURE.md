@@ -66,6 +66,20 @@ Before reading preferences, history, the registry or host configuration, the eng
 
 All reconstructed update stages, including approval and rollback, can be exercised with the synthetic upstream. The game retains its offline sandbox during any future real play.
 
+## Runtime contract (v0.7 C01)
+
+`contract.rs` derives, without persisting anything, the facts lifecycle and mod
+management may rely on: a stable `InstallationId` per installation, the
+`ContractSource` (reviewed, imported, user-supplied or managed — assigned by
+the launcher, never by a manifest), declared `RuntimeCapabilities`, and a
+`PathPolicy` that classifies runtime-relative paths as protected, runtime
+state or unclaimed. `LifecyclePolicy::CURRENT` is a compiled-in switch that
+keeps managed installation, managed activation/rollback and the native launch
+path disabled; with it off, a prepared native install never bypasses the
+reviewed-wrapper checks. The design and the shared mod-management interfaces
+are in [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md) and
+[RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
+
 ## Launcher update notifications
 
 `launcher_update.rs` is notification only. It reads the public release list of

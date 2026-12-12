@@ -4,6 +4,28 @@ Notable changes to VI Launcher. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 Semantic Versioning once it reaches a public release.
 
+## [Unreleased]
+
+### Added
+
+- Declarative runtime contract foundation (v0.7 C01): stable installation
+  identifiers, launcher-assigned contract sources, declared capabilities and
+  protected/state path classification, exposed to the frontend as
+  `runtimes[].contract` and `installations[].installationId`/`source`. Design
+  in `docs/RUNTIME-LIFECYCLE-DESIGN.md` and `docs/RUNTIME-MOD-CONTRACT.md`.
+
+### Security
+
+- Managed runtime download, activation and rollback are refused by the backend
+  until an authorized install contract is verified; previously only the UI hid
+  them.
+- A prepared native installation can no longer bypass the reviewed wrapper,
+  executable pin and acceptance checks at launch.
+- Manifests in the managed runtime store obey the same path and environment
+  rules as user descriptors.
+- Managed-store operations hold the operation lease, so they cannot overlap a
+  session or another runtime operation.
+
 ## [0.5.0-alpha.3] - 2026-12-12
 
 Import, session, save-safety and support hardening. Linux x86_64; import-first

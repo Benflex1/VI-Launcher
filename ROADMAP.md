@@ -66,6 +66,8 @@ Beta gate: independent testers complete install -> import -> configure -> Play -
 
 Goal: users can safely maintain supported runtime versions without sacrificing working installations. Managed installation is enabled only for lawful, authorized, reviewed upstream artifacts; if no appropriate upstream contract exists, preserve import-first mode and document the limitation rather than weakening checks.
 
+Status (2026-12-12): C01 contract foundation implemented with tests on `feat/runtime-lifecycle`; C02–C05 await the architecture coordination checkpoint with v0.8 mod management. See [docs/RUNTIME-LIFECYCLE-DESIGN.md](docs/RUNTIME-LIFECYCLE-DESIGN.md) and [docs/RUNTIME-MOD-CONTRACT.md](docs/RUNTIME-MOD-CONTRACT.md).
+
 | ID | Priority | Deliverable | Acceptance criteria |
 | --- | --- | --- | --- |
 | C01 | P0 | Declarative runtime contracts | Separate reviewed compatibility metadata from user imports; capability-aware adapters and explicit supported layouts. No changes to runtime internals. |
