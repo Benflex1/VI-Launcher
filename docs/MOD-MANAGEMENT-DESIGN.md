@@ -450,7 +450,11 @@ locks are free.
    sandbox, and the prefix `AppData\Local\larp\mods` is masked. It binds
    exactly the seven reviewed `VI_MOD_STATE_*` slots in order (saves, cache,
    two shader caches, Wine prefix, logs, home), mounts no vanilla state and
-   keeps every other vanilla mount, mask and network restriction.
+   keeps every other vanilla mount, mask and network restriction. Byte
+   review passed as an acceptance candidate
+   ([MOD-WRAPPER-REVIEW.md](MOD-WRAPPER-REVIEW.md)); its notes on the
+   unpinned host helpers and the modded telemetry location are resolved or
+   recorded before the contract is proposed as verified.
 3. The candidate contract `cnf-v124-amd@1` (`candidate_contracts()`), bound
    to release `1.2.4-amd`, the executable digest, the vanilla and modded
    wrapper digests and revision 1. It is registered in every build but

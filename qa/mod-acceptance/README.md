@@ -64,6 +64,10 @@ Where to look:
   `<data>/mod-state/<installation>/<profile>/04-wine-prefix/drive_c/users/steamuser/AppData/Local/Temp/`.
 - Modded larp logs are in the `05-logs` slot. Vanilla logs stay in each
   installation's `cnf-eval/runtime/state/logs`.
+- Live telemetry is not shown in the launcher for a modded session. The
+  wrapper writes it to the modded logs slot, not the descriptor's
+  `telemetryRoot` (review note b in `docs/MOD-WRAPPER-REVIEW.md`). Record this
+  in the acceptance notes; it is not a failure.
 - The wrapper's `probe` preset prints the mods mount, the masked prefix mods
   folder and `LARP_NO_MODS: unset` without starting the game.
 
