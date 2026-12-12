@@ -1,4 +1,4 @@
-# Known limitations — v0.5.0-alpha.4
+# Known limitations — v0.5.0-alpha.5
 
 This is an alpha. The list below is what the build deliberately does not do, and
 which known risks remain. It is the list referenced by the
@@ -32,7 +32,8 @@ and remain open here until a beta release ships them.
   artifacts have their own published checksums; the published
   `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow, and
   the published `v0.5.0-alpha.4` artifacts are the exact bytes attested by the
-  release-candidate workflow run for the tagged commit.
+  release-candidate workflow run for the tagged commit. `v0.5.0-alpha.5`
+  candidates are built and attested by the same workflow.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -124,8 +125,9 @@ and remain open here until a beta release ships them.
 
 ## Data migration
 
-- Supported upgrade path: `v0.5.0-alpha.1`, `v0.5.0-alpha.2` or `v0.5.0-alpha.3`
-  data → `v0.5.0-alpha.4`. alpha.4 keeps the alpha.3 dataset unchanged. The
+- Supported upgrade path: `v0.5.0-alpha.1`, `v0.5.0-alpha.2`, `v0.5.0-alpha.3`
+  or `v0.5.0-alpha.4` data → `v0.5.0-alpha.5`. alpha.4 and alpha.5 keep the
+  alpha.3 dataset unchanged. The
   migration takes a byte-for-byte backup, writes a journal, rewrites known
   documents, and writes the dataset marker last.
 - Supported downgrade path: none automatic. Restore the pre-migration backup;

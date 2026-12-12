@@ -6,6 +6,13 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.5.0-alpha.5] - Unreleased
+
+Security maintenance candidate on top of alpha.4. No data migration;
+publication remains owner-approved. Descriptors gain the optional
+`launchRoot` field, and the Runtimes page offers re-acceptance of a changed
+wrapper.
+
 ### Security
 
 - A wrapper launch now starts only the installation the launcher verified.
@@ -19,8 +26,11 @@ Semantic Versioning once it reaches a public release.
     reads the new `VI_INSTALLATION_ROOT` variable, or `{"home": "<folder>"}`
     for a wrapper that always starts one folder. Other installations are
     refused before the wrapper runs. Bundled descriptors declare
-    `{"home": "Games"}`, reviewed with their pinned wrapper digests; a
-    reviewed descriptor without a declaration does not launch.
+    `{"home": "Games"}`, each checked against its pinned wrapper bytes
+    (`docs/LAUNCH-ROOT-REVIEW.md`). A reviewed descriptor without a
+    declaration does not launch, and its card says so before Play. The
+    retired cnf-481 and cnf-v116 descriptors declare none because their
+    pinned wrappers could not be reviewed.
   - User descriptors without `launchRoot` keep a text check that the wrapper
     mentions `VI_INSTALLATION_ROOT` or the selected folder. It catches
     configuration mistakes and is not a security guarantee.
