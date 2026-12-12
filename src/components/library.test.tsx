@@ -102,6 +102,38 @@ describe('Updates developer-only visibility', () => {
     expect(screen.queryByText('No upstream commits returned')).not.toBeInTheDocument()
   })
 
+  it('keeps managed installation disabled when the backend contract is not eligible', async () => {
+    vi.spyOn(api, 'managedVersions').mockResolvedValue([])
+    vi.spyOn(api, 'lifecycleReleases').mockResolvedValue([{
+      tag: 'v1.3.0', name: 'Runtime 1.3.0', prerelease: false, publishedAt: '2026-12-01T00:00:00Z', notes: '',
+      assets: [{ name: 'runtime-linux-FULL.zip', url: 'https://github.com/upstream/project/releases/download/v1.3.0/runtime-linux-FULL.zip', size: 1048576, digestUrl: null }],
+    }])
+    const download = vi.spyOn(api, 'lifecycleDownload')
+    render(<UpdatesPage runtime={runtime} mock={false} devTools={false} pending={false} run={run} onActivate={vi.fn()} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Check releases' }))
+    await userEvent.click(await screen.findByText('Runtime 1.3.0'))
+    expect(screen.getByRole('button', { name: 'Import-only' })).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Download & install' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Managed installation is not available yet/)).toBeInTheDocument()
+    expect(download).not.toHaveBeenCalled()
+  })
+
+  it('offers managed installation only for an eligible contract', async () => {
+    vi.spyOn(api, 'managedVersions').mockResolvedValue([])
+    vi.spyOn(api, 'lifecycleReleases').mockResolvedValue([{
+      tag: 'v1.3.0', name: 'Runtime 1.3.0', prerelease: false, publishedAt: '2026-12-01T00:00:00Z', notes: '',
+      assets: [{ name: 'runtime-linux-FULL.zip', url: 'https://github.com/upstream/project/releases/download/v1.3.0/runtime-linux-FULL.zip', size: 1048576, digestUrl: null }],
+    }])
+    const eligible = { ...runtime, contract: { ...runtime.contract, managedInstall: { eligible: true, reason: null } } }
+    render(<UpdatesPage runtime={eligible} mock={false} devTools={false} pending={false} run={run} onActivate={vi.fn()} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Check releases' }))
+    await userEvent.click(await screen.findByText('Runtime 1.3.0'))
+    expect(screen.getByRole('button', { name: 'Download & install' })).toBeEnabled()
+    expect(screen.queryByText(/shown for reference/)).not.toBeInTheDocument()
+  })
+
   it('shows the developer workflow when development tools are enabled', async () => {
     vi.spyOn(api, 'managedVersions').mockResolvedValue([])
     vi.spyOn(api, 'staged').mockResolvedValue([])

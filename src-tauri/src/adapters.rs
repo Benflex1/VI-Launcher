@@ -1340,6 +1340,27 @@ mod tests {
     }
 
     #[test]
+    fn reviewed_descriptors_also_meet_the_untrusted_descriptor_rules() {
+        // Reviewed metadata is trusted by origin, but it must never rely on
+        // that: every bundled descriptor passes the user-descriptor checks.
+        for adapter in roster(false) {
+            assert!(
+                validate_user_descriptor(&adapter).is_ok(),
+                "{}: {:?}",
+                adapter.id,
+                validate_user_descriptor(&adapter)
+            );
+            assert!(crate::storage::id(&adapter.id) && !adapter.id.contains('.'));
+            assert!(adapter.version >= 1 && adapter.version <= MANIFEST_VERSION);
+            assert!(
+                adapter.native_install.is_none(),
+                "{}: a bundled native install contract needs the C02 review first",
+                adapter.id
+            );
+        }
+    }
+
+    #[test]
     fn descriptor_defaults_never_panic_without_presets() {
         // A descriptor written by an earlier build may still exist on disk;
         // loading it must not abort every startup.

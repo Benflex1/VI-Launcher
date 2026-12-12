@@ -24,15 +24,20 @@ pub struct RuntimeSummary<'a> {
     pub distribution: crate::native::Distribution,
     pub version: &'a str,
     pub root: String,
+    /// Launcher-derived contract: installation identity, contract source,
+    /// declared capabilities, protected paths and lifecycle eligibility.
+    pub contract: crate::contract::RuntimeContract,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallationView {
+    pub installation_id: crate::contract::InstallationId,
     pub runtime_id: String,
     pub version: String,
     pub root: String,
     pub origin: Origin,
+    pub source: crate::contract::ContractSource,
     pub active: bool,
 }
 
@@ -83,6 +88,15 @@ impl Runtime {
 
     fn same_installation(&self, id: &str, root: &Path) -> bool {
         self.id == id && self.root == root
+    }
+
+    /// Stable identifier for this installation; see [`crate::contract::InstallationId`].
+    pub fn installation_id(&self) -> crate::contract::InstallationId {
+        crate::contract::InstallationId::derive(&self.id, self.origin, &self.root)
+    }
+
+    pub fn contract_source(&self) -> crate::contract::ContractSource {
+        crate::contract::ContractSource::of(self.trust, self.origin)
     }
 }
 
@@ -282,6 +296,11 @@ impl Registry {
                         continue;
                     }
                     adapter.normalize();
+                    // A managed manifest is as untrusted as a user descriptor:
+                    // the same path and environment rules apply.
+                    if crate::adapters::validate_user_descriptor(&adapter).is_err() {
+                        continue;
+                    }
                     push(Runtime {
                         adapter,
                         root: version.path(),
@@ -337,10 +356,12 @@ impl Registry {
         self.installations
             .iter()
             .map(|item| InstallationView {
+                installation_id: item.installation_id(),
                 runtime_id: item.id.clone(),
                 version: item.version.clone(),
                 root: item.root.display().to_string(),
                 origin: item.origin,
+                source: item.contract_source(),
                 active: active
                     .iter()
                     .any(|selected| selected.id == item.id && selected.root == item.root),
@@ -488,6 +509,120 @@ mod tests {
         registry.forget(&adapter.id).unwrap();
         assert!(second.join("runtime.bin").is_file());
         assert!(registry.accepted(&adapter.id).is_none());
+    }
+
+    #[test]
+    fn managed_manifests_obey_the_user_descriptor_rules() {
+        let temp = tempfile::tempdir().unwrap();
+        let managed = temp.path().join("managed");
+        let write = |id: &str, version: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value =
+                serde_json::from_str(include_str!("../adapters/cnf-v117-amd.json")).unwrap();
+            value["id"] = id.into();
+            edit(&mut value);
+            let dir = managed.join(id).join(version);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("manifest.json"),
+                serde_json::to_vec(&value).unwrap(),
+            )
+            .unwrap();
+        };
+        write("plain", "1", &|_| {});
+        write("escape", "1", &|value| {
+            value["wrapper"] = "../../outside.sh".into()
+        });
+        write("preload", "1", &|value| {
+            value["fixedEnv"] = serde_json::json!({"LD_PRELOAD": "/tmp/x.so"});
+        });
+        write("absolute", "1", &|value| {
+            value["savePath"] = "/home/user/saves".into()
+        });
+        let registry = Registry::discover(
+            &[],
+            &[],
+            &managed,
+            RegistryState::default(),
+            temp.path().join("registry.json"),
+        );
+        let ids: Vec<_> = registry
+            .installations()
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        assert_eq!(ids, ["plain"]);
+        let only = &registry.installations()[0];
+        assert_eq!(only.trust, Trust::User);
+        assert_eq!(
+            only.contract_source(),
+            crate::contract::ContractSource::Managed
+        );
+    }
+
+    #[test]
+    fn installation_views_carry_stable_distinct_ids_and_sources() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        let adapter = descriptor("cnf-v117-amd");
+        install(&first, &adapter);
+        install(&second, &adapter);
+        let discover = || {
+            Registry::discover(
+                &[Descriptor {
+                    adapter: adapter.clone(),
+                    trust: Trust::Official,
+                }],
+                &[first.clone(), second.clone()],
+                &temp.path().join("managed"),
+                RegistryState::default(),
+                temp.path().join("registry.json"),
+            )
+        };
+        let registry = discover();
+        let views = registry.installation_views(&registry.active());
+        assert_eq!(views.len(), 2);
+        assert_ne!(views[0].installation_id, views[1].installation_id);
+        assert!(views.iter().all(|view| {
+            view.installation_id.runtime_id() == "cnf-v117-amd"
+                && view.source == crate::contract::ContractSource::Reviewed
+        }));
+        // Identity is derived, not stored: a restart yields the same IDs.
+        let again = discover();
+        let ids = |views: Vec<InstallationView>| {
+            views
+                .into_iter()
+                .map(|view| view.installation_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ids(again.installation_views(&again.active())),
+            ids(registry.installation_views(&registry.active()))
+        );
+        let json = serde_json::to_value(&views[0]).unwrap();
+        assert!(
+            json["installationId"]
+                .as_str()
+                .unwrap()
+                .starts_with("cnf-v117-amd.")
+        );
+        assert_eq!(json["source"], "reviewed");
+    }
+
+    #[test]
+    fn previous_release_registry_loads_unchanged_with_derived_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("registry.json");
+        let fixture = include_str!("../fixtures/v0.5.0-alpha.1/registry.json");
+        fs::write(&path, fixture).unwrap();
+        let state = RegistryState::load(&path).unwrap();
+        // C01 adds no persisted fields: the document is read as before and
+        // nothing is written on load.
+        assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
+        for (id, root) in &state.active {
+            let derived = crate::contract::InstallationId::derive(id, Origin::External, root);
+            assert_eq!(derived.runtime_id(), id);
+        }
     }
 
     #[test]

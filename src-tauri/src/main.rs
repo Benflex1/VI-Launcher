@@ -1,6 +1,7 @@
 mod adapters;
 mod builder;
 mod capabilities;
+mod contract;
 mod coordination;
 mod data_migration;
 mod execution;
@@ -970,6 +971,12 @@ impl Engine {
             acceptance: self.acceptance(adapter),
             watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
             processes: &processes,
+            native_launch: contract::ManagedInstall::decide(
+                contract::LifecyclePolicy::CURRENT,
+                adapter.contract_source(),
+                adapter,
+            )
+            .eligible,
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
         let gameplay = matches!(
@@ -1446,6 +1453,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
                 distribution: a.distribution,
                 version: &a.version,
                 root: a.root.display().to_string(),
+                contract: contract::RuntimeContract::of(a, contract::LifecyclePolicy::CURRENT),
             })
             .collect(),
         installations: state.registry.installation_views(&state.adapters),
@@ -2776,11 +2784,14 @@ async fn lifecycle_download(
     asset: lifecycle::ReleaseAsset,
     version: String,
 ) -> Result<lifecycle::InstalledVersion> {
-    let (tools, data, pinned_archive_digest, native_contracts) = {
+    let (tools, data, pinned_archive_digest, native_contracts, lease) = {
         let state = engine(app.inner())?;
         if state.active.is_some() {
             return Err("Stop the running session before installing a runtime".into());
         }
+        // Server-side gate: the webview cannot enable managed installation.
+        // It stays disabled until an authorized upstream contract is proven.
+        managed_gate(state.adapter(&id)?)?;
         // The webview only names the runtime. The source repository comes from
         // the runtime descriptor and the asset must be one of its release files.
         let repo = state
@@ -2807,9 +2818,19 @@ async fn lifecycle_download(
                     .map(|contract| (runtime.id.clone(), contract))
             })
             .collect();
-        (state.tools.clone(), state.data.clone(), pin, contracts)
+        let lease = state.exclusive()?;
+        (
+            state.tools.clone(),
+            state.data.clone(),
+            pin,
+            contracts,
+            lease,
+        )
     };
     tauri::async_runtime::spawn_blocking(move || {
+        // Sessions and other runtime operations stay excluded until the
+        // installation has finished or failed.
+        let _lease = lease;
         let store = lifecycle::ManagedStore::new(&data);
         let dir = data.join("downloads").join(&id);
         let archive = lifecycle::download_asset(&tools, &asset, &dir)?;
@@ -2864,12 +2885,25 @@ async fn lifecycle_download(
     .map_err(err)?
 }
 
+/// Refuses managed-store operations the current lifecycle policy does not
+/// allow for this runtime. See [`contract::ManagedInstall`].
+fn managed_gate(runtime: &Runtime) -> Result<()> {
+    contract::ManagedInstall::decide(
+        contract::LifecyclePolicy::CURRENT,
+        runtime.contract_source(),
+        runtime,
+    )
+    .require()
+}
+
 #[tauri::command]
 fn lifecycle_activate(app: State<'_, App>, id: String, version: String) -> Result<()> {
     let mut state = engine(&app)?;
     if state.active.is_some() {
         return Err("Stop the running session before switching versions".into());
     }
+    managed_gate(state.adapter(&id)?)?;
+    let _lease = state.exclusive()?;
     let store = lifecycle::ManagedStore::new(&state.data);
     let installed = store.list_versions(&id);
     let target = installed
@@ -2894,6 +2928,8 @@ fn lifecycle_rollback(app: State<'_, App>, id: String) -> Result<Option<String>>
     if state.active.is_some() {
         return Err("Stop the running session before rolling back".into());
     }
+    managed_gate(state.adapter(&id)?)?;
+    let _lease = state.exclusive()?;
     let path = state.data.join("active-versions.json");
     let mut pointers = lifecycle::ActivePointers::load(&path)?;
     let previous = pointers.rollback(&id);
@@ -2918,6 +2954,9 @@ fn lifecycle_remove(app: State<'_, App>, id: String, version: String) -> Result<
     if state.active.is_some() {
         return Err("Stop the running session before removing a version".into());
     }
+    // Removal only deletes launcher-owned managed versions, so it stays
+    // available for cleanup, but never concurrently with another operation.
+    let _lease = state.exclusive()?;
     let active_version = state
         .registry
         .state()
@@ -3532,6 +3571,36 @@ mod tests {
         );
         assert!(session_notification(&summary("a", LaunchKind::Play, "Completed")).is_none());
         assert!(session_notification(&summary("a", LaunchKind::Play, "Stopped")).is_none());
+    }
+
+    #[test]
+    fn managed_store_operations_are_refused_for_every_runtime() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = test_engine(temp.path(), temp.path().join("data"), true).unwrap();
+        assert!(!state.adapters.is_empty());
+        for runtime in &state.adapters {
+            let error = managed_gate(runtime).unwrap_err();
+            assert_eq!(error, contract::MANAGED_INSTALL_DISABLED);
+            let summary =
+                contract::RuntimeContract::of(runtime, contract::LifecyclePolicy::CURRENT);
+            assert!(!summary.managed_install.eligible);
+        }
+        // Reviewed descriptors are refused too, with a native contract added.
+        for adapter in adapters::roster(false) {
+            let mut runtime = Runtime {
+                adapter,
+                root: temp.path().join("Games"),
+                origin: Origin::External,
+                trust: Trust::Official,
+                version: "fixture".into(),
+                distribution: native::Distribution::Legacy,
+            };
+            runtime.adapter.native_install = Some(native::InstallContract {
+                entry_point: "run".into(),
+                ..Default::default()
+            });
+            assert!(managed_gate(&runtime).is_err());
+        }
     }
 
     #[test]
