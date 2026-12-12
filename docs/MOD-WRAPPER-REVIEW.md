@@ -20,7 +20,7 @@ verified only by real-runtime acceptance of that exact contract revision
 
 **Change from revision 1 (resolves note a; note b becomes a documented limitation)**
 
-- The host-side helpers `cnf-mem-watchdog.sh` and `cnf-telemetry.py` are removed, together with the `CNF_WATCHDOG`, `CNF_TELEMETRY` and `CNF_TELEMETRY_INTERVAL_S` switches that started them. No host-side code from the installation runs besides the pinned executable inside the sandbox.
+- The host-side helpers `cnf-mem-watchdog.sh` and `cnf-telemetry.py` are removed, together with the `CNF_WATCHDOG`, `CNF_TELEMETRY` and `CNF_TELEMETRY_INTERVAL_S` switches that started them. No code from the installation runs on the host outside the sandbox. Inside it, the pinned `larp-v124.exe` runs with the inputs listed in note f and the verified mod deployment.
 - The sandbox is always exec'd in the foreground, and the non-exec branch with its duplicate inner script is gone. VI Launcher's own supervision covers the session:
   - the wrapper's `systemd-run --scope` limits (`MemoryHigh=21G`, `MemoryMax=22G`, `MemorySwapMax=0`);
   - the launcher's in-process CNF memory watchdog on the scope's cgroup;

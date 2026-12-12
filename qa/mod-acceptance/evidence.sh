@@ -89,13 +89,18 @@ grep -rHa -e 'vi-test-plugin' "$accept/home/Games/cnf-eval/runtime/state/logs" \
 note "loader: $(grep -c . "$out/loader-lines.txt" || true) larp log lines name the plugin (see loader-lines.txt)"
 
 # Fingerprints, compared with the previous case.
-fingerprint() { # fingerprint <dir> <relative paths...>
-    local dir="$1"; shift
+fingerprint() { # fingerprint <dir> <relative paths...>; paths that do not exist yet are skipped
+    local dir="$1" path existing=()
+    shift
     [[ -d "$dir" ]] || return 0
-    ( cd "$dir" && find "$@" -type f -print0 2>/dev/null | sort -z | xargs -0 -r sha256sum )
+    for path in "$@"; do
+        if [[ -e "$dir/$path" ]]; then existing+=("$path"); fi
+    done
+    (( ${#existing[@]} )) || return 0
+    ( cd "$dir" && find "${existing[@]}" -type f -print0 | sort -z | xargs -0 -r sha256sum )
 }
 fingerprint "$data" mods/deploy > "$out/deployments.sha"
-[[ -d "$mod_state" ]] && find "$mod_state" -maxdepth 3 | sort > "$out/mod-state.txt"
+if [[ -d "$mod_state" ]]; then find "$mod_state" -maxdepth 3 | sort; fi > "$out/mod-state.txt"
 fingerprint "$mod_state" . | grep -e '-saves/' > "$out/modded-saves.sha" || true
 for inst in home/Games second; do
     name="${inst//\//-}"
