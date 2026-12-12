@@ -405,6 +405,118 @@ fn tampered_content_and_changed_consent_are_detected() {
     );
 }
 
+/// Consent is never reused for a version whose plugin bytes are identical
+/// but whose declared authorship or data differ, and a stale identity cannot
+/// be replayed.
+#[test]
+fn consent_is_not_reused_after_metadata_or_data_changes() {
+    let f = fixture();
+    let targets = [target(A, true)];
+    let dll = x64_dll();
+    let base = |authors: &str, data: &[u8]| -> Vec<(String, Vec<u8>)> {
+        vec![
+            ("overlay.asi".into(), dll.clone()),
+            ("config.ini".into(), data.to_vec()),
+            (
+                "vi-mod.json".into(),
+                format!(
+                    r#"{{"schema":1,"id":"overlay","name":"Overlay","version":"1.0","authors":[{authors}]}}"#
+                )
+                .into_bytes(),
+            ),
+        ]
+    };
+    let import = |name: &str, files: Vec<(String, Vec<u8>)>, now| {
+        let borrowed: Vec<(&str, &[u8])> = files
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice()))
+            .collect();
+        f.import(name, &borrowed, now)
+    };
+    let original = import("o1", base(r#""Alice""#, b"a=1"), 1);
+    let new_author = import("o2", base(r#""Mallory""#, b"a=1"), 2);
+    let new_data = import("o3", base(r#""Alice""#, b"a=2"), 3);
+    // Same code bytes in all three.
+    for record in [&new_author, &new_data] {
+        assert_eq!(
+            record.code_files().next().unwrap().sha256,
+            original.code_files().next().unwrap().sha256
+        );
+    }
+    f.edit(
+        &targets,
+        A,
+        Edit::CreateProfile {
+            profile: "default".into(),
+            name: "Default".into(),
+        },
+    )
+    .unwrap();
+    f.edit(
+        &targets,
+        A,
+        Edit::AddMod {
+            profile: "default".into(),
+            digest: original.digest.clone(),
+        },
+    )
+    .unwrap();
+    f.edit(
+        &targets,
+        A,
+        Edit::SetEnabled {
+            profile: "default".into(),
+            mod_id: "overlay".into(),
+            enabled: true,
+        },
+    )
+    .unwrap();
+    let reviewed = f
+        .service
+        .consent_request(&targets, A, &original.digest)
+        .unwrap()
+        .identity;
+    f.service
+        .grant(&targets, A, &original.digest, &reviewed, 5)
+        .unwrap();
+    f.service.deploy(&targets, A, "default", 6).unwrap();
+
+    for changed in [&new_author, &new_data] {
+        f.edit(
+            &targets,
+            A,
+            Edit::UpdateMod {
+                profile: "default".into(),
+                digest: changed.digest.clone(),
+            },
+        )
+        .unwrap();
+        let request = f
+            .service
+            .consent_request(&targets, A, &changed.digest)
+            .unwrap();
+        assert_eq!(request.state, ConsentState::ChangedSinceConsent);
+        assert_ne!(request.identity, reviewed);
+        // The previous grant cannot be replayed for the changed version.
+        assert!(
+            f.service
+                .grant(&targets, A, &changed.digest, &reviewed, 7)
+                .is_err()
+        );
+        let error = f.service.deploy(&targets, A, "default", 8).unwrap_err();
+        assert!(error.contains("blocking issues"), "{error}");
+    }
+    // Consent for one installation never applies to another.
+    let both = [target(A, true), target(B, true)];
+    assert_eq!(
+        f.service
+            .consent_request(&both, B, &original.digest)
+            .unwrap()
+            .state,
+        ConsentState::Required
+    );
+}
+
 #[test]
 fn interrupted_and_disk_full_operations_leave_the_previous_state() {
     let f = fixture();

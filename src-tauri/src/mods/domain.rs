@@ -545,11 +545,29 @@ pub fn package_root(selected: &Path) -> io::Result<std::path::PathBuf> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum PackageProblem {
-    RejectedFile { path: String, class: FileClass },
-    NotX64Plugin { path: String, detail: String },
-    NestedPlugin { path: String },
-    CaseCollision { paths: Vec<String> },
-    InvalidManifest { problems: Vec<String> },
+    RejectedFile {
+        path: String,
+        class: FileClass,
+    },
+    NotX64Plugin {
+        path: String,
+        detail: String,
+    },
+    NestedPlugin {
+        path: String,
+    },
+    /// A Windows executable image under a data name (for example a DLL
+    /// renamed to `.bin`). It would not be listed as code in the consent
+    /// dialog, so it is refused.
+    HiddenExecutable {
+        path: String,
+    },
+    CaseCollision {
+        paths: Vec<String>,
+    },
+    InvalidManifest {
+        problems: Vec<String>,
+    },
     NoPlugins,
 }
 
@@ -603,6 +621,8 @@ impl From<io::Error> for ScanError {
 struct Walk {
     files: Vec<ScannedFile>,
     total: u64,
+    /// Data-named files that are Windows executable images.
+    hidden: Vec<String>,
 }
 
 fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<(), ScanError> {
@@ -680,6 +700,9 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
         let pe = if class.executes_code() {
             inspect_pe(&mut file, size)?
         } else {
+            if class == FileClass::Data && inspect_pe(&mut file, size)?.is_some() {
+                state.hidden.push(display.clone());
+            }
             None
         };
         file.seek(SeekFrom::Start(0))?;
@@ -712,9 +735,14 @@ pub fn scan_package(root: &Path) -> Result<PackageScan, ScanError> {
     let mut state = Walk {
         files: Vec::new(),
         total: 0,
+        hidden: Vec::new(),
     };
     walk(root, Path::new(""), 0, &mut state)?;
-    let mut problems = Vec::new();
+    let mut problems: Vec<PackageProblem> = state
+        .hidden
+        .iter()
+        .map(|path| PackageProblem::HiddenExecutable { path: path.clone() })
+        .collect();
     let mut manifest = None;
     let mut lowered: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for file in &state.files {
@@ -1051,6 +1079,29 @@ pub(crate) mod tests {
             p,
             PackageProblem::InvalidManifest { .. }
         )));
+    }
+
+    #[test]
+    fn executables_under_data_names_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "overlay.asi", &x64_dll());
+        write(dir.path(), "payload/helper.bin", &x64_dll());
+        write(dir.path(), "readme.txt", b"MZ but not an image");
+        let scan = scan_package(dir.path()).unwrap();
+        assert!(!scan.importable());
+        assert_eq!(
+            scan.problems.len(),
+            1,
+            "only the disguised image: {:?}",
+            scan.problems
+        );
+        assert!(matches!(
+            &scan.problems[0],
+            PackageProblem::HiddenExecutable { path } if path == "payload/helper.bin"
+        ));
+        // The same bytes as an honest plugin are fine.
+        fs::remove_file(dir.path().join("payload/helper.bin")).unwrap();
+        assert!(scan_package(dir.path()).unwrap().importable());
     }
 
     #[test]

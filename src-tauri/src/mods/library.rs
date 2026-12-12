@@ -549,6 +549,9 @@ fn describe_problems(problems: &[PackageProblem]) -> String {
         PackageProblem::NestedPlugin { path } => {
             format!("{path} is a plugin below the top level and would not load")
         }
+        PackageProblem::HiddenExecutable { path } => {
+            format!("{path} is a Windows program under a data name and is never imported")
+        }
         PackageProblem::CaseCollision { paths } => {
             format!("{} differ only in letter case", paths.join(" and "))
         }
