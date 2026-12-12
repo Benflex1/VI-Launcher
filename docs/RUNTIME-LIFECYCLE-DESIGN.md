@@ -318,6 +318,40 @@ What still needs a decision by the owner:
 
 Until then `LifecyclePolicy::CURRENT.managed_install` stays `false`.
 
+#### Reviewed pin evidence: `larpcity/larp` v1.3.1, Linux/Proton (2026-12-12)
+
+The first pin review. One archive was downloaded into an isolated directory
+and nothing from it was executed.
+
+| Check | Result |
+| --- | --- |
+| Release | `v1.3.1`, stable, `immutable: true`, published 2026-12-11T20:04:54Z |
+| `gh release verify v1.3.1 -R larpcity/larp` | Passes. Tag resolves to commit `01a5913403c77f5f86823079791e963f92998daf` |
+| Archive `larp-v1.3.1-linux-linux-FULL.zip` (134 542 175 bytes) | `f290cb841ea9287383e3ba559795ff3d44477ae27f0ca99d64f7c9e738be999e`. The local digest, `SHA256SUMS.txt` and GitHub's asset digest agree |
+| `gh release verify-asset v1.3.1 larp-v1.3.1-linux-linux-FULL.zip` | Passes: the archive is the one recorded in the immutable release |
+| `gh release verify-asset v1.3.1 SHA256SUMS.txt` | Passes |
+| Executable `Larp/bin/larp.exe` (20 912 640 bytes) | `d3ca942e2c0905c43d046448eab7c949ab3c6d0372744a6db6a99087bf6b7a55`, equal to the listed `larp.exe (Linux/Proton)` digest |
+| Licence | `Larp/LICENSE.txt` is GPL-3.0. 279 files, no game content |
+
+These are the values a bundled `nativeInstall.archives` entry and
+`binaryHash` would carry. **They are not committed to a descriptor yet**,
+because two prerequisites are still open:
+
+1. **Upstream permission.** `authorization.review` must record the upstream's
+   own answer. GPL-3.0 allows redistribution, but the decision in §6.1 asks
+   for agreement, or at least no objection, to automated installation by a
+   third-party launcher. Asking is the owner's call. Nothing has been sent.
+2. **A reviewed launch path.** The Linux bundle starts through upstream's
+   `Larp/linux/run.sh` and `setup.sh`, which select Proton and set up their
+   own prefix. The launcher's security model only runs reviewed, hash-pinned
+   wrappers with the bwrap sandbox. A managed installation needs a reviewed
+   wrapper for this layout too. The native entry point alone is not enough,
+   and `install-ready.json` never grants it.
+
+Releases arrive several times a day, often as `-rc` pre-releases, which are
+excluded. Only stable immutable releases qualify, so each new pin is a new
+review like this one.
+
 ## 5. Recommended execution plan
 
 1. **Coordination checkpoint (now).** Agree the shared interfaces in
