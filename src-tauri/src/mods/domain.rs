@@ -461,6 +461,23 @@ pub fn inspect_pe(reader: &mut (impl Read + Seek), len: u64) -> io::Result<Optio
     }))
 }
 
+/// Whether a file starts with the DOS `MZ` signature that every Windows
+/// image needs. Deliberately looser than [`inspect_pe`]: the loader accepts
+/// headers that parser rejects (overlapping or tiny images), so a data file
+/// is treated as possibly executable on the signature alone.
+fn starts_like_executable(reader: &mut (impl Read + Seek)) -> io::Result<bool> {
+    let mut magic = [0u8; 2];
+    reader.seek(SeekFrom::Start(0))?;
+    let mut read = 0;
+    while read < magic.len() {
+        match reader.read(&mut magic[read..])? {
+            0 => return Ok(false),
+            n => read += n,
+        }
+    }
+    Ok(&magic == b"MZ")
+}
+
 // ---------------------------------------------------------------------------
 // Package scanning
 
@@ -556,9 +573,9 @@ pub enum PackageProblem {
     NestedPlugin {
         path: String,
     },
-    /// A Windows executable image under a data name (for example a DLL
-    /// renamed to `.bin`). It would not be listed as code in the consent
-    /// dialog, so it is refused.
+    /// A data-named file that starts like a Windows executable (for example
+    /// a DLL renamed to `.bin`). It would not be listed as code in the
+    /// consent dialog, so it is refused.
     HiddenExecutable {
         path: String,
     },
@@ -700,7 +717,7 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
         let pe = if class.executes_code() {
             inspect_pe(&mut file, size)?
         } else {
-            if class == FileClass::Data && inspect_pe(&mut file, size)?.is_some() {
+            if class == FileClass::Data && starts_like_executable(&mut file)? {
                 state.hidden.push(display.clone());
             }
             None
@@ -1086,21 +1103,32 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), "overlay.asi", &x64_dll());
         write(dir.path(), "payload/helper.bin", &x64_dll());
-        write(dir.path(), "readme.txt", b"MZ but not an image");
+        // A tiny image whose PE header overlaps the DOS header (e_lfanew 4)
+        // is accepted by the Windows loader but not by `inspect_pe`.
+        let mut tiny = vec![0u8; 64];
+        tiny[..2].copy_from_slice(b"MZ");
+        tiny[4..8].copy_from_slice(b"PE\0\0");
+        tiny[60..64].copy_from_slice(&4u32.to_le_bytes());
+        write(dir.path(), "tiny.dat", &tiny);
+        write(dir.path(), "MZ.txt", b"MZ");
+        write(dir.path(), "readme.txt", b"Mostly harmless");
+        write(dir.path(), "empty.bin", b"");
+        write(dir.path(), "one.bin", b"M");
         let scan = scan_package(dir.path()).unwrap();
         assert!(!scan.importable());
-        assert_eq!(
-            scan.problems.len(),
-            1,
-            "only the disguised image: {:?}",
-            scan.problems
-        );
-        assert!(matches!(
-            &scan.problems[0],
-            PackageProblem::HiddenExecutable { path } if path == "payload/helper.bin"
-        ));
-        // The same bytes as an honest plugin are fine.
-        fs::remove_file(dir.path().join("payload/helper.bin")).unwrap();
+        let hidden: Vec<&str> = scan
+            .problems
+            .iter()
+            .map(|problem| match problem {
+                PackageProblem::HiddenExecutable { path } => path.as_str(),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(hidden, ["MZ.txt", "payload/helper.bin", "tiny.dat"]);
+        // Without them the package imports; honest plugins are unaffected.
+        for path in hidden {
+            fs::remove_file(dir.path().join(path)).unwrap();
+        }
         assert!(scan_package(dir.path()).unwrap().importable());
     }
 

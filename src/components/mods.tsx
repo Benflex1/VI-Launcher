@@ -65,7 +65,7 @@ export function problemText(problem: PackageProblem): string {
       gameArchive: `${problem.path} is a game archive and cannot be loaded as a mod.`,
     } as Record<string, string>)[problem.class] ?? `${problem.path} cannot be imported.`
     case 'notX64Plugin': return `${problem.path}: ${problem.detail}.`
-    case 'hiddenExecutable': return `${problem.path} is a Windows program disguised as a data file. It would not be shown as code when you allow the mod to run, so the package is refused.`
+    case 'hiddenExecutable': return `${problem.path} starts like a Windows program but has a data file name. It would not be listed as code when you allow the mod to run, so the package is refused.`
     case 'nestedPlugin': return `${problem.path} is below the top folder, where the runtime does not load plugins.`
     case 'caseCollision': return `${problem.paths.join(' and ')} differ only in letter case.`
     case 'invalidManifest': return `vi-mod.json: ${problem.problems.join('; ')}`

@@ -685,6 +685,123 @@ mod tests {
         assert!(f.deployments.profile_dir(&inst, "../x").is_err());
     }
 
+    /// Mutable state of modded sessions (saves, caches, shader caches, config
+    /// and the Wine prefix) is separate per installation and mod profile,
+    /// never inside vanilla state or the deployment, survives undeploy, and
+    /// cannot be redirected into vanilla state through a link.
+    #[test]
+    fn modded_state_is_isolated_from_vanilla_and_between_profiles() {
+        use crate::mod_contract::{StateKind, WinePrefix};
+        let f = fixture();
+        let contract = contract();
+        let adapter = crate::adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == "cnf-v124-amd")
+            .unwrap();
+        let support = ModSupport::derive(
+            crate::contract::ContractSource::Reviewed,
+            &adapter,
+            ModPolicy { verified: true },
+            std::slice::from_ref(&contract),
+        );
+        let overlay = f.import("overlay", &[("overlay.asi", &x64_dll())]);
+        let mut ledger = ConsentLedger::default();
+        ledger.grant(&overlay, 1);
+        let a = installation();
+        let b = InstallationId::parse("cnf-v124-amd.00000000000000b0").unwrap();
+        let root = f.deployments.root();
+        let state = f.deployments.state_base();
+        let data = state.parent().unwrap().to_path_buf();
+        let mut launches = vec![];
+        for (inst, profile) in [(&a, "default"), (&a, "night"), (&b, "default")] {
+            f.deployments
+                .deploy(
+                    inst,
+                    profile,
+                    &plan_for(&[&overlay], Some(&contract)),
+                    &f.library,
+                    1,
+                )
+                .unwrap();
+            let launch = f
+                .deployments
+                .launch(inst, profile, &f.library, &ledger)
+                .unwrap()
+                .authorize(inst, &support, &root, &state)
+                .unwrap()
+                .unwrap();
+            launches.push((inst.clone(), profile, launch));
+        }
+
+        let vanilla_profile = adapter.profile.clone();
+        let mut sources = vec![];
+        for (inst, profile, launch) in &launches {
+            assert_eq!(launch.state_root, state.join(inst.as_str()).join(profile));
+            assert_eq!(launch.state.wine_prefix, WinePrefix::Isolated);
+            let kinds: Vec<StateKind> = launch.bindings.iter().map(|b| b.slot.kind).collect();
+            for kind in [
+                StateKind::Saves,
+                StateKind::Cache,
+                StateKind::ShaderCache,
+                StateKind::WinePrefix,
+                StateKind::Config,
+            ] {
+                assert!(kinds.contains(&kind), "{kind:?} is bound for {profile}");
+            }
+            assert_ne!(launch.backup_profile, vanilla_profile);
+            for binding in &launch.bindings {
+                assert!(binding.source.starts_with(&launch.state_root));
+                assert!(!binding.source.starts_with(&root), "not in the deployment");
+                assert!(!binding.source.starts_with(data.join("mods")));
+                assert!(!binding.source.starts_with(data.join("runtime-state")));
+                assert!(!binding.source.starts_with(data.join("backups")));
+                sources.push(binding.source.clone());
+            }
+            // The deployment itself is mounted read-only from elsewhere.
+            assert!(launch.source.starts_with(&root));
+        }
+        // No two profiles or installations share any state directory.
+        for (i, one) in sources.iter().enumerate() {
+            for other in &sources[i + 1..] {
+                assert!(!one.starts_with(other) && !other.starts_with(one));
+            }
+        }
+        let backups: std::collections::BTreeSet<&String> =
+            launches.iter().map(|(_, _, l)| &l.backup_profile).collect();
+        assert_eq!(backups.len(), 2, "one backup profile per mod profile name");
+
+        // Undeploying never deletes modded saves.
+        let saves = launches[0]
+            .2
+            .bindings
+            .iter()
+            .find(|b| b.slot.kind == StateKind::Saves)
+            .unwrap()
+            .source
+            .clone();
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("slot1.sav"), b"modded save").unwrap();
+        f.deployments.undeploy(&a, "default").unwrap();
+        f.deployments.undeploy_installation(&a).unwrap();
+        assert_eq!(fs::read(saves.join("slot1.sav")).unwrap(), b"modded save");
+
+        // A link cannot point modded state at vanilla saves.
+        let vanilla = data.join("vanilla-saves");
+        fs::create_dir_all(&vanilla).unwrap();
+        fs::write(vanilla.join("slot1.sav"), b"vanilla save").unwrap();
+        fs::remove_dir_all(state.join(b.as_str())).ok();
+        std::os::unix::fs::symlink(&vanilla, state.join(b.as_str())).unwrap();
+        let launch = f
+            .deployments
+            .launch(&b, "default", &f.library, &ledger)
+            .unwrap();
+        assert!(launch.authorize(&b, &support, &root, &state).is_err());
+        assert_eq!(
+            fs::read(vanilla.join("slot1.sav")).unwrap(),
+            b"vanilla save"
+        );
+    }
+
     #[test]
     fn a_modded_launch_needs_the_shared_authorization() {
         let f = fixture();
