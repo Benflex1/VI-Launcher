@@ -1,272 +1,290 @@
 # Runtime ↔ mod management contract
 
-Status: **coordination draft, 2026-12-12.** Owned jointly by v0.7 runtime
-lifecycle (C01–C05) and v0.8 mod management (M01–M07). The runtime side of
-items marked *Implemented (C01)* exists on `feat/runtime-lifecycle`; everything
-marked *Proposed* is open for the mod-management design to amend before either
-milestone builds on it.
+Status: **agreed at the architecture coordination checkpoint, 2026-12-12.**
+Owned jointly by v0.7 runtime lifecycle (C01–C05, PR #3) and v0.8 mod
+management (M01–M07, PR #4). The shared foundation lives on
+`feat/runtime-shared-foundation`; mod management consumes that branch and
+never PR #3's unfinished lifecycle or catalogue work.
 
-The purpose is to keep mod management from inventing its own notion of an
-installation, its own file-safety rules or its own locking, and to keep runtime
-lifecycle from closing off what mods will need. Nothing here implements mod
-management.
-
-Design rationale and the audit are in
+Research behind the mod side: PR #4 `docs/MOD-SUPPORT-RESEARCH.md` and
+`docs/MOD-MANAGEMENT-DESIGN.md`. Lifecycle rationale:
 [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md).
+
+Each item is marked **Foundation** (implemented on the shared-foundation
+branch), **C02a/C03** (implemented on PR #3 after the foundation) or
+**M0x** (mod management builds it on top).
+
+## 0. Agreed decisions
+
+| # | Decision | Owner |
+| --- | --- | --- |
+| A1 | Stable installation IDs are **persisted** in C03; existing derived IDs (`<runtime-id>.<hex16>`) are the initial identifiers. | C03 |
+| A2 | Relocation is an explicit, verified user action. The launcher never writes identity markers into external runtime folders. | C03 |
+| A3 | Runtime and mod profiles are **separate versioned documents**, both keyed by `InstallationId`. | C03 / M03 |
+| A4 | C02/C03 own **dataset v3**. **v4 is reserved for M03** (`mod-profiles.json`). | C03 / M03 |
+| A5 | The registry is the **single source of truth** for active installations. | C02a |
+| A6 | Both milestones use `Engine::exclusive()` for every mutation. No second lock. | both |
+| A7 | Runtime lifecycle owns the shared archive extraction and transaction primitives (`archive`, `staging`, `transaction`, `cancel`). | Foundation |
+| A8 | Mod capability is a **typed, reviewed, compiled-in** contract with a restricted launch contribution. Mod support stays unavailable until independently verified. | Foundation |
+| A9 | Modded sessions use **separate mutable state** (save profile and cache) from vanilla sessions. | Foundation / M05 |
+| A10 | Runtime trust is never granted because of an imported descriptor or a managed-store location. | Foundation |
 
 ## 1. Installation identity
 
-**Existing (alpha.3).** An installation is *(runtime ID, root path)* in
-`registry::Registry`; settings are keyed by runtime ID, save backups by profile
-name.
-
-**Implemented (C01).** `contract::InstallationId`:
-
-```text
-<runtime-id>.<hex16>
-hex16 = first 16 lowercase hex of
-        SHA-256("vi-launcher/installation-id/v1\0" ‖ runtime-id ‖ "\0" ‖
-                ("external" | "managed") ‖ "\0" ‖ root-path-bytes)
-```
-
-- Derived on every start; not persisted; golden-tested.
-- `InstallationId::parse` validates any identifier received from the webview
-  or a document; `runtime_id()` recovers the runtime.
-- Exposed as `Setup.runtimes[].contract.installationId` and
-  `Setup.installations[].installationId`.
-
-**Rules for mod management.**
-
-1. Key every mod profile, deployment record and enabled-mod set by
-   `InstallationId`, never by runtime ID or profile name alone.
-2. Treat an identifier that no longer matches a discovered installation as an
-   orphan: keep its data, show it as detached, never delete it automatically.
-3. **Proposed (C03):** a persisted re-association record for moved roots. Mod
-   data follows the re-association; mods must not implement their own.
-
-## 2. Runtime versions and capabilities
-
-**Existing.** `Runtime.version` (release or revision for external installs, the
-directory name for managed ones). Host capabilities in `capabilities.rs`;
-descriptor `requires`.
-
-**Implemented (C01).** `contract::RuntimeCapabilities` (declared, host-independent):
-
-```jsonc
-{
-  "launch": { "play": true, "diagnosticTiming": false, "record": true,
-              "capture": false, "benchmark": false, "shaderPreparation": false },
-  "telemetry": false,
-  "saves": { "profile": "cnf", "savePath": "…/state/data", "sharedRisk": false },
-  "nativeInstall": false,
-  "mods": "undeclared"
-}
-```
-
-**Proposed (M01 to define, C01 reserves the field).** Extend
-`ModSupport` from the single `Undeclared` variant to the mechanisms M01 proves,
-for example a reviewed `modContract` in the descriptor naming:
-
-- the loading mechanism (overlay directory, load-order file, launch argument…),
-- runtime-relative **mod roots** where deployment may write (each must classify
-  as `Unclaimed` today and becomes an explicit allowlist),
-- supported runtime versions or executable digests,
-- whether load order is meaningful,
-- whether modded launch needs any extra execution consent.
-
-Rules: only `ContractSource::Reviewed` descriptors may declare mod support that
-the UI presents as supported. `Undeclared` and unknown compatibility are shown
-as unavailable/unknown, never as compatible (M04, M06).
-
-## 3. Installation roots and protected paths
-
-**Existing.** All descriptor paths are relative and validated with
-`adapters::safe_relative`; directory access uses `storage::checked_dir` and
-files `storage::regular_file` (no symlink following).
-
-**Implemented (C01).** `contract::PathPolicy` for each installation:
-
-| Class | Members | Who may write |
-| --- | --- | --- |
-| `Protected` | wrapper, executable, recording wrapper/binary/SDK files, task wrappers, reviewed shader set, capture driver, native entry point and required files — plus any directory that contains one | Nobody. Never written, replaced, renamed or deleted by the launcher, lifecycle repair or mod deployment. |
-| `State` | save path, cache root, telemetry root, capture output, native persistent directories | The runtime; the launcher only through backup/restore/migration. Mod deployment must not write here unless a reviewed mod contract names a state sub-path (for example a config overlay) — **proposed, M01**. |
-| `Unclaimed` | everything else | Nobody by default. A reviewed mod contract's mod roots are the only planned exception. |
-
-`PathPolicy::classify(relative)` returns the class or an error for unsafe
-paths. `PathPolicy.conflicts` lists state/protected overlaps (none in reviewed
-descriptors, tested).
-
-**Rules for mod management.**
-
-1. Classify every planned destination before staging. Reject `Protected`
-   outright (M02 "protected destinations").
-2. Resolve destinations with `checked_dir`-style component walking from the
-   installation root; never `canonicalize` and trust the result.
-3. Game files under the configured game directory (`requiredFiles`) are
-   outside the installation root and are always protected.
-4. Integrity checks (`launch_issue`, pins, shader digest) run after mod
-   deployment exactly as before; mods never earn an exemption.
-
-## 4. Per-installation profiles
-
-**Existing.** One graphics `Settings` per runtime ID in `preferences.json`;
-save profiles per descriptor `profile`; no mod data.
-
-**Proposed (C03).** `installations.json` (versioned, in the migration
-`DOCUMENTS` list):
-
-```jsonc
-{
-  "version": 1,
-  "installations": {
-    "<installation-id>": {
-      "runtimeId": "…", "root": "…", "origin": "external|managed",
-      "label": null, "settings": { /* Settings */ },
-      "accepted": { "sha256": "…", "wrapperSha256": null, "at": 0 },
-      "lastUsed": 0
-    }
-  }
-}
-```
-
-**Proposed (M03, for the mod design to confirm).** A separate
-`mod-profiles.json`, also keyed by installation ID:
-
-```jsonc
-{
-  "version": 1,
-  "installations": {
-    "<installation-id>": {
-      "active": "vanilla",            // "vanilla" is reserved and always exists
-      "profiles": { "<profile-id>": { "mods": ["<mod-id>"], "order": [] } }
-    }
-  }
-}
-```
-
-Keep runtime lifecycle state and mod state in separate documents so each
-milestone can evolve and migrate independently. A "vanilla" selection must
-always be representable and must leave no mod files in effect.
-
-## 5. Operation locking and session exclusion
-
-**Existing.** `Engine::exclusive()` returns an `OperationLease`: it refuses
-while a session is active, takes the coordination locks (`session::idle_locks`,
-kernel `flock` in the runtime directory plus legacy family locks and a process
-scan) and raises the `operation` flag that blocks window close. Save backup,
-restore, migration and deletion, and candidate activation use it. Runtime import
-only checks that no session is active (it writes launcher documents, not runtime
-files); C02a should move it under the lease as well.
-
-**Implemented (C01).** `lifecycle_download` (held across the blocking
-install), `lifecycle_activate`, `lifecycle_rollback` and `lifecycle_remove`
-now hold the same lease.
-
-**Rules for mod management.**
-
-1. Every mod mutation (import into the library, enable/disable, profile switch,
-   deploy, update, uninstall, recovery) holds `Engine::exclusive()` for its
-   whole duration (M03 "prevent changes during an active session").
-2. Do not add a second lock file. If finer-grained locking is ever needed it is
-   added inside `exclusive()` so lifecycle and mods keep one ordering.
-3. Launch reads the active mod profile under the engine mutex at spawn time and
-   records it in the session summary (vanilla/modded, M06).
-
-## 6. Safe filesystem staging, transactions and recovery
-
-**Existing building blocks to reuse.**
-
-| Need | Existing code |
-| --- | --- |
-| Archive validation | `lifecycle::validate_entry_path`, `safe_extract_generic` (zip, tar.gz; links/special files/traversal/size bombs rejected) |
-| Atomic document writes | `storage::write_json` (temp file + fsync + rename + dir fsync) |
-| Atomic directory exchange | `storage::restore` (`renameat2(RENAME_EXCHANGE)`) |
-| No-replace commit | save migration commit (`RENAME_NOREPLACE`) |
-| Trash-then-delete | `storage::remove_tree`, `sweep_trash` |
-| Write-ahead journal with fault injection | `import_journal.rs`, `data_migration.rs` |
-
-**Proposed shared transaction contract (C02a, for M05 to reuse).** A small
-`transaction` module rather than two diverging copies:
-
-- `Transaction::begin(data, kind, installation_id)` → unique
-  `<data>/transactions/<op-id>/` staging directory and journal
-  (`pending.json`: version, kind, installation, steps, created).
-- Steps are idempotent and recorded before they run: `stage`, `verify`,
-  `backup-original(path, digest)`, `commit(path)`, `record`.
-- Startup recovery (after `data_migration::run`, before the registry loads)
-  rolls every unfinished transaction **back** to the last committed state,
-  restoring originals from the journal; it never rolls forward an unverified
-  stage.
-- Commit uses no-replace renames; every overwritten file is first preserved in
-  the transaction directory with its digest and owner (M05 "preserve originals
-  and record ownership").
-
-## 7. Persistent schema evolution
-
-**Existing.** `data_migration.rs`: dataset marker (`DATA_VERSION = 2`),
-`DOCUMENTS` inventory, byte-for-byte backups, journal, newer-schema refusal,
-unknown-field preservation. See [DATA-MIGRATION.md](DATA-MIGRATION.md).
-
-**Implemented (C01).** Nothing persisted; no schema change.
-
-**Proposed.**
-
-1. Each new document has its own `version`, joins `DOCUMENTS`, gets an
-   alpha.3 fixture and a "newer is refused byte-for-byte" test.
-2. The dataset marker moves once per release, not once per document. If C03
-   and M03 land in different releases, C03 takes dataset 3 and M03 dataset 4;
-   if in the same release, one migration step adds both documents. **Open
-   question for the checkpoint.**
-3. `active-versions.json` is folded into `registry.json` in the C02a migration
-   and kept as a read-only backup.
-
-## 8. Future mod compatibility and activation hooks
-
-**Proposed (interfaces only; not implemented).**
+**Foundation (C01).** `contract::InstallationId` (`src-tauri/src/contract.rs`):
 
 ```rust
-/// Implemented by the lifecycle; consumed by mod management.
-trait InstallationEvents {
-    /// Before a version switch, repair or removal of `installation`.
-    /// Mod management may refuse (for example, deployed files present).
-    fn before_change(&self, installation: &InstallationId, change: Change) -> Result<(), String>;
-    /// After the change committed; `new` is the newly active installation.
-    fn after_change(&self, old: &InstallationId, new: &InstallationId);
-}
-
-/// Implemented by mod management; consumed by launch.
-trait LaunchContribution {
-    /// Called under the engine mutex at spawn. Returns the reviewed,
-    /// contract-declared launch adjustments for the active mod profile, or
-    /// `Vanilla`. Never returns free-form environment or executables.
-    fn for_launch(&self, installation: &InstallationId) -> Result<ModLaunch, String>;
+pub struct InstallationId(String);           // "<runtime-id>.<16 lowercase hex>"
+impl InstallationId {
+    pub fn derive(runtime_id: &str, origin: Origin, root: &Path) -> Self;
+    pub fn parse(value: &str) -> Result<Self, String>;
+    pub fn as_str(&self) -> &str;
+    pub fn runtime_id(&self) -> &str;
 }
 ```
 
-Constraints both sides accept:
+Serialised as a plain string; deserialisation validates the format.
 
-- A runtime version change never silently carries deployed mods to the new
-  version. Mod compatibility is re-evaluated against the new installation's
-  contract and shown as unknown until proven (M04).
-- Removal of an installation with deployed mods first requires mod
-  undeployment or explicit confirmation; mod library files outside the
-  installation are never deleted by runtime removal.
-- Repair compares against the reviewed file manifest; mod-deployed files are
-  recorded by mod management, so repair can tell them apart instead of
-  reverting them as corruption.
-- `ModLaunch` contributes only values validated against the reviewed mod
-  contract (`dangerous_env` and `safe_relative` still apply). Any user-supplied
-  executable code requires explicit execution consent (M06) and never weakens
-  the wrapper sandbox.
+**C03.** `installations.json` persists one record per installation, keyed by
+the identifier. On the dataset-3 migration every known installation is
+seeded with its derived identifier, so a mod document written with a derived
+identifier before C03 maps 1:1. After C03 the persisted record, not the
+derivation, is authoritative: relocation keeps the identifier and changes the
+stored root.
 
-## 9. Checklist for the coordination checkpoint
+Rules for mod management:
 
-- [ ] Installation ID derivation and orphan handling accepted by M01.
-- [ ] `PathPolicy` classes sufficient for M01's real loading mechanisms; decide
-      whether a reviewed mod contract may name `State` sub-paths.
-- [ ] `ModSupport` / `modContract` descriptor extension shape.
-- [ ] Single `Engine::exclusive()` lease for both milestones.
-- [ ] Shared `transaction` module owned by C02a; M05 consumes it.
-- [ ] Dataset version sequencing for `installations.json` and
-      `mod-profiles.json`.
-- [ ] `InstallationEvents` / `LaunchContribution` hook shape.
+1. Key every mod profile, deployment record and consent by `InstallationId`.
+2. An identifier without a current installation is **detached**: keep its
+   data, show it, never delete it automatically.
+3. Do not implement relocation; react to `InstallationEvents::after_change`
+   with `InstallationChange::Relocate`.
+
+## 2. Mod capability (typed, reviewed)
+
+**Foundation.** `src-tauri/src/mod_contract.rs`:
+
+```rust
+pub enum ModMechanism { CnfNativePlugins }
+pub enum SandboxMount { CnfAppMods }               // "/app-cnf/mods", read-only
+pub enum LoadOrder   { FileNameBytes }             // displayed, never edited
+pub struct ModdedState { save_path, cache_root, profile }   // A9
+pub struct ModdedLaunch { wrapper, wrapper_hash, mount: SandboxMount, state: ModdedState }
+pub struct ModContract {
+    adapter_id, family, release, reviewed_wrapper_hash, mechanism, formats, architecture,
+    load_order, asi_hosts, modded: ModdedLaunch, requires_consent, review,
+}
+impl ModContract { pub fn validate(&self, adapter: &Adapter) -> Result<(), String>; }
+
+pub struct ModPolicy { pub verified: bool }
+impl ModPolicy { pub const CURRENT: Self = Self { verified: false }; }
+pub fn reviewed_contracts() -> Vec<ModContract>;  // empty today
+
+pub enum ModSupport {
+    Undeclared,
+    Unavailable { why: ModUnavailable, reason: &'static str },
+    Available { contract: Box<ModContract> },
+}
+impl ModSupport {
+    pub fn derive(source: ContractSource, adapter: &Adapter,
+                  policy: ModPolicy, contracts: &[ModContract]) -> Self;
+    pub fn contract(&self) -> Option<&ModContract>;
+}
+pub enum ModUnavailable { WrapperMismatch, NotReviewed, NotVerified, Invalid }
+```
+
+- Contracts are compiled-in reviewed metadata, **not** a descriptor field. No
+  user, imported or managed descriptor can declare one (A10).
+- `derive` returns `Available` only for `ContractSource::Reviewed`, a contract
+  whose `reviewed_wrapper_hash` equals the adapter's pinned wrapper, a contract
+  that passes `validate`, and `ModPolicy::CURRENT.verified`. Today
+  `reviewed_contracts()` is empty and `verified` is `false`, so every runtime
+  is `Undeclared` (tested over the whole roster).
+- `validate` enforces: adapter ID, family and release match; formats only `dll`/`asi`; consent required; a review
+  record; a pinned, runtime-relative modded wrapper different from the vanilla
+  wrapper; modded save/cache paths that are safe, overlap no vanilla state
+  path and no protected path; a modded save profile name distinct from the
+  vanilla profile.
+- Exposed to the frontend as `runtimes[].contract.capabilities.mods`
+  (`{ "state": "undeclared" | "unavailable" | "available", … }`).
+
+## 3. Protected paths and destinations
+
+**Foundation (C01).** `contract::PathPolicy::of(adapter)` and
+`PathPolicy::classify(relative) -> Result<PathClass, String>` with
+`PathClass::{Protected, State, Unclaimed}`.
+
+**Foundation.** `archive::resolve_below(root: &Path, relative: &str) ->
+Result<PathBuf, String>` resolves a destination component by component,
+refusing links and files in the middle. Use it for every path the launcher
+will write; never trust `canonicalize`.
+
+Rules: classify every destination before staging and reject `Protected`;
+game files are always protected; mod deployment never writes inside a runtime
+installation (M01 design stages under `<data>/mods/deploy/`), so in practice
+mod management only ever needs `resolve_below` against its own data root.
+
+## 4. Per-installation documents
+
+| Document | Owner | Dataset | Keyed by |
+| --- | --- | --- | --- |
+| `installations.json` (identity, root, origin, settings, acceptance, backups owner, relocation history) | C03 | 3 | `InstallationId` |
+| `registry.json` (active installation per runtime, rollback history) | C02a | 3 | runtime ID → `InstallationId` |
+| `mod-profiles.json` (profiles, enabled mods, resolutions, consent) | M03 | **4** | `InstallationId` |
+
+`active-versions.json` is folded into `registry.json` by the dataset-3
+migration and kept as a read-only backup (A5). A "vanilla" selection is always
+representable and leaves no mod files in effect.
+
+## 5. Locking
+
+`Engine::exclusive(&self) -> Result<OperationLease, String>` (`main.rs`):
+refuses while a session is active, takes the coordination locks
+(`session::idle_locks`: kernel `flock`, legacy family locks, process scan) and
+raises the operation flag that blocks window close. Hold the returned lease
+for the whole mutation, including the transaction commit. Launch reads the
+active mod profile under the engine mutex at spawn time.
+
+## 6. Extraction, staging, transactions, cancellation
+
+**Foundation.** All four modules are shared; mod management must not copy
+them (A7).
+
+### `cancel.rs`
+
+```rust
+pub struct CancelToken;                 // Clone; clones share one flag
+impl CancelToken { pub fn new() -> Self; pub fn cancel(&self);
+                   pub fn is_cancelled(&self) -> bool;
+                   pub fn check(&self) -> Result<(), String>; }
+pub const CANCELLED: &str;
+```
+
+### `archive.rs`
+
+```rust
+pub struct Limits { max_entries, max_file_bytes, max_total_bytes, max_depth, max_path_bytes }
+impl Limits { pub const RUNTIME: Self; pub const MOD: Self; }   // MOD: 2048 / 256 MiB / 512 MiB / 8 / 1024
+pub enum Collisions { Exact, CaseInsensitive }
+pub struct Policy { pub limits: Limits, pub collisions: Collisions }
+impl Policy { pub const RUNTIME: Self; pub const MOD: Self; }   // MOD is case-insensitive
+pub enum Format { Zip, TarGz }
+impl Format { pub fn from_name(name: &str) -> Option<Self>; }
+pub fn extract(archive: &Path, format: Format, dest: &Path,
+               policy: Policy, cancel: &CancelToken) -> Result<Report, ArchiveError>;
+pub struct Report { pub files: Vec<ExtractedFile>, pub directories: Vec<String>, pub total_bytes: u64 }
+pub struct ExtractedFile { pub path: String, pub size: u64, pub sha256: String }
+pub enum ArchiveError { Io, Unsupported, Malformed, Unsafe, Collision, Limit, Cancelled }
+pub fn entry_path(raw: &str, limits: &Limits) -> Result<Option<String>, ArchiveError>;
+pub fn resolve_below(root: &Path, relative: &str) -> Result<PathBuf, String>;
+```
+
+Rejects: links, hard links, devices, FIFOs, unknown entry types; non-UTF-8,
+absolute, `..`, backslash and control-character names; duplicate entries; a
+file that shadows a folder or vice versa; case-only collisions under
+`Collisions::CaseInsensitive`; too many entries, too deep, too long, too large
+per file or in total (measured from bytes written, so lying sizes fail); a
+non-empty destination. Files are created `O_EXCL | O_NOFOLLOW`, mode `0600`,
+and hashed while written. `lifecycle::safe_extract_generic` and
+`safe_extract_targz` now delegate here.
+
+### `staging.rs`
+
+```rust
+pub struct StagingArea;
+impl StagingArea {
+    pub fn new(root: &Path) -> io::Result<Self>;          // private dir
+    pub fn create(&self, label: &str) -> io::Result<StagingDir>;   // unique, 0700
+    pub fn sweep(&self) -> usize;                          // dead owners only
+}
+pub struct StagingDir;                                     // removed on drop
+impl StagingDir {
+    pub fn path(&self) -> &Path;
+    pub fn commit(self, relative: Option<&str>, target: &Path) -> io::Result<()>;
+}
+pub fn free_space(path: &Path) -> io::Result<u64>;
+pub fn ensure_free_space(path: &Path, required: u64) -> Result<(), String>; // + 256 MiB reserve
+pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()>;       // AlreadyExists on conflict
+pub fn move_noreplace(from: &Path, to: &Path) -> io::Result<()>;         // also moves sealed 0500 dirs
+pub fn remove_tree(path: &Path) -> io::Result<()>;                       // unseals, never follows links
+pub fn fsync_dir(path: &Path) -> io::Result<()>;
+```
+
+### `transaction.rs`
+
+```rust
+pub struct TransactionStore;
+impl TransactionStore {
+    pub fn new(root: &Path) -> io::Result<Self>;
+    pub fn begin(&self, kind: &str, installation: Option<&InstallationId>) -> io::Result<Transaction>;
+    pub fn recover(&self) -> Vec<Recovered>;   // startup, under the lease
+}
+pub struct Transaction;                         // rolled back on drop
+impl Transaction {
+    pub fn dir(&self) -> &Path;                 // same filesystem as the store
+    pub fn journal(&self) -> &Journal;
+    pub fn place(&mut self, source: &Path, target: &Path) -> io::Result<()>;   // never replaces
+    pub fn replace(&mut self, source: &Path, target: &Path) -> io::Result<()>; // original preserved
+    pub fn remove(&mut self, target: &Path) -> io::Result<()>;                 // original preserved
+    pub fn commit(self) -> io::Result<()>;
+    pub fn rollback(self) -> io::Result<()>;
+}
+pub enum Recovered { RolledBack { kind, steps }, Finished { kind }, Unreadable { path, reason } }
+```
+
+Each step is journaled before it runs and records the device/inode of the
+object it moves, so recovery removes only objects the transaction itself
+moved. Unfinished transactions roll **back**; committed ones are only cleaned
+up; unreadable journals are left untouched and reported. Sealed (0500/0400)
+trees are moved with `move_noreplace` and deleted with `remove_tree`, so
+read-only mod generations roll back and commit normally. Transactions of
+another live launcher process are skipped. Fault injection covers a crash
+after the intent record, after the rename and before commit.
+
+Recommended layout: `<data>/transactions/` for the store,
+`<data>/staging/` for extraction staging; M05 deploys generations with
+`StagingArea` + `Transaction::place` into `<data>/mods/deploy/<installation>/…`.
+
+## 7. Launch contribution and lifecycle events
+
+**Foundation.** `mod_contract.rs`:
+
+```rust
+pub enum ModLaunch {
+    Vanilla,
+    Modded { installation: InstallationId, deployment: PathBuf, digest: String, consented: bool },
+}
+pub trait LaunchContribution {
+    fn for_launch(&self, installation: &InstallationId) -> Result<ModLaunch, String>;
+}
+impl ModLaunch {
+    pub fn authorize(&self, installation: &InstallationId, support: &ModSupport,
+                     deploy_root: &Path) -> Result<Option<AuthorizedModLaunch>, String>;
+}
+pub struct AuthorizedModLaunch { source, mount: SandboxMount, wrapper, wrapper_hash, state: ModdedState }
+
+pub enum InstallationChange { Activate, Repair, Relocate, Remove }
+pub trait InstallationEvents {
+    fn before_change(&self, installation: &InstallationId, change: InstallationChange) -> Result<(), String>;
+    fn after_change(&self, old: &InstallationId, new: &InstallationId, change: InstallationChange);
+}
+```
+
+`authorize` returns `Ok(None)` for vanilla. A modded launch needs `Available`
+support, the same installation, consent, a deployment that resolves below
+`deploy_root` without links, and a `storage::tree_digest` equal to the
+recorded digest. Only an `AuthorizedModLaunch` may reach the session builder;
+it carries a fixed mount and the contract's modded wrapper and state, never
+free-form environment or arguments. **Wiring it into `session.rs` is S7 and
+waits for a reviewed modded wrapper (S3).**
+
+Lifecycle rules both sides accept: a version change never carries deployed
+mods to another installation; removal of an installation with deployed mods
+asks `before_change` first; repair compares only the reviewed file manifest,
+and mod files never live inside the installation.
+
+## 8. Open items
+
+- **S3** reviewed modded wrapper for CNF v1.2.4-amd (lifecycle/runtime review).
+- **S7** session wiring for `AuthorizedModLaunch` (after S3).
+- `ModPolicy::CURRENT.verified` flips only after M07 real acceptance.
