@@ -77,7 +77,13 @@ Acquire::AllowDowngradeToInsecureRepositories "false";
 EOF
 
 echo "Using Ubuntu sources only:"
-cat "$work/sources.list" "$work/sources.list.d"/* | grep -E '^(URIs|Suites|deb)' | sort -u
+# Ubuntu 22.04 keeps everything in sources.list and has no .sources files, so
+# the parts directory may be empty. An unmatched glob would make cat fail.
+listing=("$work/sources.list")
+for file in "$work/sources.list.d"/*.sources; do
+    [ -f "$file" ] && listing+=("$file")
+done
+cat "${listing[@]}" | grep -E '^(URIs|Suites|deb)' | sort -u
 
 attempt=1
 until "${sudo[@]}" env APT_CONFIG="$work/apt.conf" \
