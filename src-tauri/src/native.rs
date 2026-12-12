@@ -70,6 +70,13 @@ pub struct InstallContract {
     /// Environment variable carrying the persistent save directory.
     #[serde(default)]
     pub save_dir_env: Option<String>,
+    /// Reviewed SHA-256 digests of upstream release archives, by exact asset
+    /// file name. This is the archive pin; it is deliberately separate from
+    /// the adapter's executable pin (`binaryHash`), which is checked after
+    /// extraction. Only bundled reviewed descriptors can make an install
+    /// eligible, so a user descriptor's values never grant trust.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub archives: std::collections::BTreeMap<String, String>,
 }
 
 /// Selects the single best fresh-install asset from a real upstream release.
@@ -148,7 +155,8 @@ pub struct PreparedInstall {
     pub config_dir: PathBuf,
 }
 
-const READY_MARKER: &str = "install-ready.json";
+/// File name of the Ready marker written into prepared content.
+pub const READY_MARKER: &str = "install-ready.json";
 
 /// Extracts and prepares an upstream archive into an already-created, empty
 /// version directory. On any failure the caller removes the directory; no
@@ -170,10 +178,11 @@ pub fn prepare_installation(
     finalize_installed(version_dir, contract)
 }
 
-/// Prepares an already-extracted version directory: flatten, validate, set
-/// permissions, create persistent dirs and write the Ready marker. Used by the
-/// managed store after atomic staging. On error no Ready marker is written and
-/// the caller removes the version directory.
+/// Prepares an already-extracted directory in place: flatten, validate, set
+/// permissions, create persistent dirs below it and write the Ready marker.
+/// The managed store uses [`prepare_staged`] instead, which keeps state
+/// outside the installation.
+#[cfg(test)]
 pub fn finalize_installed(
     version_dir: &Path,
     contract: &InstallContract,
@@ -203,15 +212,32 @@ pub fn finalize_installed(
         }
     }
 
-    let entry_point = root.join(&contract.entry_point);
-    if !entry_point.is_file() {
+    prepare_staged(&root, &root, &root, contract)
+}
+
+/// Prepares extracted content without moving it.
+///
+/// `content` is where the files are now (a staging directory), `final_root`
+/// is where they will be placed, and `state_root` holds the persistent
+/// configuration and save directories. Keeping state outside the installation
+/// lets a repair replace a whole generation without touching saves, and keeps
+/// modded and vanilla state separable. The Ready marker records final paths.
+pub fn prepare_staged(
+    content: &Path,
+    final_root: &Path,
+    state_root: &Path,
+    contract: &InstallContract,
+) -> Result<PreparedInstall, String> {
+    let entry_point = crate::archive::resolve_below(content, &contract.entry_point)?;
+    if !fs::symlink_metadata(&entry_point).is_ok_and(|meta| meta.is_file()) {
         return Err(format!(
             "Native entry point '{}' was not found in the upstream archive",
             contract.entry_point
         ));
     }
     for file in &contract.required_files {
-        if !root.join(file).is_file() {
+        let path = crate::archive::resolve_below(content, file)?;
+        if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
             return Err(format!("Upstream archive is missing required file: {file}"));
         }
     }
@@ -222,11 +248,12 @@ pub fn finalize_installed(
         use std::os::unix::fs::PermissionsExt;
         let mut paths = vec![entry_point.clone()];
         for arg in &contract.entry_args {
-            if !arg.starts_with('-') && !arg.contains('=') {
-                let candidate = root.join(arg);
-                if candidate.is_file() {
-                    paths.push(candidate);
-                }
+            if !arg.starts_with('-')
+                && !arg.contains('=')
+                && let Ok(candidate) = crate::archive::resolve_below(content, arg)
+                && fs::symlink_metadata(&candidate).is_ok_and(|meta| meta.is_file())
+            {
+                paths.push(candidate);
             }
         }
         for path in paths {
@@ -239,32 +266,36 @@ pub fn finalize_installed(
         }
     }
 
-    // Persistent, writable config/save directories, kept across updates.
-    let config_dir = root.join("vi-config");
+    // Persistent, writable config/save directories, kept across updates and
+    // repairs because they live under the state root.
+    let config_dir = state_root.join("vi-config");
     fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
     let save_dir = match &contract.save_subpath {
         Some(sub) => {
             validate_entry_path(Path::new(sub))?;
-            let dir = root.join(sub);
-            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            dir
+            state_root.join(sub)
         }
-        None => root.join("vi-saves"),
+        None => state_root.join("vi-saves"),
     };
     fs::create_dir_all(&save_dir).map_err(|e| e.to_string())?;
     for dir in &contract.persistent_dirs {
         validate_entry_path(Path::new(dir))?;
-        fs::create_dir_all(root.join(dir)).map_err(|e| e.to_string())?;
+        fs::create_dir_all(state_root.join(dir)).map_err(|e| e.to_string())?;
     }
 
+    let relative = entry_point
+        .strip_prefix(content)
+        .map_err(|_| "Entry point escaped the installation".to_owned())?;
     let prepared = PreparedInstall {
-        root: root.clone(),
-        entry_point,
+        root: final_root.to_path_buf(),
+        entry_point: final_root.join(relative),
         save_dir,
         config_dir,
     };
+    let marker = content.join(READY_MARKER);
+    let _ = fs::remove_file(&marker);
     fs::write(
-        root.join(READY_MARKER),
+        &marker,
         serde_json::to_vec_pretty(&prepared).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
@@ -359,6 +390,7 @@ mod tests {
             save_subpath: Some("state/saves".into()),
             game_dir_env: Some("LARP_GAME_DIR".into()),
             save_dir_env: Some("LARP_SAVE_DIR".into()),
+            archives: Default::default(),
         }
     }
 

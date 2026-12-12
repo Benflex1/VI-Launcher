@@ -578,6 +578,16 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
                 return Err(format!("descriptor has an unsafe path: {relative}"));
             }
         }
+        for (asset, digest) in &native.archives {
+            let file_name =
+                !asset.is_empty() && !asset.contains('/') && asset != "." && asset != "..";
+            let sha256 = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
+            if !file_name || !sha256 {
+                return Err(format!(
+                    "descriptor has an invalid archive digest for {asset}"
+                ));
+            }
+        }
     }
     for key in adapter.fixed_env.keys() {
         if dangerous_env(key) {

@@ -12,7 +12,6 @@
 //! - Managed versions live under the launcher data root. External runtime
 //!   directories are referenced in place and are never deleted by removal.
 
-use crate::adapters::{Adapter, hash_file};
 use crate::research::curl;
 use crate::tools::Tools;
 use serde::{Deserialize, Serialize};
@@ -82,7 +81,7 @@ pub fn parse_github_releases(json_text: &str) -> Result<Vec<ReleaseInfo>, String
                 .unwrap_or("")
                 .to_owned()
         };
-        let assets = item
+        let names: Vec<(String, String)> = item
             .get("assets")
             .and_then(|v| v.as_array())
             .map(|list| {
@@ -90,52 +89,49 @@ pub fn parse_github_releases(json_text: &str) -> Result<Vec<ReleaseInfo>, String
                     .filter_map(|asset| {
                         let name = asset.get("name")?.as_str()?.to_owned();
                         let url = asset.get("browser_download_url")?.as_str()?.to_owned();
-                        let size = asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
-                        let lower = name.to_ascii_lowercase();
-                        // A sibling checksum file is the common upstream convention.
-                        let digest_url = None;
-                        if lower.ends_with(".sha256") || lower.ends_with(".sha256sum") {
-                            return None;
-                        }
-                        Some(ReleaseAsset {
-                            name,
-                            url,
-                            size,
-                            digest_url,
-                        })
+                        Some((name, url))
                     })
-                    .collect::<Vec<_>>()
+                    .collect()
             })
             .unwrap_or_default();
-        // Attach a matching .sha256 asset URL to each archive asset.
-        let checksum_assets: Vec<(String, String)> = item
+        let sizes: BTreeMap<&str, u64> = item
             .get("assets")
             .and_then(|v| v.as_array())
             .map(|list| {
                 list.iter()
                     .filter_map(|asset| {
-                        let name = asset.get("name")?.as_str()?;
-                        let url = asset.get("browser_download_url")?.as_str()?;
-                        if name.to_ascii_lowercase().ends_with(".sha256")
-                            || name.to_ascii_lowercase().ends_with(".sha256sum")
-                        {
-                            Some((name.to_owned(), url.to_owned()))
-                        } else {
-                            None
-                        }
+                        Some((
+                            asset.get("name")?.as_str()?,
+                            asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+                        ))
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let mut assets = assets;
-        for asset in &mut assets {
-            let base = format!("{}.sha256", asset.name);
-            if let Some((_, url)) = checksum_assets
-                .iter()
-                .find(|(name, _)| *name == base || name.starts_with(&format!("{}.", asset.name)))
-            {
-                asset.digest_url = Some(url.clone());
+        let mut assets = vec![];
+        for (name, url) in &names {
+            if checksum_file_name(name) {
+                continue;
             }
+            // Prefer the asset's own checksum file; fall back to a release-wide
+            // SHA256SUMS list. Both are matched by exact file name later.
+            let digest_url = names
+                .iter()
+                .find(|(candidate, _)| {
+                    checksum_role(name, candidate) == Some(ChecksumFile::PerAsset)
+                })
+                .or_else(|| {
+                    names.iter().find(|(candidate, _)| {
+                        checksum_role(name, candidate) == Some(ChecksumFile::Aggregate)
+                    })
+                })
+                .map(|(_, url)| url.clone());
+            assets.push(ReleaseAsset {
+                name: name.clone(),
+                url: url.clone(),
+                size: sizes.get(name.as_str()).copied().unwrap_or(0),
+                digest_url,
+            });
         }
         releases.push(ReleaseInfo {
             tag: get("tag_name"),
@@ -220,12 +216,7 @@ pub fn validate_download_source(repo: &str, asset: &ReleaseAsset) -> Result<(), 
     }
     if let Some(digest) = &asset.digest_url {
         let (digest_tag, digest_file) = release_download_parts(repo, digest)?;
-        let lower = digest_file.to_ascii_lowercase();
-        let own = format!("{}.", asset.name.to_ascii_lowercase());
-        if digest_tag != tag
-            || !(lower.starts_with(&own)
-                && (lower.ends_with(".sha256") || lower.ends_with(".sha256sum")))
-        {
+        if digest_tag != tag || checksum_role(&asset.name, digest_file).is_none() {
             return Err(
                 "Refusing to use a checksum that does not belong to this asset's release".into(),
             );
@@ -289,6 +280,7 @@ pub fn validate_entry_path(path: &Path) -> Result<PathBuf, String> {
 /// `.tar.gz`. Delegates to the shared extractor ([`crate::archive`]), so
 /// links, special files, traversal, duplicates, collisions and oversized trees
 /// are rejected. Nothing is executed.
+#[cfg(test)]
 pub fn safe_extract_generic(archive_path: &Path, dest: &Path) -> Result<u64, String> {
     let name = archive_path
         .file_name()
@@ -307,358 +299,6 @@ pub fn safe_extract_generic(archive_path: &Path, dest: &Path) -> Result<u64, Str
     Ok(report.total_bytes)
 }
 
-/// Extracts a launcher package `.tar.gz` into `dest` with the shared extractor
-/// and reads its package and adapter manifests. Never executes entries.
-pub fn safe_extract_targz(archive_path: &Path, dest: &Path) -> Result<ExtractedPackage, String> {
-    fs::create_dir_all(dest).map_err(|e| e.to_string())?;
-    let report = crate::archive::extract(
-        archive_path,
-        crate::archive::Format::TarGz,
-        dest,
-        crate::archive::Policy::RUNTIME,
-        &crate::cancel::CancelToken::new(),
-    )?;
-    let named = |wanted: &str| {
-        report
-            .files
-            .iter()
-            .find(|file| file.path.rsplit('/').next() == Some(wanted))
-            .map(|file| dest.join(&file.path))
-    };
-    let package_path = named("vi-package.json").ok_or("Package is missing vi-package.json")?;
-    let package: PackageManifest =
-        crate::storage::json(&package_path).map_err(|e| format!("Invalid vi-package.json: {e}"))?;
-    if package.id.is_empty() || package.version.is_empty() || package.adapter_id.is_empty() {
-        return Err("Package manifest is missing id, version or adapterId".into());
-    }
-    let adapter_path = named("adapter.json").ok_or("Package is missing adapter.json")?;
-    let mut adapter: Adapter =
-        crate::storage::json(&adapter_path).map_err(|e| format!("Invalid adapter.json: {e}"))?;
-    adapter.normalize();
-    if adapter.id != package.adapter_id {
-        return Err("Package adapterId does not match adapter.json id".into());
-    }
-    for required in [&adapter.wrapper, &adapter.binary] {
-        if !dest.join(required).is_file() {
-            return Err(format!("Package is missing declared file: {required}"));
-        }
-    }
-    Ok(ExtractedPackage {
-        id: package.id,
-        version: package.version,
-        adapter_id: package.adapter_id,
-    })
-}
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PackageManifest {
-    pub id: String,
-    pub version: String,
-    pub adapter_id: String,
-}
-
-/// Declarative description of a real upstream archive layout, supplied by an
-/// adapter or release hint. No scripts or code are executed.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpstreamLayout {
-    /// Single top-level directory the upstream archive wraps its files in.
-    #[serde(default)]
-    pub strip_top_level: Option<String>,
-    /// Files that must exist (relative to the content root) for install to succeed.
-    #[serde(default)]
-    pub required_files: Option<Vec<String>>,
-    /// Asset name substrings that identify a FULL archive (vs an UPDATE patch).
-    #[serde(default)]
-    pub full_asset_markers: Vec<String>,
-}
-
-#[derive(Clone)]
-pub struct ExtractedPackage {
-    pub id: String,
-    pub version: String,
-    pub adapter_id: String,
-}
-
-/// A managed versioned installation store under the launcher data root.
-pub struct ManagedStore {
-    root: PathBuf,
-}
-
-impl ManagedStore {
-    pub fn new(data_dir: &Path) -> Self {
-        Self {
-            root: data_dir.join("runtimes"),
-        }
-    }
-
-    fn id_dir(&self, id: &str) -> Result<PathBuf, String> {
-        if !crate::storage::id(id) {
-            return Err("Invalid runtime id".into());
-        }
-        Ok(self.root.join(id))
-    }
-
-    /// Installs a verified archive into its version directory. Existing
-    /// versions and the active pointer are untouched until staging fully
-    /// succeeds; a failed extraction leaves no partial version behind.
-    pub fn install_archive(
-        &self,
-        archive: &Path,
-        expected_digest: Option<&str>,
-        provenance: Provenance,
-    ) -> Result<InstalledVersion, String> {
-        if let Some(expected) = expected_digest {
-            let actual = hash_file(archive).map_err(|e| e.to_string())?;
-            if !verify_digest(&actual, expected) {
-                return Err(
-                    "Downloaded archive checksum did not match; installation aborted".into(),
-                );
-            }
-        }
-        // Peek the manifest to learn id/version before choosing the final dir.
-        let staging_root = self.root.join(".stage");
-        let _ = fs::remove_dir_all(&staging_root);
-        fs::create_dir_all(&staging_root).map_err(|e| e.to_string())?;
-        let stage = tempfile::Builder::new()
-            .prefix("pkg-")
-            .tempdir_in(&staging_root)
-            .map_err(|e| e.to_string())?;
-        let extracted = safe_extract_targz(archive, stage.path())?;
-
-        let id_dir = self.id_dir(&extracted.id)?;
-        let version_dir = id_dir.join(safe_version(&extracted.version)?);
-        if version_dir.exists() {
-            return Err(format!(
-                "Version {} is already installed",
-                extracted.version
-            ));
-        }
-        fs::create_dir_all(&id_dir).map_err(|e| e.to_string())?;
-        // Persist provenance next to the version before the atomic rename.
-        let provenance_path = stage.path().join("install-provenance.json");
-        fs::write(
-            &provenance_path,
-            serde_json::to_vec_pretty(&ProvenanceRecord {
-                provenance,
-                digest: expected_digest.map(str::to_owned),
-                installed_at: crate::storage::now(),
-            })
-            .map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        fs::rename(stage.path(), &version_dir).map_err(|e| e.to_string())?;
-        let _ = fs::remove_dir_all(&staging_root);
-        Ok(InstalledVersion {
-            id: extracted.id,
-            version: extracted.version,
-            path: version_dir,
-            adapter_id: extracted.adapter_id,
-        })
-    }
-
-    /// Installs a real upstream archive (ZIP or TAR.GZ) that has no launcher
-    /// package manifest. `id` is the runtime id, `version` the release tag, and
-    /// `layout` optionally names the single top-level directory the upstream
-    /// archive wraps its files in (which is flattened). Existing versions and
-    /// saves are untouched; a failed extraction removes only the staging dir.
-    pub fn install_upstream_archive(
-        &self,
-        archive: &Path,
-        id: &str,
-        version: &str,
-        expected_digest: Option<&str>,
-        provenance: Provenance,
-        layout: Option<&UpstreamLayout>,
-    ) -> Result<InstalledVersion, String> {
-        if let Some(expected) = expected_digest {
-            let actual = hash_file(archive).map_err(|e| e.to_string())?;
-            if !verify_digest(&actual, expected) {
-                return Err(
-                    "Downloaded archive checksum did not match; installation aborted".into(),
-                );
-            }
-        }
-        let version = safe_version(version)?;
-        let id_dir = self.id_dir(id)?;
-        let version_dir = id_dir.join(&version);
-        if version_dir.exists() {
-            return Err(format!("Version {version} is already installed"));
-        }
-
-        let staging_root = self.root.join(".stage");
-        let _ = fs::remove_dir_all(&staging_root);
-        fs::create_dir_all(&staging_root).map_err(|e| e.to_string())?;
-        let stage = tempfile::Builder::new()
-            .prefix("up-")
-            .tempdir_in(&staging_root)
-            .map_err(|e| e.to_string())?;
-
-        safe_extract_generic(archive, stage.path())?;
-
-        // Upstream FULL/UPDATE archives commonly wrap everything in one folder.
-        // Flatten a declared wrapper, or auto-flatten when extraction produced
-        // exactly one top-level directory and no loose root files.
-        let mut content_root = stage.path().to_path_buf();
-        let declared_wrapper = layout.and_then(|l| l.strip_top_level.as_ref());
-        if let Some(wrapper) = declared_wrapper {
-            let wrapped = stage.path().join(wrapper);
-            if wrapped.is_dir() {
-                content_root = wrapped;
-            }
-        } else if let Ok(entries) = fs::read_dir(stage.path()) {
-            let items: Vec<_> = entries.flatten().collect();
-            if items.len() == 1 && items[0].file_type().is_ok_and(|t| t.is_dir()) {
-                content_root = items[0].path();
-            }
-        }
-
-        // Declarative required files, relative to the (possibly flattened) root.
-        if let Some(required) = layout.and_then(|l| l.required_files.as_ref()) {
-            for file in required {
-                let relative = validate_entry_path(Path::new(file))?;
-                if !content_root.join(&relative).is_file() {
-                    return Err(format!("Upstream archive is missing expected file: {file}"));
-                }
-            }
-        }
-
-        fs::create_dir_all(&id_dir).map_err(|e| e.to_string())?;
-        let provenance_path = content_root.join("install-provenance.json");
-        fs::write(
-            &provenance_path,
-            serde_json::to_vec_pretty(&ProvenanceRecord {
-                provenance,
-                digest: expected_digest.map(str::to_owned),
-                installed_at: crate::storage::now(),
-            })
-            .map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-
-        // Move the content root into place. If it is the stage root itself,
-        // rename the whole temp dir; otherwise move the flattened subtree.
-        if content_root == stage.path() {
-            fs::rename(stage.path(), &version_dir).map_err(|e| e.to_string())?;
-        } else {
-            fs::rename(&content_root, &version_dir).map_err(|e| e.to_string())?;
-        }
-        let _ = fs::remove_dir_all(&staging_root);
-
-        Ok(InstalledVersion {
-            id: id.to_owned(),
-            version,
-            path: version_dir,
-            adapter_id: String::new(),
-        })
-    }
-
-    pub fn list_versions(&self, id: &str) -> Vec<InstalledVersion> {
-        let Ok(dir) = self.id_dir(id) else {
-            return vec![];
-        };
-        let Ok(entries) = fs::read_dir(&dir) else {
-            return vec![];
-        };
-        entries
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .map(|e| {
-                let path = e.path();
-                let version = e.file_name().to_string_lossy().into_owned();
-                InstalledVersion {
-                    id: id.to_owned(),
-                    version,
-                    path,
-                    adapter_id: String::new(),
-                }
-            })
-            .collect()
-    }
-
-    /// Removes a managed version directory. Refuses external roots and the
-    /// currently active version. Saves live outside the version directory and
-    /// are never touched.
-    pub fn remove_version(
-        &self,
-        id: &str,
-        version: &str,
-        active_version: Option<&str>,
-    ) -> Result<u64, String> {
-        if active_version == Some(version) {
-            return Err("Switch to another version before removing the active one".into());
-        }
-        let dir = self.id_dir(id)?.join(safe_version(version)?);
-        let canonical_root = fs::canonicalize(&self.root).map_err(|e| e.to_string())?;
-        let canonical_dir = fs::canonicalize(&dir).map_err(|e| e.to_string())?;
-        if !canonical_dir.starts_with(&canonical_root) {
-            return Err("Refusing to remove a path outside the managed store".into());
-        }
-        if !dir.is_dir() {
-            return Err("That managed version does not exist".into());
-        }
-        let bytes = dir_size(&dir);
-        fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
-        Ok(bytes)
-    }
-
-    pub fn disk_usage(&self) -> u64 {
-        dir_size(&self.root)
-    }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ProvenanceRecord {
-    provenance: Provenance,
-    digest: Option<String>,
-    installed_at: u64,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InstalledVersion {
-    pub id: String,
-    pub version: String,
-    pub path: PathBuf,
-    pub adapter_id: String,
-}
-
-fn safe_version(version: &str) -> Result<String, String> {
-    let trimmed = version.trim();
-    if trimmed.is_empty()
-        || trimmed.contains('/')
-        || trimmed.contains('\\')
-        || trimmed.contains("..")
-        || !trimmed
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
-    {
-        return Err("Invalid version string".into());
-    }
-    Ok(trimmed.to_owned())
-}
-
-fn dir_size(path: &Path) -> u64 {
-    let mut total = 0u64;
-    let mut pending = vec![path.to_path_buf()];
-    while let Some(current) = pending.pop() {
-        if let Ok(metadata) = fs::symlink_metadata(&current) {
-            use std::os::unix::fs::MetadataExt;
-            total = total.saturating_add(metadata.blocks() * 512);
-            if metadata.is_dir()
-                && let Ok(entries) = fs::read_dir(&current)
-            {
-                for entry in entries.flatten() {
-                    pending.push(entry.path());
-                }
-            }
-        }
-    }
-    total
-}
-
 /// Downloads an asset to a temporary file and returns its path. The caller
 /// decides verification and installation. A partial download is removed on
 /// size/HTTP failure.
@@ -668,7 +308,10 @@ pub fn download_asset(
     dest_dir: &Path,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
-    let dest = dest_dir.join(format!("{}.download", safe_version(&asset.name)?));
+    let dest = dest_dir.join(format!(
+        "{}.download",
+        crate::managed::safe_version(&asset.name)?
+    ));
     let result = curl(tools, &asset.url, MAX_ARCHIVE_BYTES, Some(&dest));
     if let Err(error) = result {
         let _ = fs::remove_file(&dest);
@@ -677,15 +320,111 @@ pub fn download_asset(
     Ok(dest)
 }
 
-/// Fetches an upstream checksum file when the release publishes one.
-pub fn fetch_checksum(tools: &Tools, url: &str) -> Result<Option<String>, String> {
+/// Release-wide checksum lists recognised by exact (case-insensitive) name.
+const AGGREGATE_CHECKSUMS: [&str; 4] = [
+    "sha256sums",
+    "sha256sums.txt",
+    "checksums.sha256",
+    "checksums.txt",
+];
+
+/// How a checksum file relates to an asset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChecksumFile {
+    /// `<asset>.sha256` or `<asset>.sha256sum`: may hold a bare digest.
+    PerAsset,
+    /// A release-wide list: the asset must be named exactly.
+    Aggregate,
+}
+
+fn checksum_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".sha256")
+        || lower.ends_with(".sha256sum")
+        || AGGREGATE_CHECKSUMS.contains(&lower.as_str())
+}
+
+/// Whether `checksum` is a checksum file for `asset`, and of which kind.
+pub fn checksum_role(asset: &str, checksum: &str) -> Option<ChecksumFile> {
+    if checksum == format!("{asset}.sha256") || checksum == format!("{asset}.sha256sum") {
+        return Some(ChecksumFile::PerAsset);
+    }
+    AGGREGATE_CHECKSUMS
+        .contains(&checksum.to_ascii_lowercase().as_str())
+        .then_some(ChecksumFile::Aggregate)
+}
+
+fn sha256_hex(token: &str) -> Option<String> {
+    (token.len() == 64 && token.bytes().all(|b| b.is_ascii_hexdigit()))
+        .then(|| token.to_ascii_lowercase())
+}
+
+/// Finds the SHA-256 digest for exactly `asset` in a checksum file.
+///
+/// Accepted line forms are GNU (`<hex>  <name>`, `<hex> *<name>`) and BSD
+/// (`SHA256 (<name>) = <hex>`). A file that consists of one bare digest is
+/// accepted only for a per-asset checksum file. Names must match exactly,
+/// digests must be 64 hex characters, and an asset listed twice with
+/// different digests is rejected. `Ok(None)` means the asset is not listed.
+pub fn parse_checksums(
+    text: &str,
+    asset: &str,
+    kind: ChecksumFile,
+) -> Result<Option<String>, String> {
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    if kind == ChecksumFile::PerAsset
+        && let [only] = lines.as_slice()
+        && !only.contains(char::is_whitespace)
+    {
+        return sha256_hex(only)
+            .map(Some)
+            .ok_or_else(|| "The upstream checksum file does not contain a SHA-256 digest".into());
+    }
+    let mut found: Option<String> = None;
+    for line in lines {
+        let (name, digest) = if let Some(rest) = line.strip_prefix("SHA256 (") {
+            let Some((name, digest)) = rest.rsplit_once(") = ") else {
+                continue;
+            };
+            (name, digest.trim())
+        } else {
+            let Some((digest, name)) = line.split_once(char::is_whitespace) else {
+                continue;
+            };
+            let name = name.trim_start();
+            let name = name.strip_prefix('*').unwrap_or(name);
+            (name.strip_prefix("./").unwrap_or(name), digest)
+        };
+        if name != asset {
+            continue;
+        }
+        let digest = sha256_hex(digest)
+            .ok_or_else(|| format!("The upstream checksum for {asset} is not a SHA-256 digest"))?;
+        match &found {
+            Some(previous) if *previous != digest => {
+                return Err(format!(
+                    "The upstream checksum file lists {asset} with conflicting digests"
+                ));
+            }
+            _ => found = Some(digest),
+        }
+    }
+    Ok(found)
+}
+
+/// Fetches an asset's upstream checksum and returns its exact SHA-256 digest.
+pub fn fetch_checksum(tools: &Tools, url: &str, asset: &str) -> Result<Option<String>, String> {
+    let file = url.rsplit('/').next().unwrap_or_default();
+    let kind = checksum_role(asset, file)
+        .ok_or("Refusing to use a checksum that does not belong to this asset")?;
     let bytes = curl(tools, url, 1024 * 1024, None)?;
-    let text = String::from_utf8_lossy(&bytes);
-    // Accept either "<hex>  filename" or a bare hex digest.
-    let token = text
-        .split_whitespace()
-        .find(|word| word.len() >= 32 && word.chars().all(|c| c.is_ascii_hexdigit()));
-    Ok(token.map(str::to_owned))
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| "The upstream checksum file is not valid text".to_owned())?;
+    parse_checksums(text, asset, kind)
 }
 
 /// Current active-version pointer schema. Files without a version are schema 1.
@@ -870,125 +609,12 @@ mod tests {
             );
         }
     }
-    use flate2::Compression;
-    use flate2::write::GzEncoder;
-    use std::io::Write;
-
-    fn adapter_json() -> serde_json::Value {
-        serde_json::json!({
-            "version": 2, "id": "fixture-runtime", "family": "Cnf", "name": "Fixture",
-            "revision": "1.0", "provenance": "test", "wrapper": "wrap.sh", "wrapperHash": "",
-            "binary": "game.exe", "binaryHash": "", "cacheRoot": "cache",
-            "cacheCompatibility": "test", "profile": "fixture", "savePath": "saves",
-            "modes": [{"id":"default","output":"1920x1080","internal":"1280x720","upscaler":"none","quality":"Fixed","frameGeneration":"Off"}],
-            "presets": {"Balanced": "default"}, "options": [], "marker": null, "rayTracing": null,
-            "shaderSet": null, "recording": null, "benchmark": null, "shaderPreparation": null,
-            "updateReview": null, "requires": []
-        })
-    }
-
-    fn build_archive(dir: &Path, entries: &[(&str, &[u8])]) -> PathBuf {
-        let tar_gz = dir.join("pkg.tar.gz");
-        let file = File::create(&tar_gz).unwrap();
-        let encoder = GzEncoder::new(file, Compression::fast());
-        let mut builder = tar::Builder::new(encoder);
-        for (name, data) in entries {
-            let mut header = tar::Header::new_gnu();
-            header.set_size(data.len() as u64);
-            header.set_mode(0o644);
-            header.set_cksum();
-            builder.append_data(&mut header, name, *data).unwrap();
-        }
-        builder.finish().unwrap();
-        tar_gz
-    }
-
-    fn valid_entries() -> Vec<(&'static str, &'static [u8])> {
-        let package =
-            br#"{"id":"fixture-runtime","version":"1.0.0","adapterId":"fixture-runtime"}"#;
-        let adapter = serde_json::to_vec(&adapter_json()).unwrap();
-        let adapter_leaked: &'static [u8] = Box::leak(adapter.into_boxed_slice());
-        vec![
-            ("vi-package.json", package),
-            ("adapter.json", adapter_leaked),
-            ("wrap.sh", b"#!/bin/sh\nexit 0\n"),
-            ("game.exe", b"MZ fixture"),
-        ]
-    }
-
     #[test]
     fn traversal_and_absolute_paths_are_rejected() {
         assert!(validate_entry_path(Path::new("../escape.txt")).is_err());
         assert!(validate_entry_path(Path::new("/etc/passwd")).is_err());
         assert!(validate_entry_path(Path::new("safe/file.txt")).is_ok());
         assert!(validate_entry_path(Path::new("sub/../../escape.txt")).is_err());
-    }
-
-    #[test]
-    fn install_is_atomic_and_versions_coexist_with_saves_untouched() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = ManagedStore::new(&temp.path().join("data"));
-        let archive = build_archive(temp.path(), &valid_entries());
-
-        let first = store
-            .install_archive(&archive, None, Provenance::LocallyRecorded)
-            .unwrap();
-        assert_eq!(first.version, "1.0.0");
-        assert!(first.path.join("game.exe").is_file());
-
-        // A save living outside the version directory (external runtime root)
-        // is never touched by install, rollback or removal.
-        let external_root = temp.path().join("Games/fixture");
-        let save = external_root.join("saves/profile/save.dat");
-        fs::create_dir_all(save.parent().unwrap()).unwrap();
-        fs::write(&save, b"progress").unwrap();
-
-        // Same version cannot be installed twice.
-        assert!(
-            store
-                .install_archive(&archive, None, Provenance::LocallyRecorded)
-                .is_err()
-        );
-
-        // A new version installs alongside the old one.
-        let mut v2_entries = valid_entries();
-        let package_v2 =
-            br#"{"id":"fixture-runtime","version":"2.0.0","adapterId":"fixture-runtime"}"#;
-        v2_entries[0] = ("vi-package.json", package_v2);
-        let archive2 = build_archive(temp.path(), &v2_entries);
-        let second = store
-            .install_archive(&archive2, None, Provenance::UpstreamVerified)
-            .unwrap();
-        assert_eq!(second.version, "2.0.0");
-        let versions = store.list_versions("fixture-runtime");
-        assert_eq!(versions.len(), 2);
-
-        // Active pointer activation and rollback. v1 is active first, then v2.
-        let pointers_path = temp.path().join("data/active.json");
-        let mut pointers = ActivePointers::default();
-        pointers.activate("fixture-runtime", "1.0.0");
-        pointers.activate("fixture-runtime", "2.0.0");
-        pointers.save(&pointers_path).unwrap();
-        assert_eq!(pointers.active["fixture-runtime"], "2.0.0");
-        let previous = pointers.rollback("fixture-runtime").unwrap();
-        assert_eq!(previous, "1.0.0");
-        pointers.save(&pointers_path).unwrap();
-
-        // Cannot remove the active version.
-        assert!(
-            store
-                .remove_version("fixture-runtime", "1.0.0", Some("1.0.0"))
-                .is_err()
-        );
-        // Removing a non-active managed version deletes only that dir.
-        let removed = store
-            .remove_version("fixture-runtime", "2.0.0", Some("1.0.0"))
-            .unwrap();
-        assert!(removed > 0);
-        assert!(!second.path.exists());
-        assert!(first.path.exists());
-        // External save survived everything.
-        assert_eq!(fs::read(&save).unwrap(), b"progress");
     }
 
     #[test]
@@ -1020,20 +646,6 @@ mod tests {
                 .unwrap_err()
                 .contains("supports up to")
         );
-    }
-
-    #[test]
-    fn checksum_mismatch_aborts_before_extraction() {
-        let temp = tempfile::tempdir().unwrap();
-        let store = ManagedStore::new(&temp.path().join("data"));
-        let archive = build_archive(temp.path(), &valid_entries());
-        let result = store.install_archive(
-            &archive,
-            Some(&"0".repeat(64)),
-            Provenance::UpstreamVerified,
-        );
-        assert!(result.is_err());
-        assert!(!temp.path().join("data/runtimes").exists());
     }
 
     #[test]
@@ -1070,14 +682,8 @@ mod tests {
         assert!(asset.digest_url.as_deref().unwrap().ends_with("r.sha256"));
     }
 
-    #[test]
-    fn unsafe_versions_are_rejected() {
-        assert!(safe_version("1.0.0").is_ok());
-        assert!(safe_version("../etc").is_err());
-        assert!(safe_version("a/b").is_err());
-    }
-
     fn build_zip(dir: &Path, entries: &[(&str, &[u8])]) -> PathBuf {
+        use std::io::Write;
         let path = dir.join("upstream.zip");
         let file = File::create(&path).unwrap();
         let mut zip = zip::ZipWriter::new(file);
@@ -1090,8 +696,112 @@ mod tests {
         path
     }
 
+    const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
     #[test]
-    fn generic_zip_extraction_flattens_single_wrapper_dir() {
+    fn checksums_match_the_exact_asset_name_only() {
+        let list = format!(
+            "{B}  runtime-linux-FULL.tar.gz.old\n{B} *other.zip\n{A}  runtime-linux-FULL.tar.gz\n"
+        );
+        assert_eq!(
+            parse_checksums(&list, "runtime-linux-FULL.tar.gz", ChecksumFile::Aggregate),
+            Ok(Some(A.into()))
+        );
+        // A prefix or suffix of the name never matches.
+        assert_eq!(
+            parse_checksums(&list, "runtime-linux-FULL.tar", ChecksumFile::Aggregate),
+            Ok(None)
+        );
+        // BSD format, binary marker and ./ prefix.
+        let bsd = format!("SHA256 (runtime.zip) = {}\n", A.to_uppercase());
+        assert_eq!(
+            parse_checksums(&bsd, "runtime.zip", ChecksumFile::Aggregate),
+            Ok(Some(A.into()))
+        );
+        let marked = format!("{A} *./runtime.zip\n");
+        assert_eq!(
+            parse_checksums(&marked, "runtime.zip", ChecksumFile::Aggregate),
+            Ok(Some(A.into()))
+        );
+    }
+
+    #[test]
+    fn checksum_files_reject_short_conflicting_or_bare_aggregate_digests() {
+        // A digest that is not exactly 64 hex characters is an error, not a
+        // silent fallback to another token.
+        let short = format!("{}  runtime.zip\n", &A[..40]);
+        assert!(parse_checksums(&short, "runtime.zip", ChecksumFile::Aggregate).is_err());
+        let conflicting = format!("{A}  runtime.zip\n{B}  runtime.zip\n");
+        assert!(parse_checksums(&conflicting, "runtime.zip", ChecksumFile::Aggregate).is_err());
+        let repeated = format!("{A}  runtime.zip\n{A}  runtime.zip\n");
+        assert_eq!(
+            parse_checksums(&repeated, "runtime.zip", ChecksumFile::Aggregate),
+            Ok(Some(A.into()))
+        );
+        // A bare digest only counts in the asset's own checksum file.
+        assert_eq!(
+            parse_checksums(A, "runtime.zip", ChecksumFile::PerAsset),
+            Ok(Some(A.into()))
+        );
+        assert_eq!(
+            parse_checksums(A, "runtime.zip", ChecksumFile::Aggregate),
+            Ok(None)
+        );
+        assert!(parse_checksums("not-a-digest", "runtime.zip", ChecksumFile::PerAsset).is_err());
+        // The old parser took the first long hex token; a 32-character MD5
+        // in front of the real entry no longer wins.
+        let mixed = format!("{}\n{A}  runtime.zip\n", "c".repeat(32));
+        assert_eq!(
+            parse_checksums(&mixed, "runtime.zip", ChecksumFile::Aggregate),
+            Ok(Some(A.into()))
+        );
+    }
+
+    #[test]
+    fn checksum_roles_are_exact() {
+        assert_eq!(
+            checksum_role("a.zip", "a.zip.sha256"),
+            Some(ChecksumFile::PerAsset)
+        );
+        assert_eq!(
+            checksum_role("a.zip", "a.zip.sha256sum"),
+            Some(ChecksumFile::PerAsset)
+        );
+        assert_eq!(
+            checksum_role("a.zip", "SHA256SUMS"),
+            Some(ChecksumFile::Aggregate)
+        );
+        assert_eq!(checksum_role("a.zip", "a.zip.sig.sha256"), None);
+        assert_eq!(checksum_role("a.zip", "b.zip.sha256"), None);
+    }
+
+    #[test]
+    fn a_release_wide_checksum_list_is_attached_when_no_own_file_exists() {
+        let json = r#"[{
+            "tag_name": "v1", "name": "v1", "prerelease": false, "published_at": "", "body": "",
+            "assets": [
+                {"name": "a.zip", "browser_download_url": "https://example/a.zip", "size": 1},
+                {"name": "b.zip", "browser_download_url": "https://example/b.zip", "size": 1},
+                {"name": "b.zip.sha256", "browser_download_url": "https://example/b.zip.sha256", "size": 1},
+                {"name": "SHA256SUMS", "browser_download_url": "https://example/SHA256SUMS", "size": 1}
+            ]
+        }]"#;
+        let releases = parse_github_releases(json).unwrap();
+        let assets = &releases[0].assets;
+        assert_eq!(assets.len(), 2);
+        assert_eq!(
+            assets[0].digest_url.as_deref(),
+            Some("https://example/SHA256SUMS")
+        );
+        assert_eq!(
+            assets[1].digest_url.as_deref(),
+            Some("https://example/b.zip.sha256")
+        );
+    }
+
+    #[test]
+    fn generic_zip_extraction_keeps_the_archive_layout() {
         let temp = tempfile::tempdir().unwrap();
         // Real upstream FULL archives wrap everything in one top-level folder.
         let zip = build_zip(
@@ -1105,22 +815,6 @@ mod tests {
         let bytes = safe_extract_generic(&zip, &dest).unwrap();
         assert!(bytes > 0);
         assert!(dest.join("larp-v1.3.0/game.exe").is_file());
-
-        let store = ManagedStore::new(&temp.path().join("data"));
-        let installed = store
-            .install_upstream_archive(
-                &zip,
-                "cnf-v124-amd",
-                "v1.3.0",
-                None,
-                Provenance::LocallyRecorded,
-                None,
-            )
-            .unwrap();
-        // Auto-flatten moved the single wrapper dir to the version root.
-        assert!(installed.path.join("game.exe").is_file());
-        assert!(installed.path.join("wrap.sh").is_file());
-        assert_eq!(installed.version, "v1.3.0");
     }
 
     #[test]
@@ -1130,22 +824,5 @@ mod tests {
         let dest = temp.path().join("out");
         assert!(safe_extract_generic(&zip, &dest).is_err());
         assert!(!temp.path().join("escape.txt").exists());
-    }
-
-    #[test]
-    fn generic_install_checksum_mismatch_aborts() {
-        let temp = tempfile::tempdir().unwrap();
-        let zip = build_zip(temp.path(), &[("app/game.exe", b"MZ")]);
-        let store = ManagedStore::new(&temp.path().join("data"));
-        let result = store.install_upstream_archive(
-            &zip,
-            "id",
-            "v1",
-            Some(&"0".repeat(64)),
-            Provenance::UpstreamVerified,
-            None,
-        );
-        assert!(result.is_err());
-        assert!(!temp.path().join("data/runtimes").exists());
     }
 }

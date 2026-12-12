@@ -22,6 +22,7 @@ mod importer;
 mod launcher_update;
 mod layout;
 mod lifecycle;
+mod managed;
 mod migration;
 // Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
 // only by tests until C02a and M02-M05 consume them.
@@ -233,6 +234,9 @@ impl Engine {
         let mut game_directory = host.game_directory(&home);
         storage::sweep_trash(&data.join("backups"));
         storage::sweep_backup_staging(&data);
+        // Finish or roll back interrupted managed installs, repairs and
+        // removals before discovery reads the managed store.
+        let _ = managed::ManagedStore::new(&data).recover();
         storage::sweep_session_temp(&data);
         if mock {
             let fixture = data.join("fixture");
@@ -2786,15 +2790,88 @@ async fn lifecycle_releases(
 }
 
 #[tauri::command]
-fn managed_versions(app: State<'_, App>, id: String) -> Result<Vec<lifecycle::InstalledVersion>> {
+fn managed_versions(app: State<'_, App>, id: String) -> Result<Vec<managed::InstalledVersion>> {
     let state = engine(&app)?;
-    Ok(lifecycle::ManagedStore::new(&state.data).list_versions(&id))
+    Ok(managed::ManagedStore::new(&state.data).list_versions(&id))
 }
 
 #[tauri::command]
 fn managed_disk_usage(app: State<'_, App>) -> Result<u64> {
     let state = engine(&app)?;
-    Ok(lifecycle::ManagedStore::new(&state.data).disk_usage())
+    Ok(managed::ManagedStore::new(&state.data).disk_usage())
+}
+
+/// Everything a managed install or repair needs from the engine, taken under
+/// one lock so the webview can only name the runtime, release and asset.
+struct ManagedSource {
+    tools: Tools,
+    data: PathBuf,
+    repo: String,
+    executable: String,
+    executable_sha256: Option<String>,
+    contract: native::InstallContract,
+    _lease: OperationLease,
+}
+
+fn managed_source(state: &Engine, id: &str) -> Result<ManagedSource> {
+    if state.active.is_some() {
+        return Err("Stop the running session before changing runtime installations".into());
+    }
+    let runtime = state.adapter(id)?;
+    // Server-side gate: the webview cannot enable managed installation. It
+    // stays disabled until an authorized upstream contract is proven, and it
+    // only ever admits bundled reviewed descriptors.
+    managed_gate(runtime)?;
+    let repo = runtime
+        .upstream
+        .as_deref()
+        .and_then(lifecycle::github_repo)
+        .ok_or("This runtime does not declare a GitHub Releases source")?;
+    let contract = runtime
+        .native_install
+        .clone()
+        .ok_or(contract::MANAGED_INSTALL_NO_CONTRACT)?;
+    let executable = runtime.binary.clone();
+    let executable_sha256 = Some(runtime.binary_hash.clone()).filter(|hash| !hash.is_empty());
+    let lease = state.exclusive()?;
+    Ok(ManagedSource {
+        tools: state.tools.clone(),
+        data: state.data.clone(),
+        repo,
+        executable,
+        executable_sha256,
+        contract,
+        _lease: lease,
+    })
+}
+
+/// Downloads one validated release asset and its upstream checksum, then runs
+/// `operation` with the archive. The download is always removed afterwards.
+fn with_verified_download<T>(
+    source: &ManagedSource,
+    id: &str,
+    asset: &lifecycle::ReleaseAsset,
+    operation: impl FnOnce(&Path, Option<&str>, Option<&str>) -> Result<T>,
+) -> Result<T> {
+    lifecycle::validate_download_source(&source.repo, asset)?;
+    let dir = source.data.join("downloads").join(id);
+    let archive = lifecycle::download_asset(&source.tools, asset, &dir)?;
+    let result = (|| {
+        // The archive pin comes only from the reviewed install contract and is
+        // separate from the executable pin. Never from the webview.
+        let reviewed = source
+            .contract
+            .archives
+            .get(&asset.name)
+            .map(String::as_str);
+        let upstream = match &asset.digest_url {
+            Some(url) => lifecycle::fetch_checksum(&source.tools, url, &asset.name)?,
+            None => None,
+        };
+        operation(&archive, upstream.as_deref(), reviewed)
+    })();
+    let _ = fs::remove_file(&archive);
+    result
 }
 
 #[tauri::command]
@@ -2803,103 +2880,88 @@ async fn lifecycle_download(
     id: String,
     asset: lifecycle::ReleaseAsset,
     version: String,
-) -> Result<lifecycle::InstalledVersion> {
-    let (tools, data, pinned_archive_digest, native_contracts, lease) = {
-        let state = engine(app.inner())?;
-        if state.active.is_some() {
-            return Err("Stop the running session before installing a runtime".into());
-        }
-        // Server-side gate: the webview cannot enable managed installation.
-        // It stays disabled until an authorized upstream contract is proven.
-        managed_gate(state.adapter(&id)?)?;
-        // The webview only names the runtime. The source repository comes from
-        // the runtime descriptor and the asset must be one of its release files.
-        let repo = state
-            .adapter(&id)?
-            .upstream
-            .as_deref()
-            .and_then(lifecycle::github_repo)
-            .ok_or("This runtime does not declare a GitHub Releases source")?;
-        lifecycle::validate_download_source(&repo, &asset)?;
-        // A bundled adapter may pin an archive digest; otherwise there is no
-        // launcher-side pin and provenance comes from the upstream checksum.
-        let pin = state
-            .adapters
-            .iter()
-            .find(|runtime| runtime.id == id)
-            .map(|runtime| runtime.binary_hash.clone());
-        let contracts: std::collections::BTreeMap<String, native::InstallContract> = state
-            .adapters
-            .iter()
-            .filter_map(|runtime| {
-                runtime
-                    .native_install
-                    .clone()
-                    .map(|contract| (runtime.id.clone(), contract))
-            })
-            .collect();
-        let lease = state.exclusive()?;
-        (
-            state.tools.clone(),
-            state.data.clone(),
-            pin,
-            contracts,
-            lease,
-        )
-    };
-    tauri::async_runtime::spawn_blocking(move || {
+) -> Result<managed::InstalledVersion> {
+    let source = managed_source(&*engine(app.inner())?, &id)?;
+    let installed = tauri::async_runtime::spawn_blocking(move || {
         // Sessions and other runtime operations stay excluded until the
         // installation has finished or failed.
+        with_verified_download(&source, &id, &asset, |archive, upstream, reviewed| {
+            managed::ManagedStore::new(&source.data).install(&managed::InstallRequest {
+                runtime_id: &id,
+                release: &version,
+                archive,
+                archive_name: &asset.name,
+                upstream_sha256: upstream,
+                reviewed_sha256: reviewed,
+                executable: &source.executable,
+                executable_sha256: source.executable_sha256.as_deref(),
+                contract: Some(&source.contract),
+                cancel: &cancel::CancelToken::new(),
+            })
+        })
+    })
+    .await
+    .map_err(err)??;
+    engine(app.inner())?.refresh()?;
+    Ok(installed)
+}
+
+/// Rebuilds a managed release from the exact archive it was installed from
+/// and swaps the verified generation in. Saves and settings are untouched.
+#[tauri::command]
+async fn lifecycle_repair(
+    app: State<'_, App>,
+    id: String,
+    version: String,
+) -> Result<managed::InstalledVersion> {
+    let source = managed_source(&*engine(app.inner())?, &id)?;
+    let repaired = tauri::async_runtime::spawn_blocking(move || {
+        let store = managed::ManagedStore::new(&source.data);
+        let record = store
+            .record(&id, &version)?
+            .ok_or("This version has no launcher install record, so it cannot be repaired")?;
+        let releases = lifecycle::fetch_releases(&source.tools, &source.repo)?;
+        let asset = releases
+            .into_iter()
+            .filter(|release| release.tag == record.release)
+            .flat_map(|release| release.assets)
+            .find(|asset| asset.name == record.archive.name)
+            .ok_or("The release asset this version was installed from is no longer published")?;
+        with_verified_download(&source, &id, &asset, |archive, upstream, reviewed| {
+            store.repair(&managed::InstallRequest {
+                runtime_id: &id,
+                release: &version,
+                archive,
+                archive_name: &asset.name,
+                upstream_sha256: upstream,
+                reviewed_sha256: reviewed,
+                executable: &source.executable,
+                executable_sha256: source.executable_sha256.as_deref(),
+                contract: Some(&source.contract),
+                cancel: &cancel::CancelToken::new(),
+            })
+        })
+    })
+    .await
+    .map_err(err)??;
+    engine(app.inner())?.refresh()?;
+    Ok(repaired)
+}
+
+/// Checks a managed release against its install record.
+#[tauri::command]
+async fn lifecycle_verify(
+    app: State<'_, App>,
+    id: String,
+    version: String,
+) -> Result<managed::Verification> {
+    let (data, lease) = {
+        let state = engine(app.inner())?;
+        (state.data.clone(), state.exclusive()?)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
         let _lease = lease;
-        let store = lifecycle::ManagedStore::new(&data);
-        let dir = data.join("downloads").join(&id);
-        let archive = lifecycle::download_asset(&tools, &asset, &dir)?;
-
-        // Prefer an upstream-published checksum. Never trust a value supplied
-        // by the webview for verification.
-        let upstream_digest = match &asset.digest_url {
-            Some(url) => lifecycle::fetch_checksum(&tools, url)?,
-            None => None,
-        };
-        let actual = adapters::hash_file(&archive).map_err(|e| e.to_string())?;
-        let provenance = lifecycle::Provenance::classify(
-            &actual,
-            upstream_digest.as_deref(),
-            pinned_archive_digest.as_deref(),
-        );
-
-        let name = asset.name.to_ascii_lowercase();
-        let is_generic_archive =
-            name.ends_with(".zip") || name.ends_with(".tar.gz") || name.ends_with(".tgz");
-        let installed = if is_generic_archive {
-            // Real upstream FULL/UPDATE archives have no launcher package
-            // manifest. Extract generically into a versioned managed store.
-            store.install_upstream_archive(
-                &archive,
-                &id,
-                &version,
-                upstream_digest.as_deref(),
-                provenance,
-                None,
-            )?
-        } else {
-            // Launcher package (.tar.gz with vi-package.json + adapter.json).
-            store.install_archive(&archive, upstream_digest.as_deref(), provenance)?
-        };
-
-        // Descriptor-driven native preparation for clean upstream runtimes.
-        // This never executes an installer script: it validates the entry point,
-        // sets executable bits, creates persistent config/save dirs and writes
-        // the Ready marker. Failure removes only the new version directory;
-        // existing versions and saves are untouched.
-        if let Some(contract) = native_contracts.get(&id) {
-            let version_dir = installed.path.clone();
-            if let Err(error) = crate::native::finalize_installed(&version_dir, contract) {
-                let _ = fs::remove_dir_all(&version_dir);
-                return Err(format!("Installation preparation failed: {error}"));
-            }
-        }
-        Ok(installed)
+        managed::ManagedStore::new(&data).verify(&id, &version)
     })
     .await
     .map_err(err)?
@@ -2924,12 +2986,23 @@ fn lifecycle_activate(app: State<'_, App>, id: String, version: String) -> Resul
     }
     managed_gate(state.adapter(&id)?)?;
     let _lease = state.exclusive()?;
-    let store = lifecycle::ManagedStore::new(&state.data);
+    let store = managed::ManagedStore::new(&state.data);
     let installed = store.list_versions(&id);
     let target = installed
         .iter()
         .find(|item| item.version == version)
         .ok_or("That managed version is not installed")?;
+    if target.generation.is_none() {
+        return Err(
+            "This version has no launcher install record. Remove it and install it again.".into(),
+        );
+    }
+    if !store.verify(&id, &version)?.healthy() {
+        return Err(
+            "This version no longer matches its install record. Repair it before switching to it."
+                .into(),
+        );
+    }
     let mut pointers = lifecycle::ActivePointers::load(&state.data.join("active-versions.json"))?;
     pointers.activate(&id, &version);
     pointers.save(&state.data.join("active-versions.json"))?;
@@ -2955,7 +3028,7 @@ fn lifecycle_rollback(app: State<'_, App>, id: String) -> Result<Option<String>>
     let previous = pointers.rollback(&id);
     pointers.save(&path)?;
     if let Some(version) = &previous {
-        let store = lifecycle::ManagedStore::new(&state.data);
+        let store = managed::ManagedStore::new(&state.data);
         if let Some(target) = store
             .list_versions(&id)
             .into_iter()
@@ -2977,15 +3050,14 @@ fn lifecycle_remove(app: State<'_, App>, id: String, version: String) -> Result<
     // Removal only deletes launcher-owned managed versions, so it stays
     // available for cleanup, but never concurrently with another operation.
     let _lease = state.exclusive()?;
-    let active_version = state
+    let store = managed::ManagedStore::new(&state.data);
+    let target = store.version_dir(&id, &version)?;
+    let active = state
         .registry
-        .state()
-        .active
-        .get(&id)
-        .and_then(|root| root.file_name())
-        .map(|name| name.to_string_lossy().into_owned());
-    let store = lifecycle::ManagedStore::new(&state.data);
-    let removed = store.remove_version(&id, &version, active_version.as_deref())?;
+        .active()
+        .iter()
+        .any(|runtime| runtime.id == id && runtime.root == target);
+    let removed = store.remove_version(&id, &version, active)?;
     state.refresh()?;
     Ok(removed)
 }
@@ -3468,6 +3540,8 @@ fn main() -> Result<()> {
             check_updates,
             lifecycle_releases,
             lifecycle_download,
+            lifecycle_repair,
+            lifecycle_verify,
             lifecycle_activate,
             lifecycle_rollback,
             lifecycle_remove,

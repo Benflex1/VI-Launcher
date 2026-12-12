@@ -281,6 +281,34 @@ impl Registry {
                     if !version.file_type().is_ok_and(|kind| kind.is_dir()) {
                         continue;
                     }
+                    // A launcher install record means the release was
+                    // installed from a verified archive for a bundled
+                    // reviewed descriptor; it uses that descriptor, never a
+                    // file inside the installation.
+                    let runtime_id = entry.file_name().to_string_lossy().into_owned();
+                    let release = version.file_name().to_string_lossy().into_owned();
+                    if let Some(data) = managed_root.parent()
+                        && crate::managed::ManagedStore::new(data)
+                            .record(&runtime_id, &release)
+                            .ok()
+                            .flatten()
+                            .is_some()
+                    {
+                        if let Some(reviewed) = descriptors.iter().find(|descriptor| {
+                            descriptor.trust == Trust::Official
+                                && descriptor.adapter.id == runtime_id
+                        }) {
+                            push(Runtime {
+                                adapter: reviewed.adapter.clone(),
+                                root: version.path(),
+                                origin: Origin::Managed,
+                                trust: Trust::Official,
+                                distribution: crate::native::Distribution::Upstream,
+                                version: release,
+                            });
+                        }
+                        continue;
+                    }
                     let manifest = version.path().join("manifest.json");
                     let Ok(mut adapter) = storage::json::<Adapter>(&manifest) else {
                         continue;
@@ -347,10 +375,6 @@ impl Registry {
         &self.installations
     }
 
-    pub fn state(&self) -> &RegistryState {
-        &self.state
-    }
-
     /// One row per installation for the UI, marking the active ones.
     pub fn installation_views(&self, active: &[Runtime]) -> Vec<InstallationView> {
         self.installations
@@ -367,6 +391,11 @@ impl Registry {
                     .any(|selected| selected.id == item.id && selected.root == item.root),
             })
             .collect()
+    }
+
+    #[cfg(test)]
+    pub fn state(&self) -> &RegistryState {
+        &self.state
     }
 
     pub fn accepted(&self, id: &str) -> Option<&Accepted> {

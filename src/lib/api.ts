@@ -265,7 +265,13 @@ export type Candidate = { revision: string; sha256: string; bytes: number; eligi
 
 export type ReleaseAsset = { name: string; url: string; size: number; digestUrl: string | null }
 export type ReleaseInfo = { tag: string; name: string; prerelease: boolean; publishedAt: string; notes: string; assets: ReleaseAsset[] }
-export type InstalledVersion = { id: string; version: string; path: string; adapterId: string }
+export type InstalledVersion = {
+  id: string; version: string; path: string; adapterId: string
+  installationId: string
+  /** `null` for a directory without a launcher install record. */
+  generation: number | null
+}
+export type Verification = { missing: string[]; changed: string[] }
 
 export type LauncherRelease = {
   tag: string; version: string; name: string; prerelease: boolean; publishedAt: string; notes: string
@@ -361,6 +367,8 @@ export const api = {
   lifecycleActivate: (id: string, version: string) => invoke<void>('lifecycle_activate', { id, version }),
   lifecycleRollback: (id: string) => invoke<string | null>('lifecycle_rollback', { id }),
   lifecycleRemove: (id: string, version: string) => invoke<number>('lifecycle_remove', { id, version }),
+  lifecycleRepair: (id: string, version: string) => invoke<InstalledVersion>('lifecycle_repair', { id, version }),
+  lifecycleVerify: (id: string, version: string) => invoke<Verification>('lifecycle_verify', { id, version }),
   managedVersions: (id: string) => invoke<InstalledVersion[]>('managed_versions', { id }),
   managedDiskUsage: () => invoke<number>('managed_disk_usage'),
 }
