@@ -69,7 +69,7 @@ impl Registry {
     pub fn record(&self, id: &InstallationId) -> Option<&InstallationRecord>;
     pub fn detached(&self) -> Vec<DetachedView>;  // also Setup.detached
     pub fn relocate(&mut self, detached: &InstallationId, current: &InstallationId)
-        -> Result<bool, String>;                  // true: acceptance kept
+        -> Result<Relocation, String>;            // acceptance_kept, executable_identical
 }
 ```
 
@@ -79,9 +79,9 @@ impl Registry {
   distinct identifier; it never shares data.
 - Managed installations are identified by `runtimes/<runtime>/<release>`,
   which repairs keep, so a repaired generation keeps its identifier.
-- `InstallationEvents::after_change` is not called yet. The mod side will
-  request it when M06 needs a consumer; relocation keeps the identifier, so
-  mod documents need no change today.
+- Installation changes are reported through `InstallationEvents` (see
+  "Installation-change events" below). Relocation keeps the identifier, so mod
+  documents need no change.
 
 Rules for mod management:
 
@@ -89,7 +89,34 @@ Rules for mod management:
 2. An identifier without a current installation is **detached**: keep its
    data, show it, never delete it automatically.
 3. Do not implement relocation; react to `InstallationEvents::after_change`
-   with `InstallationChange::Relocate`.
+   with `InstallationChange::Relocate { executable_identical }`.
+
+### Installation-change events
+
+`Engine::installation_events()` returns the subscribers. Until M06 registers
+the mod handler, the list is empty; registering it is the only change needed
+in `main.rs`. Every call happens under the operation lease and the
+running-session check:
+
+| Operation | `before_change` | `after_change(old, new, …)` |
+| --- | --- | --- |
+| Select an installation, managed activation, rollback | `(new, Activate)` when the selection changes | `(previous active, new, Activate)` after the registry is saved |
+| Runtime import that changes the selection | none (no identity before discovery) | `(previous active or new, new, Activate)` |
+| Managed repair | `(id, Repair)` | `(id, id, Repair)` after the new generation is committed |
+| Managed removal | `(id, Remove)`, after the launcher's own checks | `(id, id, Remove)`; the record stays and shows as detached |
+| Relocation | none | `(detached, detached, Relocate { executable_identical })` |
+
+- A `before_change` refusal stops the operation before anything is written.
+- The launcher's own checks (session running, active version, missing
+  version) run first, so subscribers are only asked about a change that would
+  otherwise go ahead.
+- `executable_identical` is true only when the new executable matches a
+  digest recorded for that installation: its acceptance, or the reviewed pin
+  when it has none. Unknown is `false`. Do not infer it from
+  `accepted == None`, which also describes an installation that never needed
+  acceptance. The value is stored in the record's `relocations[]` entry.
+- The temporary identifier discovery gave the new folder is removed by the
+  relocation and never reported.
 
 ## 2. Mod capability (typed, reviewed)
 
@@ -294,7 +321,7 @@ impl ModLaunch {
 }
 pub struct AuthorizedModLaunch { source, mount: SandboxMount, wrapper, wrapper_hash, state: ModdedState }
 
-pub enum InstallationChange { Activate, Repair, Relocate, Remove }
+pub enum InstallationChange { Activate, Repair, Relocate { executable_identical: bool }, Remove }
 pub trait InstallationEvents {
     fn before_change(&self, installation: &InstallationId, change: InstallationChange) -> Result<(), String>;
     fn after_change(&self, old: &InstallationId, new: &InstallationId, change: InstallationChange);

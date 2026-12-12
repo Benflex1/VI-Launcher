@@ -569,14 +569,25 @@ impl Registry {
 
     /// Switches back to the most recent earlier installation that is still
     /// present. Returns its root, or `None` if there is nothing to go back to.
+    /// The engine selects [`Registry::rollback_target`] itself so the
+    /// installation events surround the write.
+    #[cfg(test)]
     pub fn rollback(&mut self, id: &str) -> Result<Option<PathBuf>, String> {
-        let history = self.state.history.get(id).cloned().unwrap_or_default();
-        let Some(target) = history.iter().find_map(|candidate| self.find(candidate)) else {
+        let Some(target) = self.rollback_target(id) else {
             return Ok(None);
         };
         let root = target.root.clone();
         self.select(id, &root)?;
         Ok(Some(root))
+    }
+
+    /// The installation [`Registry::rollback`] would switch to.
+    pub fn rollback_target(&self, id: &str) -> Option<&Runtime> {
+        self.state
+            .history
+            .get(id)?
+            .iter()
+            .find_map(|candidate| self.find(candidate))
     }
 
     pub fn accept(
@@ -632,20 +643,25 @@ impl Registry {
         &mut self,
         detached: &crate::contract::InstallationId,
         current: &crate::contract::InstallationId,
-    ) -> Result<bool, String> {
+    ) -> Result<crate::installations::Relocation, String> {
         let target = self
             .find(current)
             .ok_or("The new location is not a discovered installation")?;
         let executable = crate::adapters::hash_file(&target.path(&target.binary)).ok();
+        let reviewed = target.binary_hash.clone();
         let runtime_id = target.id.clone();
         let attached: std::collections::BTreeSet<_> = self
             .installations
             .iter()
             .map(Runtime::installation_id)
             .collect();
-        let kept = self
-            .records
-            .relocate(detached, current, &attached, executable.as_deref())?;
+        let relocation = self.records.relocate(
+            detached,
+            current,
+            &attached,
+            executable.as_deref(),
+            Some(&reviewed),
+        )?;
         // Selections that named the temporary record now name the original.
         if self.state.active.get(&runtime_id) == Some(current) {
             self.state
@@ -662,7 +678,7 @@ impl Registry {
                 runtime.installation = Some(detached.clone());
             }
         }
-        Ok(kept)
+        Ok(relocation)
     }
 
     /// Removes the selection, rollback history and executable acceptance of
@@ -1045,10 +1061,10 @@ mod tests {
 
         // Explicit relocation: identity and selection move. The executable
         // differs from the accepted digest, so acceptance does not.
-        let kept = registry
+        let relocation = registry
             .relocate(&original.installation_id(), &moved.installation_id())
             .unwrap();
-        assert!(!kept);
+        assert!(!relocation.acceptance_kept && !relocation.executable_identical);
         let registry = load(&[old_root.clone(), new_root.clone()]);
         assert!(registry.detached().is_empty());
         let active = registry.active();

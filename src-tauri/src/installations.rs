@@ -35,6 +35,12 @@ pub struct Relocation {
     pub at: u64,
     /// Whether executable acceptance was kept (same digest) or dropped.
     pub acceptance_kept: bool,
+    /// Whether the executable at the new root is byte-identical to a digest
+    /// recorded for this installation: its acceptance or, without one, the
+    /// reviewed pin. Unknown counts as changed. Records written before this
+    /// field existed read as changed.
+    #[serde(default)]
+    pub executable_identical: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -278,7 +284,8 @@ impl Installations {
         current: &InstallationId,
         attached: &BTreeSet<InstallationId>,
         executable: Option<&str>,
-    ) -> Result<bool, String> {
+        reviewed: Option<&str>,
+    ) -> Result<Relocation, String> {
         if detached == current {
             return Err("Choose a different installation to move this one to".into());
         }
@@ -315,17 +322,25 @@ impl Installations {
             (None, _) => true,
             (Some(_), None) => false,
         };
+        let identical = match (&record.accepted, executable) {
+            (Some(_), Some(_)) => kept,
+            (None, Some(actual)) => reviewed
+                .is_some_and(|pin| !pin.is_empty() && crate::lifecycle::verify_digest(actual, pin)),
+            (_, None) => false,
+        };
         if !kept {
             record.accepted = None;
         }
-        record.relocations.push(Relocation {
+        let relocation = Relocation {
             from: record.root.clone(),
             to: to.clone(),
             at: storage::now(),
             acceptance_kept: kept,
-        });
+            executable_identical: identical,
+        };
+        record.relocations.push(relocation.clone());
         record.root = to;
-        Ok(kept)
+        Ok(relocation)
     }
 }
 
@@ -381,10 +396,10 @@ mod tests {
         let fresh = moved[0].clone();
         assert_ne!(fresh, original);
         let attached = BTreeSet::from([fresh.clone()]);
-        let kept = document
-            .relocate(&original, &fresh, &attached, Some(&"e".repeat(64)))
+        let moved = document
+            .relocate(&original, &fresh, &attached, Some(&"e".repeat(64)), None)
             .unwrap();
-        assert!(kept);
+        assert!(moved.acceptance_kept && moved.executable_identical);
         assert!(!document.records.contains_key(&fresh));
         let record = &document.records[&original];
         assert_eq!(record.root, b);
@@ -403,16 +418,58 @@ mod tests {
         document.records.get_mut(&ids[0]).unwrap().accepted = Some(accepted(&"e".repeat(64)));
         // Both still present: moving A onto B would let a copy take A's identity.
         let both = BTreeSet::from([ids[0].clone(), ids[1].clone()]);
-        assert!(document.relocate(&ids[0], &ids[1], &both, None).is_err());
+        assert!(
+            document
+                .relocate(&ids[0], &ids[1], &both, None, None)
+                .is_err()
+        );
 
         // A is gone, B has a different executable: identity moves, acceptance does not.
         let only_b = BTreeSet::from([ids[1].clone()]);
-        let kept = document
-            .relocate(&ids[0], &ids[1], &only_b, Some(&"f".repeat(64)))
+        let moved = document
+            .relocate(&ids[0], &ids[1], &only_b, Some(&"f".repeat(64)), None)
             .unwrap();
-        assert!(!kept);
+        assert!(!moved.acceptance_kept && !moved.executable_identical);
         assert!(document.records[&ids[0]].accepted.is_none());
         assert!(!document.records[&ids[0]].relocations[0].acceptance_kept);
+    }
+
+    #[test]
+    fn relocation_reports_executable_continuity_without_acceptance() {
+        let (a, b) = (Path::new("/srv/games/a"), Path::new("/srv/games/b"));
+        let exe = || None;
+        let pin = "d".repeat(64);
+        // (executable at the new root, reviewed pin, identical?)
+        let cases = [
+            (Some("d".repeat(64)), Some(pin.as_str()), true),
+            (Some("c".repeat(64)), Some(pin.as_str()), false),
+            // No acceptance and no pin: nothing proves the bytes are the same.
+            (Some("d".repeat(64)), None, false),
+            (Some("d".repeat(64)), Some(""), false),
+            (None, Some(pin.as_str()), false),
+        ];
+        for (executable, reviewed, identical) in cases {
+            let mut document = Installations::default();
+            let (ids, _) = document.reconcile(&[found("cnf", a, &exe)], &[]);
+            let (moved, _) = document.reconcile(&[found("cnf", b, &exe)], &[]);
+            let relocation = document
+                .relocate(
+                    &ids[0],
+                    &moved[0],
+                    &BTreeSet::from([moved[0].clone()]),
+                    executable.as_deref(),
+                    reviewed,
+                )
+                .unwrap();
+            // Nothing was accepted, so nothing was dropped either.
+            assert!(relocation.acceptance_kept);
+            assert_eq!(relocation.executable_identical, identical, "{reviewed:?}");
+        }
+        // Records written before the field existed read as changed.
+        let old: Relocation =
+            serde_json::from_str(r#"{"from":"/a","to":"/b","at":1,"acceptanceKept":true}"#)
+                .unwrap();
+        assert!(!old.executable_identical);
     }
 
     #[test]
@@ -427,6 +484,7 @@ mod tests {
                 &ids[0],
                 &moved[0],
                 &BTreeSet::from([moved[0].clone()]),
+                None,
                 None,
             )
             .unwrap();

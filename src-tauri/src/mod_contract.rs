@@ -353,15 +353,30 @@ impl ModLaunch {
 /// Lifecycle changes that affect an installation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstallationChange {
+    /// A different installation of the runtime became active. Each
+    /// installation keeps its own state; nothing moves between them.
     Activate,
+    /// A managed installation was replaced by a verified new generation of
+    /// the same release.
     Repair,
-    Relocate,
+    /// A detached installation was re-attached at a new root under its
+    /// original identity. `executable_identical` is true only when the new
+    /// executable matches a digest recorded for this installation (its
+    /// acceptance or, without one, the reviewed pin). Unknown is `false`, so
+    /// consent tied to an executable never carries over silently.
+    Relocate { executable_identical: bool },
+    /// A managed installation's files were removed. Its records stay and it
+    /// is shown as detached.
     Remove,
 }
 
 /// Implemented by mod management; called by the lifecycle under the
-/// operation lease. `before_change` may refuse (for example while mods are
-/// deployed for a removal).
+/// operation lease, after the session check and before any file or record
+/// changes. `before_change` may refuse and the operation then changes
+/// nothing. It is called for `Activate`, `Repair` and `Remove`; relocation is
+/// reported only through `after_change`, because its outcome is known only
+/// once the new executable has been hashed. `after_change` is called once the
+/// change and its records are saved.
 pub trait InstallationEvents {
     fn before_change(
         &self,
@@ -540,7 +555,12 @@ pub(crate) mod tests {
                 .before_change(&id, InstallationChange::Repair)
                 .is_ok()
         );
-        for change in [InstallationChange::Activate, InstallationChange::Relocate] {
+        for change in [
+            InstallationChange::Activate,
+            InstallationChange::Relocate {
+                executable_identical: false,
+            },
+        ] {
             events.after_change(&id, &id, change);
         }
     }

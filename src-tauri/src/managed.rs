@@ -514,12 +514,14 @@ impl ManagedStore {
 
     /// Removes a managed release and its record in one transaction. Refuses
     /// the active release. Persistent state under `runtime-state/` is kept.
-    pub fn remove_version(
+    /// Checks that a version exists and is not active, and returns its
+    /// folder. Nothing is changed.
+    pub fn removable(
         &self,
         runtime_id: &str,
         release: &str,
         active: bool,
-    ) -> Result<u64, String> {
+    ) -> Result<PathBuf, String> {
         if active {
             return Err("Switch to another version before removing the active one".into());
         }
@@ -527,6 +529,16 @@ impl ManagedStore {
         if !fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
             return Err("That managed version does not exist".into());
         }
+        Ok(dir)
+    }
+
+    pub fn remove_version(
+        &self,
+        runtime_id: &str,
+        release: &str,
+        active: bool,
+    ) -> Result<u64, String> {
+        let dir = self.removable(runtime_id, release, active)?;
         let bytes = dir_size(&dir);
         let record = self.record_path(runtime_id, release)?;
         let installation = self.installation_id(runtime_id, release)?;
