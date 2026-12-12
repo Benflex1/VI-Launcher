@@ -83,6 +83,17 @@ changes; publication remains owner-approved.
 
 ### Security
 
+- A wrapper launch now starts only the installation the launcher verified.
+  Wrappers run as a copy in the launcher's data folder, so a wrapper that
+  names a fixed folder, such as `$HOME/Games/cnf-eval/runtime`, started that
+  copy even when another installation of the same runtime was selected. The
+  launcher verified and backed up the selected installation, but the wrapper
+  ran a different executable and wrote different saves. A wrapper must now
+  name the selected installation's folder or read the new
+  `VI_INSTALLATION_ROOT` variable; otherwise the launch is refused. Found
+  during the 0.7 owner acceptance with two copies of an imported runtime.
+- Descriptors can no longer set variables starting with `VI_`. That
+  namespace belongs to the launcher.
 - The backend now refuses managed runtime download, activation and rollback
   while managed installation is disabled. Previously only the UI hid these
   actions.

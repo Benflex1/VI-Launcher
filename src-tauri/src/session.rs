@@ -987,6 +987,61 @@ fn prepared_native_command(
     Ok(Some(command))
 }
 
+/// The variable through which a wrapper learns which installation to start.
+pub const INSTALLATION_ROOT_ENV: &str = "VI_INSTALLATION_ROOT";
+
+/// Whether a wrapper's exact bytes can start the installation at `root`.
+///
+/// A wrapper runs as a copy in the launcher's data folder, with that folder
+/// as its working directory, so it can find an installation only through a
+/// path it spells out or through [`INSTALLATION_ROOT_ENV`]. A wrapper that
+/// names a fixed folder elsewhere would start a different copy than the one
+/// whose executable and saves the launcher verified and backed up.
+pub fn wrapper_reaches(code: &[u8], root: &Path, home: &Path) -> bool {
+    let text = String::from_utf8_lossy(code);
+    if text.contains(INSTALLATION_ROOT_ENV) {
+        return true;
+    }
+    let mut spellings = Vec::new();
+    let mut add = |root: &Path, home: &Path| {
+        let literal = root.to_string_lossy();
+        let literal = literal.trim_end_matches('/');
+        if root.is_absolute() && !literal.is_empty() {
+            spellings.push(literal.to_string());
+        }
+        if let Ok(relative) = root.strip_prefix(home) {
+            let relative = relative.to_string_lossy();
+            for base in ["$HOME", "${HOME}", "~"] {
+                spellings.push(if relative.is_empty() {
+                    base.to_string()
+                } else {
+                    format!("{base}/{relative}")
+                });
+            }
+        }
+    };
+    add(root, home);
+    if let (Ok(root), Ok(home)) = (fs::canonicalize(root), fs::canonicalize(home)) {
+        add(&root, &home);
+    }
+    spellings.iter().any(|spelling| names_path(&text, spelling))
+}
+
+/// Whether `text` contains `path` as a whole path, not as part of a longer
+/// name such as `Games-old` or `runtime2`.
+fn names_path(text: &str, path: &str) -> bool {
+    text.match_indices(path).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + path.len()..].chars().next();
+        let starts = before
+            .is_none_or(|c| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '-' | '~' | '/')));
+        let ends = after.is_none_or(|c| {
+            c == '/' || c.is_whitespace() || matches!(c, '"' | '\'' | ';' | ')' | ':' | '`' | '}')
+        });
+        starts && ends
+    })
+}
+
 /// Decides the host game-directory argument for a launch.
 ///
 /// Returns `None` when the configured directory equals the runtime root (the
@@ -1346,6 +1401,12 @@ impl Active {
             } else {
                 reviewed_script(&runtime_root.join(script), hash)?
             };
+            if !wrapper_reaches(&code, runtime_root, home) {
+                return Err(format!(
+                    "The wrapper for this installation ({}) names a different folder, so it would start another copy than the one VI Launcher verified. Select the installation it was written for, or use a wrapper that reads ${INSTALLATION_ROOT_ENV}.",
+                    runtime_root.display()
+                ));
+            }
             let mut file = tempfile::Builder::new()
                 .prefix("audited-")
                 .tempfile_in(app)
@@ -1410,6 +1471,8 @@ impl Active {
                 }
                 command.envs(modded.environment());
             }
+            // Set last, so that nothing else can point the wrapper elsewhere.
+            command.env(INSTALLATION_ROOT_ENV, runtime_root);
             // Re-hash right before spawning. The bytes must still be the
             // reviewed build or the build the user accepted for this runtime,
             // the same rule the launch view applied above.
@@ -1936,6 +1999,50 @@ pub fn mock_worker(generated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wrapper_reaches_only_the_installations_it_names() {
+        let home = Path::new("/home/player");
+        let a = Path::new("/home/player/Games/cnf-eval/runtime");
+        let b = Path::new("/mnt/library/Games/cnf-eval/runtime");
+        let fixed = b"#!/bin/bash\nbase=\"$HOME/Games/cnf-eval/runtime\"\nexec \"$base/x\"\n";
+        // The fixed root is the first installation, never another copy.
+        assert!(wrapper_reaches(fixed, a, home));
+        assert!(!wrapper_reaches(fixed, b, home));
+        // Other spellings of the same root.
+        assert!(wrapper_reaches(
+            b"x=${HOME}/Games/cnf-eval/runtime/bin",
+            a,
+            home
+        ));
+        assert!(wrapper_reaches(
+            b"cd ~/Games/cnf-eval/runtime && ./run",
+            a,
+            home
+        ));
+        assert!(wrapper_reaches(
+            b"exec '/mnt/library/Games/cnf-eval/runtime/x'",
+            b,
+            home
+        ));
+        // A root that is a parent of the named path is reached.
+        let games = Path::new("/home/player/Games");
+        assert!(wrapper_reaches(fixed, games, home));
+        // A sibling that only shares a prefix is not.
+        assert!(!wrapper_reaches(b"x=$HOME/Games-old/cnf-eval", games, home));
+        assert!(!wrapper_reaches(
+            b"x=/mnt/library/Games/cnf-eval/runtime2/x",
+            b,
+            home
+        ));
+        assert!(!wrapper_reaches(b"x=foo~/Games/cnf-eval/runtime", a, home));
+        // A wrapper that names no root cannot reach the verified tree.
+        assert!(!wrapper_reaches(b"#!/bin/bash\nexec larp.exe\n", a, home));
+        // A wrapper that takes its root from the launcher reaches every copy.
+        let portable = b"#!/bin/bash\nbase=\"$VI_INSTALLATION_ROOT\"\nexec \"$base/x\"\n";
+        assert!(wrapper_reaches(portable, a, home));
+        assert!(wrapper_reaches(portable, b, home));
+    }
 
     #[test]
     fn game_directory_contract_is_positional_and_defaults_when_unchanged() {

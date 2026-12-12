@@ -496,6 +496,9 @@ pub fn dangerous_env(name: &str) -> bool {
             | "SSL_CERT_FILE"
             | "SSL_CERT_DIR"
     ) || upper.starts_with("LD_")
+        // The launcher's own namespace, such as VI_INSTALLATION_ROOT and the
+        // modded-session variables.
+        || upper.starts_with("VI_")
         || upper.starts_with("DYLD_")
         || upper.starts_with("BASH_FUNC_")
         || upper.starts_with("PYTHON")
@@ -1027,6 +1030,19 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_launcher_environment_namespace_is_reserved() {
+        for name in [
+            "VI_INSTALLATION_ROOT",
+            "vi_installation_root",
+            "VI_MOD_MOUNT",
+            "VI_SESSION",
+        ] {
+            assert!(dangerous_env(name), "{name}");
+        }
+        assert!(!dangerous_env("LARP_FRAME_RATE"));
+    }
 
     #[test]
     fn only_retained_builds_are_registered_for_real_launches() {

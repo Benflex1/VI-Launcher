@@ -4143,7 +4143,7 @@ mod tests {
         fs::write(
             external.join("wrap.sh"),
             format!(
-                "#!/bin/bash\nprintf ok > '{}'\nexit 0\n",
+                "#!/bin/bash\nprintf '%s' \"$VI_INSTALLATION_ROOT\" > '{}'\nexit 0\n",
                 ran.to_str().unwrap()
             ),
         )
@@ -4179,7 +4179,11 @@ mod tests {
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(state.active.is_none(), "the session did not finish");
-        assert_eq!(fs::read_to_string(&ran).unwrap(), "ok");
+        // The wrapper is told which installation was verified.
+        assert_eq!(
+            fs::read_to_string(&ran).unwrap(),
+            runtime.root.to_str().unwrap()
+        );
         assert!(state.status.history[0].kind == LaunchKind::Play);
 
         // Acceptance covers those exact bytes only.
@@ -4222,11 +4226,14 @@ mod tests {
         let modded_env = home.join("modded-env");
         fs::write(
             external.join("wrap.sh"),
-            format!("#!/bin/bash\nprintf ok > '{}'\n", vanilla_ran.display()),
+            format!(
+                "#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" || exit 1\nprintf ok > '{}'\n",
+                vanilla_ran.display()
+            ),
         )
         .unwrap();
         let modded_wrapper = format!(
-            "#!/bin/bash\nenv | grep -E '^VI_' | sort > '{}'\n",
+            "#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" || exit 1\nenv | grep -E '^VI_' | sort > '{}'\n",
             modded_env.display()
         );
         fs::write(external.join("modded.sh"), &modded_wrapper).unwrap();
@@ -4342,6 +4349,7 @@ mod tests {
         let prefix = state_root.join("01-wine-prefix");
         assert!(saves.is_dir() && prefix.is_dir());
         let expected = [
+            format!("VI_INSTALLATION_ROOT={}", runtime.root.display()),
             format!("VI_MOD_DEPLOYMENT={}", deployment.display()),
             "VI_MOD_MOUNT=/app-cnf/mods".into(),
             "VI_MOD_STATE_0_ANCHOR=installation".into(),
@@ -5132,6 +5140,68 @@ mod tests {
         };
         let (a, b) = (find(&state, &first), find(&state, &second));
         (state, a, b)
+    }
+
+    /// Accepts the active installation's current bytes and plays its layout.
+    fn accept_active(state: &mut Engine, id: &str) {
+        let adapter = state.adapter(id).unwrap().clone();
+        let digest = adapters::hash_file(&adapter.path(&adapter.binary)).unwrap();
+        let wrapper = adapters::hash_file(&adapter.path(&adapter.wrapper)).ok();
+        state.registry.accept(&adapter, &digest, wrapper).unwrap();
+        state.game_directory = adapter.root.clone();
+    }
+
+    #[test]
+    fn a_wrapper_launches_only_the_installation_it_can_reach() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (mut state, a, b) = two_installations(home);
+        let marker = home.join("ran");
+        let write_wrappers = |script: String| {
+            for installation in [&a, &b] {
+                fs::write(installation.root.join("wrap.sh"), &script).unwrap();
+            }
+        };
+
+        // A wrapper with a fixed folder always starts the first copy.
+        write_wrappers(format!(
+            "#!/bin/bash\nprintf '%s' \"$HOME/Games\" > '{}'\n",
+            marker.display()
+        ));
+        state.select_installation("multi-runtime", &b.root).unwrap();
+        accept_active(&mut state, "multi-runtime");
+        let refused = state.launch(LaunchKind::Play).unwrap_err();
+        assert!(refused.contains("names a different folder"), "{refused}");
+        assert!(state.active.is_none() && !marker.exists());
+
+        state.select_installation("multi-runtime", &a.root).unwrap();
+        accept_active(&mut state, "multi-runtime");
+        state
+            .launch(LaunchKind::Play)
+            .expect("the named installation launches");
+        wait_for_session(&mut state);
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            home.join("Games").to_str().unwrap()
+        );
+
+        // A wrapper that reads VI_INSTALLATION_ROOT starts whichever copy is
+        // active, and the launcher names the one it verified.
+        fs::remove_file(&marker).unwrap();
+        write_wrappers(format!(
+            "#!/bin/bash\nprintf '%s' \"$VI_INSTALLATION_ROOT\" > '{}'\n",
+            marker.display()
+        ));
+        state.select_installation("multi-runtime", &b.root).unwrap();
+        accept_active(&mut state, "multi-runtime");
+        state
+            .launch(LaunchKind::Play)
+            .expect("a portable wrapper launches");
+        wait_for_session(&mut state);
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            b.root.to_str().unwrap()
+        );
     }
 
     #[test]
