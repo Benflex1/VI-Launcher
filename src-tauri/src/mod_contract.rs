@@ -54,15 +54,178 @@ pub enum LoadOrder {
     FileNameBytes,
 }
 
-/// Mutable state a modded session uses instead of the vanilla state, so a
-/// modded session can never write vanilla saves or caches.
+/// What a writable location holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StateKind {
+    Saves,
+    Cache,
+    ShaderCache,
+    WinePrefix,
+    Config,
+    Logs,
+    /// Any other location the session writes, such as telemetry or captures.
+    Other,
+}
+
+impl StateKind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Saves => "saves",
+            Self::Cache => "cache",
+            Self::ShaderCache => "shader-cache",
+            Self::WinePrefix => "wine-prefix",
+            Self::Config => "config",
+            Self::Logs => "logs",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// What a writable path is relative to inside the session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StateAnchor {
+    /// The installation root.
+    Installation,
+    /// The session's home directory, for state a wrapper keeps outside the
+    /// installation (for example a Wine prefix or XDG config).
+    Home,
+}
+
+/// One location a session writes. A modded session gets its own
+/// launcher-owned directory bound at this location instead.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StateSlot {
+    pub kind: StateKind,
+    pub anchor: StateAnchor,
+    /// Relative to the anchor, as the vanilla session uses it.
+    pub path: String,
+}
+
+/// The reviewed answer to "does this runtime use a Wine prefix?". It must
+/// be stated either way, so a prefix can never be left shared by omission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WinePrefix {
+    /// Reviewed: the runtime runs without a Wine prefix.
+    NotUsed,
+    /// The prefix is the `WinePrefix` slot; a modded session gets its own.
+    Isolated,
+}
+
+/// Every piece of mutable state a session can write, so a modded session
+/// never writes vanilla saves, caches, Wine prefixes, configuration or logs.
+/// The reviewed modded wrapper binds a separate launcher-owned directory at
+/// each slot (see [`ModdedState::bindings`]); the vanilla locations are never
+/// mounted into a modded session.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModdedState {
-    pub save_path: String,
-    pub cache_root: String,
-    /// Save profile name used for backups of the modded state.
+    pub slots: Vec<StateSlot>,
+    pub wine_prefix: WinePrefix,
+    /// Save profile prefix for backups of modded saves; the mod profile is
+    /// appended (see [`ModdedState::backup_profile`]).
     pub profile: String,
+}
+
+/// A launcher-owned directory bound at one state slot for a modded session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StateBinding {
+    pub slot: StateSlot,
+    /// Below the authorized state root; created by the session builder.
+    pub source: PathBuf,
+}
+
+impl ModdedState {
+    /// Checks the declaration against the adapter's paths: every vanilla
+    /// state path is covered, nothing protected or nested is declared, there
+    /// is one save slot and the Wine prefix is declared either way.
+    pub fn validate(&self, adapter: &Adapter) -> Result<(), String> {
+        if !crate::storage::id(&self.profile) || self.profile == adapter.profile {
+            return Err("Modded sessions need their own save profile".into());
+        }
+        let saves = self
+            .slots
+            .iter()
+            .filter(|slot| slot.kind == StateKind::Saves)
+            .count();
+        if saves != 1 {
+            return Err("A modded state declaration needs exactly one save location".into());
+        }
+        let prefixes = self
+            .slots
+            .iter()
+            .filter(|slot| slot.kind == StateKind::WinePrefix)
+            .count();
+        match (self.wine_prefix, prefixes) {
+            (WinePrefix::NotUsed, 0) | (WinePrefix::Isolated, 1) => {}
+            _ => {
+                return Err(
+                    "The Wine prefix must be declared as one isolated location or as not used"
+                        .into(),
+                );
+            }
+        }
+        let policy = PathPolicy::of(adapter);
+        for slot in &self.slots {
+            if !safe_relative(&slot.path) {
+                return Err(format!("Unsafe modded state path: {}", slot.path));
+            }
+            if slot.anchor == StateAnchor::Installation
+                && policy.classify(&slot.path)? == PathClass::Protected
+            {
+                return Err(format!("{} is a protected path", slot.path));
+            }
+        }
+        for (index, slot) in self.slots.iter().enumerate() {
+            let nested = self.slots[index + 1..].iter().any(|other| {
+                other.anchor == slot.anchor
+                    && (Path::new(&other.path).starts_with(&slot.path)
+                        || Path::new(&slot.path).starts_with(&other.path))
+            });
+            if nested {
+                return Err(format!("{} overlaps another state location", slot.path));
+            }
+        }
+        // Every location the vanilla session writes inside the installation
+        // must be shadowed, or the modded session would share it.
+        for state in &policy.state {
+            let covered = self.slots.iter().any(|slot| {
+                slot.anchor == StateAnchor::Installation && Path::new(state).starts_with(&slot.path)
+            });
+            if !covered {
+                return Err(format!(
+                    "The modded state declaration does not cover the vanilla state path {state}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// The launcher-owned directory for each slot below `state_root`
+    /// (`<data>/mod-state/<installation>/<mod profile>`). Names depend only on
+    /// the slot order and kind, so they are stable across sessions.
+    pub fn bindings(&self, state_root: &Path) -> Vec<StateBinding> {
+        self.slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| StateBinding {
+                slot: slot.clone(),
+                source: state_root.join(format!("{index:02}-{}", slot.kind.name())),
+            })
+            .collect()
+    }
+
+    /// Save-backup profile for one mod profile: `<profile>-<mod profile>`.
+    pub fn backup_profile(&self, mod_profile: &str) -> Result<String, String> {
+        let name = format!("{}-{mod_profile}", self.profile);
+        if !crate::storage::id(mod_profile) || !crate::storage::id(&name) {
+            return Err("Invalid mod profile name".into());
+        }
+        Ok(name)
+    }
 }
 
 /// The reviewed modded launch mode.
@@ -237,32 +400,7 @@ impl ModContract {
         if modded.wrapper == adapter.wrapper || modded.wrapper_hash == adapter.wrapper_hash {
             return Err("The modded wrapper must differ from the vanilla wrapper".into());
         }
-        let state = &modded.state;
-        for path in [&state.save_path, &state.cache_root] {
-            if !safe_relative(path) {
-                return Err(format!("Unsafe modded state path: {path}"));
-            }
-        }
-        if !crate::storage::id(&state.profile) || state.profile == adapter.profile {
-            return Err("Modded sessions need their own save profile".into());
-        }
-        // Modded mutable state must be separate from vanilla state and from
-        // every protected path.
-        let policy = PathPolicy::of(adapter);
-        for path in [&state.save_path, &state.cache_root] {
-            let candidate = Path::new(path);
-            if policy
-                .state
-                .iter()
-                .any(|s| candidate.starts_with(s) || Path::new(s).starts_with(candidate))
-            {
-                return Err(format!("{path} overlaps vanilla state"));
-            }
-            if policy.classify(path)? == PathClass::Protected {
-                return Err(format!("{path} is a protected path"));
-            }
-        }
-        Ok(())
+        modded.state.validate(adapter)
     }
 }
 
@@ -273,6 +411,9 @@ pub enum ModLaunch {
     Vanilla,
     Modded {
         installation: InstallationId,
+        /// The mod profile this deployment belongs to; it selects the
+        /// separate modded state.
+        profile: String,
         /// Deployment generation directory under the launcher's mod data.
         deployment: PathBuf,
         /// `storage::tree_digest` of the deployment, recorded at deploy time.
@@ -296,22 +437,31 @@ pub struct AuthorizedModLaunch {
     pub wrapper: String,
     pub wrapper_hash: String,
     pub state: ModdedState,
+    /// `<data>/mod-state/<installation>/<mod profile>`, checked to be free
+    /// of links. Every binding source is below it.
+    pub state_root: PathBuf,
+    pub bindings: Vec<StateBinding>,
+    /// Save-backup profile for this mod profile's saves.
+    pub backup_profile: String,
 }
 
 pub const MODDED_LAUNCH_UNAVAILABLE: &str =
     "Modded sessions are not available for this runtime. Vanilla play is unaffected.";
 
 impl ModLaunch {
-    /// Checks a modded launch against the installation's mod support and the
-    /// deployment root (`<data>/mods/deploy`). Vanilla always passes.
+    /// Checks a modded launch against the installation's mod support, the
+    /// deployment root (`<data>/mods/deploy`) and the modded state root
+    /// (`<data>/mod-state`). Vanilla always passes.
     pub fn authorize(
         &self,
         installation: &InstallationId,
         support: &ModSupport,
         deploy_root: &Path,
+        state_base: &Path,
     ) -> Result<Option<AuthorizedModLaunch>, String> {
         let Self::Modded {
             installation: target,
+            profile,
             deployment,
             digest,
             consented,
@@ -340,12 +490,26 @@ impl ModLaunch {
         if &actual != digest {
             return Err("The mod deployment changed after it was prepared; deploy it again".into());
         }
+        let state = &contract.modded.state;
+        let backup_profile = state.backup_profile(profile)?;
+        // The state root may not exist yet; any part that does must be a real
+        // directory, never a link.
+        let state_root = crate::archive::resolve_below(
+            state_base,
+            &format!("{}/{profile}", installation.as_str()),
+        )?;
+        if std::fs::symlink_metadata(&state_root).is_ok_and(|m| !m.is_dir()) {
+            return Err("The modded state folder is not a directory".into());
+        }
         Ok(Some(AuthorizedModLaunch {
             source: resolved,
             mount: contract.modded.mount,
             wrapper: contract.modded.wrapper.clone(),
             wrapper_hash: contract.modded.wrapper_hash.clone(),
-            state: contract.modded.state.clone(),
+            bindings: state.bindings(&state_root),
+            state: state.clone(),
+            state_root,
+            backup_profile,
         }))
     }
 }
@@ -401,6 +565,46 @@ pub(crate) mod tests {
             .unwrap()
     }
 
+    /// Shadows every vanilla state path plus a home-anchored Wine prefix and
+    /// configuration, the way a reviewed modded wrapper would have to.
+    fn synthetic_state(adapter: &Adapter) -> ModdedState {
+        let mut slots: Vec<StateSlot> = PathPolicy::of(adapter)
+            .state
+            .into_iter()
+            .map(|path| StateSlot {
+                kind: if path == adapter.save_path {
+                    StateKind::Saves
+                } else if path == adapter.cache_root {
+                    StateKind::Cache
+                } else {
+                    StateKind::Other
+                },
+                anchor: StateAnchor::Installation,
+                path,
+            })
+            .collect();
+        slots.push(StateSlot {
+            kind: StateKind::WinePrefix,
+            anchor: StateAnchor::Home,
+            path: ".local/share/cnf/prefix".into(),
+        });
+        slots.push(StateSlot {
+            kind: StateKind::Config,
+            anchor: StateAnchor::Home,
+            path: ".config/cnf".into(),
+        });
+        slots.push(StateSlot {
+            kind: StateKind::ShaderCache,
+            anchor: StateAnchor::Home,
+            path: ".cache/cnf-shaders".into(),
+        });
+        ModdedState {
+            slots,
+            wine_prefix: WinePrefix::Isolated,
+            profile: "cnf-v124-modded".into(),
+        }
+    }
+
     /// A synthetic contract shaped like the S3 request. Not registered.
     pub(crate) fn synthetic(adapter: &Adapter) -> ModContract {
         ModContract {
@@ -417,11 +621,7 @@ pub(crate) mod tests {
                 wrapper: "cnf-eval/runtime/launch-cnf-v124-modded.sh".into(),
                 wrapper_hash: "0".repeat(64),
                 mount: SandboxMount::CnfAppMods,
-                state: ModdedState {
-                    save_path: "cnf-eval/runtime/state/data-v124-modded".into(),
-                    cache_root: "cnf-eval/runtime/state/cache-v124-modded".into(),
-                    profile: "cnf-v124-modded".into(),
-                },
+                state: synthetic_state(adapter),
             },
             requires_consent: true,
             review: "synthetic test contract".into(),
@@ -489,17 +689,66 @@ pub(crate) mod tests {
     fn contracts_must_separate_modded_state_and_keep_consent() {
         let adapter = adapter();
         assert!(synthetic(&adapter).validate(&adapter).is_ok());
-        let mut shared = synthetic(&adapter);
-        shared.modded.state.save_path = adapter.save_path.clone();
+        // Leaving any vanilla state path unshadowed would share it.
+        let mut uncovered = synthetic(&adapter);
+        uncovered
+            .modded
+            .state
+            .slots
+            .retain(|slot| slot.kind != StateKind::Cache);
         assert!(
-            shared
+            uncovered
                 .validate(&adapter)
                 .unwrap_err()
-                .contains("vanilla state")
+                .contains("does not cover")
         );
         let mut protected = synthetic(&adapter);
-        protected.modded.state.cache_root = adapter.binary.clone();
+        protected.modded.state.slots.push(StateSlot {
+            kind: StateKind::Other,
+            anchor: StateAnchor::Installation,
+            path: adapter.binary.clone(),
+        });
         assert!(protected.validate(&adapter).is_err());
+        // The Wine prefix is declared either way, never left out.
+        let mut silent = synthetic(&adapter);
+        silent
+            .modded
+            .state
+            .slots
+            .retain(|slot| slot.kind != StateKind::WinePrefix);
+        assert!(
+            silent
+                .validate(&adapter)
+                .unwrap_err()
+                .contains("Wine prefix")
+        );
+        silent.modded.state.wine_prefix = WinePrefix::NotUsed;
+        assert!(silent.validate(&adapter).is_ok());
+        let mut claimed = synthetic(&adapter);
+        claimed.modded.state.wine_prefix = WinePrefix::NotUsed;
+        assert!(claimed.validate(&adapter).is_err());
+        // Nested or escaping locations are refused.
+        let mut nested = synthetic(&adapter);
+        nested.modded.state.slots.push(StateSlot {
+            kind: StateKind::Logs,
+            anchor: StateAnchor::Home,
+            path: ".config/cnf/logs".into(),
+        });
+        assert!(nested.validate(&adapter).unwrap_err().contains("overlaps"));
+        let mut escaping = synthetic(&adapter);
+        escaping.modded.state.slots.push(StateSlot {
+            kind: StateKind::Logs,
+            anchor: StateAnchor::Home,
+            path: "../elsewhere".into(),
+        });
+        assert!(escaping.validate(&adapter).is_err());
+        let mut two_saves = synthetic(&adapter);
+        two_saves.modded.state.slots.push(StateSlot {
+            kind: StateKind::Saves,
+            anchor: StateAnchor::Home,
+            path: "saves".into(),
+        });
+        assert!(two_saves.validate(&adapter).is_err());
         let mut same_profile = synthetic(&adapter);
         same_profile.modded.state.profile = adapter.profile.clone();
         assert!(same_profile.validate(&adapter).is_err());
@@ -579,48 +828,98 @@ pub(crate) mod tests {
         let support = ModSupport::Available {
             contract: Box::new(synthetic(&adapter)),
         };
+        let state_base = temp.path().join("mod-state");
         let launch = |deployment: PathBuf, digest: &str, consented| ModLaunch::Modded {
             installation: installation.clone(),
+            profile: "default".into(),
             deployment,
             digest: digest.into(),
             consented,
         };
         assert_eq!(
-            ModLaunch::Vanilla.authorize(&installation, &ModSupport::Undeclared, &deploy_root),
+            ModLaunch::Vanilla.authorize(
+                &installation,
+                &ModSupport::Undeclared,
+                &deploy_root,
+                &state_base
+            ),
             Ok(None)
         );
         let ok = launch(generation.clone(), &digest, true)
-            .authorize(&installation, &support, &deploy_root)
+            .authorize(&installation, &support, &deploy_root, &state_base)
             .unwrap()
             .unwrap();
         assert_eq!(ok.mount.path(), "/app-cnf/mods");
-        assert_eq!(ok.state.profile, "cnf-v124-modded");
+        assert_eq!(ok.backup_profile, "cnf-v124-modded-default");
+        assert_eq!(
+            ok.state_root,
+            state_base.join(installation.as_str()).join("default")
+        );
+        // Every slot, including the Wine prefix, gets its own folder there.
+        assert_eq!(ok.bindings.len(), ok.state.slots.len());
+        assert!(
+            ok.bindings
+                .iter()
+                .all(|b| b.source.starts_with(&ok.state_root))
+        );
+        assert!(ok.bindings.iter().any(|b| {
+            b.slot.kind == StateKind::WinePrefix
+                && b.source
+                    .ends_with(format!("{:02}-wine-prefix", ok.state.slots.len() - 3))
+        }));
+        // A linked state folder or an unsafe profile name is refused.
+        std::fs::create_dir_all(state_base.join(installation.as_str())).unwrap();
+        std::os::unix::fs::symlink(
+            temp.path(),
+            state_base.join(installation.as_str()).join("default"),
+        )
+        .unwrap();
+        assert!(
+            launch(generation.clone(), &digest, true)
+                .authorize(&installation, &support, &deploy_root, &state_base)
+                .is_err()
+        );
+        std::fs::remove_file(state_base.join(installation.as_str()).join("default")).unwrap();
+        let mut unsafe_profile = launch(generation.clone(), &digest, true);
+        if let ModLaunch::Modded { profile, .. } = &mut unsafe_profile {
+            *profile = "../vanilla".into();
+        }
+        assert!(
+            unsafe_profile
+                .authorize(&installation, &support, &deploy_root, &state_base)
+                .is_err()
+        );
         assert_eq!(
             launch(generation.clone(), &digest, true)
-                .authorize(&installation, &ModSupport::Undeclared, &deploy_root)
+                .authorize(
+                    &installation,
+                    &ModSupport::Undeclared,
+                    &deploy_root,
+                    &state_base
+                )
                 .unwrap_err(),
             MODDED_LAUNCH_UNAVAILABLE
         );
         assert!(
             launch(generation.clone(), &digest, false)
-                .authorize(&installation, &support, &deploy_root)
+                .authorize(&installation, &support, &deploy_root, &state_base)
                 .is_err()
         );
         assert!(
             launch(temp.path().to_path_buf(), &digest, true)
-                .authorize(&installation, &support, &deploy_root)
+                .authorize(&installation, &support, &deploy_root, &state_base)
                 .is_err()
         );
         let other = InstallationId::derive(&adapter.id, Origin::External, Path::new("/srv/other"));
         assert!(
             launch(generation.clone(), &digest, true)
-                .authorize(&other, &support, &deploy_root)
+                .authorize(&other, &support, &deploy_root, &state_base)
                 .is_err()
         );
         std::fs::write(generation.join("example.asi"), b"tampered").unwrap();
         assert!(
             launch(generation.clone(), &digest, true)
-                .authorize(&installation, &support, &deploy_root)
+                .authorize(&installation, &support, &deploy_root, &state_base)
                 .unwrap_err()
                 .contains("changed")
         );
@@ -628,7 +927,7 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(&generation, &link).unwrap();
         assert!(
             launch(link, &digest, true)
-                .authorize(&installation, &support, &deploy_root)
+                .authorize(&installation, &support, &deploy_root, &state_base)
                 .is_err()
         );
     }

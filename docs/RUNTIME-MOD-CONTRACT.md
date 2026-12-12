@@ -126,7 +126,16 @@ running-session check:
 pub enum ModMechanism { CnfNativePlugins }
 pub enum SandboxMount { CnfAppMods }               // "/app-cnf/mods", read-only
 pub enum LoadOrder   { FileNameBytes }             // displayed, never edited
-pub struct ModdedState { save_path, cache_root, profile }   // A9
+pub enum StateKind   { Saves, Cache, ShaderCache, WinePrefix, Config, Logs, Other }
+pub enum StateAnchor { Installation, Home }
+pub struct StateSlot { kind: StateKind, anchor: StateAnchor, path: String }
+pub enum WinePrefix  { NotUsed, Isolated }        // must be stated either way
+pub struct ModdedState { slots: Vec<StateSlot>, wine_prefix: WinePrefix, profile }   // A9
+impl ModdedState {
+    pub fn validate(&self, adapter: &Adapter) -> Result<(), String>;
+    pub fn bindings(&self, state_root: &Path) -> Vec<StateBinding>;   // <root>/<NN>-<kind>
+    pub fn backup_profile(&self, mod_profile: &str) -> Result<String, String>;
+}
 pub struct ModdedLaunch { wrapper, wrapper_hash, mount: SandboxMount, state: ModdedState }
 pub struct ModContract {
     adapter_id, family, release, reviewed_wrapper_hash, mechanism, formats, architecture,
@@ -158,6 +167,32 @@ pub enum ModUnavailable { WrapperMismatch, NotReviewed, NotVerified, Invalid }
   that passes `validate`, and `ModPolicy::CURRENT.verified`. Today
   `reviewed_contracts()` is empty and `verified` is `false`, so every runtime
   is `Undeclared` (tested over the whole roster).
+
+### Modded mutable state
+
+A modded session must not write any state a vanilla session writes. The saves
+and caches are not the only such state: a Wine prefix, configuration, logs,
+shader caches and telemetry are written too. The reviewed `ModdedState`
+therefore lists every writable location as a `StateSlot`, anchored at the
+installation root or at the session's home directory.
+
+`validate` refuses a declaration that:
+- leaves any vanilla state path of the adapter (`PathPolicy::state`)
+  unshadowed;
+- declares a protected path;
+- nests two slots;
+- uses an unsafe path;
+- has other than exactly one `Saves` slot;
+- does not state the Wine prefix: `Isolated` with exactly one `WinePrefix`
+  slot, or `NotUsed` with none;
+- reuses the vanilla save profile.
+
+The launcher owns the modded state below
+`<data>/mod-state/<installation-id>/<mod-profile>/`, with one directory per
+slot (`NN-<kind>`, stable across sessions). The reviewed modded wrapper binds
+each directory at its slot inside the sandbox. The vanilla locations are never
+mounted into a modded session. Modded saves are backed up under the profile
+`<contract profile>-<mod profile>`.
 - `validate` enforces: adapter ID, family and release match; formats only `dll`/`asi`; consent required; a review
   record; a pinned, runtime-relative modded wrapper different from the vanilla
   wrapper; modded save/cache paths that are safe, overlap no vanilla state
@@ -310,16 +345,23 @@ Recommended layout: `<data>/transactions/` for the store,
 ```rust
 pub enum ModLaunch {
     Vanilla,
-    Modded { installation: InstallationId, deployment: PathBuf, digest: String, consented: bool },
+    Modded { installation: InstallationId, profile: String, deployment: PathBuf,
+             digest: String, consented: bool },
 }
 pub trait LaunchContribution {
     fn for_launch(&self, installation: &InstallationId) -> Result<ModLaunch, String>;
 }
 impl ModLaunch {
     pub fn authorize(&self, installation: &InstallationId, support: &ModSupport,
-                     deploy_root: &Path) -> Result<Option<AuthorizedModLaunch>, String>;
+                     deploy_root: &Path, state_base: &Path)    // <data>/mod-state
+        -> Result<Option<AuthorizedModLaunch>, String>;
 }
-pub struct AuthorizedModLaunch { source, mount: SandboxMount, wrapper, wrapper_hash, state: ModdedState }
+pub struct AuthorizedModLaunch {
+    source, mount: SandboxMount, wrapper, wrapper_hash, state: ModdedState,
+    state_root: PathBuf,              // <state_base>/<installation>/<profile>, no links
+    bindings: Vec<StateBinding>,      // one launcher-owned directory per slot
+    backup_profile: String,
+}
 
 pub enum InstallationChange { Activate, Repair, Relocate { executable_identical: bool }, Remove }
 pub trait InstallationEvents {
@@ -331,7 +373,9 @@ pub trait InstallationEvents {
 `authorize` returns `Ok(None)` for vanilla. A modded launch needs `Available`
 support, the same installation, consent, a deployment that resolves below
 `deploy_root` without links, and a `storage::tree_digest` equal to the
-recorded digest. Only an `AuthorizedModLaunch` may reach the session builder;
+recorded digest. The mod profile must be a safe identifier, and any existing
+part of its state root must be a real directory below `state_base`. Only an
+`AuthorizedModLaunch` may reach the session builder;
 it carries a fixed mount and the contract's modded wrapper and state, never
 free-form environment or arguments. **Wiring it into `session.rs` is S7 and
 waits for a reviewed modded wrapper (S3).**
