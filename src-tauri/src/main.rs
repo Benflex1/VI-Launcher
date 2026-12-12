@@ -33,6 +33,10 @@ mod research;
 mod runtime_profile;
 mod session;
 mod sidecar;
+// Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
+// only by tests until C02a and M02-M05 consume them.
+#[cfg_attr(not(test), allow(dead_code))]
+mod staging;
 mod storage;
 mod telemetry;
 mod tools;
