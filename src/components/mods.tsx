@@ -215,7 +215,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     .filter(({ mod }) => !inProfile.has(mod.id))
 
   return <>
-    <Header title="Mods" description={installation ? `${installation.name} ${installation.version} · ${installation.root}` : 'Organize mod packages for each runtime installation.'} actions={<>
+    <Header title="Mods" description={installation ? `${installation.name} ${installation.version}` : 'Organize mod packages for each runtime installation.'} actions={<>
       <Button variant="outline" disabled={locked || !library.length} onClick={() => void run(async () => { setIntegrity(await modsApi.verifyLibrary()) })}><RefreshCw /> Verify library</Button>
     </>} />
 
@@ -275,7 +275,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
         </Select>}
       </div>
       <div className="setting-list">
-        <Row title="Session type" description={supported
+        {(supported || profiles.selected) && <Row title="Session type" description={supported
           ? 'Choose what Play starts for this installation. Modded sessions use their own saves.'
           : 'Vanilla only: this installation cannot load mods.'}>
           <div className="segmented" role="group" aria-label="Session type">
@@ -283,7 +283,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
             {supported && profiles.profiles.map(item => <button type="button" key={item.id} aria-pressed={profiles.selected === item.id}
               disabled={locked || !item.plan.deployable} onClick={() => void edit({ action: 'select', profile: item.id })}>{item.name}</button>)}
           </div>
-        </Row>
+        </Row>}
         <Row title="New profile" description="A named set of mods for this installation.">
           <span className="actions">
             <input className="text-input" aria-label="New profile name" placeholder="Profile name" value={newProfile} onChange={event => setNewProfile(event.target.value)} />
@@ -346,7 +346,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
       </div>
       {!profile.plan.issues.length && <Empty title="No issues found" />}
       <div className="setting-list">
-        {profile.plan.issues.map((issue, index) => <Row key={`${issue.kind}-${index}`} title={issue.kind === 'capabilityUnavailable' ? 'Not available here' : issue.blocking ? 'Blocks deployment' : issue.kind === 'fileCollision' ? 'Resolved' : 'Warning'} description={issueText(issue, nameOf)}>
+        {profile.plan.issues.map((issue, index) => <Row key={`${issue.kind}-${index}`} title={issue.kind === 'capabilityUnavailable' ? 'Not available here' : issue.blocking ? (supported ? 'Blocks deployment' : 'Would block deployment') : issue.kind === 'fileCollision' ? 'Resolved' : 'Warning'} description={issueText(issue, nameOf)}>
           {issue.kind === 'fileCollision'
             ? <Select aria-label={`Winner for ${issue.path}`} value={issue.winner ?? ''} disabled={locked}
                 onChange={event => void edit({ action: 'resolve', profile: profile.id, path: issue.path, winner: event.target.value || null })}>
@@ -362,7 +362,9 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
 
     {profile && <section className="panel padded" aria-label="Load order">
       <div className="section-title"><h2><ListOrdered size={18} /> Effective load order</h2><span>{profile.plan.staged} file{profile.plan.staged === 1 ? '' : 's'} staged</span></div>
-      <p className="panel-note">The runtime loads plugins by file name and cannot be reordered. Shown for reference.</p>
+      <p className="panel-note">{supported
+        ? 'The runtime loads plugins by file name and cannot be reordered. Shown for reference.'
+        : 'This runtime does not load these mods. The order shown is by file name, for reference.'}</p>
       {!profile.plan.loadOrder.length && <Empty title="No plugins are enabled" />}
       <ol className="setting-list">
         {profile.plan.loadOrder.map((entry, index) => <li key={entry.file} className="flat-row compact">
@@ -377,7 +379,6 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
         <span className={profile.deployment ? 'good' : ''}>{profile.deployment ? `Live: ${profile.deployment.current.name}` : 'Not deployed'}</span>
       </div>
       <p className="panel-note">Mods are copied into the launcher's own folder, never into the runtime or game. Rolling back switches to the previous copy; nothing is restored over your installation.</p>
-      {!supported && <Notice>Deployment is unavailable: {installation.availability.state === 'available' ? '' : installation.availability.reason}</Notice>}
       {profile.deploymentProblem && <Notice error>{profile.deploymentProblem}</Notice>}
       <div className="setting-list">
         {profile.deployment && <>
