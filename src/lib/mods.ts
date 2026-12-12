@@ -34,6 +34,7 @@ export type PackageProblem =
   | { kind: 'rejectedFile'; path: string; class: FileClass }
   | { kind: 'notX64Plugin'; path: string; detail: string }
   | { kind: 'nestedPlugin'; path: string }
+  | { kind: 'hiddenExecutable'; path: string }
   | { kind: 'caseCollision'; paths: string[] }
   | { kind: 'invalidManifest'; problems: string[] }
   | { kind: 'noPlugins' }
