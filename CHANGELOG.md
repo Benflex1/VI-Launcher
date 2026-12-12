@@ -6,10 +6,11 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
-## [0.5.0-alpha.5] - Unreleased
+## [0.5.0-alpha.5] - 2026-12-12
 
-Security maintenance candidate on top of alpha.4. No data migration;
-publication remains owner-approved. Descriptors gain the optional
+Security maintenance pre-release on top of alpha.4. No data migration.
+Tagged at `f795f63`; the published artifacts are the attested bytes of
+release-candidate run `49009020264`, on which owner acceptance passed. Descriptors gain the optional
 `launchRoot` field, and the Runtimes page offers re-acceptance of a changed
 wrapper.
 
