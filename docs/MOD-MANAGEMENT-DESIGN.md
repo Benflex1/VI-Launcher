@@ -426,6 +426,70 @@ copy, and a modded session on it runs that copy, anchors its modded state
 there and leaves the first copy byte-identical. The synthetic Wine run binds
 the installation at a fixed sandbox path and does not cover this.
 
+### Real-runtime acceptance plan (prepared, not run)
+
+Runs jointly with the runtime lifecycle session, with the owner at the
+machine for Play, once PR #3's final candidate is verified and the runtime
+locks are free.
+
+**Prerequisites**, each reviewed on its own:
+
+1. A reviewed descriptor and pinned vanilla wrapper for the runtime under
+   test (`cnf-v124-amd` today; v1.3.1 after its reviewed descriptor, see
+   MOD-SUPPORT-RESEARCH Finding 5).
+2. The S3 modded wrapper, reviewed with the `environment` launch-root
+   contract: it reads the installation from `VI_INSTALLATION_ROOT`, does not
+   set `LARP_NO_MODS`, binds `VI_MOD_MOUNT` read-only at the larp-root `mods`
+   folder, masks the other two loader folders, binds every
+   `VI_MOD_STATE_*` slot and keeps every vanilla mount, mask and network
+   restriction.
+3. A `ModContract` for that wrapper, registered only in the acceptance
+   candidate (open decision below). `ModPolicy::CURRENT.verified` stays
+   `false` in every other build.
+4. The harmless plugin `qa/mod-e2e/real-plugin.c`, built fresh for the run
+   (KERNEL32 only; it appends one line with its PID and load path to
+   `%TEMP%\vi-test-plugin.log` and does nothing else).
+
+**Disposable state.** The launcher runs as a transient `systemd-run --user`
+service with an isolated `HOME` and `XDG_*` directories and a reflink copy of
+the runtime tree as two installations A and B. A manifest of production
+launcher data and every save profile is taken before and after and must be
+identical. No real save is opened by a modded session.
+
+**Cases and evidence:**
+
+| # | Case | Pass when |
+| --- | --- | --- |
+| 1 | Import, preview, consent, deploy on B | Preview lists `vi-test-plugin.dll` as x64 code; deploy is refused before consent; the deployment verifies afterwards. |
+| 2 | Modded Play on B | larp logs `Mod vi-test-plugin loaded` with the path below the deployment mount; the plugin's line is in B's modded prefix under `<data>/mod-state/<B>/<profile>`; B's vanilla saves and prefix and all of A are byte-identical. |
+| 3 | Vanilla Play on B right after | No loader line and no plugin line anywhere; vanilla saves are used. |
+| 4 | Switching to A | Modded is unavailable on A; B's consent and selection do not apply; deploying on A asks for consent again. |
+| 5 | Wrong installation | A wrapper with a fixed root is refused on B; nothing runs. |
+| 6 | Save ownership | The pre-session backup of modded saves uses the profile `<contract profile>-<mod profile>`, is shown with B as its owner, and cannot be restored into vanilla saves. |
+| 7 | Consent | Updating the plugin bytes, or revoking consent, refuses the next modded launch until consent is granted again. |
+| 8 | Deployment integrity | A byte changed in the live deployment refuses the launch; verify reports it; rollback restores the previous generation and the launch works again. |
+| 9 | Recovery | The launcher killed during a deployment recovers on the next start, with the previous generation live and no partial files. |
+| 10 | Relocation and Forget | Relocating B to a changed executable disables its mods and clears consent; Forget of a missing B is refused until its profiles are deleted. |
+
+Only when every case passes is `ModPolicy::CURRENT.verified` proposed for
+review, together with the registered contract.
+
+**Open decisions before the run:**
+
+- **Acceptance gating.** Cases 2, 6 and 7 need a build in which the contract
+  is available, while production modded execution must stay off. Proposed:
+  the acceptance candidate (0.8.0-dev.1, attested, not published) is the only
+  build that registers the contract. Ordinary builds keep
+  `reviewed_contracts()` empty.
+- **Modded backup owner (case 6).** Backups are given an owner only when
+  their recorded folder lies inside an installation. Modded saves live in
+  `<data>/mod-state/<installation>/…`, so their backups have no owner, and
+  two installations' modded backups would look the same on the Saves page.
+  Restore is already safe: the profile name differs from vanilla, so a
+  modded backup is refused for vanilla saves. Assigning the owner from the
+  `mod-state` path is a change to PR #3's backup ownership and has been
+  proposed there.
+
 ## Implementation status
 
 | Item | Location | Tests |
@@ -441,7 +505,7 @@ the installation at a fixed sandbox path and does not cover this.
 | `mod-profiles.json` v1 model: per-installation profiles, vanilla default, add/update/enable/remove, resolutions, detached status, explicit relocation, modded state slots, strict persistence | `mods::profiles` | 6 |
 | Conflict, dependency, incompatibility, consent, structural, folder-case, duplicate, missing-version and load-order analysis | `mods::plan` | 10 |
 | Mod service: views, preview and import, edits, consent grant and revoke, deploy, verify, rollback, undeploy, adopt and forget detached profiles, startup sweep; organize-only on unsupported installations; tampered content, changed consent, interrupted and disk-full operations; unreadable documents kept and fail closed; consent not reused after metadata or data changes | `mods::service` | 13 |
-| Synthetic Wine end-to-end acceptance (ignored by default) | `mods::service`, `qa/mod-e2e` | 1 |
+| Synthetic Wine end-to-end acceptance, and the real-acceptance plugin importing as consented x64 code (both ignored by default) | `mods::service`, `qa/mod-e2e` | 2 |
 | IPC commands (lease-held, refused during a session) and missing-path errors | `mods::commands` | 1 |
 | Installation-change subscriber: no transfer on any change, disarm on a changed executable, Forget refused while profiles or consent remain, a re-import of the same folder starts clean, a fallback installation never uses the missing one's selection | `mods::service::ModEvents`, engine tests in `main.rs` | 4 |
 | Mods page in navigation, on IPC | `src/components/mods.tsx` | 15 + 1 app test |

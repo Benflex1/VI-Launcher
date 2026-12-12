@@ -1047,6 +1047,51 @@ fn views_and_edits_use_the_page_field_names() {
     );
 }
 
+/// The plugin prepared for real-runtime acceptance, built with the command in
+/// `qa/mod-e2e/README.md`, imports as one x64 native plugin that needs code
+/// consent. This checks the library side of the acceptance run in advance.
+#[test]
+#[ignore = "needs x86_64-w64-mingw32-gcc"]
+fn the_acceptance_plugin_imports_as_x64_code_that_needs_consent() {
+    use std::process::Command;
+    let work = tempfile::tempdir().unwrap();
+    let out = work.path().join("vi-test-plugin.dll");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qa/mod-e2e/real-plugin.c");
+    let status = Command::new("x86_64-w64-mingw32-gcc")
+        .args([
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-shared",
+            "-O2",
+            "-s",
+            "-nostdlib",
+        ])
+        .args(["-Wl,--entry,DllMain", "-o"])
+        .arg(&out)
+        .arg(&source)
+        .arg("-lkernel32")
+        .status()
+        .expect("x86_64-w64-mingw32-gcc is installed");
+    assert!(status.success());
+
+    let f = fixture();
+    let targets = [target(A, true)];
+    let record = f.import(
+        "acceptance",
+        &[("vi-test-plugin.dll", &fs::read(&out).unwrap())],
+        1,
+    );
+    assert_eq!(plugins(&record), ["vi-test-plugin.dll"]);
+    assert_eq!(
+        f.service
+            .consent_request(&targets, A, &record.digest)
+            .unwrap()
+            .state,
+        ConsentState::Required
+    );
+}
+
 /// Synthetic end-to-end acceptance under Wine. A self-built harmless plugin
 /// and an independent test host (`qa/mod-e2e`) stand in for a mod and the
 /// runtime: the library imports, consents and deploys the plugins, the

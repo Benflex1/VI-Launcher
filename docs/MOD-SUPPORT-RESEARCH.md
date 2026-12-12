@@ -139,6 +139,58 @@ runtime" for VIctory adapters.
 | Trainer integration (`LARP_TRAINER=1`, Z-ROX shared page) | `docs/controls-and-input.md` §4 at v1.2.4 | **Unsupported.** Third-party trainers are native plugins with extra runtime hooks; nothing is reviewed. |
 | Game archive / loose-asset overrides (e.g. replacing `.rpf` contents) | No redirect or override path found; `.rpf` appears only in DirectStorage tests | **Unsupported (no mechanism found).** `/game` is read-only and pinned files (`requiredFiles`) are checked. |
 
+## Finding 5: the pinned v1.3.1 release (Verified, 2026-12-12)
+
+PR #3 recorded reviewed pin evidence for the immutable `larpcity/larp` v1.3.1
+release (tag commit `01a5913403c7`, Linux/Proton FULL archive
+`f290cb84…`; see [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md)).
+What that release means for a mod contract:
+
+```bash
+gh api "repos/larpcity/larp/contents/apps/larp/src/mods.rs?ref=v1.3.1" --jq .sha
+# 81bdd9461f08e53c1b0256bb6bfe59f400ef502c
+unzip -l larp-v1.3.1-linux-linux-FULL.zip   # the archive PR #3 verified
+```
+
+- **Loader:** the same three folders, the same `LARP_NO_MODS=1` switch, the
+  same per-folder byte-order sort and lower-cased name deduplication. The
+  loop moved into `load_folders`, which adds the ViceHook rule of Finding 1:
+  `.asi` files in a folder with `ViceHook.dll` wait for it and are left to it
+  once it loads (it loads them from a copy in `%TEMP%`).
+- **Archive layout:** `Larp/bin/larp.exe`, so the loader's folders are
+  `Larp/mods`, `Larp/bin/mods` and the prefix's `%LOCALAPPDATA%\larp\mods`.
+  The archive ships none of them, and no `ViceHook.dll`, `winmm.dll`,
+  OptiScaler or MFG Unlocker file.
+- **No disable by default:** upstream's `Larp/linux/run.sh` starts
+  `larp.exe` through Proton (`umu-run`) with its own prefix and does not set
+  `LARP_NO_MODS`. A reviewed vanilla wrapper for this release must set it
+  itself, as every reviewed CNF wrapper does today (Finding 2).
+- **Native code found without a mods folder** (`apps/larp/src/fgtools.rs`):
+  from v1.3.x, MFG Unlocker is picked up when nobody asked for it, from
+  `<bin>\mfg`, `<root>\mfg` or as `winmm.dll` beside `larp.exe`; and
+  OptiScaler is picked up under any of nine proxy names beside `larp.exe`
+  (`dxgi.dll`, `winmm.dll`, `version.dll`, `dbghelp.dll`, `d3d12.dll`,
+  `wininet.dll`, `winhttp.dll`, `OptiScaler.dll`, `OptiScaler.asi`). These
+  look only in the runtime tree, never in `%LOCALAPPDATA%`, so a deployment
+  bound at a `mods` folder cannot place one. They apply to vanilla sessions
+  too, so they are a runtime review item, not a mod one: the reviewed
+  wrapper keeps the folder of `larp.exe` and its parent read-only, and
+  whether an extra file placed there is detected depends on the
+  descriptor's installation check (PR #3).
+
+**Contract candidates.** A `ModContract` is accepted only for a reviewed
+descriptor with a pinned wrapper (A10), so:
+
+| Runtime | Reviewed descriptor | What the first contract still needs |
+| --- | --- | --- |
+| CNF v1.2.4-amd (`cnf-v124-amd`) | Yes, wrapper `a592fc27…` pinned | The S3 modded wrapper only. Loader blob identical to upstream; no ViceHook rule. |
+| CNF v1.3.1 (pinned archive) | No: the owner's copy runs as an imported user descriptor, which can never carry a contract | A reviewed descriptor and vanilla wrapper first (PR #3, managed installation evaluation), then S3; the contract lists `asiHosts: ["vicehook.dll"]`, and the mount may need a new `SandboxMount` variant if the wrapper keeps the `Larp/bin` layout instead of `/app-cnf`. |
+
+Either way the S3 wrapper reads the installation from `VI_INSTALLATION_ROOT`,
+binds the deployment read-only at the larp-root `mods` folder, masks the
+other two folders, runs with an isolated prefix from the modded state slots,
+and keeps every vanilla mount, mask and network restriction.
+
 ## Compatibility summary
 
 | Runtime | Mod format | Loader in source | Loader reachable under reviewed wrapper | Verdict |
@@ -146,7 +198,7 @@ runtime" for VIctory adapters.
 | CNF v1.1.6 / v1.1.7-amd | — | No | — | Unsupported |
 | CNF v1.1.8-stream | `.dll` / `.asi` | Yes | No (`LARP_NO_MODS=1`) | Possible after wrapper review |
 | CNF v1.2.3-amd / v1.2.4-amd | `.dll` / `.asi` | Yes | No (`LARP_NO_MODS=1`) | Possible after wrapper review — **recommended first contract** |
-| CNF v1.3.x (no reviewed adapter yet) | `.dll` / `.asi` + ViceHook-hosted `.asi` | Yes | No adapter | Out of scope until an adapter is reviewed |
+| CNF v1.3.x (no reviewed adapter yet) | `.dll` / `.asi` + ViceHook-hosted `.asi` | Yes | No adapter; upstream `run.sh` loads mods (Finding 5) | Possible after a reviewed descriptor and wrapper for the v1.3.1 pin |
 | VIctory-xmem (all) | — | No mechanism found | — | Unsupported |
 
 Mod-level compatibility (whether a given plugin works with a given build) is

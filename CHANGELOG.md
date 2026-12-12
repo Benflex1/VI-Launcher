@@ -60,6 +60,10 @@ Semantic Versioning once it reaches a public release.
   self-built harmless plugin in an independent test host under Wine and
   bubblewrap, and checks load order and that vanilla and modded saves, caches
   and Wine prefixes stay apart.
+- A harmless plugin for real-runtime acceptance (`qa/mod-e2e/real-plugin.c`,
+  KERNEL32 only) and a prepared acceptance plan. Mod support research now
+  covers the pinned larp v1.3.1 release and which runtime can carry the
+  first reviewed mod contract.
 - Mod imports refuse files with a data name that start like a Windows
   program.
 - An unreadable or newer `mod-profiles.json` is kept byte for byte and every

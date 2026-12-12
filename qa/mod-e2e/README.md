@@ -29,3 +29,25 @@ cargo test --locked synthetic_plugin_runs_only -- --ignored
 Requirements: `x86_64-w64-mingw32-gcc`, `wine` and `bwrap`. Binaries are built
 into a temporary directory and never committed. Everything runs on synthetic
 data, so no installation or save is touched.
+
+## Plugin for real-runtime acceptance
+
+`real-plugin.c` is the plugin for the joint real-runtime acceptance (see
+the plan in `docs/MOD-MANAGEMENT-DESIGN.md`, Acceptance (M07)). It imports
+only KERNEL32, exports nothing, hooks nothing and starts no thread. When
+loaded, it appends one line to `%TEMP%\vi-test-plugin.log`:
+
+```
+vi-test-plugin pid=<pid> path=<where it was loaded from>
+```
+
+In a modded session `%TEMP%` lies in the isolated modded Wine prefix, so the
+line shows that the plugin ran, from which deployment, and that it wrote
+only modded state. A vanilla session must never produce it.
+
+```bash
+x86_64-w64-mingw32-gcc -shared -O2 -s -nostdlib -Wl,--entry,DllMain \
+  -o vi-test-plugin.dll real-plugin.c -lkernel32
+```
+
+Build it fresh for each run; the binary is never committed.
