@@ -6,6 +6,11 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.5.0-alpha.4] - Unreleased
+
+Security maintenance candidate on top of alpha.3. No data, descriptor or UI
+changes; publication remains owner-approved.
+
 ### Security
 
 - The backend now refuses managed runtime download, activation and rollback
@@ -17,6 +22,13 @@ Semantic Versioning once it reaches a public release.
   rules as user descriptors.
 - Managed-store operations hold the operation lease, so they cannot overlap a
   session or another runtime operation.
+
+### Fixed
+
+- An accepted build of a user-supplied runtime, or an accepted update of a
+  reviewed runtime, passed the launch checks and was then refused with
+  "Runtime executable changed during preflight". The final re-hash now accepts
+  the reviewed build or the exact accepted build, and nothing else.
 
 ## [0.5.0-alpha.3] - 2026-12-12
 

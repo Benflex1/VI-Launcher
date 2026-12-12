@@ -1,4 +1,4 @@
-# Known limitations — v0.5.0-alpha.3
+# Known limitations — v0.5.0-alpha.4
 
 This is an alpha. The list below is what the build deliberately does not do, and
 which known risks remain. It is the list referenced by the
@@ -30,7 +30,8 @@ and remain open here until a beta release ships them.
 - Artifacts are unsigned. Provenance relies on GitHub OIDC build attestations
   and published SHA-256 checksums. `v0.5.0-alpha.1` and `v0.5.0-alpha.2`
   artifacts have their own published checksums; the published
-  `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow.
+  `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow, and
+  `v0.5.0-alpha.4` candidates are built and attested by the same workflow.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -57,10 +58,11 @@ and remain open here until a beta release ships them.
   lock; an old release started with a different runtime and temp directory can
   also bypass the new lock. The runtime's own legacy lock remains the last line of
   defence.
-- **beta:** `lifecycle_download` accepts the asset URL from the webview and
-  constrains extraction, but does not re-derive the asset list server-side.
-  The webview loads only bundled content; a compromised webview could still
-  request a download into the managed store.
+- `lifecycle_download` accepts the asset URL from the webview and constrains
+  extraction, but does not re-derive the asset list server-side. Since
+  `v0.5.0-alpha.4` the backend refuses every managed download, activation and
+  rollback while managed installation is disabled, so the webview can no longer
+  reach the managed store.
 - **beta:** a restore request requires an integrity digest in the backup
   metadata. Backups written by very old launchers that never recorded one cannot
   be verified and are refused rather than replacing live saves.
@@ -104,7 +106,8 @@ and remain open here until a beta release ships them.
 
 ## Data migration
 
-- Supported upgrade path: `v0.5.0-alpha.1` or `v0.5.0-alpha.2` data → `v0.5.0-alpha.3`. The
+- Supported upgrade path: `v0.5.0-alpha.1`, `v0.5.0-alpha.2` or `v0.5.0-alpha.3`
+  data → `v0.5.0-alpha.4`. alpha.4 keeps the alpha.3 dataset unchanged. The
   migration takes a byte-for-byte backup, writes a journal, rewrites known
   documents, and writes the dataset marker last.
 - Supported downgrade path: none automatic. Restore the pre-migration backup;
