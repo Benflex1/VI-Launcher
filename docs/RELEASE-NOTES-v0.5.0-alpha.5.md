@@ -1,13 +1,36 @@
 # VI Launcher v0.5.0-alpha.5
 
-**Status:** release candidate, not published. Publication requires owner
-approval after the acceptance below.
+**Release:** 2026-12-12 as a **pre-release** Linux alpha. Tagged
+`v0.5.0-alpha.5` at `f795f63`. The published artifacts are the exact bytes
+built, attested and retained by release-candidate run `49009020264`. Owner
+acceptance passed on those bytes before publication; see
+[v0.5.0-alpha.5-owner-acceptance.md](v0.5.0-alpha.5-owner-acceptance.md).
 
 This is a security maintenance release on top of `v0.5.0-alpha.4`. It fixes
 two defects found during the v0.7 runtime lifecycle owner acceptance. It has no
 data migration and adds no features. The launcher is still **import-first**:
 managed runtime installation, mod management and launcher self-update are not
 included.
+
+## Download
+
+| Artifact | Link |
+| --- | --- |
+| Portable AppImage | [vi-launcher-0.5.0-alpha.5-x86_64.AppImage](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.5/vi-launcher-0.5.0-alpha.5-x86_64.AppImage) |
+| Arch package | [vi-launcher-0.5.0_alpha.5-1-x86_64.pkg.tar.zst](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.5/vi-launcher-0.5.0_alpha.5-1-x86_64.pkg.tar.zst) |
+| Source tarball | [vi-launcher-0.5.0_alpha.5.tar.gz](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.5/vi-launcher-0.5.0_alpha.5.tar.gz) |
+| Checksums | [SHA256SUMS](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.5/SHA256SUMS) |
+
+The artifacts are unsigned. Use the GitHub build-provenance attestations and
+SHA-256 to check them:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify vi-launcher-0.5.0-alpha.5-x86_64.AppImage --repo Benflex1/VI-Launcher
+```
+
+These are the exact attested bytes from the release-candidate run. Locally
+rebuilt files are not equivalent and are not published.
 
 ## Security fixes
 
@@ -68,18 +91,24 @@ included.
 
 ## Owner acceptance
 
-Open. To be run on the CI-built AppImage in an environment isolated from
-production data and saves:
+Passed on the CI-built AppImage with real runtimes, in an environment isolated
+from production data and saves:
 
-- [ ] `gh attestation verify` and `SHA256SUMS` on all candidate artifacts.
-- [ ] alpha.4 launcher data opens unchanged.
-- [ ] Wrong-installation refusal: a reviewed layout imported from another
-      folder is refused before anything runs, and nothing starts.
-- [ ] Changed-wrapper re-acceptance: a user runtime with a changed wrapper
-      offers "Accept this build", and launches after acceptance.
-- [ ] Reviewed runtime Play/Stop from `~/Games`.
-- [ ] Locks released after Stop; no processes or scopes remain; production
-      data and saves unchanged.
+- [x] `gh attestation verify` and `SHA256SUMS` on all candidate artifacts.
+- [x] alpha.4 launcher data opens unchanged (91 files, identical hashes).
+- [x] Reviewed runtime Play/Stop from `~/Games` (CNF v1.2.3-amd), and Play/Stop
+      of a user runtime accepted under alpha.4 (CNF v1.3.0) without new
+      acceptance.
+- [x] Wrong-installation refusal: CNF v1.2.3-amd imported from a copy outside
+      `~/Games` was refused before anything ran; neither tree was written.
+- [x] Changed-wrapper re-acceptance: after the CNF v1.3.1 user runtime's
+      wrapper changed, its card offered "Accept this build"; after acceptance
+      it played and stopped in its own tree.
+- [x] Locks released after Stop; no processes or scopes remain; production
+      data and saves unchanged (417 files).
+
+The Proton discovery limitation from alpha.4 still applies: set `"proton"` in
+`host.json` if the launcher reports "No Proton installation found".
 
 ## Upgrade notes
 

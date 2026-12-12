@@ -32,8 +32,9 @@ and remain open here until a beta release ships them.
   artifacts have their own published checksums; the published
   `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow, and
   the published `v0.5.0-alpha.4` artifacts are the exact bytes attested by the
-  release-candidate workflow run for the tagged commit. `v0.5.0-alpha.5`
-  candidates are built and attested by the same workflow.
+  release-candidate workflow run for the tagged commit. The published
+  `v0.5.0-alpha.5` artifacts are likewise the exact attested bytes of their
+  release-candidate run.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
