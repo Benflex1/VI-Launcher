@@ -622,12 +622,15 @@ pub struct RuntimeLease {
 }
 
 pub fn idle_locks(app: &Path, mock: bool, rules: &ProcessRules) -> Result<RuntimeLease, String> {
-    let lock_root = if mock {
+    // Synthetic sessions and every test use a namespace under their own data
+    // directory, never the invoking user's session or launcher locks.
+    let isolated = mock || cfg!(test);
+    let lock_root = if isolated {
         app.to_path_buf()
     } else {
         runtime_dir()
     };
-    let shared = if mock {
+    let shared = if isolated {
         crate::coordination::acquire_with(&lock_root, None)
     } else {
         crate::coordination::acquire(&lock_root)
