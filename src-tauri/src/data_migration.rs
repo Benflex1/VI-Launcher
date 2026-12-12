@@ -1547,9 +1547,7 @@ mod tests {
         let (paths, profiles) = stage_dataset3_with_mod_profiles(&temp);
         let report = run(&paths).unwrap();
         assert!(report.migrated);
-        // `from` is the lowest document schema seen (sessions are schema 2),
-        // not the marker; only the target is asserted here.
-        assert_eq!(report.to, 4);
+        assert_eq!((report.from, report.to), (3, 4));
         assert_eq!(fs::read(paths.data.join(MOD_PROFILES)).unwrap(), profiles);
         let backup = report.backup.unwrap();
         assert_eq!(fs::read(backup.join("modProfiles")).unwrap(), profiles);
