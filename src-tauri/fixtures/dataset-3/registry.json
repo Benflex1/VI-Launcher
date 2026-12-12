@@ -1,0 +1,13 @@
+{
+  "version": 3,
+  "active": {
+    "cnf-v117-amd": "cnf-v117-amd.b73f159fa872b220",
+    "cnf-v124-amd": "cnf-v124-amd.6c16bfde5942615f"
+  },
+  "history": {
+    "cnf-v124-amd": [
+      "cnf-v124-amd.9875cd747b6e3b22"
+    ]
+  },
+  "futureRegistryField": true
+}

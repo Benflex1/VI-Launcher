@@ -1,0 +1,8 @@
+{
+  "schema": 2,
+  "id": "loop",
+  "name": "Loop",
+  "requires": ["loop", "example-core"],
+  "conflicts": ["example-core"],
+  "homepage": "http://example.org/insecure"
+}

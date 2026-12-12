@@ -476,7 +476,7 @@ main { position: relative; overflow: auto; }
 }
 .last-session, .system-panel, .padded, .runtime-card { padding: 22px 24px; }
 
-.launch-bar { display: grid; grid-template-columns: 1.3fr 1fr .8fr; }
+.launch-bar { display: grid; grid-template-columns: 1.3fr 1fr 1fr .8fr; }
 .launch-field { display: flex; flex-direction: column; min-width: 0; padding: 18px 22px; }
 .launch-field + .launch-field { border-left: 1px solid var(--line); }
 .launch-field label { display: block; min-width: 0; }
@@ -839,8 +839,9 @@ kbd {
    brand (shrinkable) | nav (never shrinks) | status + window controls (reserved).
    There is no JS measurement, no overflow menu and no wrapping. Labels stay
    inline across the supported range: spacing, type, padding and branding
-   collapse fluidly first, and all seven labels still fit at the 740px
-   minimum window without hiding or clipping. */
+   collapse fluidly first, and all eight labels still fit at the 740px
+   minimum window without hiding or clipping. Nav icons are dropped only
+   in the narrowest range, where the labels alone carry the navigation. */
 .topbar {
   display: flex;
   align-items: center;
@@ -864,11 +865,27 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 @media (max-width: 1439px) {
   .host-chip > div { display: none; }
   .host-chip { gap: 0; }
-  .live-chip span { display: none; }
+  .live-chip span, .update-chip span { display: none; }
   .topbar { gap: 14px; }
+}
+/* A live session or update chip needs room: the nav drops its icons first. */
+.topbar:has(.live-chip, .update-chip) nav button svg { display: none; }
+@media (max-width: 1199px) {
+  .topbar { --nav-pad: clamp(4px, .68vw, 14px); }
+}
+@media (max-width: 1099px) {
+  .update-chip b { display: none; }
 }
 @media (max-width: 1099px) {
   .brand span { display: none; }
+}
+@media (max-width: 1099px) {
+  .launch-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .launch-field:nth-child(odd) { border-left: 0; }
+  .launch-field:nth-child(n + 3) { border-top: 1px solid var(--line); }
+}
+@media (max-width: 879px) {
+  nav button svg { display: none; }
 }
 @media (max-width: 1023px) {
   .brand > div:last-child { display: none; }
@@ -989,3 +1006,28 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 .wizard-path-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .wizard-path-row .text-input { flex: 1 1 240px; min-width: 0; }
 .wizard-body code { color: var(--foreground); background: #ffffff12; padding: 1px 5px; border-radius: 5px; font-size: 11.5px; }
+
+/* Mods page (v0.8). Reuses the panel, row and segmented styles. */
+.mods-can { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin-top: 14px; }
+.mods-can li { display: flex; align-items: center; gap: 8px; color: var(--soft-text); font-size: 13px; }
+.mods-can svg { flex-shrink: 0; color: var(--teal); }
+.mods-can li:nth-child(3) svg { color: var(--gold); }
+.mods-availability .panel-note.flow { color: var(--soft-text); }
+.mods-profile .setting-row .actions, .mods-library-item .setting-row .actions { flex-wrap: wrap; justify-content: flex-end; }
+.mods-import { flex-wrap: wrap; justify-content: flex-end; }
+.mods-import .segmented { margin-top: 0; }
+.mods-import { flex: 1 1 420px; max-width: 640px; }
+.mods-import .path-field { display: flex; flex: 1 1 300px; gap: 8px; min-width: 0; }
+.mods-import .path-field .text-input { flex: 1; min-width: 0; max-width: none; }
+.mods-problems li { justify-content: flex-start; gap: 10px; color: var(--soft-text); }
+.mods-problems svg { flex-shrink: 0; color: var(--gold); }
+.mod-files { max-height: 260px; overflow: auto; }
+.mods-library-item { border-top: 1px solid var(--line); margin-top: 6px; }
+.mods-library-item > summary { display: flex; align-items: baseline; gap: 10px; padding: 14px 24px 6px; color: white; list-style: none; }
+.mods-library-item > summary::-webkit-details-marker { display: none; }
+.mods-library-item > summary span { color: var(--color-muted); font-size: 12.5px; }
+@media (max-width: 900px) {
+  .mods-can { grid-template-columns: 1fr; }
+  .mods-profile .setting-row, .mods-library-item .setting-row { flex-wrap: wrap; }
+  .mods-profile .setting-row .actions, .mods-library-item .setting-row .actions { justify-content: flex-start; }
+}

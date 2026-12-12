@@ -1,0 +1,295 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ModsPage } from './mods'
+import { modsApi, type ModsView, type PreviewView, type ProfileView, type VersionView } from '@/lib/mods'
+
+const INSTALLATION = 'cnf-v124-amd.037de6c51b5e8012'
+const OVERLAY = 'a'.repeat(64)
+const OVERLAY_2 = 'c'.repeat(64)
+const HUD = 'b'.repeat(64)
+
+const version = (digest: string, overrides: Partial<VersionView> = {}): VersionView => ({
+  digest, name: 'Overlay', version: '1.0', source: { kind: 'folder', name: 'overlay' }, importedAt: 1_765_000_000,
+  totalBytes: 4096, files: 2, plugins: ['overlay.asi'], dataFiles: 1, manifest: null, usedBy: [], deployed: false, ...overrides,
+})
+
+const profile = (overrides: Partial<ProfileView> = {}): ProfileView => ({
+  id: 'default', name: 'Default', created: 1_765_000_000, updated: 1_765_000_000,
+  mods: [
+    { id: 'overlay', digest: OVERLAY, enabled: true, name: 'Overlay', version: '1.0', consent: 'required', declaration: 'thisRelease', plugins: ['overlay.asi'], missing: false, newer: null },
+    { id: 'hud', digest: HUD, enabled: false, name: 'HUD', version: null, consent: 'changedSinceConsent', declaration: 'silent', plugins: ['hud.dll'], missing: false, newer: null },
+  ],
+  plan: {
+    issues: [
+      { kind: 'capabilityUnavailable', blocking: true },
+      { kind: 'fileCollision', path: 'shared/config.ini', mods: ['hud', 'overlay'], winner: null, blocking: true },
+    ],
+    loadOrder: [{ file: 'hud.dll', modId: 'hud' }, { file: 'overlay.asi', modId: 'overlay' }],
+    staged: 3,
+    deployable: false,
+  },
+  deployment: null,
+  deploymentProblem: null,
+  ...overrides,
+})
+
+function makeView(overrides: Partial<ModsView> = {}, supported = false): ModsView {
+  return {
+    problem: null,
+    installations: [{
+      installationId: INSTALLATION, runtimeId: 'cnf-v124-amd', name: 'CNF v1.2.4', version: '1.2.4-amd', root: '/srv/synthetic/cnf',
+      active: true, supported, profiles: 1,
+      availability: supported
+        ? { state: 'available', contract: { adapterId: 'cnf-v124-amd', release: '1.2.4-amd', asiHosts: [], requiresConsent: true } }
+        : { state: 'loaderDisabled', reason: 'This build can load .dll/.asi mods, but its reviewed launch wrapper disables them (LARP_NO_MODS=1).' },
+    }],
+    detached: [],
+    installation: INSTALLATION,
+    library: [
+      { id: 'overlay', name: 'Overlay', versions: [version(OVERLAY, { usedBy: [{ installationId: INSTALLATION, profile: 'Default', detached: false }] })] },
+      { id: 'hud', name: 'HUD', versions: [version(HUD, { name: 'HUD', version: null, plugins: ['hud.dll'], usedBy: [{ installationId: INSTALLATION, profile: 'Default', detached: false }] })] },
+    ],
+    profiles: { installationId: INSTALLATION, supported, selected: null, profiles: [profile()] },
+    ...overrides,
+  }
+}
+
+const preview: PreviewView = {
+  source: { kind: 'folder', name: 'Example Overlay' }, packageRoot: '', proposedId: 'example-overlay', idEditable: true,
+  digest: 'd'.repeat(64), totalBytes: 2048,
+  files: [{ path: 'overlay.asi', size: 1024, class: 'nativePlugin' }, { path: 'overlay/config.ini', size: 1024, class: 'data' }],
+  problems: [], manifest: null, existing: null, otherVersions: [], importable: true,
+}
+
+const run = async (action: () => Promise<void>) => { await action() }
+
+function renderPage(view: ModsView, props: { running?: boolean } = {}) {
+  const state = vi.spyOn(modsApi, 'state').mockResolvedValue(view)
+  render(<ModsPage pending={false} running={props.running ?? false} run={run} />)
+  return state
+}
+
+beforeEach(() => { vi.restoreAllMocks() })
+
+describe('Mods page on an unsupported installation', () => {
+  it('explains clearly what is and is not possible', async () => {
+    renderPage(makeView())
+    expect(await screen.findByText('Mods are switched off for this runtime')).toBeInTheDocument()
+    expect(screen.getAllByText(/LARP_NO_MODS=1/).length).toBeGreaterThan(0)
+    const can = screen.getByRole('list', { name: 'What you can do' })
+    expect(within(can).getByText(/Mods are never deployed or loaded/)).toBeInTheDocument()
+    expect(within(can).getByText('Vanilla play is unaffected')).toBeInTheDocument()
+    // Nothing but vanilla exists, so there is no session choice to show;
+    // deployment is disabled with its reason, which is stated once.
+    expect(screen.queryByRole('group', { name: 'Session type' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+    expect(screen.getByText('Needs a reviewed and verified mod contract for this runtime.')).toBeInTheDocument()
+    expect(screen.getAllByText(/LARP_NO_MODS=1/)).toHaveLength(1)
+    expect(screen.getAllByText('Organize only').length).toBeGreaterThan(0)
+    // Nothing claims that this runtime loads the mods.
+    expect(screen.getByText(/This runtime does not load these mods/)).toBeInTheDocument()
+    expect(screen.queryByText(/The runtime loads plugins/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Blocks deployment')).not.toBeInTheDocument()
+  })
+
+  it('offers a way back to vanilla if a profile is still selected', async () => {
+    const view = makeView()
+    renderPage({ ...view, profiles: { ...view.profiles!, selected: 'default' } })
+    const session = await screen.findByRole('group', { name: 'Session type' })
+    const buttons = within(session).getAllByRole('button')
+    expect(buttons.map(button => button.textContent)).toEqual(['Vanilla'])
+    expect(buttons[0]).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('still shows conflicts, compatibility and the effective load order', async () => {
+    renderPage(makeView())
+    await screen.findByText('Effective load order')
+    expect(screen.getByText(/shared\/config.ini is supplied by HUD and Overlay/)).toBeInTheDocument()
+    expect(screen.getByText(/This installation cannot load mods/)).toBeInTheDocument()
+    expect(screen.getByText('1. hud.dll')).toBeInTheDocument()
+    expect(screen.getByText('2. overlay.asi')).toBeInTheDocument()
+    expect(screen.getByText(/Declared for this release/)).toBeInTheDocument()
+    const conflicts = screen.getByRole('region', { name: 'Conflicts and compatibility' })
+    expect(within(conflicts).getByText('Organize only')).toBeInTheDocument()
+    expect(within(conflicts).queryByText('Ready')).not.toBeInTheDocument()
+  })
+
+  it('lets the user organize profiles', async () => {
+    renderPage(makeView())
+    const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
+    await userEvent.click(await screen.findByLabelText('Enable HUD'))
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'setEnabled', profile: 'default', modId: 'hud', enabled: true })
+    await userEvent.selectOptions(screen.getByLabelText('Winner for shared/config.ini'), 'overlay')
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'resolve', profile: 'default', path: 'shared/config.ini', winner: 'overlay' })
+    await userEvent.type(screen.getByLabelText('New profile name'), 'Night Run')
+    await userEvent.click(screen.getByRole('button', { name: /Create/ }))
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'createProfile', profile: 'night-run', name: 'Night Run' })
+    await userEvent.click(screen.getByRole('button', { name: 'Remove HUD from profile' }))
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'removeMod', profile: 'default', modId: 'hud' })
+  })
+
+  it('disables every change while a session runs', async () => {
+    renderPage(makeView(), { running: true })
+    expect(await screen.findByText(/A session is running/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Enable HUD')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+  })
+})
+
+describe('Import', () => {
+  it('previews a folder before importing it under the chosen id', async () => {
+    const state = renderPage(makeView())
+    const previewCall = vi.spyOn(modsApi, 'preview').mockResolvedValue(preview)
+    const importCall = vi.spyOn(modsApi, 'import').mockResolvedValue({ id: 'my-overlay', digest: preview.digest, name: 'my-overlay' })
+    await userEvent.type(await screen.findByLabelText('Mod folder'), '/srv/mods/Example Overlay')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(previewCall).toHaveBeenCalledWith('/srv/mods/Example Overlay', 'folder')
+    const panel = await screen.findByRole('region', { name: 'Import preview' })
+    expect(within(panel).getByText('overlay.asi')).toBeInTheDocument()
+    expect(within(panel).getByText(/Plugin \(runs code\)/)).toBeInTheDocument()
+    expect(within(panel).getByText(/Nothing is run/)).toBeInTheDocument()
+    const id = within(panel).getByLabelText('Mod id')
+    await userEvent.clear(id)
+    await userEvent.type(id, 'my-overlay')
+    await userEvent.click(within(panel).getByRole('button', { name: 'Import to library' }))
+    expect(importCall).toHaveBeenCalledWith('/srv/mods/Example Overlay', 'folder', preview.digest, 'my-overlay')
+    await waitFor(() => expect(state).toHaveBeenCalledTimes(2))
+    expect(screen.queryByRole('region', { name: 'Import preview' })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Mod folder')).toHaveValue('')
+  })
+
+  it('previews archives and refuses packages with problems', async () => {
+    renderPage(makeView())
+    const rejected: PreviewView = {
+      ...preview, source: { kind: 'archive', name: 'bad.zip' }, importable: false,
+      problems: [{ kind: 'rejectedFile', path: 'setup.exe', class: 'installer' }, { kind: 'notX64Plugin', path: 'old.asi', detail: 'A 32-bit DLL' }],
+    }
+    const previewCall = vi.spyOn(modsApi, 'preview').mockResolvedValue(rejected)
+    await userEvent.click(await screen.findByRole('button', { name: 'Archive' }))
+    await userEvent.type(screen.getByLabelText('Mod archive'), '/srv/mods/bad.zip')
+    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(previewCall).toHaveBeenCalledWith('/srv/mods/bad.zip', 'archive')
+    expect(await screen.findByText(/setup.exe is an installer or script/)).toBeInTheDocument()
+    expect(screen.getByText(/old.asi: A 32-bit DLL/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import to library' })).toBeDisabled()
+  })
+})
+
+describe('Execution consent', () => {
+  it('grants exactly the reviewed identity', async () => {
+    renderPage(makeView())
+    vi.spyOn(modsApi, 'consentRequest').mockResolvedValue({
+      identity: 'e'.repeat(64), state: 'required',
+      subject: { modId: 'overlay', name: 'Overlay', digest: OVERLAY, codeFiles: [{ path: 'overlay.asi', sha256: 'f'.repeat(64), machine: 0x8664 }], declared: null },
+    })
+    const grant = vi.spyOn(modsApi, 'grantConsent').mockResolvedValue(undefined)
+    await userEvent.click(await screen.findByRole('button', { name: 'Review code: Overlay' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Allow native code' })
+    expect(within(dialog).getByText('overlay.asi')).toBeInTheDocument()
+    expect(within(dialog).getByText(/x64/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/nothing runs now/)).toBeInTheDocument()
+    expect(within(dialog).getByText(/author and version are unknown/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Allow this version' }))
+    expect(grant).toHaveBeenCalledWith(INSTALLATION, OVERLAY, 'e'.repeat(64))
+  })
+
+  it('asks again after a change and can be withdrawn', async () => {
+    renderPage(makeView())
+    vi.spyOn(modsApi, 'consentRequest').mockResolvedValueOnce({
+      identity: 'e'.repeat(64), state: 'changedSinceConsent',
+      subject: { modId: 'hud', name: 'HUD', digest: HUD, codeFiles: [{ path: 'hud.dll', sha256: 'f'.repeat(64), machine: 0x8664 }], declared: null },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Changed · review again: HUD' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Allow native code' })
+    expect(within(dialog).getByText(/does not carry over/)).toBeInTheDocument()
+  })
+})
+
+describe('Deployment and recovery on a supported installation', () => {
+  const deployed = profile({
+    plan: { issues: [], loadOrder: [{ file: 'overlay.asi', modId: 'overlay' }], staged: 1, deployable: true },
+    deployment: {
+      version: 1, installation: INSTALLATION, profile: 'default',
+      current: { name: 'g000002', digest: '1'.repeat(64), mods: [{ id: 'overlay', digest: OVERLAY }], files: 1, created: 1_765_000_100 },
+      previous: { name: 'g000001', digest: '2'.repeat(64), mods: [{ id: 'overlay', digest: OVERLAY }], files: 1, created: 1_765_000_000 },
+    },
+  })
+
+  it('deploys, verifies and rolls back', async () => {
+    renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [deployed] } }, true))
+    const deploy = vi.spyOn(modsApi, 'deploy').mockResolvedValue(deployed.deployment!)
+    const verify = vi.spyOn(modsApi, 'verifyDeployment').mockResolvedValue(deployed.deployment!)
+    const rollback = vi.spyOn(modsApi, 'rollback').mockResolvedValue(deployed.deployment!)
+    expect(await screen.findByText('Mods are supported')).toBeInTheDocument()
+    expect(screen.getByText('Live: g000002')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+    expect(deploy).toHaveBeenCalledWith(INSTALLATION, 'default')
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
+    expect(verify).toHaveBeenCalledWith(INSTALLATION, 'default')
+    await userEvent.click(screen.getByRole('button', { name: 'Roll back' }))
+    expect(rollback).toHaveBeenCalledWith(INSTALLATION, 'default')
+    // The profile can be chosen for modded sessions here.
+    const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
+    await userEvent.click(screen.getByRole('button', { name: 'Default' }))
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'default' })
+  })
+
+  it('shows a damaged deployment record', async () => {
+    renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [profile({ deploymentProblem: 'The mod deployment record is inconsistent' })] } }, true))
+    expect(await screen.findByText('The mod deployment record is inconsistent')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+  })
+})
+
+describe('Library and installation changes', () => {
+  it('only uninstalls versions nothing uses, after confirmation', async () => {
+    const view = makeView()
+    view.library.push({ id: 'spare', name: 'Spare', versions: [version('9'.repeat(64), { name: 'Spare', version: '0.1' })] })
+    renderPage(view)
+    const remove = vi.spyOn(modsApi, 'removeVersion').mockResolvedValue(undefined)
+    expect(await screen.findByRole('button', { name: 'Uninstall Overlay 1.0' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Uninstall Spare 0.1' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/original folder or archive is not touched/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Uninstall' }))
+    expect(remove).toHaveBeenCalledWith('9'.repeat(64))
+  })
+
+  it('offers newer versions and reports library integrity', async () => {
+    const view = makeView()
+    view.profiles!.profiles[0].mods[0].newer = OVERLAY_2
+    view.library[0].versions.unshift(version(OVERLAY_2, { version: '2.0' }))
+    renderPage(view)
+    const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
+    vi.spyOn(modsApi, 'verifyLibrary').mockResolvedValue([{ digest: HUD, id: 'hud', problem: 'modified' }])
+    await userEvent.click(await screen.findByRole('button', { name: 'Update Overlay' }))
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'updateMod', profile: 'default', digest: OVERLAY_2 })
+    await userEvent.click(screen.getByRole('button', { name: /Verify library/ }))
+    expect(await screen.findByText(/1 library version was modified on disk: HUD/)).toBeInTheDocument()
+  })
+
+  it('keeps profiles of missing installations and moves them only on request', async () => {
+    renderPage(makeView({
+      installations: [{ ...makeView().installations[0], profiles: 0 }],
+      profiles: { installationId: INSTALLATION, supported: false, selected: null, profiles: [] },
+      detached: [{ installationId: 'cnf-v124-amd.00000000000000b0', runtimeId: 'cnf-v124-amd', profiles: ['Old'], enabledMods: 2, consents: 1 }],
+    }))
+    const adopt = vi.spyOn(modsApi, 'adopt').mockResolvedValue(2)
+    expect(await screen.findByText('Profiles of missing installations')).toBeInTheDocument()
+    expect(screen.getByText(/never deleted automatically/)).toBeInTheDocument()
+    expect(screen.getByText(/2 enabled mods · 1 code consent/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Move here' }))
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText(/Every mod in them is disabled and all code consent is cleared/)).toBeInTheDocument()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Move profiles' }))
+    expect(adopt).toHaveBeenCalledWith('cnf-v124-amd.00000000000000b0', INSTALLATION)
+  })
+
+  it('reports an unreadable profile document without hiding the library', async () => {
+    renderPage(makeView({ problem: 'mod-profiles.json is invalid', profiles: null }))
+    expect(await screen.findByText(/Mod profiles cannot be read: mod-profiles.json is invalid/)).toBeInTheDocument()
+    expect(screen.getByText('Overlay')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Profiles' })).not.toBeInTheDocument()
+  })
+})

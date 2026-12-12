@@ -1,0 +1,24 @@
+//! Mod-management domain for the v0.8 milestone (M01–M05).
+//!
+//! Still isolated from the application: nothing here is reachable from IPC,
+//! the adapter schema, the registry, sessions or the data-migration set. It
+//! holds the pure domain (validation, classification, analysis), the
+//! content-addressed library (folder and archive import), profile documents,
+//! digest-bound consent and transactional deployment generations. It builds
+//! only on the shared runtime foundation (`archive`, `staging`,
+//! `transaction`, `contract`, `mod_contract`); see
+//! `docs/RUNTIME-MOD-CONTRACT.md` and `docs/MOD-MANAGEMENT-DESIGN.md`.
+//!
+//! Nothing here loads or executes a mod. Plugin bytes are only copied, hashed
+//! and their PE header is inspected; deployments stay in launcher data and
+//! reach a session only through `ModLaunch::authorize`, which refuses while
+//! no reviewed, verified mod contract exists.
+
+pub mod commands;
+pub mod consent;
+pub mod deploy;
+pub mod domain;
+pub mod library;
+pub mod plan;
+pub mod profiles;
+pub mod service;

@@ -30,6 +30,10 @@ mod migration;
 // only by tests until C02a and M02-M05 consume them.
 #[cfg_attr(not(test), allow(dead_code))]
 mod mod_contract;
+// v0.8 mod management (docs/MOD-MANAGEMENT-DESIGN.md). Reachable only from the
+// Mods page commands; never from session start or launch.
+#[cfg_attr(not(test), allow(dead_code))]
+mod mods;
 mod native;
 mod paths;
 mod platform;
@@ -272,6 +276,9 @@ impl Engine {
             (Some(first), Some(second)) => Some(format!("{first} {second}")),
             (first, second) => first.or(second),
         };
+        // Abandoned mod imports. Never fails startup; interrupted mod
+        // deployments were handled by the shared transaction store above.
+        mods::service::ModService::new(&data).startup();
         storage::sweep_session_temp(&data);
         if mock {
             let fixture = data.join("fixture");
@@ -1118,15 +1125,16 @@ impl Engine {
         self.launch_session(kind, SessionKind::Vanilla)
     }
 
-    /// The registered modded launch contribution. Mod management registers
-    /// its deployments here; until it does there is none and every modded
-    /// launch is refused.
+    /// The registered modded launch contribution: mod management's live
+    /// deployment of the selected profile. It is asked only after the
+    /// runtime contract reports verified mod support, so every modded launch
+    /// is still refused while no runtime has one.
     fn launch_contribution(&self) -> Option<Box<dyn mod_contract::LaunchContribution + '_>> {
         #[cfg(test)]
         if let Some(contribution) = &self.contribution {
             return Some(Box::new(contribution.clone()));
         }
-        None
+        Some(Box::new(mods::service::ModService::new(&self.data)))
     }
 
     /// Authorizes a modded session for `runtime` or explains why not. The
@@ -1259,15 +1267,18 @@ impl Engine {
         })
     }
 
-    /// Subscribers to installation changes. Mod management registers its
-    /// handler here; until it does the list is empty. Every caller holds the
-    /// operation lease.
+    /// Subscribers to installation changes: mod management, which never
+    /// transfers enabled mods or consent and disarms an installation whose
+    /// relocated executable is not known to be identical. Every caller holds
+    /// the operation lease.
     fn installation_events(&self) -> Vec<Box<dyn mod_contract::InstallationEvents + '_>> {
         #[cfg(test)]
         if let Some(recorder) = &self.event_recorder {
             return vec![Box::new(recorder.clone())];
         }
-        Vec::new()
+        vec![Box::new(mods::service::ModEvents {
+            service: mods::service::ModService::new(&self.data),
+        })]
     }
 
     /// Asks every subscriber before an installation changes. A refusal stops
@@ -3947,6 +3958,21 @@ fn main() -> Result<()> {
             import_runtime,
             select_installation,
             forget_installation,
+            mods::commands::mods_state,
+            mods::commands::mods_preview,
+            mods::commands::mods_import,
+            mods::commands::mods_remove_version,
+            mods::commands::mods_verify_library,
+            mods::commands::mods_edit,
+            mods::commands::mods_consent_request,
+            mods::commands::mods_grant_consent,
+            mods::commands::mods_revoke_consent,
+            mods::commands::mods_deploy,
+            mods::commands::mods_verify_deployment,
+            mods::commands::mods_rollback,
+            mods::commands::mods_undeploy,
+            mods::commands::mods_adopt_profiles,
+            mods::commands::mods_forget_detached,
             save_settings,
             launch,
             stop,
@@ -4705,6 +4731,198 @@ mod tests {
         assert_eq!(fixture.origin, Origin::External);
     }
 
+    /// The registered contribution is mod management itself: the live
+    /// deployment of the profile selected on the Mods page, prepared through
+    /// the same service the IPC uses. A synthetic verified contract stands in
+    /// for a reviewed runtime (test only).
+    #[test]
+    fn the_registered_mod_service_contributes_the_selected_live_deployment() {
+        use mod_contract::*;
+        use mods::library::SourceKind;
+        use mods::service::{Edit, ModService};
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let external = home.join("external runtime");
+        write_import_fixture(&external, "imported-runtime", "Imported");
+        let vanilla_ran = home.join("vanilla-ran");
+        let modded_env = home.join("modded-env");
+        fs::write(
+            external.join("wrap.sh"),
+            format!("#!/bin/bash\nprintf ok > '{}'\n", vanilla_ran.display()),
+        )
+        .unwrap();
+        let modded_wrapper = format!(
+            "#!/bin/bash\nenv | grep -E '^VI_MOD_DEPLOYMENT=' > '{}'\n",
+            modded_env.display()
+        );
+        fs::write(external.join("modded.sh"), &modded_wrapper).unwrap();
+        fs::create_dir_all(external.join("saves")).unwrap();
+        fs::create_dir_all(home.join("Games")).unwrap();
+
+        let data = home.join("data");
+        let mut state = test_engine(home, data.clone(), false).unwrap();
+        let id = state.import_runtime(&external, None).unwrap();
+        state.select(id.clone()).unwrap();
+        let (runtime, digest, wrapper) = {
+            let adapter = state.adapter(&id).unwrap();
+            (
+                adapter.clone(),
+                adapters::hash_file(&adapter.path(&adapter.binary)).unwrap(),
+                adapters::hash_file(&adapter.path(&adapter.wrapper)).ok(),
+            )
+        };
+        state.registry.accept(&runtime, &digest, wrapper).unwrap();
+        state.game_directory = runtime.root.clone();
+        let installation = runtime.installation_id();
+        let contract = ModContract {
+            adapter_id: runtime.id.clone(),
+            family: runtime.family,
+            release: "1.0".into(),
+            reviewed_wrapper_hash: runtime.wrapper_hash.clone(),
+            mechanism: ModMechanism::CnfNativePlugins,
+            formats: vec!["dll".into(), "asi".into()],
+            architecture: "x64",
+            load_order: LoadOrder::FileNameBytes,
+            asi_hosts: vec![],
+            modded: ModdedLaunch {
+                wrapper: "modded.sh".into(),
+                wrapper_hash: {
+                    use sha2::Digest;
+                    format!("{:x}", sha2::Sha256::digest(modded_wrapper.as_bytes()))
+                },
+                mount: SandboxMount::CnfAppMods,
+                state: ModdedState {
+                    slots: vec![StateSlot {
+                        kind: StateKind::Saves,
+                        anchor: StateAnchor::Installation,
+                        path: "saves".into(),
+                    }],
+                    wine_prefix: WinePrefix::NotUsed,
+                    profile: "imported-modded".into(),
+                },
+            },
+            requires_consent: true,
+            review: "synthetic test contract".into(),
+        };
+
+        // Prepare a consented, deployed and selected profile through the
+        // service, as the Mods page would on a supported installation.
+        let service = ModService::new(&data);
+        let mut targets = mods::commands::targets(&state);
+        for target in &mut targets {
+            target.availability = mods::domain::Availability::Available {
+                contract: Box::new(contract.clone()),
+            };
+        }
+        let folder = home.join("mod-source");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("A-one.dll"), mods::domain::tests::x64_dll()).unwrap();
+        let cancel = cancel::CancelToken::new();
+        let preview = service
+            .preview(&folder, SourceKind::Folder, &cancel)
+            .unwrap();
+        let record = service
+            .import(
+                &folder,
+                SourceKind::Folder,
+                &preview.digest,
+                None,
+                1,
+                &cancel,
+            )
+            .unwrap();
+        let inst = installation.as_str();
+        for edit in [
+            Edit::CreateProfile {
+                profile: "default".into(),
+                name: "Default".into(),
+            },
+            Edit::AddMod {
+                profile: "default".into(),
+                digest: record.digest.clone(),
+            },
+            Edit::SetEnabled {
+                profile: "default".into(),
+                mod_id: record.id.clone(),
+                enabled: true,
+            },
+        ] {
+            service.edit(&targets, inst, edit, 2).unwrap();
+        }
+        let request = service
+            .consent_request(&targets, inst, &record.digest)
+            .unwrap();
+        service
+            .grant(&targets, inst, &record.digest, &request.identity, 3)
+            .unwrap();
+        service.deploy(&targets, inst, "default", 4).unwrap();
+
+        // Production support: refused before mod management is asked.
+        assert_eq!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .unwrap_err(),
+            MODDED_LAUNCH_UNAVAILABLE
+        );
+        state.mod_support = Some(ModSupport::Available {
+            contract: Box::new(contract),
+        });
+        // Deployed but not selected: still vanilla, so nothing to authorize.
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .unwrap_err()
+                .contains("deploy")
+        );
+        service
+            .edit(
+                &targets,
+                inst,
+                Edit::Select {
+                    profile: Some("default".into()),
+                },
+                5,
+            )
+            .unwrap();
+
+        // An unreadable profile document refuses the modded session instead
+        // of starting it without mods, and vanilla is unaffected.
+        let document = data.join(mods::profiles::DOCUMENT);
+        let good = fs::read(&document).unwrap();
+        fs::write(&document, b"{ not json").unwrap();
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .is_err()
+        );
+        assert!(!vanilla_ran.exists() && !modded_env.exists());
+        fs::write(&document, &good).unwrap();
+
+        state
+            .launch_session(LaunchKind::Play, SessionKind::Modded)
+            .expect("the selected deployment starts a modded session");
+        wait_for_session(&mut state);
+        assert!(!vanilla_ran.exists(), "the vanilla wrapper must not run");
+        let env = fs::read_to_string(&modded_env).unwrap();
+        let deployed =
+            std::path::PathBuf::from(env.trim().strip_prefix("VI_MOD_DEPLOYMENT=").unwrap());
+        assert!(deployed.starts_with(data.join("mods/deploy").join(inst).join("default")));
+        assert_eq!(
+            fs::read(deployed.join("A-one.dll")).unwrap(),
+            mods::domain::tests::x64_dll()
+        );
+        fs::remove_file(&modded_env).unwrap();
+
+        // Revoked consent is refused at launch, not only at deploy.
+        service.revoke(&targets, inst, &record.id).unwrap();
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .is_err()
+        );
+        assert!(!modded_env.exists());
+    }
+
     fn write_import_fixture(dir: &std::path::Path, id: &str, name: &str) -> Vec<u8> {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join("wrap.sh"), b"#!/bin/bash\nexit 0\n").unwrap();
@@ -5288,6 +5506,107 @@ mod tests {
             if !identical {
                 break;
             }
+        }
+    }
+
+    /// Without a test recorder the engine notifies mod management, which
+    /// keeps armed profiles after an identical relocation and disarms them
+    /// only when the executable changed. Other installations are untouched.
+    #[test]
+    fn relocation_through_the_engine_disarms_mods_only_for_a_changed_executable() {
+        use mods::profiles::{InstallationProfiles, ModProfiles, Profile, ProfileMod};
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (mut state, a, b) = two_installations(home);
+        let original = a.installation_id();
+        let digest = adapters::hash_file(&a.path(&a.binary)).unwrap();
+        state.registry.accept(&a, &digest, None).unwrap();
+        let armed = || {
+            let mut entry = InstallationProfiles::default();
+            entry.profiles.insert(
+                "default".into(),
+                Profile {
+                    name: "Default".into(),
+                    mods: vec![ProfileMod {
+                        id: "overlay".into(),
+                        digest: "a".repeat(64),
+                        enabled: true,
+                    }],
+                    resolutions: Default::default(),
+                    created: 1,
+                    updated: 1,
+                },
+            );
+            entry.consent.0.insert(
+                "c".repeat(64),
+                mods::consent::ConsentGrant {
+                    mod_id: "overlay".into(),
+                    digest: "a".repeat(64),
+                    code_files: vec!["overlay.asi".into()],
+                    granted_at: 1,
+                },
+            );
+            entry
+        };
+        let mut document = ModProfiles::default();
+        document
+            .installations
+            .insert(original.as_str().to_string(), armed());
+        document
+            .installations
+            .insert(b.installation_id().as_str().to_string(), armed());
+        let path = home.join("data").join("mod-profiles.json");
+        document.save(&path).unwrap();
+        let profiles = || ModProfiles::load(&path).unwrap();
+
+        let moved = home.join("moved-install");
+        for (bytes, identical) in [(None, true), (Some(&b"MZ other build"[..]), false)] {
+            fs::rename(&a.root, &moved).unwrap();
+            if let Some(bytes) = bytes {
+                fs::write(moved.join("game.exe"), bytes).unwrap();
+            }
+            let mut roots = state.runtime_roots.clone();
+            roots.push(moved.clone());
+            HostConfig::persist(
+                &state.config.join(crate::paths::HOST_CONFIG),
+                roots,
+                None,
+                state.execution,
+            )
+            .unwrap();
+            drop(state);
+            state = test_engine(home, home.join("data"), false).unwrap();
+            let current = state
+                .registry
+                .installations()
+                .iter()
+                .find(|runtime| runtime.root == moved)
+                .map(Runtime::installation_id)
+                .unwrap();
+            assert_eq!(
+                state.relocate_installation(&original, &current).unwrap(),
+                identical
+            );
+            let after = profiles();
+            let entry = &after.installations[original.as_str()];
+            assert_eq!(entry.profiles["default"].mods[0].enabled, identical);
+            assert_eq!(entry.consent.0.is_empty(), !identical);
+            assert_eq!(entry.profiles["default"].mods.len(), 1);
+            assert_eq!(after.installations[b.installation_id().as_str()], armed());
+            if !identical {
+                break;
+            }
+            fs::rename(&moved, &a.root).unwrap();
+            drop(state);
+            state = test_engine(home, home.join("data"), false).unwrap();
+            let back = state
+                .registry
+                .installations()
+                .iter()
+                .find(|runtime| runtime.root == a.root)
+                .map(Runtime::installation_id)
+                .unwrap();
+            state.relocate_installation(&original, &back).unwrap();
         }
     }
 

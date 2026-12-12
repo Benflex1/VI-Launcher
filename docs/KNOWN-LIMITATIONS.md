@@ -16,7 +16,18 @@ and remain open here until a beta release ships them.
   for you. No bundled runtime declares a verified native install contract, so
   upstream release entries are shown for reference and marked *Import-only*.
   (0.7: managed installs for verified layouts; not a beta requirement)
-- No mod management, load-order tooling or shader compilation UI.
+- **Mods: organize only.** The Mods page keeps a mod library, profiles,
+  conflicts, load order and code consent per installation, but no current
+  runtime has a reviewed modded launch mode (the reviewed wrappers set
+  `LARP_NO_MODS=1`), so mods are never deployed or loaded and only vanilla
+  sessions run. The Play page's Session field offers Modded only where a runtime
+  contract supports mods, which none does yet. Modded
+  execution needs a separately reviewed runtime contract, a reviewed wrapper
+  and isolation testing on that runtime. A synthetic end-to-end test exercises
+  the isolation layout under Wine, but no real runtime has been tested.
+- A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows
+  program is refused at import.
+- No shader compilation UI.
 - No launcher self-update and no remote catalogue. The beta-hardening branch adds update *notifications* only: the launcher never downloads, installs or runs an update.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope for 0.5.x.
 - Runtime and game stability is outside the launcher's control. A launcher

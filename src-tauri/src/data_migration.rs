@@ -32,7 +32,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Current dataset schema. Individual documents also carry their own version.
-pub const DATA_VERSION: u32 = 3;
+pub const DATA_VERSION: u32 = 4;
 /// Current preferences schema. Version 0 is the oldest unversioned format.
 pub const PREFERENCES_VERSION: u32 = crate::PREFERENCES_VERSION;
 
@@ -42,6 +42,8 @@ const REGISTRY: &str = "registry.json";
 const RECORDINGS: &str = "recordings.json";
 const ACTIVE_VERSIONS: &str = "active-versions.json";
 const MARKER: &str = "data-version.json";
+/// Dataset 4 (M03): mod profiles, owned by `mods::profiles`.
+const MOD_PROFILES: &str = crate::mods::profiles::DOCUMENT;
 const MIGRATIONS: &str = "migrations";
 const JOURNAL: &str = "pending.json";
 const MIGRATION_LOCK: &str = "migrations.lock";
@@ -97,7 +99,7 @@ enum Fault {
 
 /// Document inventory, backed up and journaled together. The marker is
 /// written last.
-const DOCUMENTS: [(&str, &str); 8] = [
+const DOCUMENTS: [(&str, &str); 9] = [
     ("preferences", PREFERENCES),
     ("sessions", SESSIONS),
     ("registry", REGISTRY),
@@ -105,12 +107,13 @@ const DOCUMENTS: [(&str, &str); 8] = [
     ("host", HOST_CONFIG),
     ("activeVersions", ACTIVE_VERSIONS),
     ("installations", INSTALLATIONS),
+    ("modProfiles", MOD_PROFILES),
     ("marker", MARKER),
 ];
 
 /// Documents added after the journal format was introduced. A journal from an
 /// older launcher does not list them.
-const ADDED_DOCUMENTS: [&str; 1] = ["installations"];
+const ADDED_DOCUMENTS: [&str; 2] = ["installations", "modProfiles"];
 
 /// `registry.json` as found on disk.
 #[derive(Clone, Debug)]
@@ -150,6 +153,12 @@ struct Inspected {
     host: Option<HostConfig>,
     active: Option<ActivePointers>,
     installations: Option<Installations>,
+    /// Dataset 4 adds the document and nothing older wrote it, so there is
+    /// nothing to transform. It is backed up and journaled with every other
+    /// document but never validated here: mod state must not be able to stop
+    /// the launcher (or vanilla play) from starting. The Mods page reports an
+    /// unreadable document instead.
+    mod_profiles: bool,
     marker: Option<Marker>,
 }
 
@@ -162,6 +171,7 @@ impl Inspected {
             || self.host.is_some()
             || self.active.is_some()
             || self.installations.is_some()
+            || self.mod_profiles
     }
 
     fn lowest_version(&self, marker: u32) -> u32 {
@@ -358,6 +368,13 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
         Err(error) => return Err(unsafe_document(&installations_path, error)),
     };
 
+    let mod_profiles_path = paths.data.join(MOD_PROFILES);
+    let mod_profiles = match fs::symlink_metadata(&mod_profiles_path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(unsafe_document(&mod_profiles_path, error)),
+    };
+
     Ok(Inspected {
         preferences,
         preference_version,
@@ -367,6 +384,7 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
         host,
         active,
         installations,
+        mod_profiles,
         marker: read_marker(&paths.data)?,
     })
 }
@@ -1374,7 +1392,7 @@ mod tests {
 
         let report = run(&paths).unwrap();
         assert!(report.migrated);
-        assert_eq!((report.from, report.to), (2, 3));
+        assert_eq!((report.from, report.to), (2, 4));
         assert!(report.files.contains(&"installations"));
         assert!(report.files.contains(&"registry"));
 
@@ -1469,7 +1487,10 @@ mod tests {
         storage::private_dir(&paths.data.join(MIGRATIONS)).unwrap();
         storage::private_dir(&backup).unwrap();
         let mut files = BTreeMap::new();
-        for (key, _) in DOCUMENTS.iter().filter(|(key, _)| *key != "installations") {
+        for (key, _) in DOCUMENTS
+            .iter()
+            .filter(|(key, _)| !ADDED_DOCUMENTS.contains(key))
+        {
             let source = document_path(&paths, key).unwrap();
             let existed = source.is_file();
             if existed {
@@ -1492,6 +1513,225 @@ mod tests {
         fs::write(paths.data.join(PREFERENCES), b"{\"partial\": true}").unwrap();
         recover_pending(&paths).unwrap();
         assert_eq!(snapshot(&paths), original);
+    }
+
+    /// A dataset-3 data directory as the lifecycle release leaves it, with a
+    /// valid mod-profiles document present.
+    fn stage_dataset3_with_mod_profiles(temp: &tempfile::TempDir) -> (AppPaths, Vec<u8>) {
+        let (paths, _) = stage_alpha3(temp);
+        run(&paths).unwrap();
+        let mut marker: Value = storage::json(&paths.data.join(MARKER)).unwrap();
+        marker["version"] = json!(3);
+        storage::write_json(&paths.data.join(MARKER), &marker).unwrap();
+        let installation =
+            crate::installations::Installations::load(&paths.data.join(INSTALLATIONS))
+                .unwrap()
+                .records
+                .into_keys()
+                .next()
+                .unwrap();
+        let mut profiles = crate::mods::profiles::ModProfiles::default();
+        profiles
+            .create_profile(installation.as_str(), "default", "Default", 1)
+            .unwrap();
+        profiles.save(&paths.data.join(MOD_PROFILES)).unwrap();
+        let bytes = fs::read(paths.data.join(MOD_PROFILES)).unwrap();
+        (paths, bytes)
+    }
+
+    #[test]
+    fn dataset_3_moves_to_4_and_keeps_mod_profiles_byte_for_byte() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, profiles) = stage_dataset3_with_mod_profiles(&temp);
+        let report = run(&paths).unwrap();
+        assert!(report.migrated);
+        assert_eq!((report.from, report.to), (3, 4));
+        assert_eq!(fs::read(paths.data.join(MOD_PROFILES)).unwrap(), profiles);
+        let backup = report.backup.unwrap();
+        assert_eq!(fs::read(backup.join("modProfiles")).unwrap(), profiles);
+        let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
+        assert_eq!(marker.version, 4);
+        // Already current: nothing more happens.
+        assert!(!run(&paths).unwrap().migrated);
+    }
+
+    #[test]
+    fn an_interrupted_dataset_4_migration_restores_mod_profiles() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, profiles) = stage_dataset3_with_mod_profiles(&temp);
+        let original = snapshot(&paths);
+        assert!(run_with(&paths, Some(Fault::AfterBackup)).is_err());
+        // A partial write of the profiles document is undone by recovery.
+        fs::write(paths.data.join(MOD_PROFILES), b"{").unwrap();
+        recover_pending(&paths).unwrap();
+        assert_eq!(snapshot(&paths), original);
+        assert!(run_with(&paths, Some(Fault::AfterMarker)).is_err());
+        let report = run(&paths).unwrap();
+        assert!(report.recovered);
+        assert_eq!(fs::read(paths.data.join(MOD_PROFILES)).unwrap(), profiles);
+    }
+
+    const DATASET3: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/dataset-3");
+    /// The placeholder data directory the dataset-3 fixture was written for.
+    const DATASET3_DATA: &str = "/home/example/.local/share/vi-launcher";
+    const DATASET3_FILES: [&str; 6] = [
+        "preferences.json",
+        "sessions.json",
+        "registry.json",
+        "active-versions.json",
+        "installations.json",
+        "data-version.json",
+    ];
+
+    /// Regenerates `fixtures/dataset-3/` from the alpha.3 fixture with the
+    /// dataset-3 migration (the PR #3 release shape), with the temporary data
+    /// directory replaced by a placeholder. Run explicitly:
+    /// `cargo test generate_dataset_3_fixture -- --ignored`.
+    #[test]
+    #[ignore = "regenerates a checked-in fixture"]
+    fn generate_dataset_3_fixture() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, _) = stage_alpha3(&temp);
+        run(&paths).unwrap();
+        let mut marker: Value = storage::json(&paths.data.join(MARKER)).unwrap();
+        marker["version"] = json!(3);
+        storage::write_json(&paths.data.join(MARKER), &marker).unwrap();
+        let out = Path::new(DATASET3);
+        fs::create_dir_all(out).unwrap();
+        let data = paths.data.display().to_string();
+        for name in DATASET3_FILES {
+            let text = fs::read_to_string(paths.data.join(name)).unwrap();
+            fs::write(out.join(name), text.replace(&data, DATASET3_DATA)).unwrap();
+        }
+        fs::copy(paths.config.join(HOST_CONFIG), out.join("host.json")).unwrap();
+    }
+
+    fn stage_dataset3(temp: &tempfile::TempDir) -> AppPaths {
+        let paths = paths(temp);
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        for name in DATASET3_FILES {
+            fs::copy(Path::new(DATASET3).join(name), paths.data.join(name)).unwrap();
+        }
+        fs::copy(
+            Path::new(DATASET3).join("host.json"),
+            paths.config.join(HOST_CONFIG),
+        )
+        .unwrap();
+        paths
+    }
+
+    /// Document JSON without timestamps written at migration time, with the
+    /// data directory replaced by the fixture placeholder and installation
+    /// identifiers (derived from the data directory for managed installs)
+    /// replaced by `runtime@root`.
+    fn normalized(path: &Path, data: &Path) -> Value {
+        fn strip(value: &mut Value) {
+            match value {
+                Value::Object(map) => {
+                    map.remove("created");
+                    map.remove("updated");
+                    map.values_mut().for_each(strip);
+                }
+                Value::Array(items) => items.iter_mut().for_each(strip),
+                _ => {}
+            }
+        }
+        let placeholder = |text: String| text.replace(&data.display().to_string(), DATASET3_DATA);
+        let records: Value = serde_json::from_str(&placeholder(
+            fs::read_to_string(path.with_file_name("installations.json")).unwrap(),
+        ))
+        .unwrap();
+        let mut text = placeholder(fs::read_to_string(path).unwrap());
+        for (id, record) in records["records"].as_object().unwrap() {
+            let stable = format!(
+                "{}@{}",
+                record["runtimeId"].as_str().unwrap(),
+                record["root"].as_str().unwrap()
+            );
+            text = text.replace(id.as_str(), &stable);
+        }
+        let mut value: Value = serde_json::from_str(&text).unwrap();
+        strip(&mut value);
+        value
+    }
+
+    #[test]
+    fn the_dataset_3_release_upgrades_directly_to_4() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = stage_dataset3(&temp);
+        let before = snapshot(&paths);
+        let report = run(&paths).unwrap();
+        assert!(report.migrated);
+        assert_eq!((report.from, report.to), (3, 4));
+        // Only the marker changes; every dataset-3 document is kept byte for
+        // byte, and no mod document is created.
+        for ((key, old), (_, new)) in before.iter().zip(snapshot(&paths)) {
+            if *key != "marker" {
+                assert_eq!(old, &new, "{key}");
+            }
+        }
+        assert!(!paths.data.join(MOD_PROFILES).exists());
+        let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
+        assert_eq!(marker.version, 4);
+        RegistryState::load(&paths.data.join(REGISTRY)).unwrap();
+        Installations::load(&paths.data.join(INSTALLATIONS)).unwrap();
+        assert!(!run(&paths).unwrap().migrated);
+    }
+
+    #[test]
+    fn dataset_2_to_3_to_4_matches_the_direct_upgrade() {
+        // 2 -> 4 in one run produces the dataset-3 release documents.
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, _) = stage_alpha3(&temp);
+        let report = run(&paths).unwrap();
+        assert_eq!((report.from, report.to), (2, 4));
+        for name in DATASET3_FILES
+            .iter()
+            .filter(|name| **name != "data-version.json")
+        {
+            assert_eq!(
+                normalized(&paths.data.join(name), &paths.data),
+                normalized(&Path::new(DATASET3).join(name), Path::new(DATASET3_DATA)),
+                "{name}"
+            );
+        }
+        // 2 -> 3 (the release) and then 3 -> 4 ends in the same documents.
+        let stepwise = tempfile::tempdir().unwrap();
+        let stepwise = stage_dataset3(&stepwise);
+        assert_eq!(run(&stepwise).unwrap().to, 4);
+        for name in DATASET3_FILES
+            .iter()
+            .filter(|name| **name != "data-version.json")
+        {
+            assert_eq!(
+                normalized(&paths.data.join(name), &paths.data),
+                normalized(&stepwise.data.join(name), Path::new(DATASET3_DATA)),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn newer_or_malformed_mod_profiles_never_block_migration_or_startup() {
+        for document in [
+            br#"{"version": 9, "installations": {}}"#.as_slice(),
+            br#"{"version": 1, "installations": {"not an id": {}}}"#.as_slice(),
+            b"[]".as_slice(),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let (paths, _) = stage_dataset3_with_mod_profiles(&temp);
+            fs::write(paths.data.join(MOD_PROFILES), document).unwrap();
+            let report = run(&paths).unwrap();
+            assert_eq!(report.to, 4);
+            // Kept byte for byte and in the backup; only the Mods page reports it.
+            assert_eq!(fs::read(paths.data.join(MOD_PROFILES)).unwrap(), document);
+            let backup = report.backup.unwrap();
+            assert_eq!(fs::read(backup.join("modProfiles")).unwrap(), document);
+            assert!(
+                crate::mods::profiles::ModProfiles::load(&paths.data.join(MOD_PROFILES)).is_err()
+            );
+        }
     }
 
     #[test]
@@ -1528,7 +1768,12 @@ mod tests {
             ACTIVE_VERSIONS_VERSION,
             crate::lifecycle::ACTIVE_VERSIONS_VERSION
         );
-        assert_eq!(DATA_VERSION, 3);
+        assert_eq!(DATA_VERSION, 4);
+        assert_eq!(
+            crate::mods::profiles::MOD_PROFILES_VERSION,
+            1,
+            "mod-profiles.json schema changes need a dataset migration"
+        );
         assert_eq!(
             crate::installations::INSTALLATIONS_VERSION,
             1,
