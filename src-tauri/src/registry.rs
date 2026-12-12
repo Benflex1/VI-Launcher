@@ -618,12 +618,34 @@ impl Registry {
     }
 
     pub fn save(&self) -> Result<(), String> {
+        self.write_state(&self.state)
+    }
+
+    fn write_state(&self, state: &RegistryState) -> Result<(), String> {
         let parent = self
             .state_path
             .parent()
             .ok_or("Registry path has no parent directory")?;
         storage::private_dir(parent).map_err(|error| error.to_string())?;
-        storage::write_json(&self.state_path, &self.state).map_err(|error| error.to_string())
+        storage::write_json(&self.state_path, state).map_err(|error| error.to_string())
+    }
+
+    /// Writes a change to both the selection and the records. The selection
+    /// is written first: an interruption between the two writes leaves a
+    /// record that nothing selects, which the user can act on again, never a
+    /// selection that names a removed record. Memory follows each write that
+    /// succeeded, so it always matches the files.
+    fn commit(
+        &mut self,
+        state: RegistryState,
+        mut records: crate::installations::Installations,
+    ) -> Result<(), String> {
+        self.write_state(&state)?;
+        self.state = state;
+        records.save(&self.records_path())?;
+        self.records = records;
+        self.dirty = false;
+        Ok(())
     }
 
     /// Makes an installation active and remembers the previous one for
@@ -736,7 +758,8 @@ impl Registry {
             .iter()
             .map(Runtime::installation_id)
             .collect();
-        let relocation = self.records.relocate(
+        let mut records = self.records.clone();
+        let relocation = records.relocate(
             detached,
             current,
             &attached,
@@ -744,16 +767,14 @@ impl Registry {
             Some(&reviewed),
         )?;
         // Selections that named the temporary record now name the original.
-        if self.state.active.get(&runtime_id) == Some(current) {
-            self.state
-                .active
-                .insert(runtime_id.clone(), detached.clone());
+        let mut state = self.state.clone();
+        if state.active.get(&runtime_id) == Some(current) {
+            state.active.insert(runtime_id.clone(), detached.clone());
         }
-        if let Some(history) = self.state.history.get_mut(&runtime_id) {
+        if let Some(history) = state.history.get_mut(&runtime_id) {
             history.retain(|item| item != current);
         }
-        self.save_records()?;
-        self.save()?;
+        self.commit(state, records)?;
         for runtime in &mut self.installations {
             if runtime.installation.as_ref() == Some(current) {
                 runtime.installation = Some(detached.clone());
@@ -772,23 +793,27 @@ impl Registry {
         if self.find(id).is_some() {
             return Err("Only a missing installation can be forgotten".into());
         }
-        let record = self
-            .records
+        let mut records = self.records.clone();
+        let record = records
             .records
             .remove(id)
             .ok_or("That installation is not recorded")?;
-        self.records.unassigned.backups.extend(record.backups);
-        self.state.active.retain(|_, active| active != id);
-        for history in self.state.history.values_mut() {
+        records.unassigned.backups.extend(record.backups);
+        let mut state = self.state.clone();
+        state.active.retain(|_, active| active != id);
+        for history in state.history.values_mut() {
             history.retain(|item| item != id);
         }
-        self.save_records()?;
-        self.save()
+        self.commit(state, records)
     }
 
     /// Removes the selection, rollback history and executable acceptance of
     /// a runtime's installations. Runtime files are never touched, whether
     /// the installation is external or managed, and records are kept.
+    ///
+    /// Records are written first so that an interruption never leaves an
+    /// acceptance the user revoked. No record is removed, so the selection
+    /// cannot name a missing one.
     pub fn forget(&mut self, id: &str) -> Result<(), String> {
         self.state.active.remove(id);
         self.state.history.remove(id);

@@ -5417,6 +5417,65 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_forget_or_relocation_can_be_repeated() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (mut state, _a, b) = two_installations(home);
+        state.select_installation("multi-runtime", &b.root).unwrap();
+        drop(state);
+        let moved = home.join("moved-away");
+        fs::rename(&b.root, &moved).unwrap();
+        let registry = home.join("data/registry.json");
+        // Makes the next registry.json write fail, as a crash would.
+        let block = || {
+            let saved = fs::read(&registry).unwrap();
+            fs::remove_file(&registry).unwrap();
+            fs::create_dir_all(registry.join("blocked")).unwrap();
+            saved
+        };
+        let unblock = |saved: Vec<u8>| {
+            fs::remove_dir_all(&registry).unwrap();
+            fs::write(&registry, saved).unwrap();
+        };
+        let b_id = b.installation_id();
+
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let saved = block();
+        assert!(state.forget_installation(&b_id).is_err());
+        unblock(saved);
+        drop(state);
+        // The record was not dropped behind the selection's back, so the
+        // missing installation is still offered and Forget can be repeated.
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        assert_eq!(state.registry.detached().len(), 1);
+        assert_eq!(state.registry.missing_active().len(), 1);
+
+        // The same holds for relocation.
+        let refresh_at = |state: &mut Engine| {
+            state.import_runtime(&moved, None).unwrap();
+            state
+                .registry
+                .installations()
+                .iter()
+                .find(|runtime| runtime.root == moved)
+                .map(Runtime::installation_id)
+                .unwrap()
+        };
+        let current = refresh_at(&mut state);
+        let saved = block();
+        assert!(state.relocate_installation(&b_id, &current).is_err());
+        unblock(saved);
+        drop(state);
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        assert_eq!(state.registry.detached().len(), 1);
+        let current = refresh_at(&mut state);
+        state.relocate_installation(&b_id, &current).unwrap();
+        assert!(state.registry.detached().is_empty());
+        assert_eq!(state.adapter("multi-runtime").unwrap().root, moved);
+        state.forget_installation(&b_id).unwrap_err();
+    }
+
+    #[test]
     fn a_missing_selected_installation_is_reported_not_silently_replaced() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
