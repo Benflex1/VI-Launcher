@@ -979,8 +979,9 @@ mod tests {
                     .is_err()
             );
         }
-        // Folders that differ only in case pass the extractor (they are
-        // distinct names) but the package scan blocks them.
+        // Folders that differ only in case are refused by the shared
+        // extractor; the package scan blocks them too (defence in depth,
+        // covered for folders in `mods::domain`).
         let folders = archive_file(
             downloads.path(),
             "nested-case.zip",
@@ -990,20 +991,13 @@ mod tests {
                 ("data/b.ini", Some(b"b")),
             ]),
         );
-        let preview = library.preview_archive(&folders, &cancel).unwrap();
-        assert!(!preview.importable());
+        let error = library.preview_archive(&folders, &cancel).unwrap_err();
+        assert!(error.contains("same folder"), "{error}");
         assert!(
-            preview
-                .scan
-                .problems
-                .contains(&PackageProblem::CaseCollision {
-                    paths: vec!["Data/".into(), "data/".into()]
-                })
+            library
+                .import_archive(&folders, &"0".repeat(64), None, 1, &cancel)
+                .is_err()
         );
-        let error = library
-            .import_archive(&folders, &preview.scan.digest, None, 1, &cancel)
-            .unwrap_err();
-        assert!(error.contains("differ only in letter case"), "{error}");
 
         // A folder is not an archive, even with an archive name.
         let fake = downloads.path().join("folder.zip");
