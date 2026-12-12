@@ -31,7 +31,8 @@ and remain open here until a beta release ships them.
   and published SHA-256 checksums. `v0.5.0-alpha.1` and `v0.5.0-alpha.2`
   artifacts have their own published checksums; the published
   `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow, and
-  `v0.5.0-alpha.4` candidates are built and attested by the same workflow.
+  the published `v0.5.0-alpha.4` artifacts are the exact bytes attested by the
+  release-candidate workflow run for the tagged commit.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -92,6 +93,14 @@ and remain open here until a beta release ships them.
 - GPU enumeration, cgroup, ntsync, Bubblewrap, systemd and Proton detection are
   read-only probes. A missing optional tool is reported as unavailable and does
   not block Standard execution.
+- Proton detection searches `steamapps/compatibilitytools.d` and
+  `steamapps/common` below `~/.steam/steam`, `~/.local/share/Steam` and
+  `/usr/share/steam`. It misses `<steam>/compatibilitytools.d`, where Steam
+  and ProtonUp-Qt install custom builds such as GE-Proton, and
+  `/usr/share/steam/compatibilitytools.d`, where distributions install
+  packages such as `proton-cachyos`. A runtime that requires Proton is then
+  refused with "No Proton installation found". Set `"proton"` in `host.json`
+  to the tool's folder until discovery is fixed.
 - The capture-session path exists in the backend but no bundled descriptor
   declares `captureDriver`/`captureOutput`, so capture sessions are currently
   unavailable for shipped runtimes.
