@@ -10,8 +10,8 @@ function playPage(overrides: {
   setup?: ReturnType<typeof makeSetup>
   runtime?: typeof runtime
   status?: ReturnType<typeof makeStatus>
-  onPlay?: () => void
-  onDiagnosticPlay?: () => void
+  onPlay?: (session: 'vanilla' | 'modded') => void
+  onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
   onStop?: () => void
 } = {}) {
   const setup = overrides.setup ?? makeSetup()
@@ -146,5 +146,55 @@ describe('Play page session type', () => {
     await waitFor(() => expect(modsApi.state).toHaveBeenCalled())
     expect(screen.getByText('No mods are loaded')).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Session' })).toHaveValue('vanilla')
+  })
+
+  const available = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {} } } } }
+  const profile = (deployed: boolean, deployable = true) => ({
+    ...view('night'),
+    profiles: {
+      installationId, supported: true, selected: 'night',
+      profiles: [{
+        id: 'night', name: 'Night', mods: [], deploymentProblem: null,
+        plan: { issues: [], loadOrder: [], staged: 1, deployable },
+        deployment: deployed ? { version: 1, installation: installationId, profile: 'night', current: { name: 'g000001', digest: 'a'.repeat(64), mods: [], files: 1, created: 1 }, previous: null } : null,
+      } as unknown as ProfileView],
+    },
+  })
+
+  it('starts a modded session only when the runtime supports mods and the selected profile is deployed', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    vi.spyOn(modsApi, 'state').mockResolvedValue(profile(true))
+    const onPlay = vi.fn()
+    const onDiagnosticPlay = vi.fn()
+    render(playPage({ setup: setup(), runtime: available, onPlay, onDiagnosticPlay }))
+
+    const modded = await screen.findByRole('option', { name: 'Modded · Night' })
+    await waitFor(() => expect(modded).toBeEnabled())
+    const session = screen.getByRole('combobox', { name: 'Session' })
+    expect(session).toHaveValue('vanilla')
+    await userEvent.click(await screen.findByRole('button', { name: /^Play$/ }))
+    expect(onPlay).toHaveBeenLastCalledWith('vanilla')
+
+    await userEvent.selectOptions(session, 'modded')
+    expect(screen.getByText('Night uses its own saves')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Play$/ }))
+    expect(onPlay).toHaveBeenLastCalledWith('modded')
+    await userEvent.click(screen.getByRole('button', { name: /Diagnostic Play/ }))
+    expect(onDiagnosticPlay).toHaveBeenLastCalledWith('modded')
+  })
+
+  it.each([
+    ['an undeployed profile', profile(false), 'Deploy Night on the Mods page'],
+    ['a profile with blocking issues', profile(true, false), 'Deploy Night on the Mods page'],
+    ['no selected profile', view(null), 'Choose a mod profile on the Mods page'],
+  ])('keeps Modded disabled for %s', async (_, state, hint) => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    vi.spyOn(modsApi, 'state').mockResolvedValue(state)
+    const onPlay = vi.fn()
+    render(playPage({ setup: setup(), runtime: available, onPlay }))
+    expect(await screen.findByText(hint)).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: /^Modded/ })).toBeDisabled()
+    await userEvent.click(await screen.findByRole('button', { name: /^Play$/ }))
+    expect(onPlay).toHaveBeenLastCalledWith('vanilla')
   })
 })
