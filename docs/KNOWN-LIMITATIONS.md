@@ -1,4 +1,4 @@
-# Known limitations — v0.5.0-alpha.3
+# Known limitations — v0.5.0-alpha.4
 
 This is an alpha. The list below is what the build deliberately does not do, and
 which known risks remain. It is the list referenced by the
@@ -30,7 +30,8 @@ and remain open here until a beta release ships them.
 - Artifacts are unsigned. Provenance relies on GitHub OIDC build attestations
   and published SHA-256 checksums. `v0.5.0-alpha.1` and `v0.5.0-alpha.2`
   artifacts have their own published checksums; the published
-  `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow.
+  `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow, and
+  `v0.5.0-alpha.4` candidates are built and attested by the same workflow.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -59,12 +60,12 @@ and remain open here until a beta release ships them.
   defence.
 - **beta:** `lifecycle_download` accepts the asset URL from the webview and
   constrains extraction, but does not re-derive the asset list server-side.
-  The webview loads only bundled content. On the `feat/runtime-lifecycle`
-  branch the backend refuses every managed download, activation and rollback,
-  whatever the webview requests, until an authorized install contract is
-  verified (see [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md)).
-  Managed repair downloads the exact recorded asset again; archives are not
-  kept for offline repair.
+  The webview loads only bundled content. Since `v0.5.0-alpha.4` the backend
+  refuses every managed download, activation and rollback, whatever the
+  webview requests, until an authorized install contract is verified (see
+  [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md)). Managed repair
+  downloads the exact recorded asset again; archives are not kept for offline
+  repair.
 - **0.7:** legacy executable acceptance that cannot be tied to exactly one
   installation stays unassigned after the dataset-3 upgrade, so a runtime with
   several installations asks for acceptance again. Save backups made by
@@ -118,9 +119,13 @@ and remain open here until a beta release ships them.
 
 ## Data migration
 
-- Supported upgrade path: `v0.5.0-alpha.1` or `v0.5.0-alpha.2` data → `v0.5.0-alpha.3`. The
+- Supported upgrade path: `v0.5.0-alpha.1`, `v0.5.0-alpha.2` or `v0.5.0-alpha.3`
+  data → `v0.5.0-alpha.4`. alpha.4 keeps the alpha.3 dataset unchanged. The
   migration takes a byte-for-byte backup, writes a journal, rewrites known
   documents, and writes the dataset marker last.
+- **0.7 development (`feat/runtime-lifecycle`):** alpha.4 data (dataset 2) is
+  upgraded to dataset 3 (installation records); see
+  [DATA-MIGRATION.md](DATA-MIGRATION.md#dataset-3-installation-records).
 - Supported downgrade path: none automatic. Restore the pre-migration backup;
   older builds refuse newer data without changing it.
 - Malformed and newer-schema documents stop startup, name the file and are left

@@ -61,9 +61,6 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
-- An accepted build passed the launch checks and was then refused with
-  "Runtime executable changed during preflight". The final re-hash now accepts
-  the reviewed build or the exact accepted build, and nothing else.
 - Backups taken before an installation was relocated can be restored into it
   at its new folder. Previously the restore was refused because the backup
   recorded the old path.
@@ -74,17 +71,29 @@ Semantic Versioning once it reaches a public release.
 - Relocating the last missing installation no longer hides the confirmation
   message.
 
+## [0.5.0-alpha.4] - Unreleased
+
+Security maintenance candidate on top of alpha.3. No data, descriptor or UI
+changes; publication remains owner-approved.
+
 ### Security
 
-- Managed runtime download, activation and rollback are refused by the backend
-  until an authorized install contract is verified; previously only the UI hid
-  them.
-- A prepared native installation can no longer bypass the reviewed wrapper,
-  executable pin and acceptance checks at launch.
+- The backend now refuses managed runtime download, activation and rollback
+  while managed installation is disabled. Previously only the UI hid these
+  actions.
+- A prepared native installation can no longer launch without the reviewed
+  wrapper, executable pin and acceptance checks.
 - Manifests in the managed runtime store obey the same path and environment
   rules as user descriptors.
 - Managed-store operations hold the operation lease, so they cannot overlap a
   session or another runtime operation.
+
+### Fixed
+
+- An accepted build of a user-supplied runtime, or an accepted update of a
+  reviewed runtime, passed the launch checks and was then refused with
+  "Runtime executable changed during preflight". The final re-hash now accepts
+  the reviewed build or the exact accepted build, and nothing else.
 
 ## [0.5.0-alpha.3] - 2026-12-12
 
