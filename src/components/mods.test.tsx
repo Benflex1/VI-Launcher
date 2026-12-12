@@ -80,12 +80,26 @@ describe('Mods page on an unsupported installation', () => {
     const can = screen.getByRole('list', { name: 'What you can do' })
     expect(within(can).getByText(/Mods are never deployed or loaded/)).toBeInTheDocument()
     expect(within(can).getByText('Vanilla play is unaffected')).toBeInTheDocument()
-    // Only vanilla can be chosen; deployment is disabled with its reason.
-    const session = screen.getByRole('group', { name: 'Session type' })
-    expect(within(session).getAllByRole('button')).toHaveLength(1)
+    // Nothing but vanilla exists, so there is no session choice to show;
+    // deployment is disabled with its reason, which is stated once.
+    expect(screen.queryByRole('group', { name: 'Session type' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
-    expect(screen.getByText(/Deployment is unavailable/)).toBeInTheDocument()
+    expect(screen.getByText('Needs a reviewed and verified mod contract for this runtime.')).toBeInTheDocument()
+    expect(screen.getAllByText(/LARP_NO_MODS=1/)).toHaveLength(1)
     expect(screen.getAllByText('Organize only').length).toBeGreaterThan(0)
+    // Nothing claims that this runtime loads the mods.
+    expect(screen.getByText(/This runtime does not load these mods/)).toBeInTheDocument()
+    expect(screen.queryByText(/The runtime loads plugins/)).not.toBeInTheDocument()
+    expect(screen.queryByText('Blocks deployment')).not.toBeInTheDocument()
+  })
+
+  it('offers a way back to vanilla if a profile is still selected', async () => {
+    const view = makeView()
+    renderPage({ ...view, profiles: { ...view.profiles!, selected: 'default' } })
+    const session = await screen.findByRole('group', { name: 'Session type' })
+    const buttons = within(session).getAllByRole('button')
+    expect(buttons.map(button => button.textContent)).toEqual(['Vanilla'])
+    expect(buttons[0]).toHaveAttribute('aria-pressed', 'false')
   })
 
   it('still shows conflicts, compatibility and the effective load order', async () => {
