@@ -123,6 +123,8 @@ pub struct LoadEntry {
 pub struct StagedFile {
     pub path: String,
     pub mod_id: String,
+    /// Library version (content digest) that supplies the file.
+    pub digest: String,
     pub sha256: String,
 }
 
@@ -316,6 +318,7 @@ pub fn analyse(
             staged.push(StagedFile {
                 path: file.path.clone(),
                 mod_id: item.id.into(),
+                digest: item.digest.into(),
                 sha256: file.sha256.clone(),
             });
         }

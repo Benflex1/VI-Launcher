@@ -486,13 +486,14 @@ impl Library {
     }
 
     /// Removes one version. Refused while a profile or deployment refers to
-    /// it. The folder is renamed aside first, so a crash never leaves a
+    /// it: `referenced` is the union of `ModProfiles::referenced_digests` and
+    /// `Deployments::referenced_digests`. The folder is renamed aside first, so a crash never leaves a
     /// half-deleted version that still looks valid.
     pub fn remove(&self, digest: &str, referenced: &BTreeSet<String>) -> Result<(), String> {
         let object = self.object(digest)?;
         if referenced.contains(digest) {
             return Err(
-                "A mod profile still uses this version. Remove it from every profile first.".into(),
+                "A mod profile or deployment still uses this version. Remove it from every profile and deployment first.".into(),
             );
         }
         if !fs::symlink_metadata(&object).is_ok_and(|meta| meta.is_dir()) {
@@ -571,7 +572,11 @@ fn describe_problems(problems: &[PackageProblem]) -> String {
 /// bytes written. Tries a copy-on-write clone first (`FICLONE`), which shares
 /// extents but never an inode, then falls back to a byte copy. Never follows
 /// links and never replaces an existing file.
-fn isolated_copy(source: &Path, target: &Path, expected_size: u64) -> io::Result<String> {
+pub(super) fn isolated_copy(
+    source: &Path,
+    target: &Path,
+    expected_size: u64,
+) -> io::Result<String> {
     let mut input = crate::storage::regular_file(source)?;
     if input.metadata()?.len() != expected_size {
         return Err(io::Error::other("the file size changed"));
@@ -623,7 +628,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Makes a content tree read-only: files 0400, folders 0500 (deepest first).
-fn seal(root: &Path) -> io::Result<()> {
+pub(super) fn seal(root: &Path) -> io::Result<()> {
     for entry in fs::read_dir(root)? {
         let entry = entry?;
         let kind = entry.file_type()?;
