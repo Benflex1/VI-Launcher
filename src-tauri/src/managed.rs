@@ -1059,4 +1059,80 @@ mod tests {
         assert!(!abandoned.exists());
         assert_eq!(notes.len(), 1);
     }
+
+    /// Owner acceptance evidence for the managed install transaction on the
+    /// real `larpcity/larp` v1.3.1 Linux/Proton FULL archive. Offline: the
+    /// archive must already be downloaded and verified. Run with
+    /// The single top-level `Larp/` folder is stripped. Run with
+    /// `VI_REAL_ARCHIVE=/path/larp-v1.3.1-linux-linux-FULL.zip cargo test
+    /// real_larp_archive -- --ignored --nocapture`. Nothing is executed.
+    #[test]
+    #[ignore = "needs the real upstream archive in VI_REAL_ARCHIVE"]
+    fn real_larp_archive_installs_verifies_repairs_and_removes() {
+        const ARCHIVE_PIN: &str =
+            "f290cb841ea9287383e3ba559795ff3d44477ae27f0ca99d64f7c9e738be999e";
+        const EXE_PIN: &str = "d3ca942e2c0905c43d046448eab7c949ab3c6d0372744a6db6a99087bf6b7a55";
+        const NAME: &str = "larp-v1.3.1-linux-linux-FULL.zip";
+        let archive = PathBuf::from(std::env::var_os("VI_REAL_ARCHIVE").expect("VI_REAL_ARCHIVE"));
+        let temp = tempfile::tempdir().unwrap();
+        let store = ManagedStore::new(temp.path());
+        let cancel = CancelToken::new();
+        let request = |reviewed: &'static str, exe: &'static str| InstallRequest {
+            runtime_id: "larpcity-larp",
+            release: "v1.3.1",
+            archive: &archive,
+            archive_name: NAME,
+            upstream_sha256: None,
+            reviewed_sha256: Some(reviewed),
+            executable: "bin/larp.exe",
+            executable_sha256: Some(exe),
+            contract: None,
+            cancel: &cancel,
+        };
+
+        // A wrong reviewed archive pin or executable pin is refused and leaves nothing behind.
+        let wrong = "0".repeat(64);
+        let wrong: &'static str = Box::leak(wrong.into_boxed_str());
+        assert!(store.install(&request(wrong, EXE_PIN)).is_err());
+        assert!(store.install(&request(ARCHIVE_PIN, wrong)).is_err());
+        assert!(store.record("larpcity-larp", "v1.3.1").unwrap().is_none());
+
+        let started = std::time::Instant::now();
+        let installed = store.install(&request(ARCHIVE_PIN, EXE_PIN)).unwrap();
+        println!(
+            "install: {:?} generation {:?} in {:?}",
+            installed.path,
+            installed.generation,
+            started.elapsed()
+        );
+        let record = store.record("larpcity-larp", "v1.3.1").unwrap().unwrap();
+        println!("record: {} files", record.files.len());
+        assert!(store.verify("larpcity-larp", "v1.3.1").unwrap().healthy());
+        assert_eq!(
+            crate::adapters::hash_file(&installed.path.join("bin/larp.exe")).unwrap(),
+            EXE_PIN
+        );
+        // A second install of the same release is refused.
+        assert!(store.install(&request(ARCHIVE_PIN, EXE_PIN)).is_err());
+
+        // Damage two files; verify reports them and repair restores the recorded bytes.
+        fs::write(installed.path.join("README.txt"), b"tampered").unwrap();
+        fs::remove_file(installed.path.join("bin/D3D12/D3D12Core.dll")).unwrap();
+        let damaged = store.verify("larpcity-larp", "v1.3.1").unwrap();
+        println!(
+            "damaged: missing {:?} changed {:?}",
+            damaged.missing, damaged.changed
+        );
+        assert!(!damaged.healthy());
+        let repaired = store.repair(&request(ARCHIVE_PIN, EXE_PIN)).unwrap();
+        assert_eq!(repaired.generation, Some(2));
+        assert!(store.verify("larpcity-larp", "v1.3.1").unwrap().healthy());
+
+        let bytes = store
+            .remove_version("larpcity-larp", "v1.3.1", false)
+            .unwrap();
+        println!("removed {bytes} bytes");
+        assert!(!installed.path.exists());
+        assert!(store.record("larpcity-larp", "v1.3.1").unwrap().is_none());
+    }
 }
