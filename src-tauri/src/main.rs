@@ -30,7 +30,8 @@ mod migration;
 // only by tests until C02a and M02-M05 consume them.
 #[cfg_attr(not(test), allow(dead_code))]
 mod mod_contract;
-// Isolated v0.8 mod domain: not yet reachable from IPC (see docs/MOD-MANAGEMENT-DESIGN.md).
+// v0.8 mod management (docs/MOD-MANAGEMENT-DESIGN.md). Reachable only from the
+// Mods page commands; never from session start or launch.
 #[cfg_attr(not(test), allow(dead_code))]
 mod mods;
 mod native;
@@ -275,6 +276,9 @@ impl Engine {
             (Some(first), Some(second)) => Some(format!("{first} {second}")),
             (first, second) => first.or(second),
         };
+        // Abandoned mod imports. Never fails startup; interrupted mod
+        // deployments were handled by the shared transaction store above.
+        mods::service::ModService::new(&data).startup();
         storage::sweep_session_temp(&data);
         if mock {
             let fixture = data.join("fixture");
@@ -3950,6 +3954,21 @@ fn main() -> Result<()> {
             import_runtime,
             select_installation,
             forget_installation,
+            mods::commands::mods_state,
+            mods::commands::mods_preview,
+            mods::commands::mods_import,
+            mods::commands::mods_remove_version,
+            mods::commands::mods_verify_library,
+            mods::commands::mods_edit,
+            mods::commands::mods_consent_request,
+            mods::commands::mods_grant_consent,
+            mods::commands::mods_revoke_consent,
+            mods::commands::mods_deploy,
+            mods::commands::mods_verify_deployment,
+            mods::commands::mods_rollback,
+            mods::commands::mods_undeploy,
+            mods::commands::mods_adopt_profiles,
+            mods::commands::mods_forget_detached,
             save_settings,
             launch,
             stop,
