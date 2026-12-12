@@ -42,6 +42,18 @@ Semantic Versioning once it reaches a public release.
   mods disabled and consent cleared. Profiles of missing installations are
   kept until moved or deleted on request.
 - Dataset 4 adds `mod-profiles.json`; it never blocks migration or startup.
+- The Play page shows a Session field. It always starts Vanilla and names the
+  selected mod profile as an unavailable Modded option.
+- A synthetic end-to-end test (`qa/mod-e2e`, ignored by default) runs a
+  self-built harmless plugin in an independent test host under Wine and
+  bubblewrap, and checks load order and that vanilla and modded saves, caches
+  and Wine prefixes stay apart.
+- Mod imports refuse files with a data name that start like a Windows
+  program.
+- An unreadable or newer `mod-profiles.json` is kept byte for byte and every
+  mod operation that needs it fails with an error instead of starting over. A
+  changed executable reported meanwhile still removes that installation's
+  deployments and clears its consent once the file is readable again.
 
 ### Changed
 

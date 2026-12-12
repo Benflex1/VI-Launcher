@@ -272,7 +272,16 @@ tree or prefix is ever written.
 - The Mods page holds the session type per installation: **Vanilla**
   (default) or a mod profile. Choosing a profile is refused unless the
   installation supports mods, so on every current runtime only Vanilla can be
-  chosen. A Play-page control follows with S7.
+  chosen. On an organize-only installation the control is hidden unless a
+  profile is still selected, in which case it offers Vanilla.
+- The Play page shows a **Session** field (`SessionTypeField` in
+  `src/components/play.tsx`). It reads `mods_state` for the runtime's active
+  installation and always starts Vanilla; Modded is a disabled option naming
+  the selected profile, with "Modded needs a reviewed runtime". Nothing is
+  passed to the start-session IPC: as agreed with the runtime work, there is
+  no session kind there until S7 lands, and the session builder will take
+  `Option<AuthorizedModLaunch>` from `ModLaunch::authorize`, refusing on any
+  error.
 - Vanilla: today's launch path, unchanged.
 - Modded: requires (a) a mods capability for the installation, (b) a
   deployable plan, (c) consent for every enabled plugin digest, (d) a
@@ -315,9 +324,12 @@ existing page anatomy (`Header`, `panel` sections, `setting-row`, `Notice`,
 4. Profiles: session type, create, rename, delete; each mod with version,
    declared compatibility, plugins, consent state, update, enable and remove.
 5. Conflicts and compatibility, with an explicit winner per collision.
-6. Effective load order (read-only, explained).
+6. Effective load order (read-only, explained). On an organize-only
+   installation it says the runtime does not load these mods.
 7. Deployment and recovery: live and previous generation, verify, roll back
-   and remove; Deploy is disabled with the reason when unsupported.
+   and remove; Deploy is disabled with the reason when unsupported. Issues
+   that would block deployment are labelled that way there, rather than
+   "Blocks deployment", and the availability reason is stated once.
 8. Library: folder or archive import, versions with their users, use a
    version, and uninstall (only when nothing uses it, after confirmation).
 
@@ -350,24 +362,67 @@ contract's `ModdedState` declaration: one directory per declared slot (saves,
 caches, Wine prefix and so on), never the vanilla save path, and a separate
 save-backup profile. No runtime declares it yet.
 
+## Acceptance (M07)
+
+Evidence on synthetic data only; no runtime, installation or save is used.
+
+- **Malformed or newer profile documents** (malformed JSON, a newer version
+  with unknown fields, an inconsistent selection, no version) are kept byte
+  for byte. Every profile, consent, deploy, rollback, version-removal, adopt
+  and forget operation fails closed with an error; the library and an
+  existing deployment's verification keep working. A changed executable
+  reported while the document is unreadable still removes that
+  installation's deployments and leaves a disarm marker
+  (`<data>/mods/disarm/<id>`) that is applied before the document is next
+  used, so stale consent never returns. Rollback needs a supported
+  installation.
+- **Consent reuse**: the same plugin bytes with changed authors, or changed
+  data files, read as changed since consent; the old identity cannot be
+  replayed and deployment is refused. Consent never carries to another
+  installation.
+- **Disguised executables**: a file classified as data that starts with the
+  `MZ` signature is refused at import (`hiddenExecutable`), so code cannot
+  escape the consent list under a data name.
+- **State isolation** (`modded_state_is_isolated_from_vanilla_and_between_profiles`):
+  each installation and profile gets its own saves, cache, shader cache,
+  configuration and Wine prefix under `<data>/mod-state`, disjoint from each
+  other and from deployments, the library, runtime state and backups, with a
+  backup profile distinct from vanilla. A link planted in the state root is
+  refused and the vanilla file it points to is unchanged.
+- **End to end under Wine** (`synthetic_plugin_runs_only_in_the_isolated_modded_session`,
+  ignored by default; see `qa/mod-e2e/README.md`): a self-built harmless
+  plugin and an independent test host are imported, consented, deployed and
+  authorized against a synthetic verified contract, then run in a bubblewrap
+  sandbox with the deployment read-only at `/app-cnf/mods` and every state
+  slot bound from `<data>/mod-state`. The modded session loads the top-level
+  plugins in byte order and writes only modded state; a vanilla session loads
+  nothing; neither touches the other's saves or Wine prefix; the deployment
+  still verifies.
+
+What this does not prove: behaviour of a real runtime. That needs the
+reviewed S3 wrapper, a registered `ModContract`, `ModPolicy::verified` and
+the S7 wiring, each reviewed separately.
+
 ## Implementation status
 
 | Item | Location | Tests |
 | --- | --- | --- |
 | Availability only from the shared `ModSupport`/`ModContract`; research explains why each current runtime is unavailable | `mods::domain::assess` | 2 |
 | `vi-mod.json` schema 1 parsing and validation | `mods::domain` | fixture manifests in `src-tauri/fixtures/mods/` |
-| File classification, x64 PE32+ inspection, package scan (no links/special files, limits, per-file SHA-256) | `mods::domain` | 7 |
+| File classification, x64 PE32+ inspection, package scan (no links/special files, limits, per-file SHA-256), executables under data names refused | `mods::domain` | 8 |
 | Content digest, ID derivation, wrapper-folder unwrapping, case-variant folder and file-versus-folder detection | `mods::domain` | 3 |
 | Content-addressed library on the shared `StagingArea`: folder and archive (shared extractor) preview, preview-bound import, isolated read-only copy, dedupe, update detection, verification, reference-checked removal, startup sweep | `mods::library` | 10 |
 | Dataset 4: `mod-profiles.json` joins the migration set; 3→4 keeps it byte for byte, interrupted runs restore it, newer or malformed documents never block migration or startup; direct upgrade from the dataset-3 release fixture and a 2→3→4 chain | `data_migration` | 5 |
-| Transactional deployment generations on the shared `TransactionStore`: sealed isolated copies, pointer swap, keep-two pruning, verification, rollback and roll-forward, undeploy, injected-failure rollback, crash recovery, deployment references, `ModLaunch` contribution checked by `ModLaunch::authorize` | `mods::deploy` | 5 |
+| Transactional deployment generations on the shared `TransactionStore`: sealed isolated copies, pointer swap, keep-two pruning, verification, rollback and roll-forward, undeploy, injected-failure rollback, crash recovery, deployment references, `ModLaunch` contribution checked by `ModLaunch::authorize`, modded state isolation | `mods::deploy` | 6 |
 | Digest-bound consent with metadata-sensitive identity and revocation | `mods::consent` | 4 |
 | `mod-profiles.json` v1 model: per-installation profiles, vanilla default, add/update/enable/remove, resolutions, detached status, explicit relocation, modded state slots, strict persistence | `mods::profiles` | 6 |
 | Conflict, dependency, incompatibility, consent, structural, folder-case, duplicate, missing-version and load-order analysis | `mods::plan` | 10 |
-| Mod service: views, preview and import, edits, consent grant and revoke, deploy, verify, rollback, undeploy, adopt and forget detached profiles, startup sweep; organize-only on unsupported installations; tampered content, changed consent, interrupted and disk-full operations | `mods::service` | 9 |
+| Mod service: views, preview and import, edits, consent grant and revoke, deploy, verify, rollback, undeploy, adopt and forget detached profiles, startup sweep; organize-only on unsupported installations; tampered content, changed consent, interrupted and disk-full operations; unreadable documents kept and fail closed; consent not reused after metadata or data changes | `mods::service` | 13 |
+| Synthetic Wine end-to-end acceptance (ignored by default) | `mods::service`, `qa/mod-e2e` | 1 |
 | IPC commands (lease-held, refused during a session) and missing-path errors | `mods::commands` | 1 |
 | Installation-change subscriber: no transfer on any change, disarm on a changed executable | `mods::service::ModEvents`, engine test in `main.rs` | 2 |
-| Mods page in navigation, on IPC | `src/components/mods.tsx` | 14 + 1 app test |
+| Mods page in navigation, on IPC | `src/components/mods.tsx` | 15 + 1 app test |
+| Play session field, Vanilla only | `src/components/play.tsx` | 2 |
 
 Not implemented, by design: modded launch. `ModLaunch` is produced and
 authorized, but sessions never receive it until S3, S7 and a reviewed,

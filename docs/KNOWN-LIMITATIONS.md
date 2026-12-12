@@ -20,8 +20,12 @@ and remain open here until a beta release ships them.
   conflicts, load order and code consent per installation, but no current
   runtime has a reviewed modded launch mode (the reviewed wrappers set
   `LARP_NO_MODS=1`), so mods are never deployed or loaded and only vanilla
-  sessions run. Modded execution needs a separately reviewed runtime contract,
-  a reviewed wrapper and isolation testing.
+  sessions run. The Play page's Session field always starts Vanilla. Modded
+  execution needs a separately reviewed runtime contract, a reviewed wrapper
+  and isolation testing on that runtime. A synthetic end-to-end test exercises
+  the isolation layout under Wine, but no real runtime has been tested.
+- A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows
+  program is refused at import.
 - No shader compilation UI.
 - No launcher self-update and no remote catalogue. The beta-hardening branch adds update *notifications* only: the launcher never downloads, installs or runs an update.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope for 0.5.x.
