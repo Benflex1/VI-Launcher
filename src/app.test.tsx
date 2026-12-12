@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { App } from './app'
 import { api } from './lib/api'
+import { modsApi } from './lib/mods'
 import { alternateRuntime, makeLauncherUpdate, makePreflight, makeSession, makeSetup, makeStatus, newerRelease, runtime } from './test/fixtures'
 
 function prepare() {
@@ -52,6 +53,21 @@ describe('Application shell', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Select build' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
+  })
+
+  it('opens the Mods page from navigation without affecting play', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    const state = vi.spyOn(modsApi, 'state').mockResolvedValue({
+      problem: null, installations: [], detached: [], installation: null, library: [], profiles: null,
+    })
+    render(<App />)
+
+    await screen.findByText('Ready to play')
+    expect(state).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Mods' }))
+    expect(await screen.findByRole('heading', { name: 'Mods' })).toBeInTheDocument()
+    expect(state).toHaveBeenCalled()
   })
 
   it('saves changed graphics settings', async () => {

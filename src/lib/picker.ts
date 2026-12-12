@@ -1,6 +1,6 @@
 import { open } from '@tauri-apps/plugin-dialog'
 
-export type PickKind = 'directory' | 'file' | 'manifest'
+export type PickKind = 'directory' | 'file' | 'manifest' | 'archive'
 
 interface PickOptions {
   kind: PickKind
@@ -20,7 +20,9 @@ export async function pickPath({ kind, current, title }: PickOptions): Promise<s
     const filters =
       kind === 'manifest'
         ? [{ name: 'Runtime descriptor', extensions: ['json'] }]
-        : kind === 'file'
+        : kind === 'archive'
+          ? [{ name: 'Mod archive', extensions: ['zip', 'gz', 'tgz'] }]
+          : kind === 'file'
           ? [{ name: 'All files', extensions: ['*'] }]
           : []
     // Start in the current folder when it looks like one; otherwise let the
