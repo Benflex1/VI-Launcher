@@ -22,7 +22,7 @@ one line at start-up and names it in diagnostic reports.
 | `prepare.sh` | Builds the disposable tree under `VI_ACCEPT` from reflink copies and builds the plugin fresh. It verifies both runtime pins and the modded wrapper pin. |
 | `start.sh` | Starts the acceptance build as a transient user service with an isolated `HOME` and XDG directories. It sets the candidate opt-in for that service only. |
 | `manifest.sh` | Writes a read-only SHA-256 manifest of production launcher data, the real CNF save profiles and the vanilla pins. |
-| `evidence.sh` | Records loader and plugin lines, the modded state tree and hashes of both installations' vanilla state after each case. |
+| `evidence.sh` | Records loader and plugin lines, the modded state tree, hashes of both installations' vanilla state, and any remaining game processes and session scopes after each case. |
 
 ## Prerequisites
 
@@ -30,7 +30,7 @@ one line at start-up and names it in diagnostic reports.
   (default `~/Games`) with the pinned wrapper and executable.
 - A btrfs filesystem shared by the source and `VI_ACCEPT`, for reflinks.
 - `x86_64-w64-mingw32-gcc`, `bwrap`, Proton CachyOS SLR, as for vanilla play.
-- The attested `0.8.0-dev.1` acceptance build from the release-candidate
+- The attested `0.8.0-dev.2` acceptance build from the release-candidate
   workflow, its SHA-256 checked against `SHA256SUMS` and its attestation
   verified (`gh attestation verify`).
 - No other CNF session running. The wrapper takes the shared
@@ -42,7 +42,7 @@ one line at start-up and names it in diagnostic reports.
 export VI_ACCEPT=~/.cache/vi-accept/m07          # empty, disposable
 qa/mod-acceptance/manifest.sh > "$VI_ACCEPT.before.sha"
 qa/mod-acceptance/prepare.sh
-qa/mod-acceptance/start.sh vi-m07 ./VI-Launcher_0.8.0-dev.1_amd64.AppImage
+qa/mod-acceptance/start.sh vi-m07 ./vi-launcher-0.8.0-dev.2-x86_64.AppImage
 ```
 
 1. Check `$VI_ACCEPT/logs/vi-m07.log` for the line `mod contract candidate

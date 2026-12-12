@@ -480,7 +480,7 @@ after, and the two must be identical.
 | 0 | Candidate gate | The launcher log has the one-line candidate notice; the Mods page and the runtime tags say "Mod acceptance candidate · Not verified", never a verified or trust label. |
 | 1 | Import, preview, consent, deploy on P | Preview lists `vi-test-plugin.dll` as x64 code; deploy is refused before consent; the deployment verifies afterwards. |
 | 2 | Modded Play on P | larp logs the plugin as loaded from below the deployment mount; the plugin's line is in P's modded prefix slot under `<data>/mod-state/<P>/<profile>`; P's vanilla saves and prefix and all of S are byte-identical. |
-| 3 | Vanilla Play on P right after | No loader line and no plugin line anywhere; vanilla saves are used. |
+| 3 | Vanilla Play on P right after, then Modded again | Vanilla: no loader line and no plugin line anywhere; vanilla saves are used. Modded again: the plugin loads and the modded saves of case 2 are still there. |
 | 4 | Switching to S | P's consent, profiles and selection do not apply to S; Modded stays unavailable until a profile is deployed on S; deploying there asks for consent again. |
 | 5 | Wrong installation and launch root | A modded session on S starts S's executable and S's modded state, never P's (process command line, state folders). Because the modded wrapper is `"environment"`-rooted, a modded session on S is allowed although S is outside `~/Games`. Vanilla Play on S is refused before anything starts, because v1.2.4's vanilla wrapper declares `{"home": "Games"}`. |
 | 6 | Save ownership | The pre-session backup of modded saves uses the profile `<contract profile>-<mod profile>`, is shown with its installation as owner, and cannot be restored into vanilla saves. |
@@ -488,6 +488,7 @@ after, and the two must be identical.
 | 8 | Deployment integrity | A byte changed in the live deployment refuses the launch; verify reports it; rollback restores the previous generation and the launch works again. |
 | 9 | Recovery | The launcher killed during a deployment recovers on the next start, with the previous generation live and no partial files. |
 | 10 | Relocation and Forget | Relocating S to a changed executable disables its mods and clears consent; Forget of a missing S is refused until its profiles are deleted. |
+| 11 | Process cleanup | After a modded session ends by quitting the game, and after one is stopped from the launcher, no `larp.exe`, `wineserver` or `bwrap` process and no session scope remain. The shared CNF lock is free, and a vanilla session starts at once. |
 
 Only when every case passes, and the before and after production manifests
 match, is an acceptance record written. A `ContractVerification` for exactly
@@ -497,7 +498,7 @@ wrapper digests, revision) is then proposed for review in
 Any change to the contract or the modded wrapper is a new revision and needs
 its own acceptance.
 
-**Candidate gate (decided).** Cases 1–10 need the contract to be available,
+**Candidate gate (decided).** Cases 1–11 need the contract to be available,
 while production modded execution stays off. `ModPolicy::current()` reads
 the launcher's own process environment once at start-up. A candidate is
 considered only when all of these hold:
@@ -508,7 +509,7 @@ considered only when all of these hold:
 - `VI_LAUNCHER_MOD_CANDIDATE` names the exact `<adapter>@<revision>`.
 
 Descriptors and the webview cannot set either variable. Without the gate
-the contract reports `notVerified`. The 0.8.0-dev.1 acceptance build is
+the contract reports `notVerified`. The 0.8.0-dev.2 acceptance build is
 attested and retained but not published, and attestation does not verify
 the contract.
 

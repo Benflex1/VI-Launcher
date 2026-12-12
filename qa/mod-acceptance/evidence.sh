@@ -2,7 +2,8 @@
 # Records the state of both disposable installations after an acceptance case.
 # Usage: VI_ACCEPT=<prepared dir> evidence.sh <case label>
 # Writes VI_ACCEPT/evidence/<label>/: loader and plugin lines, the modded state
-# tree, hashes of each installation's vanilla state and the launcher log tail.
+# tree, hashes of each installation's vanilla state, remaining game processes
+# and session scopes, and the launcher log tail.
 set -euo pipefail
 : "${VI_ACCEPT:?set VI_ACCEPT to the prepared directory}"
 accept="$(realpath -e -- "$VI_ACCEPT")"; label="$1"
@@ -25,5 +26,11 @@ for inst in home/Games second; do
         cnf-eval/runtime/launch-cnf-v124-modded.sh cnf-eval/runtime/app-cnf-v124/larp-v124.exe ) \
         > "$out/pins-$name.sha"
 done
+{
+    echo "# game processes (expected none once a session has ended)"
+    ps -eo pid,ppid,args --no-headers | awk '/larp\.exe|wineserver|bwrap/ && !/awk/'
+    echo "# user scopes and units"
+    systemctl --user list-units --no-legend --plain 'run-*.scope' 'vi-*' 2>/dev/null || true
+} > "$out/processes.txt"
 tail -n 200 "$accept"/logs/*.log > "$out/launcher-log-tail.txt" 2>/dev/null || true
 echo "Evidence in $out"

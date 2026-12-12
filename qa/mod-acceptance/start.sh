@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the 0.8.0-dev.1 acceptance candidate against the disposable tree as a
+# Starts the 0.8.0-dev.2 acceptance candidate against the disposable tree as a
 # transient user service with an isolated HOME and XDG directories.
 # Usage: VI_ACCEPT=<prepared dir> start.sh <unit name> <AppImage or binary>
 #
