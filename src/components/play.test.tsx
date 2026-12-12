@@ -2,7 +2,8 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
-import { PlayPage } from './play'
+import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
+import { MODDED_UNAVAILABLE, PlayPage } from './play'
 import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
 
 function playPage(overrides: {
@@ -96,5 +97,54 @@ describe('Play page session states', () => {
     render(playPage())
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled())
+  })
+})
+
+describe('Play page session type', () => {
+  const installationId = 'cnf-v117-amd.0123456789abcdef'
+  const setup = () => ({
+    ...makeSetup(),
+    installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', origin: 'external' as const, source: 'reviewed' as const, active: true }],
+  })
+  const view = (selected: string | null): ModsView => ({
+    problem: null, installations: [], detached: [], installation: installationId, library: [],
+    profiles: {
+      installationId, supported: false, selected,
+      profiles: [{ id: 'night', name: 'Night', mods: [], deployment: null } as unknown as ProfileView],
+    },
+  })
+
+  it('offers only vanilla and names the selected mod profile without loading it', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const state = vi.spyOn(modsApi, 'state').mockResolvedValue(view('night'))
+    const onPlay = vi.fn()
+    render(playPage({ setup: setup(), onPlay }))
+
+    const session = screen.getByRole('combobox', { name: 'Session' })
+    expect(session).toHaveValue('vanilla')
+    const modded = await screen.findByRole('option', { name: 'Modded · Night' })
+    expect(modded).toBeDisabled()
+    expect(screen.getByText('Modded needs a reviewed runtime')).toHaveAttribute('title', MODDED_UNAVAILABLE)
+    expect(state).toHaveBeenCalledWith(installationId)
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Play$/ }))
+    expect(onPlay).toHaveBeenCalledOnce()
+    expect(session).toHaveValue('vanilla')
+  })
+
+  it('says no mods are loaded without a selected profile or when mods cannot be read', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    vi.spyOn(modsApi, 'state').mockResolvedValue(view(null))
+    const { unmount } = render(playPage({ setup: setup() }))
+    await waitFor(() => expect(modsApi.state).toHaveBeenCalled())
+    expect(screen.getByText('No mods are loaded')).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Modded' })).toBeDisabled()
+    unmount()
+
+    vi.spyOn(modsApi, 'state').mockRejectedValue('The mod profiles file is newer than this launcher.')
+    render(playPage({ setup: setup() }))
+    await waitFor(() => expect(modsApi.state).toHaveBeenCalled())
+    expect(screen.getByText('No mods are loaded')).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Session' })).toHaveValue('vanilla')
   })
 })

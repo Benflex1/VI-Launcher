@@ -476,7 +476,7 @@ main { position: relative; overflow: auto; }
 }
 .last-session, .system-panel, .padded, .runtime-card { padding: 22px 24px; }
 
-.launch-bar { display: grid; grid-template-columns: 1.3fr 1fr .8fr; }
+.launch-bar { display: grid; grid-template-columns: 1.3fr 1fr 1fr .8fr; }
 .launch-field { display: flex; flex-direction: column; min-width: 0; padding: 18px 22px; }
 .launch-field + .launch-field { border-left: 1px solid var(--line); }
 .launch-field label { display: block; min-width: 0; }
@@ -878,6 +878,11 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 }
 @media (max-width: 1099px) {
   .brand span { display: none; }
+}
+@media (max-width: 1099px) {
+  .launch-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .launch-field:nth-child(odd) { border-left: 0; }
+  .launch-field:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
 @media (max-width: 879px) {
   nav button svg { display: none; }

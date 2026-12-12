@@ -1,9 +1,10 @@
-import { Activity, ArrowUpRight, AudioLines, Blocks, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert, WifiOff } from 'lucide-react'
+import { Activity, ArrowUpRight, AudioLines, Blocks, Boxes, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert, WifiOff } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type Preflight, type Runtime, type Setup, type Status, type Settings } from '@/lib/api'
 import { Button } from './ui/button'
 import { availablePresets, duration, Empty, formatBytes, formatDate, metric, Notice, Select, SessionLogDialog } from './shared'
 import type { Preset } from '@/lib/api'
+import { modsApi } from '@/lib/mods'
 
 interface Props {
   setup: Setup
@@ -104,6 +105,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
             disabled={pending || Boolean(active)}>Use Recommended</button>
           : <p className="field-hint">{currentMode ? `${currentMode.internal} internal render` : 'Preset applies on next launch'}</p>}
       </div>
+      <SessionTypeField setup={setup} runtimeId={runtime.id} disabled={pending || Boolean(active)} />
       <div className="launch-field launch-cache">
         <span className="field-label"><HardDrive size={15} /> Shader cache</span>
         <strong className="field-value"><i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}</strong>
@@ -204,4 +206,34 @@ function PreflightPanel({ preflight }: { preflight: Preflight }) {
       })}
     </ul>
   </section>
+}
+
+/** What the Play button starts. Vanilla is the only session type until a
+ * reviewed runtime contract supports modded sessions; the selected mod
+ * profile is shown so a staged profile is never mistaken for a loaded one. */
+export const MODDED_UNAVAILABLE = 'Modded sessions need a reviewed runtime. Play starts vanilla.'
+
+function SessionTypeField({ setup, runtimeId, disabled }: { setup: Setup; runtimeId: string; disabled: boolean }) {
+  const installation = setup.installations.find(item => item.runtimeId === runtimeId && item.active)?.installationId
+  const [profile, setProfile] = useState<string | null>(null)
+  useEffect(() => {
+    let current = true
+    setProfile(null)
+    if (!installation) return
+    modsApi.state(installation).then(view => {
+      const profiles = view.profiles?.installationId === installation ? view.profiles : null
+      const selected = profiles?.profiles.find(item => item.id === profiles.selected)
+      if (current) setProfile(selected?.name ?? null)
+    }).catch(() => undefined)
+    return () => { current = false }
+  }, [installation])
+  return <div className="launch-field">
+    <label><span className="field-label"><Boxes size={15} /> Session</span>
+      <Select value="vanilla" onChange={() => undefined} disabled={disabled} title={MODDED_UNAVAILABLE}>
+        <option value="vanilla">Vanilla</option>
+        <option value="modded" disabled>{profile ? `Modded · ${profile}` : 'Modded'}</option>
+      </Select>
+    </label>
+    <p className="field-hint" title={profile ? MODDED_UNAVAILABLE : undefined}>{profile ? 'Modded needs a reviewed runtime' : 'No mods are loaded'}</p>
+  </div>
 }
