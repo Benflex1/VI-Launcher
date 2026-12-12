@@ -5075,6 +5075,40 @@ mod tests {
             Some(inst),
             "the modded backup names its installation"
         );
+        // It restores neither as a profile of its own nor into the vanilla
+        // saves of its installation; the ownership check runs first.
+        let modded_id = &modded_backup.backup.id;
+        assert!(
+            state
+                .restore_moves("imported-modded-default", modded_id)
+                .unwrap_err()
+                .contains("Unknown save profile")
+        );
+        let moves = state.restore_moves(&runtime.profile, modded_id).unwrap();
+        let vanilla = state.profile(&runtime.profile).unwrap();
+        let refused =
+            storage::restore_relocated(&state.data, &vanilla, &runtime.profile, modded_id, &moves)
+                .unwrap_err();
+        assert!(
+            refused.to_string().contains("different profile"),
+            "{refused}"
+        );
+        // With a second installation of this runtime selected, the modded
+        // backup belongs to another installation and is refused outright.
+        let second = home.join("second runtime");
+        write_import_fixture(&second, "imported-runtime", "Imported");
+        fs::create_dir_all(second.join("saves")).unwrap();
+        state.import_runtime(&second, None).unwrap();
+        state.select_installation(&runtime.id, &second).unwrap();
+        assert!(
+            state
+                .restore_moves(&runtime.profile, modded_id)
+                .unwrap_err()
+                .contains("another installation")
+        );
+        state
+            .select_installation(&runtime.id, &runtime.root)
+            .unwrap();
 
         // Revoked consent is refused at launch, not only at deploy.
         service.revoke(&targets, inst, &record.id).unwrap();
