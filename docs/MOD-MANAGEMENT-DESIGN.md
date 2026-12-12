@@ -78,12 +78,13 @@ data-migration set yet.
 
 ```text
 $XDG_DATA_HOME/vi-launcher/mods/
-  library/<mod-id>/<digest>/        immutable, 0500 dirs / 0400 files
-    files/…                         normalized mod content (flat plugin set + data)
-    record.json                     ModRecord: source, imported_at, manifest, files, digest
-  staging/                          extraction targets (swept at startup like other staging)
-  deploy/<installation-key>/<profile-id>/<generation>/   read-only staged folder
-  deploy/<installation-key>/<profile-id>/current.json    { generation, digest }
+  library/<digest>/                 immutable, 0500 dirs / 0400 files
+    content/…                       isolated copy of the package
+    record.json                     ModRecord: id, source, imported_at, manifest, files, digest
+  staging/op-<pid>-…/               shared StagingArea (imports, archive unpacking)
+  deploy/<installation-id>/<profile-id>/g000007/       sealed generation (the mods folder)
+  deploy/<installation-id>/<profile-id>/current.json   Pointer { current, previous }
+$XDG_DATA_HOME/vi-launcher/transactions/               shared TransactionStore journals
 ```
 
 - **Identity:** `ModId` = manifest `id`, else a slug of the folder/archive name
@@ -98,14 +99,22 @@ $XDG_DATA_HOME/vi-launcher/mods/
   and a byte copy otherwise, **never hard links**, so neither the user's source
   folder nor a deployment can change library bytes through a shared inode.
 - **Preview binding:** an import names the digest the user previewed. It is
-  refused if the folder changed since, and the copy is scanned again and must
-  produce the same digest before it is committed with a no-replace rename.
+  refused if the folder or archive changed since, and the copy is scanned
+  again and must produce the same digest before it is committed with
+  `StagingDir::commit` (a no-replace rename).
+- **Archives:** `.zip`, `.tar.gz` and `.tgz` are unpacked only by the shared
+  `archive::extract` with `Policy::MOD` (2048 entries, 256 MiB per file,
+  512 MiB total, depth 8, case-insensitive file collisions) into a private
+  shared staging folder, then scanned and imported like a folder. Folders
+  that differ only in case pass the extractor (distinct names) and are
+  blocked by the package scan.
 - **Record:** source kind (`folder` | `archive`), original name only (no
   absolute path, for privacy), byte size, file list with per-file SHA-256 and
   classification, the validated manifest or `None`.
-- Library content is never deleted while a profile or a deployment generation
-  references it; uninstall moves to the `.trash-` convention used by
-  `storage::remove_tree`.
+- Library content is never deleted while a profile or a kept deployment
+  generation references it (`ModProfiles::referenced_digests` ∪
+  `Deployments::referenced_digests`); removal moves the version aside with
+  `staging::move_noreplace` and deletes it with `staging::remove_tree`.
 
 ### Mod profiles (M03)
 
@@ -230,25 +239,33 @@ Implemented in `mods::plan::analyse(profile, capability)`:
 
 ## Deployment and rollback (M05)
 
-Deployment is building an immutable folder and pointing at it:
+Implemented in `mods::deploy` on the shared `transaction::TransactionStore`
+(`<data>/transactions`, kind `mod-deploy`). Callers hold `Engine::exclusive()`.
 
-1. Under the coordination lease (refuse during sessions), validate the profile
-   plan; any blocking issue aborts with no change.
-2. Build `deploy/<key>/<profile>/<generation>/` in shared transaction staging
-   by isolated copy (copy-on-write clone or byte copy, never hard links) of the
-   chosen library files. Make it read-only,
-   compute its content digest, `fsync`.
-3. Atomically replace `current.json` (`storage::write_json`). The previous
-   generation stays until the next successful launch; older ones are swept.
-4. Immediately before a modded launch, re-verify the generation digest (like
-   `ShaderSet::verify`) and the consent set; mismatch blocks launch.
+1. Refuse unless the plan is deployable: no blocking issue, which includes a
+   reviewed mod contract (`CapabilityUnavailable`) and consent for every
+   plugin. Every source version is re-verified against its library record and
+   free space is checked (`staging::ensure_free_space`).
+2. Build the generation in the transaction's private directory by isolated
+   copy (copy-on-write clone or byte copy, never hard links) of the planned
+   files, seal it read-only and record its `storage::tree_digest`.
+3. `place` it at `deploy/<installation-id>/<profile>/g<NNNNNN>` (never
+   replacing anything), write the new `current.json` in the transaction
+   directory and `replace` the live pointer. The generation before the new
+   one stays for rollback; the one before that is `remove`d in the same
+   transaction. Commit.
+4. Before a modded launch, `Deployments::launch` re-hashes the live generation
+   and reports consent; the shared `ModLaunch::authorize` checks the contract,
+   the deployment root, the installation and the digest again.
 
-Failure model: a crash or disk-full before step 3 leaves an orphaned staging
-folder (swept at startup) and the old `current.json`. Rollback is selecting
-the previous generation. Nothing in the runtime tree, game tree or prefix is
-ever modified, so there are no originals to restore. **Shared:** this reuses
-the lifecycle staging/transaction helper once C02 defines it rather than a
-new journal.
+Failure model: an error at any step, or a crash, rolls the transaction back
+(on drop, or by `Deployments::recover` at startup), restoring the previous
+pointer and generations byte for byte; tests inject failures at the
+transaction's `intent`, `rename` and `commit` checkpoints. Rollback makes the
+previous generation live after verifying its digest, and keeps the replaced
+generation as the new previous one so it can be undone. Undeploy removes a
+profile's generations in one transaction. Nothing in the runtime tree, game
+tree or prefix is ever written.
 
 ## Vanilla / modded session selection (M03, M06)
 
@@ -270,7 +287,7 @@ These are requests, not changes made by this branch.
 | # | Interface | Needed for | Proposed shape |
 | --- | --- | --- | --- |
 | S1 | **Installation identity** | Profiles, deployments | A stable, path-independent `InstallationId` (e.g. adapter ID + SHA-256 of canonical root, or a registry-assigned UUID persisted in `active-versions.json`), surviving rescan and launcher upgrade; plus an event/hook when an installation is removed so its mod profiles can be archived. Current identity is `(runtime id, root path)` in `registry::Runtime::same_installation`. |
-| S2 | **Mod capability in the reviewed contract** | Capability gating, UI | Either an adapter descriptor block or a C01 catalogue entry: `mods: { mechanism: "cnf-native-plugins", formats: ["dll","asi"], arch: "x64", asiHosts: [], modded: { wrapper, wrapperHash, mountPoint: "/app-cnf/mods", saveProfile, cacheRoot } }`. Absent = unavailable. The launcher-side mirror is `mods::domain::ModCapability`. |
+| S2 | **Mod capability in the reviewed contract** | Capability gating, UI | Either an adapter descriptor block or a C01 catalogue entry: `mods: { mechanism: "cnf-native-plugins", formats: ["dll","asi"], arch: "x64", asiHosts: [], modded: { wrapper, wrapperHash, mountPoint: "/app-cnf/mods", saveProfile, cacheRoot } }`. Absent = unavailable. Delivered as `mod_contract::ModContract` (compiled-in, reviewed); mod management consumes it directly. |
 | S3 | **Reviewed modded wrapper mode** | Any real mod loading | A pinned wrapper (or reviewed argument) that: does **not** set `LARP_NO_MODS=1`; binds one launcher-provided directory read-only at `/app-cnf/mods`; masks `%LOCALAPPDATA%\larp\mods` with `--tmpfs`; keeps every existing mount, mask and network restriction; optionally uses a separate save profile and cache slot. Wrapper review is the lifecycle owner's process. |
 | S4 | **Protected path set** | Import validation, deploy | A function returning protected absolute paths and protected module names for an installation (game dir, required files, wrapper, binary, shader set, recording files, cache, save path, wrapper-provided DLL names), so mods and lifecycle code share one definition. |
 | S5 | **Extraction and staging transaction** | M02, M05 | Confirm `lifecycle::safe_extract_generic` / `validate_entry_path` remain the shared API (with configurable limits, e.g. a 512 MiB mod cap) and expose the C02 staging/commit/rollback helper for reuse. |
@@ -302,32 +319,35 @@ support mods") and the library only.
 
 | Item | Location | Tests |
 | --- | --- | --- |
-| Capability assessment: every reviewed runtime is unavailable; a declared capability must match the reviewed adapter and release | `mods::domain::assess` | 2 |
+| Availability only from the shared `ModSupport`/`ModContract`; research explains why each current runtime is unavailable | `mods::domain::assess` | 2 |
 | `vi-mod.json` schema 1 parsing and validation | `mods::domain` | fixture manifests in `src-tauri/fixtures/mods/` |
 | File classification, x64 PE32+ inspection, package scan (no links/special files, limits, per-file SHA-256) | `mods::domain` | 7 |
 | Content digest, ID derivation, wrapper-folder unwrapping, case-variant folder and file-versus-folder detection | `mods::domain` | 3 |
-| Content-addressed library: preview, preview-bound import, isolated read-only copy, dedupe, update detection, verification, reference-checked removal, startup sweep | `mods::library` | 8 |
+| Content-addressed library on the shared `StagingArea`: folder and archive (shared extractor) preview, preview-bound import, isolated read-only copy, dedupe, update detection, verification, reference-checked removal, startup sweep | `mods::library` | 10 |
+| Transactional deployment generations on the shared `TransactionStore`: sealed isolated copies, pointer swap, keep-two pruning, verification, rollback and roll-forward, undeploy, injected-failure rollback, crash recovery, deployment references, `ModLaunch` contribution checked by `ModLaunch::authorize` | `mods::deploy` | 5 |
 | Digest-bound consent with metadata-sensitive identity and revocation | `mods::consent` | 4 |
 | `mod-profiles.json` v1 model: per-installation profiles, vanilla default, add/update/enable/remove, resolutions, detached status, explicit relocation, modded state slots, strict persistence | `mods::profiles` | 6 |
 | Conflict, dependency, incompatibility, consent, structural, folder-case, duplicate, missing-version and load-order analysis | `mods::plan` | 10 |
 | Mocked Mods page with import preview, consent dialog listing code files, consent-changed state, detached-profile notice and new issue kinds (not in navigation, no IPC) | `src/components/mods-prototype.tsx` | 13 |
 
 The module is declared in `main.rs` with `allow(dead_code)` outside tests.
-Not implemented yet, by design: archive import, the migration entry,
-deployment generations, IPC, navigation and launch integration.
+Not implemented yet, by design: the dataset v4 migration entry (waits for the
+lifecycle's v3), IPC, navigation and launch integration.
 
 ## Shared dependencies (Phase 2)
 
-| Need | Provided by the shared foundation | Used for |
-| --- | --- | --- |
-| `contract::InstallationId` and the persisted C03 record, relocation event | runtime lifecycle | replace the local `valid_installation_key` check; call `ModProfiles::relocate` |
-| `ModSupport::Reviewed(ModContract)` | `contract.rs` | replace `domain::assess`'s research table as the only source of availability |
-| `PathPolicy` | `contract.rs` | classify deployment destinations; reject `Protected` |
-| Shared extractor (`archive.rs`) with configurable limits | runtime lifecycle | archive import into staging, then the same scan and preview-bound commit |
-| Staging and transactions (`staging.rs`, `transaction.rs`, `cancel.rs`) | runtime lifecycle | deployment generations, rollback, crash recovery, ENOSPC handling; the library's single-rename commit moves onto them |
-| `Engine::exclusive()` | existing | every mod mutation |
-| Dataset migration v4 | after the lifecycle's v3 | add `mod-profiles.json` to `DOCUMENTS` |
-| Restricted `ModLaunch` contribution | `contract.rs` / session | modded launch, which stays disabled until an authorized contract is reviewed |
+| Need | Status |
+| --- | --- |
+| `contract::InstallationId` | **Used**: installation keys are validated by `InstallationId::parse`; deployments are keyed by it. Relocation keeps the ID (no profile change); `ModProfiles::relocate` remains for an explicit merge of distinct IDs. |
+| `mod_contract::ModSupport` / `ModContract` | **Used**: the only source of availability; plan and profile analysis take the shared contract. |
+| `archive::extract` (`Policy::MOD`), `cancel::CancelToken` | **Used** for archive import. |
+| `staging` (`StagingArea`, `move_noreplace`, `remove_tree`, `ensure_free_space`) | **Used** by the library and deployments; the private helpers were removed. |
+| `transaction::TransactionStore` | **Used** for deployment generations, rollback, undeploy and recovery. |
+| `ModLaunch` / `authorize` | **Produced** by `Deployments::launch`; authorization refuses today (no reviewed contract). Not wired into sessions. |
+| `PathPolicy` | Not needed by deployment: generations live in launcher data, never in the runtime tree. Needed by M07 only for the reviewed mount. |
+| `Engine::exclusive()` | Required by every mod mutation; wired with IPC in M06. |
+| Dataset migration v4 | **Waiting** for the lifecycle's v3, then add `mod-profiles.json` to `DOCUMENTS`. |
+| `InstallationEvents` | Implemented with IPC (M06); deployments live in launcher data, so no lifecycle change is refused for them. |
 
 ## Execution plan M02–M07 (after the checkpoint)
 
