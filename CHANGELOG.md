@@ -98,11 +98,6 @@ Semantic Versioning once it reaches a public release.
 - Relocating the last missing installation no longer hides the confirmation
   message.
 
-## [0.5.0-alpha.4] - Unreleased
-
-Security maintenance candidate on top of alpha.3. No data, descriptor or UI
-changes; publication remains owner-approved.
-
 ### Security
 
 - A wrapper launch now starts only the installation the launcher verified.
@@ -116,6 +111,15 @@ changes; publication remains owner-approved.
   during the 0.7 owner acceptance with two copies of an imported runtime.
 - Descriptors can no longer set variables starting with `VI_`. That
   namespace belongs to the launcher.
+
+## [0.5.0-alpha.4] - 2026-12-12
+
+Security maintenance pre-release on top of alpha.3. No data, descriptor or UI
+changes. Tagged at `7028dd2`; the published artifacts are the attested bytes
+of release-candidate run `48920986833`, on which owner acceptance passed.
+
+### Security
+
 - The backend now refuses managed runtime download, activation and rollback
   while managed installation is disabled. Previously only the UI hid these
   actions.
