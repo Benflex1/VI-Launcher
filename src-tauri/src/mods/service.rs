@@ -25,7 +25,7 @@ use super::plan::{Issue, LoadEntry, Severity};
 use super::profiles::{self, ModProfiles};
 use crate::cancel::CancelToken;
 use crate::contract::InstallationId;
-use crate::mod_contract::{InstallationChange, InstallationEvents};
+use crate::mod_contract::{InstallationChange, InstallationEvents, LaunchContribution, ModLaunch};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -990,6 +990,30 @@ fn plugins(record: &ModRecord) -> Vec<String> {
 /// Mod management's response to runtime lifecycle changes
 /// (RUNTIME-MOD-CONTRACT §installation events), registered through
 /// `Engine::installation_events`.
+/// What a modded session would load: the live generation of the selected
+/// profile. Rollback deliberately makes an older generation live, so this is
+/// the deployment, not a fresh analysis of the profile. Nothing selected is
+/// vanilla; an unreadable profile document is an error, never vanilla, so a
+/// requested modded session cannot silently start without its mods. The
+/// result still has to pass `ModLaunch::authorize`, which checks support,
+/// consent and the deployment digest.
+impl LaunchContribution for ModService {
+    fn for_launch(&self, installation: &InstallationId) -> Result<ModLaunch, String> {
+        let document = self.profiles()?;
+        let Some(entry) = document.installations.get(installation.as_str()) else {
+            return Ok(ModLaunch::Vanilla);
+        };
+        let Some(profile) = &entry.selected else {
+            return Ok(ModLaunch::Vanilla);
+        };
+        if !entry.profiles.contains_key(profile) {
+            return Err("The selected mod profile no longer exists.".into());
+        }
+        self.deployments
+            .launch(installation, profile, &self.library, &entry.consent)
+    }
+}
+
 pub struct ModEvents {
     pub service: ModService,
 }

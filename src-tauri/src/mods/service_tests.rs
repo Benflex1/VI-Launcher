@@ -1271,3 +1271,41 @@ fn synthetic_plugin_runs_only_in_the_isolated_modded_session() {
         }
     }
 }
+
+#[test]
+fn the_launch_contribution_is_the_selected_live_deployment() {
+    use crate::mod_contract::{LaunchContribution, ModLaunch};
+    let installation = InstallationId::parse(A).unwrap();
+    // Nothing recorded and nothing selected are both vanilla.
+    assert_eq!(
+        fixture().service.for_launch(&installation).unwrap(),
+        ModLaunch::Vanilla
+    );
+    let (f, targets, ..) = deployed_fixture();
+    assert_eq!(
+        f.service.for_launch(&installation).unwrap(),
+        ModLaunch::Vanilla
+    );
+    let select = |profile: Option<&str>| {
+        f.edit(
+            &targets,
+            A,
+            Edit::Select {
+                profile: profile.map(str::to_owned),
+            },
+        )
+    };
+    select(Some("default")).unwrap();
+    match f.service.for_launch(&installation).unwrap() {
+        ModLaunch::Modded {
+            profile, consented, ..
+        } => assert!(profile == "default" && consented),
+        other => panic!("expected a modded launch, got {other:?}"),
+    }
+    // Undeployed: an error, never a silent vanilla session.
+    f.service.undeploy(&targets, A, "default").unwrap();
+    assert!(f.service.for_launch(&installation).is_err());
+    // An unreadable document is an error, never vanilla.
+    fs::write(f.data.join(profiles::DOCUMENT), b"{ not json").unwrap();
+    assert!(f.service.for_launch(&installation).is_err());
+}
