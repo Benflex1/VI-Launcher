@@ -437,9 +437,17 @@ and mod files never live inside the installation.
 - **S3** reviewed modded wrapper for CNF v1.2.4-amd (lifecycle/runtime review),
   implementing the S7 environment above. It is written into the owner's
   runtime tree, so it needs the owner.
-- **S7** session wiring: done on PR #3. Two follow-ups are left for PR #4:
-  - register `Deployments` in `Engine::launch_contribution()`;
-  - make the Play **Session** field pass `api.launch(kind, 'modded')`. It stays
-    disabled while `runtimes[].contract.capabilities.mods.state` is not
-    `available`.
+- **S7** session wiring: done. The session builder is on PR #3; both
+  follow-ups are on PR #4 (`95c1633`, rebased onto PR #3 after
+  v0.5.0-alpha.4):
+  - `ModService` is the `LaunchContribution` returned by
+    `Engine::launch_contribution()`. It answers with the selected profile's
+    live deployment: `Vanilla` when no profile is selected, an error for an
+    unreadable document, a missing profile or no deployment;
+  - the Play **Session** field calls `api.launch(kind)` for vanilla and
+    `api.launch(kind, 'modded')` for modded. Modded stays disabled unless
+    `runtimes[].contract.capabilities.mods.state` is `available` and the
+    selected profile is deployable and deployed.
+- Next is joint work: the S3 wrapper and a registered `ModContract`, then M07
+  real acceptance with a harmless test plugin.
 - `ModPolicy::CURRENT.verified` flips only after M07 real acceptance.
