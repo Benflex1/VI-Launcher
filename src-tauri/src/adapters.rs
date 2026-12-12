@@ -38,6 +38,16 @@ pub struct GameDirArg {
     pub subpath: Option<String>,
 }
 
+/// Shown for a reviewed runtime whose launch root could not be verified
+/// against its pinned wrapper bytes. Such a runtime never launches.
+pub const UNVERIFIED_LAUNCH_ROOT: &str = "VI Launcher could not verify which installation this runtime's reviewed launch wrapper starts, so it will not launch it. Use another reviewed runtime.";
+
+/// Retired descriptor files whose pinned launch wrappers were not available
+/// for the launch-root review (docs/LAUNCH-ROOT-REVIEW.md). They declare no
+/// launch root, so they would fail closed if they were ever registered.
+#[cfg(test)]
+const UNVERIFIED_LAUNCH_WRAPPERS: [&str; 2] = ["cnf-481", "cnf-v116"];
+
 /// Which installation a runtime's launch wrapper starts. It is part of the
 /// descriptor, so for a reviewed runtime it is reviewed together with the
 /// pinned wrapper digest: the declaration states what those exact bytes do.
@@ -924,6 +934,8 @@ impl Adapter {
             } else {
                 "Runtime executable hash differs from the reviewed build. Review the change, then accept this build if you trust it.".into()
             })
+        } else if !acceptance.allow_wrapper_change && self.launch_root.is_none() {
+            Some(UNVERIFIED_LAUNCH_ROOT.into())
         } else if let Some(error) = self
             .shader_set
             .as_ref()
@@ -1077,7 +1089,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_reviewed_adapter_declares_its_launch_root() {
+    fn every_reviewed_adapter_declares_only_a_verified_launch_root() {
+        // Every registered runtime was verified against its pinned wrappers.
         for adapter in roster(false) {
             assert_eq!(
                 adapter.launch_root,
@@ -1086,6 +1099,49 @@ mod tests {
                 adapter.id
             );
         }
+        // Every descriptor file in the tree, registered or retired, declares
+        // a launch root only where its pinned wrappers could be reviewed.
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("adapters");
+        let mut seen = 0;
+        for entry in fs::read_dir(dir).unwrap() {
+            let adapter: Adapter =
+                serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
+            let expected = (!UNVERIFIED_LAUNCH_WRAPPERS.contains(&adapter.id.as_str()))
+                .then(|| LaunchRoot::Home("Games".into()));
+            assert_eq!(adapter.launch_root, expected, "{}", adapter.id);
+            seen += 1;
+        }
+        assert_eq!(seen, 10);
+    }
+
+    #[test]
+    fn a_reviewed_runtime_without_a_launch_root_is_refused_before_play() {
+        let root = tempfile::tempdir().unwrap();
+        let mut adapter = roster(false).remove(0);
+        adapter.launch_root = None;
+        let view = adapter.view(root.path(), &crate::registry::Acceptance::default());
+        // The executable is missing here too; that is reported first.
+        assert!(view.launch_issue.is_some());
+        fs::create_dir_all(root.path().join(&adapter.binary).parent().unwrap()).unwrap();
+        fs::write(root.path().join(&adapter.binary), b"build").unwrap();
+        let digest = hash_file(&root.path().join(&adapter.binary)).unwrap();
+        let accepted = crate::registry::Acceptance {
+            exe_digest: Some(&digest),
+            ..Default::default()
+        };
+        assert_eq!(
+            adapter.view(root.path(), &accepted).launch_issue.as_deref(),
+            Some(UNVERIFIED_LAUNCH_ROOT)
+        );
+        // A user runtime falls back to the wrapper configuration check.
+        let user = crate::registry::Acceptance {
+            allow_wrapper_change: true,
+            ..accepted
+        };
+        assert_ne!(
+            adapter.view(root.path(), &user).launch_issue.as_deref(),
+            Some(UNVERIFIED_LAUNCH_ROOT)
+        );
     }
 
     #[test]

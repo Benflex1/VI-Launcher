@@ -92,6 +92,9 @@ tooling and timestamps; compare the published SHA-256 instead.
    place; nothing is moved or executed during import. Supported reviewed layouts
    are recognised from the selected folder or its installation root. For any
    other build, place a `vi-runtime.json` descriptor in the folder and select it.
+   Its wrapper should start the installation in `$VI_INSTALLATION_ROOT` and the
+   descriptor should declare `"launchRoot": "environment"`. Reviewed CNF and
+   Victory layouts play only from `~/Games`, the folder their wrappers start.
 3. Select a runtime, review its graphics settings and choose Save.
 4. Play starts a supervised session. Saves are backed up before launch when the
    runtime's save profile is configured.

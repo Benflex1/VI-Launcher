@@ -1,4 +1,4 @@
-# Known limitations — v0.5.0-alpha.4
+# Known limitations — v0.5.0-alpha.5
 
 This is an alpha. The list below is what the build deliberately does not do, and
 which known risks remain. It is the list referenced by the
@@ -32,7 +32,8 @@ and remain open here until a beta release ships them.
   artifacts have their own published checksums; the published
   `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow, and
   the published `v0.5.0-alpha.4` artifacts are the exact bytes attested by the
-  release-candidate workflow run for the tagged commit.
+  release-candidate workflow run for the tagged commit. `v0.5.0-alpha.5`
+  candidates are built and attested by the same workflow.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -42,6 +43,15 @@ and remain open here until a beta release ships them.
   for unsafe paths, reserved environment variables and missing presets, and
   recognition never grants launch trust. A descriptor is still configuration,
   not a security boundary.
+- Launch wrappers run as a copy in the launcher's data folder and start the
+  installation their descriptor declares in `launchRoot`:
+  `"environment"` (the folder in `VI_INSTALLATION_ROOT`) or
+  `{"home": "<folder>"}` (always that folder below the home directory). The
+  bundled CNF and Victory runtimes declare `{"home": "Games"}`, so a reviewed
+  layout imported from any other folder is recognised but cannot be played.
+  For a user descriptor without `launchRoot`, the launcher only checks that
+  the wrapper text mentions `VI_INSTALLATION_ROOT` or the selected folder; this
+  catches configuration mistakes but does not prove what the wrapper does.
 - The launcher reads telemetry from the descriptor-declared `telemetryRoot`
   only. Values shown are runtime-reported, not authenticated.
 - Diagnostic reports omit runtime log lines and environment variables by
@@ -72,14 +82,6 @@ and remain open here until a beta release ships them.
   several installations asks for acceptance again. Save backups made by
   launchers that did not record their source folder are shown as shared, not
   owned by one installation.
-- **0.7:** the bundled CNF and Victory runtimes declare that their reviewed
-  wrappers start the installation in `~/Games`. A reviewed runtime found or
-  imported anywhere else is recognised, but Play refuses it with an
-  explanation. A descriptor whose wrapper reads `VI_INSTALLATION_ROOT` works
-  for every copy; see `launchRoot` in `docs/RUNTIME-DESCRIPTORS.md`.
-- **0.7:** for user descriptors that do not declare `launchRoot`, the check
-  that the wrapper reaches the selected installation is a text match. It
-  catches configuration mistakes but is not proof of what the wrapper does.
 - **0.7:** a moved external installation is not re-attached automatically. Use
   **Runtimes → Missing installations → Relocate**. Relocation of managed
   installations is not supported.
@@ -136,8 +138,9 @@ and remain open here until a beta release ships them.
 
 ## Data migration
 
-- Supported upgrade path: `v0.5.0-alpha.1`, `v0.5.0-alpha.2` or `v0.5.0-alpha.3`
-  data → `v0.5.0-alpha.4`. alpha.4 keeps the alpha.3 dataset unchanged. The
+- Supported upgrade path: `v0.5.0-alpha.1`, `v0.5.0-alpha.2`, `v0.5.0-alpha.3`
+  or `v0.5.0-alpha.4` data → `v0.5.0-alpha.5`. alpha.4 and alpha.5 keep the
+  alpha.3 dataset unchanged. The
   migration takes a byte-for-byte backup, writes a journal, rewrites known
   documents, and writes the dataset marker last.
 - **0.7 development (`feat/runtime-lifecycle`):** alpha.4 data (dataset 2) is

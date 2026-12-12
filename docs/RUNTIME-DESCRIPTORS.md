@@ -109,8 +109,9 @@ include:
   The launcher compares folders; it does not interpret the wrapper. For a
   bundled reviewed runtime, `launchRoot` is reviewed together with the pinned
   `wrapperHash`, so the declaration describes those exact bytes, and a
-  reviewed descriptor without `launchRoot` never launches. All bundled CNF and
-  Victory descriptors declare `{"home": "Games"}`.
+  reviewed descriptor without `launchRoot` never launches, and its card says
+  so before Play. Each bundled declaration was checked against the pinned
+  wrapper bytes; see `docs/LAUNCH-ROOT-REVIEW.md`.
 
   A user or legacy descriptor without `launchRoot` gets a configuration check
   instead: the launch is refused unless the wrapper's text mentions

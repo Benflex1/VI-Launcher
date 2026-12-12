@@ -78,11 +78,6 @@ Semantic Versioning once it reaches a public release.
   the runtime card say so, and say which installation Play uses instead.
   Previously the launcher switched to the other installation silently. Found
   during the 0.7 owner acceptance.
-- A user or imported runtime whose launch wrapper changed after its
-  executable was accepted can be accepted again from the Runtimes page.
-  Previously Play was refused with "accept the current wrapper", but the
-  card offered no way to do it. Found during the 0.7 owner acceptance; the
-  defect is also in v0.5.0-alpha.4.
 - Proton detection also searches `compatibilitytools.d` in the Steam root and
   `/usr/share/steam/compatibilitytools.d`. GE-Proton installed through Steam
   or ProtonUp-Qt, and distribution packages such as `proton-cachyos`, were
@@ -98,27 +93,43 @@ Semantic Versioning once it reaches a public release.
 - Relocating the last missing installation no longer hides the confirmation
   message.
 
+## [0.5.0-alpha.5] - 2026-12-12
+
+Security maintenance pre-release on top of alpha.4. No data migration.
+Tagged at `f795f63`; the published artifacts are the attested bytes of
+release-candidate run `49009020264`, on which owner acceptance passed.
+Descriptors gain the optional `launchRoot` field, and the Runtimes page
+offers re-acceptance of a changed wrapper.
+
 ### Security
 
 - A wrapper launch now starts only the installation the launcher verified.
   Wrappers run as a copy in the launcher's data folder, so a wrapper that
   names a fixed folder, such as `$HOME/Games/cnf-eval/runtime`, started that
-  copy even when another installation of the same runtime was selected. The
-  launcher verified and backed up the selected installation, but the wrapper
-  ran a different executable and wrote different saves. Found during the 0.7
-  owner acceptance with two copies of an imported runtime.
-  - Descriptors now declare `launchRoot`: `"environment"` for a wrapper that
+  copy even when the verified installation was elsewhere, for example a
+  reviewed layout imported from another folder. The launcher verified and
+  backed up one installation while the wrapper ran another executable and
+  wrote other saves. Found during the 0.7 owner acceptance.
+  - Descriptors declare `launchRoot`: `"environment"` for a wrapper that
     reads the new `VI_INSTALLATION_ROOT` variable, or `{"home": "<folder>"}`
-    for a wrapper that always starts one folder. The launcher refuses any
-    other installation before the wrapper runs. Bundled descriptors declare
-    `{"home": "Games"}`, reviewed with their pinned wrapper digests, and a
-    reviewed descriptor without a declaration does not launch.
+    for a wrapper that always starts one folder. Other installations are
+    refused before the wrapper runs. Bundled descriptors declare
+    `{"home": "Games"}`, each checked against its pinned wrapper bytes
+    (`docs/LAUNCH-ROOT-REVIEW.md`). A reviewed descriptor without a
+    declaration does not launch, and its card says so before Play. The
+    retired cnf-481 and cnf-v116 descriptors declare none because their
+    pinned wrappers could not be reviewed.
   - User descriptors without `launchRoot` keep a text check that the wrapper
     mentions `VI_INSTALLATION_ROOT` or the selected folder. It catches
-    configuration mistakes and is documented as not being a security
-    guarantee.
-- Descriptors can no longer set variables starting with `VI_`. That
-  namespace belongs to the launcher.
+    configuration mistakes and is not a security guarantee.
+  - Descriptors can no longer set variables starting with `VI_`.
+
+### Fixed
+
+- A user or imported runtime whose launch wrapper changed after its
+  executable was accepted could not be accepted again: Play asked to accept
+  the current wrapper, but the Runtimes page offered no button. It now does.
+  Official runtimes still never accept a changed wrapper.
 
 ## [0.5.0-alpha.4] - 2026-12-12
 
