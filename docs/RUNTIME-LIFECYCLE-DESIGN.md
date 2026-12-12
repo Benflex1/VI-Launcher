@@ -268,8 +268,47 @@ archive was downloaded.
 | `gamingwithhomie/larp` | Declared by one bundled descriptor | — | — | Not examined further. The reviewed adapters pin local freeze builds. |
 
 GPL-3.0 permits obtaining and redistributing these runtime binaries. Game
-content is never involved. That does not by itself settle §6.1. What still
-needs a decision by the owner:
+content is never involved. That does not by itself settle §6.1.
+
+#### Integrity and authenticity evidence (re-checked 2026-12-12, metadata only)
+
+A checksum published next to an archive, such as `SHA256SUMS.txt`, comes
+through the same channel as the archive. It proves the download matches that
+list. It does not prove who published either one. For `larpcity/larp`, this
+evidence is available, from weakest to strongest:
+
+| Evidence | Present | What it establishes |
+| --- | --- | --- |
+| Publisher `SHA256SUMS.txt` | Every release | The archive matches the list. Same channel, so it is not authenticity. |
+| GitHub asset digest (`digest` in the release API) | Every release | GitHub computed it at upload. For v1.3.1 it matches `SHA256SUMS.txt` for all eight archives. |
+| GitHub immutable-release attestation (in-toto `release/v0.2`, signed by GitHub, `gh release verify` / `gh release verify-asset`) | Only some releases. v1.3.1, v1.3.0, v1.2.4, v1.2.3, v1.1.12–v1.1.10 and v1.1.7 are immutable; v1.2.2–v1.2.0 and most of v1.1.x are not | The tag resolves to a fixed commit and the listed assets were published in that release and cannot be replaced. It does not say who built them or from what source. |
+| Build provenance (SLSA attestation from a CI workflow) | None | Assets are uploaded by maintainer accounts (`gamingwithhomie`, and `RussianSanta12` for v1.3.1), not by a release workflow. |
+| Publisher signature (GPG, Sigstore keyless or minisign) on archives, tags or commits | None | Tags are lightweight. The v1.3.1 commit is unsigned. |
+
+What may be installed, once §6.1 is settled:
+
+- Only stable, immutable `larpcity/larp` releases. Pre-releases, mutable
+  releases, rolling tags and `lobomfz/VIctory-xmem` are excluded.
+- Only the variant for the host: the Linux/Proton `-FULL.zip`. `-UPDATE.zip`
+  is a delta and is never a clean install.
+- Only through a bundled descriptor with reviewed pins. A reviewer downloads
+  the archive once, checks it with `gh release verify-asset` against the
+  release attestation, checks the listed `larp.exe` digest against the
+  extracted executable, and records both digests together with the
+  attestation result in `authorization.review`.
+- The launcher then enforces those pins offline, and the per-contract checks
+  `MANAGED_INSTALL_UNAUTHORIZED` and `MANAGED_INSTALL_UNPINNED` refuse
+  anything else. It never trusts a checksum list it downloads at install time
+  as the authority.
+
+This gives independently reviewed archive pins anchored to GitHub's
+immutable-release record. It is not publisher authenticity. A compromised
+maintainer account could still publish a new immutable release, so a new
+release always needs a new review. Release frequency is high (several
+releases a day at times), so a pin-per-release contract means ongoing review
+work. That cost belongs in the owner's decision.
+
+What still needs a decision by the owner:
 
 - Agreement, or at least no objection, from the upstream to automated
   third-party installation.
