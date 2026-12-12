@@ -20,7 +20,8 @@ and remain open here until a beta release ships them.
   conflicts, load order and code consent per installation, but no current
   runtime has a reviewed modded launch mode (the reviewed wrappers set
   `LARP_NO_MODS=1`), so mods are never deployed or loaded and only vanilla
-  sessions run. The Play page's Session field always starts Vanilla. Modded
+  sessions run. The Play page's Session field offers Modded only where a runtime
+  contract supports mods, which none does yet. Modded
   execution needs a separately reviewed runtime contract, a reviewed wrapper
   and isolation testing on that runtime. A synthetic end-to-end test exercises
   the isolation layout under Wine, but no real runtime has been tested.
