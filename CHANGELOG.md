@@ -38,6 +38,17 @@ Semantic Versioning once it reaches a public release.
   - archive and executable digests are separate;
   - repair swaps in a verified replacement generation;
   - removal keeps saves, which now live outside the runtime files.
+- An unreadable, newer or failed operation journal now blocks the operations
+  that may depend on it: new managed installs, repairs, removals and mod
+  deployments, and launching or activating the affected managed installation.
+  It is reported at startup. Previously recovery problems were ignored.
+- Installation changes (activation, rollback, import, repair, relocation and
+  removal) are reported to mod management under the operation lease, and
+  relocation records whether the executable is byte-identical.
+- The modded-state contract lists every writable location (saves, caches,
+  Wine prefix, configuration, logs and others) and must state whether a Wine
+  prefix is used; a modded session gets its own copy of each. Modded sessions
+  remain unavailable.
 - The runtime import journal (version 2) also captures `installations.json`,
   so a crash after discovery saved a new installation record is rolled back on
   the next start. Version 1 journals are still recovered.

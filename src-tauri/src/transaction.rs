@@ -21,6 +21,13 @@
 //! committed journal is only cleaned up. Unreadable journals are left in place
 //! and reported; recovery never guesses.
 //!
+//! A transaction that recovery could not resolve (an unreadable or newer
+//! journal, or a rollback that failed) is listed by
+//! [`TransactionStore::unresolved`]. While one exists, [`TransactionStore::begin`]
+//! refuses to start another transaction in the store, and callers refuse
+//! operations on the installation it names (all managed installations when
+//! the journal cannot say which). A warning alone is never enough.
+//!
 //! All paths must be on the same filesystem as the store (rename semantics).
 //! Callers hold `Engine::exclusive()` for the whole transaction.
 
@@ -127,6 +134,34 @@ pub enum Recovered {
     },
 }
 
+/// A transaction that recovery could not resolve. Its files may be half
+/// moved, so the operations it affects stay blocked until it is resolved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unresolved {
+    pub path: PathBuf,
+    /// The installation the journal names. `None` when the journal cannot be
+    /// read or names none: every installation the store serves is affected.
+    pub installation: Option<InstallationId>,
+    pub reason: String,
+}
+
+impl Unresolved {
+    /// Whether this transaction may have touched `installation`.
+    pub fn affects(&self, installation: &InstallationId) -> bool {
+        self.installation
+            .as_ref()
+            .is_none_or(|id| id == installation)
+    }
+
+    pub fn message(&self) -> String {
+        format!(
+            "An interrupted operation could not be recovered ({}: {}). Operations that may depend on it are blocked. Restart VI Launcher to retry the recovery; if it keeps failing, see Troubleshooting.",
+            self.path.display(),
+            self.reason
+        )
+    }
+}
+
 impl TransactionStore {
     pub fn new(root: &Path) -> io::Result<Self> {
         crate::storage::private_dir(root)?;
@@ -148,6 +183,14 @@ impl TransactionStore {
     ) -> io::Result<Transaction> {
         if !crate::storage::id(kind) {
             return Err(io::Error::other("Invalid transaction kind"));
+        }
+        // Never start next to a transaction that could not be resolved: its
+        // files may overlap this one's and its rollback is still pending.
+        if let Some(blocked) = self.unresolved().map_err(io::Error::other)?.first() {
+            return Err(io::Error::other(format!(
+                "{} Nothing was changed.",
+                blocked.message()
+            )));
         }
         let area = crate::staging::StagingArea::new(&self.root)?;
         let dir = area.create(kind)?;
@@ -234,8 +277,14 @@ impl TransactionStore {
             };
             let kind = tx.journal.kind.clone();
             if tx.journal.state == State::Committed {
-                if tx.cleanup().is_ok() {
-                    report.push(Recovered::Finished { kind });
+                match tx.cleanup() {
+                    Ok(()) => report.push(Recovered::Finished { kind }),
+                    // The outcome is decided; only the preserved originals
+                    // remain. The next recovery removes them.
+                    Err(error) => report.push(Recovered::Unreadable {
+                        path: tx.dir.clone(),
+                        reason: format!("cleanup of a committed operation failed: {error}"),
+                    }),
                 }
             } else {
                 let steps = tx.journal.steps.len();
@@ -250,6 +299,70 @@ impl TransactionStore {
             tx.finished = true;
         }
         report
+    }
+
+    /// Transactions recovery could not resolve: an open journal that was
+    /// not rolled back, or a journal that cannot be read or is newer. Read
+    /// only. A store directory that cannot be listed is an error, never an
+    /// empty answer. Committed leftovers are not listed (their outcome is
+    /// decided), nor are directories without a journal (nothing moved), nor
+    /// those of another live launcher process.
+    pub fn unresolved(&self) -> Result<Vec<Unresolved>, String> {
+        let entries = match fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => {
+                return Err(format!(
+                    "Cannot read the operation journal folder {}: {error}. Operations that may depend on it are blocked.",
+                    self.root.display()
+                ));
+            }
+        };
+        let own = std::process::id();
+        let mut found = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| {
+                format!(
+                    "Cannot read the operation journal folder {}: {error}",
+                    self.root.display()
+                )
+            })?;
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let dir = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(".trash-") {
+                continue;
+            }
+            let owner = name
+                .strip_prefix("op-")
+                .and_then(|rest| rest.split('-').next())
+                .and_then(|pid| pid.parse::<u32>().ok());
+            if owner.is_some_and(|pid| pid != own && crate::staging::pid_alive(pid as i32)) {
+                continue;
+            }
+            let (installation, reason) = match crate::storage::json::<Journal>(&dir.join(JOURNAL)) {
+                Ok(journal) if journal.version > JOURNAL_VERSION => (
+                    None,
+                    format!("journal version {} is newer", journal.version),
+                ),
+                Ok(journal) if journal.state == State::Committed => continue,
+                Ok(journal) => (
+                    journal.installation,
+                    format!("the {} operation was not rolled back", journal.kind),
+                ),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => (None, format!("unreadable journal: {error}")),
+            };
+            found.push(Unresolved {
+                path: dir,
+                installation,
+                reason,
+            });
+        }
+        found.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(found)
     }
 }
 
@@ -519,6 +632,85 @@ mod tests {
             [Recovered::Unreadable { .. }]
         ));
         assert!(broken.exists(), "unreadable journals are never deleted");
+    }
+
+    #[test]
+    fn unresolved_transactions_block_new_ones_until_resolved() {
+        let f = fixture();
+        let id = InstallationId::parse("cnf-v124-amd.0123456789abcdef").unwrap();
+        let other = InstallationId::parse("cnf-v124-amd.fedcba9876543210").unwrap();
+        // A transaction left open by this process (a failed drop rollback).
+        let tx = f.store.begin("remove", Some(&id)).unwrap();
+        let open = tx.dir().to_path_buf();
+        std::mem::forget(tx);
+        // Leftovers that never block: a committed journal, a directory
+        // without a journal and a trash directory.
+        let committed = f.store.root().join("op-2147483646-0-0-committed");
+        fs::create_dir(&committed).unwrap();
+        let journal = Journal {
+            version: JOURNAL_VERSION,
+            kind: "install".into(),
+            installation: None,
+            created: 1,
+            state: State::Committed,
+            steps: Vec::new(),
+        };
+        crate::storage::write_json(&committed.join(JOURNAL), &journal).unwrap();
+        fs::create_dir(f.store.root().join("op-2147483646-0-0-empty")).unwrap();
+        fs::create_dir(f.store.root().join(".trash-op-1")).unwrap();
+
+        let unresolved = f.store.unresolved().unwrap();
+        assert_eq!(unresolved.len(), 1, "{unresolved:?}");
+        assert_eq!(unresolved[0].path, open);
+        assert!(unresolved[0].affects(&id) && !unresolved[0].affects(&other));
+        let error = f.store.begin("install", None).unwrap_err().to_string();
+        assert!(error.contains("could not be recovered"), "{error}");
+
+        // An unreadable or newer journal names no installation: it affects all.
+        let broken = f.store.root().join("op-2147483646-0-0-broken");
+        fs::create_dir(&broken).unwrap();
+        fs::write(broken.join(JOURNAL), b"{not json").unwrap();
+        let newer = f.store.root().join("op-2147483646-0-0-newer");
+        fs::create_dir(&newer).unwrap();
+        fs::write(
+            newer.join(JOURNAL),
+            br#"{"version":99,"kind":"x","installation":null,"created":1,"state":"open","steps":[]}"#,
+        )
+        .unwrap();
+        let unresolved = f.store.unresolved().unwrap();
+        assert_eq!(unresolved.len(), 3);
+        assert!(
+            unresolved
+                .iter()
+                .filter(|item| item.path != open)
+                .all(|item| item.installation.is_none() && item.affects(&other))
+        );
+
+        // Recovery rolls back the open one; the unreadable ones stay and block.
+        f.store.recover();
+        assert!(!open.exists());
+        assert!(f.store.begin("install", None).is_err());
+        fs::remove_dir_all(&broken).unwrap();
+        fs::remove_dir_all(&newer).unwrap();
+        assert!(f.store.unresolved().unwrap().is_empty());
+        f.store.begin("install", None).unwrap().rollback().unwrap();
+    }
+
+    #[test]
+    fn a_store_that_cannot_be_listed_is_an_error_not_an_empty_answer() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = fixture();
+        fs::set_permissions(f.store.root(), fs::Permissions::from_mode(0o000)).unwrap();
+        let listed = f.store.unresolved();
+        let began = f.store.begin("install", None).map(|tx| tx.rollback());
+        fs::set_permissions(f.store.root(), fs::Permissions::from_mode(0o700)).unwrap();
+        // Root can list anything; the check only means something otherwise.
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        assert!(listed.is_err());
+        assert!(began.is_err());
     }
 
     /// Mod deployment seals generation trees read-only (0500/0400). Placing,

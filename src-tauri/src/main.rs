@@ -242,8 +242,18 @@ impl Engine {
         storage::sweep_trash(&data.join("backups"));
         storage::sweep_backup_staging(&data);
         // Finish or roll back interrupted managed installs, repairs and
-        // removals before discovery reads the managed store.
-        let _ = managed::ManagedStore::new(&data).recover();
+        // removals before discovery reads the managed store. Anything that
+        // cannot be resolved stays and blocks the operations it affects.
+        let store = managed::ManagedStore::new(&data);
+        let _ = store.recover();
+        let transaction_notice = match store.unresolved() {
+            Ok(unresolved) => unresolved.first().map(transaction::Unresolved::message),
+            Err(error) => Some(error),
+        };
+        let startup_notice = match (startup_notice, transaction_notice) {
+            (Some(first), Some(second)) => Some(format!("{first} {second}")),
+            (first, second) => first.or(second),
+        };
         storage::sweep_session_temp(&data);
         if mock {
             let fixture = data.join("fixture");
@@ -1071,6 +1081,7 @@ impl Engine {
             return Err("A launcher session is already running".into());
         }
         let adapter = self.adapter(&self.prefs.selected)?;
+        self.transaction_gate(adapter)?;
         let settings = self
             .prefs
             .settings
@@ -1179,6 +1190,22 @@ impl Engine {
         }
     }
 
+    /// Refuses an operation on `runtime` while an unresolved transaction may
+    /// have left its files half moved. Transactions only ever write the
+    /// launcher's own data folder, so external installations are never
+    /// affected and their vanilla play stays available.
+    fn transaction_gate(&self, runtime: &Runtime) -> Result<()> {
+        if runtime.origin != Origin::Managed {
+            return Ok(());
+        }
+        let id = runtime.installation_id();
+        let unresolved = managed::ManagedStore::new(&self.data).unresolved()?;
+        match unresolved.iter().find(|blocked| blocked.affects(&id)) {
+            Some(blocked) => Err(blocked.message()),
+            None => Ok(()),
+        }
+    }
+
     /// The installation the registry currently resolves as active.
     fn active_installation(&self, runtime_id: &str) -> Option<contract::InstallationId> {
         self.registry
@@ -1197,6 +1224,7 @@ impl Engine {
         target: &Runtime,
         select: impl FnOnce(&mut Registry) -> Result<()>,
     ) -> Result<()> {
+        self.transaction_gate(target)?;
         let new = target.installation_id();
         let old = self.active_installation(runtime_id);
         let changes = old.as_ref() != Some(&new);
@@ -1309,6 +1337,7 @@ impl Engine {
         // The launcher's own checks come first; subscribers are asked only
         // about a removal that would otherwise go ahead.
         store.removable(runtime_id, version, active)?;
+        store.ready()?;
         self.before_installation_change(&id, mod_contract::InstallationChange::Remove)?;
         let removed = store.remove_version(runtime_id, version, active)?;
         self.refresh()?;
@@ -3099,6 +3128,7 @@ fn managed_source(state: &Engine, id: &str) -> Result<ManagedSource> {
     // stays disabled until an authorized upstream contract is proven, and it
     // only ever admits bundled reviewed descriptors.
     managed_gate(runtime)?;
+    managed::ManagedStore::new(&state.data).ready()?;
     let repo = runtime
         .upstream
         .as_deref()
@@ -4896,45 +4926,10 @@ mod tests {
     #[test]
     fn removing_a_managed_version_notifies_subscribers_and_respects_a_refusal() {
         use mod_contract::InstallationChange::Remove;
-        use tar::EntryType;
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         let mut state = test_engine(home, home.join("data"), false).unwrap();
-        let bytes = crate::archive::tests::targz_bytes(&[
-            ("fixture/", EntryType::Directory, b""),
-            (
-                "fixture/start.sh",
-                EntryType::Regular,
-                b"#!/bin/sh\nexit 0\n",
-            ),
-            ("fixture/runtime.exe", EntryType::Regular, b"MZ synthetic"),
-        ]);
-        let archive = home.join("fixture.tar.gz");
-        fs::write(&archive, &bytes).unwrap();
-        let sha = import_journal::digest(&bytes);
-        let contract = native::InstallContract {
-            entry_point: "start.sh".into(),
-            required_files: vec!["runtime.exe".into()],
-            ..Default::default()
-        };
-        let store = managed::ManagedStore::new(&state.data);
-        for release in ["v1.2.4", "v1.2.3"] {
-            store
-                .install(&managed::InstallRequest {
-                    runtime_id: "cnf-v124-amd",
-                    release,
-                    archive: &archive,
-                    archive_name: "fixture.tar.gz",
-                    upstream_sha256: Some(&sha),
-                    reviewed_sha256: None,
-                    executable: "runtime.exe",
-                    executable_sha256: None,
-                    contract: Some(&contract),
-                    cancel: &cancel::CancelToken::new(),
-                })
-                .unwrap();
-        }
-        state.refresh().unwrap();
+        let store = install_managed(&mut state, &["v1.2.4", "v1.2.3"]);
         let other = store.version_dir("cnf-v124-amd", "v1.2.3").unwrap();
         state.select_installation("cnf-v124-amd", &other).unwrap();
         // The active version is refused before any subscriber is asked.
@@ -4984,6 +4979,135 @@ mod tests {
                 format!("after {id} {id} Remove")
             ]
         );
+    }
+
+    /// Installs synthetic managed versions of a bundled runtime id.
+    fn install_managed(state: &mut Engine, releases: &[&str]) -> managed::ManagedStore {
+        use tar::EntryType;
+        let bytes = crate::archive::tests::targz_bytes(&[
+            ("fixture/", EntryType::Directory, b""),
+            (
+                "fixture/start.sh",
+                EntryType::Regular,
+                b"#!/bin/sh\nexit 0\n",
+            ),
+            ("fixture/runtime.exe", EntryType::Regular, b"MZ synthetic"),
+        ]);
+        let archive = state.data.join("fixture.tar.gz");
+        fs::write(&archive, &bytes).unwrap();
+        let sha = import_journal::digest(&bytes);
+        let contract = native::InstallContract {
+            entry_point: "start.sh".into(),
+            required_files: vec!["runtime.exe".into()],
+            ..Default::default()
+        };
+        let store = managed::ManagedStore::new(&state.data);
+        for release in releases {
+            store
+                .install(&managed::InstallRequest {
+                    runtime_id: "cnf-v124-amd",
+                    release,
+                    archive: &archive,
+                    archive_name: "fixture.tar.gz",
+                    upstream_sha256: Some(&sha),
+                    reviewed_sha256: None,
+                    executable: "runtime.exe",
+                    executable_sha256: None,
+                    contract: Some(&contract),
+                    cancel: &cancel::CancelToken::new(),
+                })
+                .unwrap();
+        }
+        fs::remove_file(&archive).unwrap();
+        state.refresh().unwrap();
+        store
+    }
+
+    #[test]
+    fn an_unresolved_journal_blocks_the_installations_it_may_affect() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let external = home.join("Games");
+        write_import_fixture(&external, "imported-runtime", "Imported");
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        state.import_runtime(&external, None).unwrap();
+        let store = install_managed(&mut state, &["v1.2.4", "v1.2.3"]);
+        let v124 = state
+            .managed_installation("cnf-v124-amd", "v1.2.4")
+            .unwrap();
+        let v123_root = store.version_dir("cnf-v124-amd", "v1.2.3").unwrap();
+        let v124_root = store.version_dir("cnf-v124-amd", "v1.2.4").unwrap();
+        state
+            .select_installation("cnf-v124-amd", &v123_root)
+            .unwrap();
+
+        // A removal of v1.2.4 whose rollback never ran.
+        let transactions =
+            transaction::TransactionStore::new(&state.data.join("transactions")).unwrap();
+        let tx = transactions.begin("remove", Some(&v124)).unwrap();
+        let open = tx.dir().to_path_buf();
+        std::mem::forget(tx);
+
+        let blocked = state
+            .select_installation("cnf-v124-amd", &v124_root)
+            .unwrap_err();
+        assert!(blocked.contains("could not be recovered"), "{blocked}");
+        // Any managed-store write is refused while it is unresolved.
+        assert!(
+            state
+                .remove_managed_version("cnf-v124-amd", "v1.2.4")
+                .unwrap_err()
+                .contains("could not be recovered")
+        );
+        // An installation the journal does not name is still usable, and an
+        // external installation is never affected.
+        state
+            .select_installation("cnf-v124-amd", &v123_root)
+            .unwrap();
+        let imported = state
+            .registry
+            .installations()
+            .iter()
+            .find(|runtime| runtime.id == "imported-runtime")
+            .cloned()
+            .unwrap();
+        assert!(state.transaction_gate(&imported).is_ok());
+
+        // An unreadable journal names nothing, so every managed installation
+        // is affected, and it survives restart recovery with a notice.
+        fs::remove_dir_all(&open).unwrap();
+        let broken = state.data.join("transactions/op-2147483646-0-0-broken");
+        fs::create_dir(&broken).unwrap();
+        fs::write(broken.join("journal.json"), b"{not json").unwrap();
+        drop(state);
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let notice = state.status.notice.clone().unwrap_or_default();
+        assert!(notice.contains("could not be recovered"), "{notice}");
+        assert!(
+            state
+                .select_installation("cnf-v124-amd", &v124_root)
+                .is_err()
+        );
+        let active = state
+            .registry
+            .active()
+            .into_iter()
+            .find(|runtime| runtime.id == "cnf-v124-amd")
+            .unwrap();
+        assert!(state.transaction_gate(&active).is_err());
+        state.prefs.selected = "cnf-v124-amd".into();
+        assert!(
+            state
+                .launch(LaunchKind::Play)
+                .unwrap_err()
+                .contains("could not be recovered")
+        );
+        assert!(state.transaction_gate(&imported).is_ok());
+
+        fs::remove_dir_all(&broken).unwrap();
+        state
+            .select_installation("cnf-v124-amd", &v124_root)
+            .unwrap();
     }
 
     #[test]

@@ -570,6 +570,25 @@ impl ManagedStore {
     /// Finishes or rolls back interrupted installs, repairs and removals, and
     /// removes abandoned staging directories. Run once at startup, before
     /// discovery, under the engine's exclusive lock.
+    /// Transactions in the shared store that recovery could not resolve.
+    /// An error means the store cannot be inspected and must be treated as
+    /// blocked.
+    pub fn unresolved(&self) -> Result<Vec<crate::transaction::Unresolved>, String> {
+        if fs::symlink_metadata(self.data.join(TRANSACTIONS)).is_err() {
+            return Ok(Vec::new());
+        }
+        self.transactions()?.unresolved()
+    }
+
+    /// Refuses a managed-store operation while any transaction in the shared
+    /// store is unresolved; its files may overlap this operation's.
+    pub fn ready(&self) -> Result<(), String> {
+        match self.unresolved()?.first() {
+            Some(blocked) => Err(blocked.message()),
+            None => Ok(()),
+        }
+    }
+
     pub fn recover(&self) -> Vec<String> {
         let mut notes = vec![];
         if let Ok(area) = StagingArea::new(&self.data.join(STAGING)) {
