@@ -1,4 +1,4 @@
-import { Activity, ArrowUpCircle, Boxes, Download, Gamepad2, HardDrive, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
+import { Activity, ArrowUpCircle, Boxes, Download, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Kind, type LauncherUpdate, type Preset, type Settings, type Setup, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -7,6 +7,7 @@ import { GraphicsPage } from '@/components/graphics'
 import { RuntimesPage, SavesPage, UpdatesPage } from '@/components/library'
 import { DiagnosticsPage } from '@/components/diagnostics'
 import { SettingsPage } from '@/components/settings'
+import { ModsPage } from '@/components/mods'
 import { OnboardingView } from '@/components/onboarding'
 import { duration, Empty, Header, Notice, resolvePreset } from '@/components/shared'
 
@@ -14,6 +15,7 @@ const pages = [
   { title: 'Play', icon: Gamepad2 },
   { title: 'Graphics', icon: SlidersHorizontal },
   { title: 'Runtimes', icon: Boxes },
+  { title: 'Mods', icon: Puzzle },
   { title: 'Updates', icon: Download },
   { title: 'Saves', icon: HardDrive },
   { title: 'Diagnostics', icon: Activity },
@@ -232,6 +234,7 @@ export function App() {
           accept={id => void run(async () => { await api.accept(id); await refreshSetup() }, 'Build accepted')}
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
           importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')} />}
+        {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
         {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} devTools={setup.devTools} pending={pending} run={run} onActivate={refreshSetup}
           launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} />}
         {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup} />}
