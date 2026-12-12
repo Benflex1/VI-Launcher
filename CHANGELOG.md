@@ -6,10 +6,11 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
-## [0.5.0-alpha.4] - Unreleased
+## [0.5.0-alpha.4] - 2026-12-12
 
-Security maintenance candidate on top of alpha.3. No data, descriptor or UI
-changes; publication remains owner-approved.
+Security maintenance pre-release on top of alpha.3. No data, descriptor or UI
+changes. Tagged at `7028dd2`; the published artifacts are the attested bytes
+of release-candidate run `48920986833`, on which owner acceptance passed.
 
 ### Security
 

@@ -1,9 +1,10 @@
 # VI Launcher v0.5.0-alpha.4
 
-**Status:** security maintenance **release candidate**. It is not tagged or
-published. Publication, the tag and the merge need owner approval. Candidate
-artifacts are built, attested and retained by the release-candidate workflow.
-The owner acceptance checklist below is still open.
+**Release:** 2026-12-12 as a **pre-release** Linux alpha. Tagged
+`v0.5.0-alpha.4` at `7028dd2`. The published artifacts are the exact bytes
+built, attested and retained by release-candidate run `48920986833`. Owner
+acceptance passed on those bytes before publication; see
+[v0.5.0-alpha.4-owner-acceptance.md](v0.5.0-alpha.4-owner-acceptance.md).
 
 This is a small maintenance release on top of `v0.5.0-alpha.3`. It closes
 backend gaps found in the v0.7 runtime lifecycle audit and fixes one launch bug
@@ -14,16 +15,12 @@ included.
 
 ## Download
 
-The candidate artifacts are retained by the release-candidate workflow run
-recorded in the pull request. After publication they will be on the
-[v0.5.0-alpha.4 pre-release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.4):
-
-| Artifact | File |
+| Artifact | Link |
 | --- | --- |
-| Portable AppImage | `vi-launcher-0.5.0-alpha.4-x86_64.AppImage` |
-| Arch package | `vi-launcher-0.5.0_alpha.4-1-x86_64.pkg.tar.zst` |
-| Source tarball | `vi-launcher-0.5.0_alpha.4.tar.gz` |
-| Checksums | `SHA256SUMS` |
+| Portable AppImage | [vi-launcher-0.5.0-alpha.4-x86_64.AppImage](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.4/vi-launcher-0.5.0-alpha.4-x86_64.AppImage) |
+| Arch package | [vi-launcher-0.5.0_alpha.4-1-x86_64.pkg.tar.zst](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.4/vi-launcher-0.5.0_alpha.4-1-x86_64.pkg.tar.zst) |
+| Source tarball | [vi-launcher-0.5.0_alpha.4.tar.gz](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.4/vi-launcher-0.5.0_alpha.4.tar.gz) |
+| Checksums | [SHA256SUMS](https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.4/SHA256SUMS) |
 
 The artifacts are unsigned. Use the GitHub build-provenance attestations and
 SHA-256 to check them:
@@ -33,8 +30,8 @@ sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify vi-launcher-0.5.0-alpha.4-x86_64.AppImage --repo Benflex1/VI-Launcher
 ```
 
-Publish the exact attested bytes from the approved workflow run. Do not publish
-locally rebuilt files in their place.
+These are the exact attested bytes from the release-candidate run. Locally
+rebuilt files are not equivalent and are not published.
 
 ## Security fixes
 
@@ -86,12 +83,25 @@ locally rebuilt files in their place.
   It attests them, downloads them again and verifies their checksums and
   provenance.
 
-## Owner acceptance (open)
+## Owner acceptance
 
-- [ ] Real imported runtime Play/Stop on the candidate AppImage.
-- [ ] A previously accepted build launches without being accepted again.
-- [ ] alpha.3 launcher data opens unchanged on a disposable copy.
-- [ ] `gh attestation verify` on the downloaded candidate artifacts.
+Passed on the CI-built AppImage with real runtimes, in an environment isolated
+from production data and saves:
+
+- [x] `gh attestation verify` and `SHA256SUMS` on all candidate artifacts.
+- [x] alpha.3 launcher data opens unchanged (28 files, identical hashes).
+- [x] Reviewed runtime Play/Stop (CNF v1.2.3-amd).
+- [x] A build accepted under alpha.3 (CNF v1.3.1, user descriptor) launches
+      without being accepted again.
+- [x] A fresh import (CNF v1.3.0) is refused before acceptance and launches
+      after it.
+- [x] Locks are held during play and released after Stop; no processes or
+      scopes remain; production data and saves are unchanged.
+
+Known issue (predates this release): Proton discovery does not search
+`<steam>/compatibilitytools.d` or `/usr/share/steam/compatibilitytools.d`.
+If the launcher reports "No Proton installation found" although GE-Proton
+or `proton-cachyos` is installed, set `"proton"` in `host.json`.
 
 ## Upgrade notes
 

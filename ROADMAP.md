@@ -1,6 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Baseline: v0.5.0-alpha.3 (published 12 December 2026; alpha.2 was 10 December 2026; alpha.1 was 9 December 2026). Roadmap updated 12 December 2026.
+Baseline: v0.5.0-alpha.4 (security maintenance, published 12 December 2026; alpha.3 was 12 December 2026; alpha.2 was 10 December 2026; alpha.1 was 9 December 2026). Roadmap updated 12 December 2026.
 
 ## Product goal
 

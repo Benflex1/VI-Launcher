@@ -1,6 +1,6 @@
 # Compatibility matrix
 
-**Artifact:** `v0.5.0-alpha.3` (pre-release, published 2026-12-12). This matrix
+**Artifact:** `v0.5.0-alpha.4` (pre-release, published 2026-12-12). This matrix
 records observed results only. A row without evidence is not a claim of support.
 
 How to add a row: open a **Compatibility report** issue from the repository's
@@ -23,6 +23,7 @@ Use one row per distribution/session/runtime combination.
 | Distribution | Session / desktop | CPU / GPU / driver | Runtime | Result | Evidence |
 | --- | --- | --- | --- | --- | --- |
 | CachyOS (Arch-based, rolling) | Wayland / KDE Plasma 6 | AMD Ryzen; dual AMD GPU (RADV, `amdgpu`), 24 GiB + 512 MiB VRAM | CNF `v123-amd` (imported existing installation) | **Pass with caveats** — maintainer acceptance: discovery/import, upgrade from alpha.1 data, malformed/newer rejection, lock contention, packaged GUI, upstream browsing, telemetry discovery. No Play/Stop on the real game was performed for this build; the ignored live-host tests passed. | Maintainer run, 2026-12-10; see `docs/v0.5.0-qa.md` and PR #1. |
+| CachyOS (Arch-based, rolling), linux-cachyos 7.3 | Wayland / KDE Plasma 6.8 | AMD Ryzen; Radeon RX 7900 XTX (RADV, Mesa 26.3.2), 24 GiB VRAM | CNF `v123-amd` (reviewed layout); CNF v1.3.1 and v1.3.0 (user `vi-runtime.json`) | **Pass with caveats**: owner acceptance of the `v0.5.0-alpha.4` AppImage. Reviewed Play/Stop, Play/Stop of a build accepted under alpha.3 with no new acceptance, fresh acceptance of a new import, lock release and cleanup, alpha.3 data opened unchanged, persistence after restart. Caveat: Proton had to be set in `host.json` because discovery misses `compatibilitytools.d` (see known limitations). | Owner run, 2026-12-12; see [v0.5.0-alpha.4-owner-acceptance.md](v0.5.0-alpha.4-owner-acceptance.md). |
 | Debian 12 (bookworm) | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
 | Ubuntu 24.04 LTS | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
 | Fedora 41+ | Pending | Pending | Pending | **Pending** | Needs an AppImage run. |
