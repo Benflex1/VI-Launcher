@@ -1039,21 +1039,47 @@ impl Engine {
             .ok_or_else(|| "Unknown save profile".into())
     }
 
-    /// Verified relocations of the installation that owns profile `id`,
-    /// oldest first, so its backups from earlier folders still restore.
-    fn profile_relocations(&self, id: &str) -> Vec<(PathBuf, PathBuf)> {
-        self.profile_owner(id)
-            .ok()
-            .and_then(|runtime| runtime.installation.as_ref())
-            .and_then(|installation| self.registry.record(installation))
-            .map(|record| {
-                record
-                    .relocations
-                    .iter()
-                    .map(|moved| (moved.from.clone(), moved.to.clone()))
-                    .collect()
-            })
-            .unwrap_or_default()
+    /// The relocations a restore of `backup` into profile `id` may map the
+    /// backup's recorded folder through. A backup that belongs to another
+    /// installation is refused: after a relocation, a new installation can
+    /// occupy the old folder, so paths alone cannot tell the two apart. Only
+    /// the target installation's own backups follow its verified relocation
+    /// history, oldest first. Backups without an owner get no mapping, so the
+    /// recorded folder must match the selected profile exactly.
+    fn restore_moves(&self, id: &str, backup: &str) -> Result<Vec<(PathBuf, PathBuf)>> {
+        let target = self.profile_owner(id)?.installation.as_ref();
+        let Some(backup) = storage::backups(&self.data)
+            .into_iter()
+            .find(|item| item.id == backup)
+        else {
+            // The restore itself reports the missing or unreadable backup.
+            return Ok(Vec::new());
+        };
+        let owner = self.registry.backup_owner(&backup);
+        match (owner, target) {
+            (Some(owner), Some(target)) if owner == *target => Ok(self
+                .registry
+                .record(target)
+                .map(|record| {
+                    record
+                        .relocations
+                        .iter()
+                        .map(|moved| (moved.from.clone(), moved.to.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()),
+            (Some(owner), _) => {
+                let folder = self
+                    .registry
+                    .record(&owner)
+                    .map(|record| record.root.display().to_string())
+                    .unwrap_or_else(|| owner.as_str().to_owned());
+                Err(format!(
+                    "This backup belongs to another installation of this runtime ({folder}). Select that installation to restore it. Nothing was changed."
+                ))
+            }
+            (None, _) => Ok(Vec::new()),
+        }
     }
 
     fn tick(&mut self) {
@@ -2762,7 +2788,7 @@ async fn restore_backup(
     if confirmation != id {
         return Err("Confirm the exact backup before restoring".into());
     }
-    let moves = engine(app.inner())?.profile_relocations(&profile);
+    let moves = engine(app.inner())?.restore_moves(&profile, &id)?;
     let run = save_operation(app.inner(), profile, move |app, target, profile| {
         storage::restore_relocated(app, target, profile, &id, &moves).map_err(err)
     })?;
@@ -5614,7 +5640,7 @@ mod tests {
         fs::write(moved.join("saves/slot"), b"after the move").unwrap();
 
         let target = state.profile("moving-runtime").unwrap();
-        let moves = state.profile_relocations("moving-runtime");
+        let moves = state.restore_moves("moving-runtime", &snapshot.id).unwrap();
         assert_eq!(moves, [(old.clone(), moved.clone())]);
         storage::restore_relocated(&state.data, &target, "moving-runtime", &snapshot.id, &moves)
             .unwrap();
@@ -5624,6 +5650,72 @@ mod tests {
         );
         let record = state.registry.record(&original).unwrap();
         assert!(record.backups.contains(&snapshot.id));
+    }
+
+    /// A new installation in a relocated installation's old folder shares the
+    /// old paths, so the relocation history must only map the moved
+    /// installation's own backups. Neither installation's backups restore into
+    /// the other, in either direction.
+    #[test]
+    fn a_relocation_never_lets_backups_cross_into_another_installation() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (old, moved) = (
+            home.join("old drive/Runtime"),
+            home.join("new drive/Runtime"),
+        );
+        write_import_fixture(&old, "moving-runtime", "Moving");
+        fs::create_dir_all(old.join("saves")).unwrap();
+        fs::write(old.join("saves/slot"), b"A before the move").unwrap();
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let id = state.import_runtime(&old, None).unwrap();
+        let a = state.adapter(&id).unwrap().installation_id();
+        let saves = state.profile("moving-runtime").unwrap();
+        let a_backup = storage::backup(&state.data, &saves, "moving-runtime", "Manual").unwrap();
+
+        fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        fs::rename(&old, &moved).unwrap();
+        state.import_runtime(&moved, None).unwrap();
+        let relocated = state.adapter(&id).unwrap().installation_id();
+        state.relocate_installation(&a, &relocated).unwrap();
+        fs::write(moved.join("saves/slot"), b"A after the move").unwrap();
+
+        // A fresh installation B appears in A's old folder.
+        write_import_fixture(&old, "moving-runtime", "Moving");
+        fs::create_dir_all(old.join("saves")).unwrap();
+        fs::write(old.join("saves/slot"), b"B").unwrap();
+        state.import_runtime(&old, None).unwrap();
+        let b = state.adapter(&id).unwrap().installation_id();
+        assert_ne!(a, b);
+        let saves = state.profile("moving-runtime").unwrap();
+        assert!(saves.starts_with(&old));
+        let b_backup = storage::backup(&state.data, &saves, "moving-runtime", "Manual").unwrap();
+
+        // B's backup must not restore into A through A's relocation history.
+        state.select_installation("moving-runtime", &moved).unwrap();
+        let error = state
+            .restore_moves("moving-runtime", &b_backup.id)
+            .unwrap_err();
+        assert!(error.contains("another installation"), "{error}");
+        // A's own pre-move backup still restores into A.
+        let moves = state.restore_moves("moving-runtime", &a_backup.id).unwrap();
+        assert_eq!(moves, [(old.clone(), moved.clone())]);
+
+        // A's pre-move backup names B's folder exactly, but belongs to A.
+        state.select_installation("moving-runtime", &old).unwrap();
+        let error = state
+            .restore_moves("moving-runtime", &a_backup.id)
+            .unwrap_err();
+        assert!(error.contains("another installation"), "{error}");
+        assert_eq!(
+            state.restore_moves("moving-runtime", &b_backup.id).unwrap(),
+            []
+        );
+        assert_eq!(
+            fs::read(moved.join("saves/slot")).unwrap(),
+            b"A after the move"
+        );
+        assert_eq!(fs::read(old.join("saves/slot")).unwrap(), b"B");
     }
 
     #[test]

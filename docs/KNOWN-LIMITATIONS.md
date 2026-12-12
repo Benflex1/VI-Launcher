@@ -86,6 +86,11 @@ and remain open here until a beta release ships them.
 - **0.7:** a moved external installation is not re-attached automatically. Use
   **Runtimes → Missing installations → Relocate**. Relocation of managed
   installations is not supported.
+- **0.7:** a reviewed runtime declares the folder its pinned wrapper starts
+  (`launchRoot`). A second installation of it in another folder, for example
+  a library root on another drive, still shows Play, and Play is then refused
+  before the wrapper runs because the wrapper names a different folder. The
+  card does not yet show this in advance.
 - **0.7:** a managed release installed before dataset 3 has no launcher record.
   It can be removed but not activated or repaired.
 - **beta:** a restore request requires an integrity digest in the backup

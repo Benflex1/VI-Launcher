@@ -85,7 +85,9 @@ Semantic Versioning once it reaches a public release.
   during the alpha.4 owner acceptance.
 - Backups taken before an installation was relocated can be restored into it
   at its new folder. Previously the restore was refused because the backup
-  recorded the old path.
+  recorded the old path. Only the relocated installation's own backups follow
+  its move. A backup that belongs to another installation, such as a new copy
+  placed in the old folder, is refused in both directions.
 - A backup is owned only by an installation whose runtime uses the backup's
   save profile. When two runtime descriptors matched the same folder, its
   backups stayed unassigned and could pass to the wrong runtime once the other
