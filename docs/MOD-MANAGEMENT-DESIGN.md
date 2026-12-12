@@ -275,13 +275,21 @@ tree or prefix is ever written.
   chosen. On an organize-only installation the control is hidden unless a
   profile is still selected, in which case it offers Vanilla.
 - The Play page shows a **Session** field (`SessionTypeField` in
-  `src/components/play.tsx`). It reads `mods_state` for the runtime's active
-  installation and always starts Vanilla; Modded is a disabled option naming
-  the selected profile, with "Modded needs a reviewed runtime". Nothing is
-  passed to the start-session IPC: as agreed with the runtime work, there is
-  no session kind there until S7 lands, and the session builder will take
-  `Option<AuthorizedModLaunch>` from `ModLaunch::authorize`, refusing on any
-  error.
+  `src/components/play.tsx`), read from `mods_state` for the runtime's
+  active installation. Modded can be chosen only when
+  `runtimes[].contract.capabilities.mods.state` is `available` and the
+  selected profile is deployable and deployed; otherwise it is disabled and
+  the hint names what is missing. Play and Diagnostic Play call
+  `api.launch(kind)` for vanilla, unchanged, and `api.launch(kind, 'modded')`
+  only for a modded choice (S7).
+- `ModService` is the registered `LaunchContribution`
+  (`Engine::launch_contribution()`). It answers with the live deployment of
+  the selected profile (rollback makes an older generation live on
+  purpose), vanilla when nothing is selected, and an error for an
+  unreadable document, a missing profile or a missing deployment. The engine
+  asks only after the runtime contract reports verified support, then
+  `ModLaunch::authorize` checks consent and the deployment digest. No
+  runtime reports support today, so every modded launch is refused.
 - Vanilla: today's launch path, unchanged.
 - Modded: requires (a) a mods capability for the installation, (b) a
   deployable plan, (c) consent for every enabled plugin digest, (d) a
@@ -422,11 +430,13 @@ the S7 wiring, each reviewed separately.
 | IPC commands (lease-held, refused during a session) and missing-path errors | `mods::commands` | 1 |
 | Installation-change subscriber: no transfer on any change, disarm on a changed executable | `mods::service::ModEvents`, engine test in `main.rs` | 2 |
 | Mods page in navigation, on IPC | `src/components/mods.tsx` | 15 + 1 app test |
-| Play session field, Vanilla only | `src/components/play.tsx` | 2 |
+| Play session field and modded launch call, gated on contract support and a deployed profile | `src/components/play.tsx`, `src/app.tsx` | 5 + 1 app test |
+| Registered launch contribution (selected live deployment, fail-closed) | `mods::service`, engine test in `main.rs` | 2 |
 
-Not implemented, by design: modded launch. `ModLaunch` is produced and
-authorized, but sessions never receive it until S3, S7 and a reviewed,
-verified `ModContract` exist.
+Disabled, by design: modded launch in production. The whole path is wired
+(S7 session builder, registered contribution, Play field), but it needs a
+reviewed S3 wrapper, a registered `ModContract` and `ModPolicy::verified`,
+which come only after real-runtime acceptance.
 
 ## Shared dependencies (Phase 2)
 
@@ -437,7 +447,7 @@ verified `ModContract` exist.
 | `archive::extract` (`Policy::MOD`), `cancel::CancelToken` | **Used** for archive import. |
 | `staging` (`StagingArea`, `move_noreplace`, `remove_tree`, `ensure_free_space`) | **Used** by the library and deployments; the private helpers were removed. |
 | `transaction::TransactionStore` | **Used** for deployment generations, rollback, undeploy and recovery. |
-| `ModLaunch` / `authorize` | **Produced** by `Deployments::launch` with the mod profile and authorized against `<data>/mod-state`; authorization refuses today (no reviewed contract). Not wired into sessions. |
+| `ModLaunch` / `authorize` | **Produced** by `Deployments::launch` with the mod profile and authorized against `<data>/mod-state`; `ModService` is registered as the launch contribution for the S7 session builder. Refused today (no reviewed contract). |
 | `PathPolicy` | Not needed by deployment: generations live in launcher data, never in the runtime tree. Needed by M07 only for the reviewed mount. |
 | `Engine::exclusive()` | **Used** by every mod IPC mutation, which is also refused during a session. |
 | Dataset migration v4 | **Done** on top of the lifecycle's v3: `mod-profiles.json` is in `DOCUMENTS` and `ADDED_DOCUMENTS`, backed up and recovered, and never validated by migration. |

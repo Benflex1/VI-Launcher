@@ -42,8 +42,10 @@ Semantic Versioning once it reaches a public release.
   mods disabled and consent cleared. Profiles of missing installations are
   kept until moved or deleted on request.
 - Dataset 4 adds `mod-profiles.json`; it never blocks migration or startup.
-- The Play page shows a Session field. It always starts Vanilla and names the
-  selected mod profile as an unavailable Modded option.
+- The Play page shows a Session field. Modded can be chosen only on a runtime
+  whose contract supports mods and with a deployed mod profile, and the
+  launch then uses that profile's live deployment. No runtime supports mods
+  yet, so Play still always starts Vanilla.
 - A synthetic end-to-end test (`qa/mod-e2e`, ignored by default) runs a
   self-built harmless plugin in an independent test host under Wine and
   bubblewrap, and checks load order and that vanilla and modded saves, caches
