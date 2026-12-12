@@ -3,7 +3,7 @@
 A focused, interactive session that runs the candidate mod contract
 `cnf-v124-amd@2` on a lawful CNF v1.2.4-amd runtime with a self-built
 harmless plugin and disposable state. It is the acceptance in
-[docs/MOD-MANAGEMENT-DESIGN.md](../../docs/MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan-prepared-not-run),
+[docs/MOD-MANAGEMENT-DESIGN.md](../../docs/MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan),
 run jointly with the runtime lifecycle owner and with the owner at the machine
 for Play.
 
@@ -75,12 +75,18 @@ Finish with `qa/mod-acceptance/finish.sh vi-m07`. It must print
 Agent-run steps for cases 8–10 (only inside `VI_ACCEPT`):
 
 - `tamper`: append one byte to the plugin in S's live deployment generation
-  under `$VI_ACCEPT/data/vi-launcher/mods/deploy/<S>/default/`.
+  under `$VI_ACCEPT/data/vi-launcher/mods/deploy/<S>/<profile>/`. Keep the
+  file and folder read-only as found.
 - `kill-during-deploy`: `systemctl --user kill -s KILL vi-m07` while the
   deployment runs.
 - `relocate`: `mv "$VI_ACCEPT/second" "$VI_ACCEPT/second-moved"`. Then
   replace the executable in the moved copy with a byte-changed copy of
-  itself, which only affects that reflink copy.
+  itself, which only affects that reflink copy. Do not accept the moved
+  copy's build before relocating: a target with its own acceptance cannot
+  take over the old record. From then on, run `evidence.sh` and `finish.sh`
+  with `VI_ACCEPT_SECOND=<S's new folder name>`.
+
+The runtime has no in-game quit; end sessions with the launcher's **Stop**.
 
 Where to look:
 

@@ -429,7 +429,13 @@ copy runs that copy, anchors its modded state there and leaves the first
 copy byte-identical. The synthetic Wine run binds
 the installation at a fixed sandbox path and does not cover this.
 
-### Real-runtime acceptance plan (prepared, not run)
+### Real-runtime acceptance plan
+
+**Result:** run on `0.8.0-dev.4` against `cnf-v124-amd@2`. Cases 0–11 pass and the
+production manifests match; see
+[v0.8.0-dev.4-m07-acceptance.md](v0.8.0-dev.4-m07-acceptance.md), which also
+proposes the `ContractVerification` for review. The contract stays a
+candidate until that record is approved.
 
 Runs jointly with the runtime lifecycle session, with the owner at the
 machine for Play, once PR #3's final candidate is verified and the runtime

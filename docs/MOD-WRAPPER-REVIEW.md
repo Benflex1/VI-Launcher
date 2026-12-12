@@ -5,7 +5,7 @@ for vanilla wrappers. A review is bound to the exact wrapper digest. Passing
 review makes a wrapper an **acceptance candidate** only. A contract is
 verified only by real-runtime acceptance of that exact contract revision
 (`verified_contracts()`, see
-[MOD-MANAGEMENT-DESIGN.md](MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan-prepared-not-run)).
+[MOD-MANAGEMENT-DESIGN.md](MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan)).
 
 ## `launch-cnf-v124-modded.sh` (cnf-v124-amd@2)
 

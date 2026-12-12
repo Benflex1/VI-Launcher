@@ -79,7 +79,10 @@ Semantic Versioning once it reaches a public release.
   supervises the session itself, so modded sessions show no live telemetry.
 - Mod contracts are bound to the runtime release, executable digest, vanilla
   and modded wrapper digests and a contract revision. A contract counts as
-  verified only with an exact acceptance record, and none exists yet. A
+  verified only with an exact acceptance record. The real-runtime acceptance of
+  `cnf-v124-amd@2` passed on `0.8.0-dev.4`
+  (`docs/v0.8.0-dev.4-m07-acceptance.md`); its proposed record awaits review,
+  so no contract is verified yet. A
   modded session starts only the exact executable its contract names, never
   a build that was accepted only for vanilla play.
 - Mod imports refuse files with a data name that start like a Windows
