@@ -1125,15 +1125,16 @@ impl Engine {
         self.launch_session(kind, SessionKind::Vanilla)
     }
 
-    /// The registered modded launch contribution. Mod management registers
-    /// its deployments here; until it does there is none and every modded
-    /// launch is refused.
+    /// The registered modded launch contribution: mod management's live
+    /// deployment of the selected profile. It is asked only after the
+    /// runtime contract reports verified mod support, so every modded launch
+    /// is still refused while no runtime has one.
     fn launch_contribution(&self) -> Option<Box<dyn mod_contract::LaunchContribution + '_>> {
         #[cfg(test)]
         if let Some(contribution) = &self.contribution {
             return Some(Box::new(contribution.clone()));
         }
-        None
+        Some(Box::new(mods::service::ModService::new(&self.data)))
     }
 
     /// Authorizes a modded session for `runtime` or explains why not. The
@@ -4728,6 +4729,198 @@ mod tests {
         assert_eq!(fixture.root, runtime);
         assert_eq!(fixture.trust, Trust::User);
         assert_eq!(fixture.origin, Origin::External);
+    }
+
+    /// The registered contribution is mod management itself: the live
+    /// deployment of the profile selected on the Mods page, prepared through
+    /// the same service the IPC uses. A synthetic verified contract stands in
+    /// for a reviewed runtime (test only).
+    #[test]
+    fn the_registered_mod_service_contributes_the_selected_live_deployment() {
+        use mod_contract::*;
+        use mods::library::SourceKind;
+        use mods::service::{Edit, ModService};
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let external = home.join("external runtime");
+        write_import_fixture(&external, "imported-runtime", "Imported");
+        let vanilla_ran = home.join("vanilla-ran");
+        let modded_env = home.join("modded-env");
+        fs::write(
+            external.join("wrap.sh"),
+            format!("#!/bin/bash\nprintf ok > '{}'\n", vanilla_ran.display()),
+        )
+        .unwrap();
+        let modded_wrapper = format!(
+            "#!/bin/bash\nenv | grep -E '^VI_MOD_DEPLOYMENT=' > '{}'\n",
+            modded_env.display()
+        );
+        fs::write(external.join("modded.sh"), &modded_wrapper).unwrap();
+        fs::create_dir_all(external.join("saves")).unwrap();
+        fs::create_dir_all(home.join("Games")).unwrap();
+
+        let data = home.join("data");
+        let mut state = test_engine(home, data.clone(), false).unwrap();
+        let id = state.import_runtime(&external, None).unwrap();
+        state.select(id.clone()).unwrap();
+        let (runtime, digest, wrapper) = {
+            let adapter = state.adapter(&id).unwrap();
+            (
+                adapter.clone(),
+                adapters::hash_file(&adapter.path(&adapter.binary)).unwrap(),
+                adapters::hash_file(&adapter.path(&adapter.wrapper)).ok(),
+            )
+        };
+        state.registry.accept(&runtime, &digest, wrapper).unwrap();
+        state.game_directory = runtime.root.clone();
+        let installation = runtime.installation_id();
+        let contract = ModContract {
+            adapter_id: runtime.id.clone(),
+            family: runtime.family,
+            release: "1.0".into(),
+            reviewed_wrapper_hash: runtime.wrapper_hash.clone(),
+            mechanism: ModMechanism::CnfNativePlugins,
+            formats: vec!["dll".into(), "asi".into()],
+            architecture: "x64",
+            load_order: LoadOrder::FileNameBytes,
+            asi_hosts: vec![],
+            modded: ModdedLaunch {
+                wrapper: "modded.sh".into(),
+                wrapper_hash: {
+                    use sha2::Digest;
+                    format!("{:x}", sha2::Sha256::digest(modded_wrapper.as_bytes()))
+                },
+                mount: SandboxMount::CnfAppMods,
+                state: ModdedState {
+                    slots: vec![StateSlot {
+                        kind: StateKind::Saves,
+                        anchor: StateAnchor::Installation,
+                        path: "saves".into(),
+                    }],
+                    wine_prefix: WinePrefix::NotUsed,
+                    profile: "imported-modded".into(),
+                },
+            },
+            requires_consent: true,
+            review: "synthetic test contract".into(),
+        };
+
+        // Prepare a consented, deployed and selected profile through the
+        // service, as the Mods page would on a supported installation.
+        let service = ModService::new(&data);
+        let mut targets = mods::commands::targets(&state);
+        for target in &mut targets {
+            target.availability = mods::domain::Availability::Available {
+                contract: Box::new(contract.clone()),
+            };
+        }
+        let folder = home.join("mod-source");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("A-one.dll"), mods::domain::tests::x64_dll()).unwrap();
+        let cancel = cancel::CancelToken::new();
+        let preview = service
+            .preview(&folder, SourceKind::Folder, &cancel)
+            .unwrap();
+        let record = service
+            .import(
+                &folder,
+                SourceKind::Folder,
+                &preview.digest,
+                None,
+                1,
+                &cancel,
+            )
+            .unwrap();
+        let inst = installation.as_str();
+        for edit in [
+            Edit::CreateProfile {
+                profile: "default".into(),
+                name: "Default".into(),
+            },
+            Edit::AddMod {
+                profile: "default".into(),
+                digest: record.digest.clone(),
+            },
+            Edit::SetEnabled {
+                profile: "default".into(),
+                mod_id: record.id.clone(),
+                enabled: true,
+            },
+        ] {
+            service.edit(&targets, inst, edit, 2).unwrap();
+        }
+        let request = service
+            .consent_request(&targets, inst, &record.digest)
+            .unwrap();
+        service
+            .grant(&targets, inst, &record.digest, &request.identity, 3)
+            .unwrap();
+        service.deploy(&targets, inst, "default", 4).unwrap();
+
+        // Production support: refused before mod management is asked.
+        assert_eq!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .unwrap_err(),
+            MODDED_LAUNCH_UNAVAILABLE
+        );
+        state.mod_support = Some(ModSupport::Available {
+            contract: Box::new(contract),
+        });
+        // Deployed but not selected: still vanilla, so nothing to authorize.
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .unwrap_err()
+                .contains("deploy")
+        );
+        service
+            .edit(
+                &targets,
+                inst,
+                Edit::Select {
+                    profile: Some("default".into()),
+                },
+                5,
+            )
+            .unwrap();
+
+        // An unreadable profile document refuses the modded session instead
+        // of starting it without mods, and vanilla is unaffected.
+        let document = data.join(mods::profiles::DOCUMENT);
+        let good = fs::read(&document).unwrap();
+        fs::write(&document, b"{ not json").unwrap();
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .is_err()
+        );
+        assert!(!vanilla_ran.exists() && !modded_env.exists());
+        fs::write(&document, &good).unwrap();
+
+        state
+            .launch_session(LaunchKind::Play, SessionKind::Modded)
+            .expect("the selected deployment starts a modded session");
+        wait_for_session(&mut state);
+        assert!(!vanilla_ran.exists(), "the vanilla wrapper must not run");
+        let env = fs::read_to_string(&modded_env).unwrap();
+        let deployed =
+            std::path::PathBuf::from(env.trim().strip_prefix("VI_MOD_DEPLOYMENT=").unwrap());
+        assert!(deployed.starts_with(data.join("mods/deploy").join(inst).join("default")));
+        assert_eq!(
+            fs::read(deployed.join("A-one.dll")).unwrap(),
+            mods::domain::tests::x64_dll()
+        );
+        fs::remove_file(&modded_env).unwrap();
+
+        // Revoked consent is refused at launch, not only at deploy.
+        service.revoke(&targets, inst, &record.id).unwrap();
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .is_err()
+        );
+        assert!(!modded_env.exists());
     }
 
     fn write_import_fixture(dir: &std::path::Path, id: &str, name: &str) -> Vec<u8> {
