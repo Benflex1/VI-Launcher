@@ -109,6 +109,12 @@ impl Deployments {
         self.data.join("mods").join("deploy")
     }
 
+    /// `<data>/mod-state`: modded saves, caches and other mutable state live
+    /// in `<installation>/<mod profile>` below it, never in vanilla state.
+    pub fn state_base(&self) -> PathBuf {
+        self.data.join("mod-state")
+    }
+
     fn store(&self) -> Result<TransactionStore, String> {
         TransactionStore::new(&self.data.join("transactions")).map_err(io)
     }
@@ -397,6 +403,7 @@ impl Deployments {
         }
         Ok(ModLaunch::Modded {
             installation: installation.clone(),
+            profile: profile.to_string(),
             deployment,
             digest: pointer.current.digest,
             consented,
@@ -704,9 +711,10 @@ mod tests {
 
         // Today no runtime has mod support: authorization always refuses.
         let root = f.deployments.root();
+        let state = f.deployments.state_base();
         assert_eq!(
             launch
-                .authorize(&inst, &ModSupport::Undeclared, &root)
+                .authorize(&inst, &ModSupport::Undeclared, &root, &state)
                 .unwrap_err(),
             MODDED_LAUNCH_UNAVAILABLE
         );
@@ -722,9 +730,18 @@ mod tests {
             ModPolicy { verified: true },
             &[contract],
         );
-        let authorized = launch.authorize(&inst, &support, &root).unwrap().unwrap();
+        let authorized = launch
+            .authorize(&inst, &support, &root, &state)
+            .unwrap()
+            .unwrap();
         assert_eq!(authorized.mount.path(), "/app-cnf/mods");
+        // Modded state is separate per installation and mod profile.
+        assert_eq!(
+            authorized.state_root,
+            state.join(inst.as_str()).join(PROFILE)
+        );
+        assert!(authorized.backup_profile.ends_with(PROFILE));
         let other = InstallationId::parse("cnf-v124-amd.0000000000000001").unwrap();
-        assert!(launch.authorize(&other, &support, &root).is_err());
+        assert!(launch.authorize(&other, &support, &root, &state).is_err());
     }
 }

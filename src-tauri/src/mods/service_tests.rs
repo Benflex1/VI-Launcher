@@ -518,14 +518,19 @@ fn installation_changes_never_transfer_enabled_mods_or_consent() {
 
     // Switching the active installation changes nothing in either.
     let events = ModEvents {
-        service: &f.service,
-        executable_kept: |_: &InstallationId| true,
+        service: ModService::new(&f.data),
     };
     let a = InstallationId::parse(A).unwrap();
     let b = InstallationId::parse(B).unwrap();
     events.after_change(&a, &b, InstallationChange::Activate);
     events.after_change(&a, &a, InstallationChange::Remove);
-    events.after_change(&a, &a, InstallationChange::Relocate);
+    events.after_change(
+        &a,
+        &a,
+        InstallationChange::Relocate {
+            executable_identical: true,
+        },
+    );
     let document = f.service.profiles().unwrap();
     assert!(
         document.installations[A].profiles["default"]
@@ -536,11 +541,13 @@ fn installation_changes_never_transfer_enabled_mods_or_consent() {
     assert_eq!(document.installations[A].consent.0.len(), 1);
 
     // A relocation to a different executable disarms the installation.
-    let changed = ModEvents {
-        service: &f.service,
-        executable_kept: |_: &InstallationId| false,
-    };
-    changed.after_change(&a, &a, InstallationChange::Relocate);
+    events.after_change(
+        &a,
+        &a,
+        InstallationChange::Relocate {
+            executable_identical: false,
+        },
+    );
     let document = f.service.profiles().unwrap();
     assert!(
         document.installations[A].profiles["default"]

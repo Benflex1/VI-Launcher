@@ -930,15 +930,13 @@ fn plugins(record: &ModRecord) -> Vec<String> {
 }
 
 /// Mod management's response to runtime lifecycle changes
-/// (RUNTIME-MOD-CONTRACT §installation events). `executable_kept` reports,
-/// after a relocation, whether the installation kept its acceptance (the
-/// executable is byte-identical).
-pub struct ModEvents<'a, F: Fn(&InstallationId) -> bool> {
-    pub service: &'a ModService,
-    pub executable_kept: F,
+/// (RUNTIME-MOD-CONTRACT §installation events), registered through
+/// `Engine::installation_events`.
+pub struct ModEvents {
+    pub service: ModService,
 }
 
-impl<F: Fn(&InstallationId) -> bool> InstallationEvents for ModEvents<'_, F> {
+impl InstallationEvents for ModEvents {
     /// Mod state never blocks a lifecycle change: deployments live in
     /// launcher data and vanilla play does not depend on them.
     fn before_change(&self, _: &InstallationId, _: InstallationChange) -> Result<(), String> {
@@ -953,8 +951,14 @@ impl<F: Fn(&InstallationId) -> bool> InstallationEvents for ModEvents<'_, F> {
     ) {
         // Activation switches which installation's profiles apply; removal
         // leaves the profiles detached; repair keeps the reviewed contract.
-        // Nothing is transferred in any of them.
-        if change == InstallationChange::Relocate && !(self.executable_kept)(new) {
+        // Nothing is transferred in any of them. A relocation whose
+        // executable is not known to be identical disarms the installation:
+        // its mods are disabled and code consent is cleared.
+        if change
+            == (InstallationChange::Relocate {
+                executable_identical: false,
+            })
+        {
             let _ = self.service.runtime_changed(new);
         }
     }
