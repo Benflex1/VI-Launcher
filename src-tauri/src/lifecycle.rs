@@ -430,9 +430,9 @@ pub fn fetch_checksum(tools: &Tools, url: &str, asset: &str) -> Result<Option<St
 /// Current active-version pointer schema. Files without a version are schema 1.
 pub const ACTIVE_VERSIONS_VERSION: u32 = 2;
 
-/// In-memory active-version pointer per runtime, persisted as JSON. This is
-/// the lifecycle view of activation; the registry remains the source of truth
-/// for discovered roots and trust.
+/// Managed-version pointers written by dataset 2 (`active-versions.json`).
+/// Dataset 3 folds them into the registry and keeps the file unchanged as a
+/// backup; this type is only read by the migration.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ActivePointers {
@@ -480,32 +480,6 @@ impl ActivePointers {
                 path.display()
             )),
         }
-    }
-
-    pub fn activate(&mut self, id: &str, version: &str) {
-        if let Some(current) = self.active.get(id)
-            && current != version
-        {
-            self.previous.insert(id.to_owned(), current.clone());
-        }
-        self.active.insert(id.to_owned(), version.to_owned());
-    }
-
-    pub fn rollback(&mut self, id: &str) -> Option<String> {
-        let previous = self.previous.remove(id)?;
-        if let Some(current) = self.active.get(id).cloned() {
-            self.previous.insert(id.to_owned(), current);
-        }
-        self.active.insert(id.to_owned(), previous.clone());
-        Some(previous)
-    }
-
-    pub fn save(&mut self, path: &Path) -> Result<(), String> {
-        self.version = ACTIVE_VERSIONS_VERSION;
-        if let Some(parent) = path.parent() {
-            crate::storage::private_dir(parent).map_err(|e| e.to_string())?;
-        }
-        crate::storage::write_json(path, self).map_err(|e| e.to_string())
     }
 }
 
@@ -618,18 +592,18 @@ mod tests {
     }
 
     #[test]
-    fn active_version_pointers_are_versioned_and_never_silently_reset() {
+    fn legacy_active_version_pointers_are_read_strictly() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("active-versions.json");
-        fs::write(&path, r#"{"active":{},"previous":{},"future":true}"#).unwrap();
-        let mut pointers = ActivePointers::load(&path).unwrap();
+        fs::write(
+            &path,
+            r#"{"active":{"a":"v1"},"previous":{},"future":true}"#,
+        )
+        .unwrap();
+        let pointers = ActivePointers::load(&path).unwrap();
         assert_eq!(pointers.version, 1);
+        assert_eq!(pointers.active["a"], "v1");
         assert_eq!(pointers.extra["future"], serde_json::json!(true));
-        pointers.activate("fixture-runtime", "1.0.0");
-        pointers.save(&path).unwrap();
-        let saved: serde_json::Value = crate::storage::json(&path).unwrap();
-        assert_eq!(saved["version"], serde_json::json!(ACTIVE_VERSIONS_VERSION));
-        assert_eq!(saved["future"], serde_json::json!(true));
 
         fs::write(&path, b"{ not json").unwrap();
         let before = fs::read(&path).unwrap();

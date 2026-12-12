@@ -41,7 +41,7 @@ pub struct InstallationView {
     pub active: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
     /// Owned by the user or another tool. Never deleted by the launcher.
@@ -71,6 +71,8 @@ pub struct Runtime {
     pub version: String,
     /// Legacy customized wrapper layout vs a clean upstream managed install.
     pub distribution: crate::native::Distribution,
+    /// Persisted identifier from `installations.json`, set by discovery.
+    pub installation: Option<crate::contract::InstallationId>,
 }
 
 impl Deref for Runtime {
@@ -90,9 +92,12 @@ impl Runtime {
         self.id == id && self.root == root
     }
 
-    /// Stable identifier for this installation; see [`crate::contract::InstallationId`].
+    /// Stable identifier for this installation: the persisted one when
+    /// discovery assigned it, otherwise the derivation it would be seeded with.
     pub fn installation_id(&self) -> crate::contract::InstallationId {
-        crate::contract::InstallationId::derive(&self.id, self.origin, &self.root)
+        self.installation.clone().unwrap_or_else(|| {
+            crate::contract::InstallationId::derive(&self.id, self.origin, &self.root)
+        })
     }
 
     pub fn contract_source(&self) -> crate::contract::ContractSource {
@@ -119,22 +124,40 @@ pub struct Accepted {
     pub at: u64,
 }
 
+/// How many earlier selections per runtime are kept for rollback.
+const HISTORY: usize = 8;
+
+/// `registry.json` from schema 3: the single authority for which installation
+/// of each runtime is active. Acceptance and settings moved to
+/// `installations.json`; `active-versions.json` was folded in here.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RegistryState {
     #[serde(default = "legacy_registry_version")]
     pub version: u32,
-    /// Active installation root per runtime ID.
-    pub active: BTreeMap<String, PathBuf>,
-    /// Remembered executable digest acceptance per runtime ID.
-    pub accepted: BTreeMap<String, Accepted>,
+    /// Active installation per runtime ID.
+    pub active: BTreeMap<String, crate::contract::InstallationId>,
+    /// Earlier active installations per runtime ID, newest first.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub history: BTreeMap<String, Vec<crate::contract::InstallationId>>,
     /// Unknown top-level fields written by a newer launcher are preserved.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
+/// `registry.json` schemas 1 and 2, read only by the dataset-3 migration.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LegacyRegistryState {
+    pub version: u32,
+    pub active: BTreeMap<String, PathBuf>,
+    pub accepted: BTreeMap<String, Accepted>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
 /// Current registry schema.
-pub const REGISTRY_VERSION: u32 = 2;
+pub const REGISTRY_VERSION: u32 = 3;
 
 fn legacy_registry_version() -> u32 {
     1
@@ -145,7 +168,7 @@ impl Default for RegistryState {
         Self {
             version: REGISTRY_VERSION,
             active: BTreeMap::new(),
-            accepted: BTreeMap::new(),
+            history: BTreeMap::new(),
             extra: BTreeMap::new(),
         }
     }
@@ -155,6 +178,13 @@ impl RegistryState {
     pub fn load(path: &Path) -> Result<Self, String> {
         match storage::json::<Self>(path) {
             Ok(state) => {
+                if state.version < REGISTRY_VERSION {
+                    return Err(format!(
+                        "{} uses registry schema {}; it must be migrated before use. The file was not changed.",
+                        path.display(),
+                        state.version
+                    ));
+                }
                 if state.version > REGISTRY_VERSION {
                     return Err(format!(
                         "{} uses registry schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
@@ -226,7 +256,23 @@ pub fn user_descriptors(config: &Path) -> Vec<Descriptor> {
 pub struct Registry {
     installations: Vec<Runtime>,
     state: RegistryState,
+    records: crate::installations::Installations,
     state_path: PathBuf,
+    /// `installations.json` needs saving (new records or resolved ownership).
+    dirty: bool,
+}
+
+/// Installation details for one that is no longer found where its record
+/// says. Its data is kept; it can be relocated or remains detached.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetachedView {
+    pub installation_id: crate::contract::InstallationId,
+    pub runtime_id: String,
+    pub root: String,
+    pub origin: Origin,
+    pub backups: usize,
+    pub accepted: bool,
 }
 
 impl Registry {
@@ -237,6 +283,8 @@ impl Registry {
         runtime_roots: &[PathBuf],
         managed_root: &Path,
         state: RegistryState,
+        records: crate::installations::Installations,
+        backups: &[crate::installations::BackupSource],
         state_path: PathBuf,
     ) -> Self {
         let mut installations: Vec<Runtime> = vec![];
@@ -254,6 +302,7 @@ impl Registry {
                     || root.join(&descriptor.adapter.binary).is_file();
                 if installed {
                     push(Runtime {
+                        installation: None,
                         adapter: descriptor.adapter.clone(),
                         root: root.clone(),
                         origin: Origin::External,
@@ -299,6 +348,7 @@ impl Registry {
                                 && descriptor.adapter.id == runtime_id
                         }) {
                             push(Runtime {
+                                installation: None,
                                 adapter: reviewed.adapter.clone(),
                                 root: version.path(),
                                 origin: Origin::Managed,
@@ -330,6 +380,7 @@ impl Registry {
                         continue;
                     }
                     push(Runtime {
+                        installation: None,
                         adapter,
                         root: version.path(),
                         origin: Origin::Managed,
@@ -341,11 +392,95 @@ impl Registry {
             }
         }
         installations.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.root.cmp(&b.root)));
+        let mut records = records;
+        let digests: Vec<Box<dyn Fn() -> Option<String>>> = installations
+            .iter()
+            .map(|runtime| {
+                let executable = runtime.path(&runtime.binary);
+                Box::new(move || crate::adapters::hash_file(&executable).ok())
+                    as Box<dyn Fn() -> Option<String>>
+            })
+            .collect();
+        let discovered: Vec<crate::installations::Discovered> = installations
+            .iter()
+            .zip(&digests)
+            .map(|(runtime, digest)| crate::installations::Discovered {
+                runtime_id: &runtime.id,
+                origin: runtime.origin,
+                root: &runtime.root,
+                executable: digest.as_ref(),
+            })
+            .collect();
+        let (ids, dirty) = records.reconcile(&discovered, backups);
+        drop(discovered);
+        for (runtime, id) in installations.iter_mut().zip(ids) {
+            runtime.installation = Some(id);
+        }
         Self {
             installations,
             state,
+            records,
             state_path,
+            dirty,
         }
+    }
+
+    fn records_path(&self) -> PathBuf {
+        self.state_path
+            .with_file_name(crate::installations::INSTALLATIONS)
+    }
+
+    /// Writes `installations.json` if discovery added records or resolved
+    /// legacy ownership.
+    pub fn persist(&mut self) -> Result<(), String> {
+        if self.dirty {
+            let path = self.records_path();
+            self.records.save(&path)?;
+            self.dirty = false;
+        }
+        Ok(())
+    }
+
+    fn save_records(&mut self) -> Result<(), String> {
+        let path = self.records_path();
+        self.records.save(&path)?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    pub fn record(
+        &self,
+        id: &crate::contract::InstallationId,
+    ) -> Option<&crate::installations::InstallationRecord> {
+        self.records.records.get(id)
+    }
+
+    /// Records whose installation was not found at their root.
+    pub fn detached(&self) -> Vec<DetachedView> {
+        self.records
+            .records
+            .iter()
+            .filter(|(id, _)| {
+                !self
+                    .installations
+                    .iter()
+                    .any(|runtime| runtime.installation.as_ref() == Some(id))
+            })
+            .map(|(id, record)| DetachedView {
+                installation_id: id.clone(),
+                runtime_id: record.runtime_id.clone(),
+                root: record.root.display().to_string(),
+                origin: record.origin,
+                backups: record.backups.len(),
+                accepted: record.accepted.is_some(),
+            })
+            .collect()
+    }
+
+    fn find(&self, id: &crate::contract::InstallationId) -> Option<&Runtime> {
+        self.installations
+            .iter()
+            .find(|runtime| runtime.installation.as_ref() == Some(id))
     }
 
     /// One active installation per runtime ID. A saved selection wins when it
@@ -360,11 +495,8 @@ impl Registry {
                 .state
                 .active
                 .get(&runtime.id)
-                .and_then(|root| {
-                    self.installations
-                        .iter()
-                        .find(|item| item.id == runtime.id && &item.root == root)
-                })
+                .and_then(|id| self.find(id))
+                .filter(|item| item.id == runtime.id)
                 .unwrap_or(runtime);
             active.push(chosen.clone());
         }
@@ -398,8 +530,10 @@ impl Registry {
         &self.state
     }
 
-    pub fn accepted(&self, id: &str) -> Option<&Accepted> {
-        self.state.accepted.get(id)
+    /// Executable acceptance of one installation. Never shared between
+    /// installations of the same runtime.
+    pub fn accepted(&self, runtime: &Runtime) -> Option<&Accepted> {
+        self.record(&runtime.installation_id())?.accepted.as_ref()
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -411,43 +545,139 @@ impl Registry {
         storage::write_json(&self.state_path, &self.state).map_err(|error| error.to_string())
     }
 
+    /// Makes an installation active and remembers the previous one for
+    /// rollback. The registry is the only active-installation record.
     pub fn select(&mut self, id: &str, root: &Path) -> Result<(), String> {
-        if !self
+        let installation = self
             .installations
             .iter()
-            .any(|item| item.id == id && item.root == root)
-        {
-            return Err("That runtime installation is not registered".into());
+            .find(|item| item.id == id && item.root == root)
+            .map(Runtime::installation_id)
+            .ok_or("That runtime installation is not registered")?;
+        let previous = self
+            .state
+            .active
+            .insert(id.to_owned(), installation.clone());
+        if let Some(previous) = previous.filter(|previous| *previous != installation) {
+            let history = self.state.history.entry(id.to_owned()).or_default();
+            history.retain(|item| *item != previous && *item != installation);
+            history.insert(0, previous);
+            history.truncate(HISTORY);
         }
-        self.state.active.insert(id.to_owned(), root.to_path_buf());
         self.save()
+    }
+
+    /// Switches back to the most recent earlier installation that is still
+    /// present. Returns its root, or `None` if there is nothing to go back to.
+    pub fn rollback(&mut self, id: &str) -> Result<Option<PathBuf>, String> {
+        let history = self.state.history.get(id).cloned().unwrap_or_default();
+        let Some(target) = history.iter().find_map(|candidate| self.find(candidate)) else {
+            return Ok(None);
+        };
+        let root = target.root.clone();
+        self.select(id, &root)?;
+        Ok(Some(root))
     }
 
     pub fn accept(
         &mut self,
-        id: &str,
+        runtime: &Runtime,
         sha256: &str,
         wrapper_sha256: Option<String>,
     ) -> Result<(), String> {
         if sha256.is_empty() {
             return Err("Cannot accept an empty executable digest".into());
         }
-        self.state.accepted.insert(
-            id.to_owned(),
-            Accepted {
-                sha256: sha256.to_owned(),
-                wrapper_sha256,
-                at: storage::now(),
-            },
-        );
-        self.save()
+        let id = runtime.installation_id();
+        let record = self
+            .records
+            .records
+            .get_mut(&id)
+            .ok_or("That runtime installation is not registered")?;
+        record.accepted = Some(Accepted {
+            sha256: sha256.to_owned(),
+            wrapper_sha256,
+            at: storage::now(),
+        });
+        self.save_records()
     }
 
-    /// Removes the registry selection only. Runtime files are never touched,
-    /// whether the installation is external or managed.
+    /// Settings saved for one installation, if any.
+    pub fn settings(&self, runtime: &Runtime) -> Option<&crate::adapters::Settings> {
+        self.record(&runtime.installation_id())?.settings.as_ref()
+    }
+
+    pub fn set_settings(
+        &mut self,
+        runtime: &Runtime,
+        settings: crate::adapters::Settings,
+    ) -> Result<(), String> {
+        let id = runtime.installation_id();
+        let record = self
+            .records
+            .records
+            .get_mut(&id)
+            .ok_or("That runtime installation is not registered")?;
+        if record.settings.as_ref() == Some(&settings) {
+            return Ok(());
+        }
+        record.settings = Some(settings);
+        self.save_records()
+    }
+
+    /// Moves a detached record's identity, settings, backups and history to
+    /// the installation now discovered at another folder. See
+    /// [`crate::installations::Installations::relocate`].
+    pub fn relocate(
+        &mut self,
+        detached: &crate::contract::InstallationId,
+        current: &crate::contract::InstallationId,
+    ) -> Result<bool, String> {
+        let target = self
+            .find(current)
+            .ok_or("The new location is not a discovered installation")?;
+        let executable = crate::adapters::hash_file(&target.path(&target.binary)).ok();
+        let runtime_id = target.id.clone();
+        let attached: std::collections::BTreeSet<_> = self
+            .installations
+            .iter()
+            .map(Runtime::installation_id)
+            .collect();
+        let kept = self
+            .records
+            .relocate(detached, current, &attached, executable.as_deref())?;
+        // Selections that named the temporary record now name the original.
+        if self.state.active.get(&runtime_id) == Some(current) {
+            self.state
+                .active
+                .insert(runtime_id.clone(), detached.clone());
+        }
+        if let Some(history) = self.state.history.get_mut(&runtime_id) {
+            history.retain(|item| item != current);
+        }
+        self.save_records()?;
+        self.save()?;
+        for runtime in &mut self.installations {
+            if runtime.installation.as_ref() == Some(current) {
+                runtime.installation = Some(detached.clone());
+            }
+        }
+        Ok(kept)
+    }
+
+    /// Removes the selection, rollback history and executable acceptance of
+    /// a runtime's installations. Runtime files are never touched, whether
+    /// the installation is external or managed, and records are kept.
     pub fn forget(&mut self, id: &str) -> Result<(), String> {
         self.state.active.remove(id);
-        self.state.accepted.remove(id);
+        self.state.history.remove(id);
+        for record in self.records.records.values_mut() {
+            if record.runtime_id == id {
+                record.accepted = None;
+            }
+        }
+        self.records.unassigned.accepted.remove(id);
+        self.save_records()?;
         self.save()
     }
 }
@@ -466,6 +696,25 @@ mod tests {
         adapter
     }
 
+    /// Discovery with an empty installation document and no backups.
+    fn discover(
+        descriptors: &[Descriptor],
+        roots: &[PathBuf],
+        managed: &Path,
+        state: RegistryState,
+        state_path: PathBuf,
+    ) -> Registry {
+        Registry::discover(
+            descriptors,
+            roots,
+            managed,
+            state,
+            crate::installations::Installations::default(),
+            &[],
+            state_path,
+        )
+    }
+
     fn install(root: &Path, adapter: &Adapter) {
         let wrapper = root.join(&adapter.wrapper);
         fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
@@ -481,7 +730,7 @@ mod tests {
         install(&first, &adapter);
         install(&second, &adapter);
         let state_path = temp.path().join("app/registry.json");
-        let registry = Registry::discover(
+        let registry = discover(
             &[Descriptor {
                 adapter,
                 trust: Trust::Official,
@@ -499,7 +748,7 @@ mod tests {
 
         let mut registry = registry;
         registry.select("cnf-v117-amd", &second).unwrap();
-        let reloaded = Registry::discover(
+        let reloaded = discover(
             &[],
             &[first.clone(), second.clone()],
             &temp.path().join("managed"),
@@ -526,8 +775,7 @@ mod tests {
             fs::write(dir.join("runtime.bin"), b"managed").unwrap();
         }
         let state_path = temp.path().join("registry.json");
-        let mut registry =
-            Registry::discover(&[], &[], &managed, RegistryState::default(), state_path);
+        let mut registry = discover(&[], &[], &managed, RegistryState::default(), state_path);
         assert_eq!(registry.installations.len(), 2);
         assert_eq!(registry.active().len(), 1);
         assert_eq!(registry.active()[0].origin, Origin::Managed);
@@ -537,7 +785,8 @@ mod tests {
         assert_eq!(registry.active()[0].version, "2.0.0");
         registry.forget(&adapter.id).unwrap();
         assert!(second.join("runtime.bin").is_file());
-        assert!(registry.accepted(&adapter.id).is_none());
+        let active = registry.active();
+        assert!(registry.accepted(&active[0]).is_none());
     }
 
     #[test]
@@ -567,7 +816,7 @@ mod tests {
         write("absolute", "1", &|value| {
             value["savePath"] = "/home/user/saves".into()
         });
-        let registry = Registry::discover(
+        let registry = discover(
             &[],
             &[],
             &managed,
@@ -597,7 +846,7 @@ mod tests {
         install(&first, &adapter);
         install(&second, &adapter);
         let discover = || {
-            Registry::discover(
+            discover(
                 &[Descriptor {
                     adapter: adapter.clone(),
                     trust: Trust::Official,
@@ -639,68 +888,178 @@ mod tests {
     }
 
     #[test]
-    fn previous_release_registry_loads_unchanged_with_derived_identity() {
+    fn a_legacy_registry_is_left_to_the_migration_and_never_rewritten() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("registry.json");
         let fixture = include_str!("../fixtures/v0.5.0-alpha.1/registry.json");
         fs::write(&path, fixture).unwrap();
-        let state = RegistryState::load(&path).unwrap();
-        // C01 adds no persisted fields: the document is read as before and
-        // nothing is written on load.
+        // Schema 1 and 2 registries are migrated by dataset 3 before the
+        // engine reads them; a direct load refuses rather than guessing.
+        assert!(RegistryState::load(&path).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
-        for (id, root) in &state.active {
+        let legacy: LegacyRegistryState = storage::json(&path).unwrap();
+        for (id, root) in &legacy.active {
             let derived = crate::contract::InstallationId::derive(id, Origin::External, root);
             assert_eq!(derived.runtime_id(), id);
         }
     }
 
-    #[test]
-    fn acceptance_is_remembered_per_runtime_and_resettable() {
-        let temp = tempfile::tempdir().unwrap();
-        let state_path = temp.path().join("registry.json");
-        let mut registry = Registry::discover(
-            &[],
-            &[],
-            &temp.path().join("m"),
+    fn two_installations(temp: &Path) -> (Registry, PathBuf, PathBuf) {
+        let first = temp.join("first");
+        let second = temp.join("second");
+        let adapter = descriptor("cnf-v117-amd");
+        install(&first, &adapter);
+        install(&second, &adapter);
+        let registry = discover(
+            &[Descriptor {
+                adapter,
+                trust: Trust::Official,
+            }],
+            &[first.clone(), second.clone()],
+            &temp.join("managed"),
             RegistryState::default(),
-            state_path,
+            temp.join("app/registry.json"),
         );
-        registry
-            .accept("cnf-v117-amd", &"a".repeat(64), None)
-            .unwrap();
+        (registry, first, second)
+    }
+
+    #[test]
+    fn acceptance_belongs_to_one_installation_and_is_resettable() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut registry, _, _) = two_installations(temp.path());
+        let [first, second] = registry.installations().to_vec().try_into().ok().unwrap();
+        registry.accept(&first, &"a".repeat(64), None).unwrap();
         assert_eq!(
-            registry
-                .accepted("cnf-v117-amd")
-                .map(|item| item.sha256.as_str()),
+            registry.accepted(&first).map(|item| item.sha256.as_str()),
             Some("a".repeat(64).as_str())
         );
+        // The other installation of the same runtime is not accepted.
+        assert!(registry.accepted(&second).is_none());
+        // Acceptance is persisted in installations.json, not the registry.
+        let records =
+            crate::installations::Installations::load(&temp.path().join("app/installations.json"))
+                .unwrap();
+        assert!(records.records[&first.installation_id()].accepted.is_some());
         registry.forget("cnf-v117-amd").unwrap();
-        assert!(registry.accepted("cnf-v117-amd").is_none());
+        assert!(registry.accepted(&first).is_none());
     }
 
     #[test]
     fn wrapper_acceptance_is_digest_bound_and_optional() {
         let temp = tempfile::tempdir().unwrap();
-        let state_path = temp.path().join("registry.json");
-        let mut registry = Registry::discover(
-            &[],
-            &[],
-            &temp.path().join("m"),
-            RegistryState::default(),
-            state_path,
-        );
+        let (mut registry, _, _) = two_installations(temp.path());
+        let first = registry.installations()[0].clone();
         let wrapper = "b".repeat(64);
         registry
-            .accept("custom-runtime", &"a".repeat(64), Some(wrapper.clone()))
+            .accept(&first, &"a".repeat(64), Some(wrapper.clone()))
             .unwrap();
-        let accepted = registry.accepted("custom-runtime").unwrap();
+        let accepted = registry.accepted(&first).unwrap();
         assert_eq!(accepted.wrapper_sha256.as_deref(), Some(wrapper.as_str()));
-        // A changed wrapper digest no longer matches the remembered one.
         assert_ne!(
             accepted.wrapper_sha256.as_deref(),
             Some("c".repeat(64).as_str())
         );
     }
+
+    #[test]
+    fn the_registry_records_selection_history_and_rolls_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut registry, first, second) = two_installations(temp.path());
+        assert_eq!(registry.rollback("cnf-v117-amd").unwrap(), None);
+        registry.select("cnf-v117-amd", &first).unwrap();
+        registry.select("cnf-v117-amd", &second).unwrap();
+        assert_eq!(registry.active()[0].root, second);
+        assert_eq!(
+            registry.rollback("cnf-v117-amd").unwrap(),
+            Some(first.clone())
+        );
+        assert_eq!(registry.active()[0].root, first);
+        // Rolling back again returns to the other one.
+        assert_eq!(
+            registry.rollback("cnf-v117-amd").unwrap(),
+            Some(second.clone())
+        );
+        let saved = RegistryState::load(&temp.path().join("app/registry.json")).unwrap();
+        assert_eq!(saved.version, REGISTRY_VERSION);
+        assert_eq!(
+            saved.active["cnf-v117-amd"],
+            registry.active()[0].installation_id()
+        );
+        assert_eq!(saved.history["cnf-v117-amd"].len(), 1);
+    }
+
+    #[test]
+    fn settings_are_kept_per_installation() {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut registry, _, _) = two_installations(temp.path());
+        let [first, second] = registry.installations().to_vec().try_into().ok().unwrap();
+        let mut settings = first.defaults();
+        settings.preset = crate::adapters::Preset::Recommended;
+        registry.set_settings(&first, settings.clone()).unwrap();
+        assert_eq!(registry.settings(&first), Some(&settings));
+        assert_eq!(registry.settings(&second), None);
+    }
+
+    #[test]
+    fn a_moved_installation_keeps_its_identity_only_through_explicit_relocation() {
+        let temp = tempfile::tempdir().unwrap();
+        let adapter = descriptor("cnf-v117-amd");
+        let old_root = temp.path().join("old");
+        let new_root = temp.path().join("new");
+        install(&old_root, &adapter);
+        let state_path = temp.path().join("app/registry.json");
+        let records_path = temp.path().join("app/installations.json");
+        let descriptors = || {
+            vec![Descriptor {
+                adapter: adapter.clone(),
+                trust: Trust::Official,
+            }]
+        };
+        let load = |roots: &[PathBuf]| {
+            let mut registry = Registry::discover(
+                &descriptors(),
+                roots,
+                &temp.path().join("managed"),
+                RegistryState::load(&state_path).unwrap(),
+                crate::installations::Installations::load(&records_path).unwrap(),
+                &[],
+                state_path.clone(),
+            );
+            registry.persist().unwrap();
+            registry
+        };
+        let mut registry = load(&[old_root.clone(), new_root.clone()]);
+        let original = registry.installations()[0].clone();
+        registry.select("cnf-v117-amd", &old_root).unwrap();
+        registry.accept(&original, &"a".repeat(64), None).unwrap();
+
+        // The user moves the folder. Discovery alone treats it as new.
+        fs::rename(&old_root, &new_root).unwrap();
+        let mut registry = load(&[old_root.clone(), new_root.clone()]);
+        let moved = registry.installations()[0].clone();
+        assert_ne!(moved.installation_id(), original.installation_id());
+        let detached = registry.detached();
+        assert_eq!(detached.len(), 1);
+        assert_eq!(detached[0].installation_id, original.installation_id());
+        assert!(registry.accepted(&moved).is_none());
+
+        // Explicit relocation: identity and selection move. The executable
+        // differs from the accepted digest, so acceptance does not.
+        let kept = registry
+            .relocate(&original.installation_id(), &moved.installation_id())
+            .unwrap();
+        assert!(!kept);
+        let registry = load(&[old_root.clone(), new_root.clone()]);
+        assert!(registry.detached().is_empty());
+        let active = registry.active();
+        assert_eq!(active[0].root, new_root);
+        assert_eq!(active[0].installation_id(), original.installation_id());
+        assert!(registry.accepted(&active[0]).is_none());
+        // Nothing was written into either runtime folder.
+        let entries: Vec<_> = fs::read_dir(&new_root).unwrap().flatten().collect();
+        assert_eq!(entries.len(), 1);
+    }
+
     #[test]
     fn user_descriptors_skip_malformed_unsafe_and_reserved_environment() {
         let temp = tempfile::tempdir().unwrap();
@@ -768,13 +1127,12 @@ mod tests {
         assert!(error.contains("supports up to"), "{error}");
         assert_eq!(std::fs::read(&path).unwrap(), before);
 
-        std::fs::write(
-            &path,
-            r#"{"version":1,"active":{},"accepted":{},"future":true}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, r#"{"version":3,"active":{},"future":true}"#).unwrap();
         let state = RegistryState::load(&path).unwrap();
-        assert_eq!(state.version, 1);
+        assert_eq!(state.version, 3);
         assert_eq!(state.extra["future"], serde_json::json!(true));
+        // An unmigrated schema is refused, not reinterpreted.
+        std::fs::write(&path, r#"{"version":2,"active":{},"accepted":{}}"#).unwrap();
+        assert!(RegistryState::load(&path).is_err());
     }
 }

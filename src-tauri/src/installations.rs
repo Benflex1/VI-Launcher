@@ -1,0 +1,550 @@
+//! Persisted installation records (C03): `installations.json`.
+//!
+//! One record per installation, keyed by a stable [`InstallationId`]. The
+//! identifier is derived once, when an installation is first seen (or by the
+//! dataset-3 migration), and from then on the record is authoritative:
+//! relocation keeps the identifier and changes the stored root.
+//!
+//! The record owns per-installation settings, executable acceptance and save
+//! backup ownership. Nothing is ever written into a runtime folder.
+//!
+//! Ambiguity rules:
+//! - Legacy acceptance and backups that cannot be tied to exactly one
+//!   installation stay in [`Unassigned`]. They are never copied to several
+//!   installations and never moved to a different executable.
+//! - A record whose installation is no longer discovered is *detached*: it is
+//!   kept and shown, never deleted automatically.
+
+use crate::adapters::Settings;
+use crate::contract::InstallationId;
+use crate::registry::{Accepted, Origin};
+use crate::storage;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+/// Current `installations.json` schema.
+pub const INSTALLATIONS_VERSION: u32 = 1;
+pub const INSTALLATIONS: &str = "installations.json";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Relocation {
+    pub from: PathBuf,
+    pub to: PathBuf,
+    pub at: u64,
+    /// Whether executable acceptance was kept (same digest) or dropped.
+    pub acceptance_kept: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallationRecord {
+    pub runtime_id: String,
+    pub origin: Origin,
+    pub root: PathBuf,
+    pub created: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Settings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted: Option<Accepted>,
+    /// Save backups taken from this installation's profile.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub backups: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relocations: Vec<Relocation>,
+    /// Unknown fields written by a newer launcher are preserved.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl InstallationRecord {
+    pub fn new(runtime_id: &str, origin: Origin, root: &Path) -> Self {
+        Self {
+            runtime_id: runtime_id.to_owned(),
+            origin,
+            root: root.to_path_buf(),
+            created: storage::now(),
+            settings: None,
+            accepted: None,
+            backups: BTreeSet::new(),
+            relocations: vec![],
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+/// Legacy per-runtime data that could not be tied to one installation.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Unassigned {
+    /// Executable acceptance by runtime ID, from registry schema 2.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub accepted: BTreeMap<String, Accepted>,
+    /// Backups whose source matches no installation, or more than one.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub backups: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Installations {
+    pub version: u32,
+    pub records: BTreeMap<InstallationId, InstallationRecord>,
+    pub unassigned: Unassigned,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl Default for Installations {
+    fn default() -> Self {
+        Self {
+            version: INSTALLATIONS_VERSION,
+            records: BTreeMap::new(),
+            unassigned: Unassigned::default(),
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+/// A backup as far as ownership is concerned.
+pub struct BackupSource<'a> {
+    pub id: &'a str,
+    pub root: Option<&'a Path>,
+}
+
+/// A discovered installation as reconciliation sees it.
+pub struct Discovered<'a> {
+    pub runtime_id: &'a str,
+    pub origin: Origin,
+    pub root: &'a Path,
+    /// Lazily computes the current executable digest.
+    pub executable: &'a dyn Fn() -> Option<String>,
+}
+
+impl Installations {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        match storage::json::<Self>(path) {
+            Ok(document) => {
+                if document.version > INSTALLATIONS_VERSION {
+                    return Err(format!(
+                        "{} uses installation schema {}; this launcher supports up to {INSTALLATIONS_VERSION}. Update VI Launcher. The file was not changed.",
+                        path.display(),
+                        document.version
+                    ));
+                }
+                Ok(document)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!(
+                "Cannot read {}: {error}. The file was not changed.",
+                path.display()
+            )),
+        }
+    }
+
+    pub fn save(&mut self, path: &Path) -> Result<(), String> {
+        self.version = INSTALLATIONS_VERSION;
+        if let Some(parent) = path.parent() {
+            storage::private_dir(parent).map_err(|error| error.to_string())?;
+        }
+        storage::write_json(path, self).map_err(|error| error.to_string())
+    }
+
+    pub fn find(&self, runtime_id: &str, root: &Path) -> Option<&InstallationId> {
+        self.records
+            .iter()
+            .find(|(_, record)| record.runtime_id == runtime_id && record.root == root)
+            .map(|(id, _)| id)
+    }
+
+    /// An identifier for a new record. Normally the derived one; if that is
+    /// taken (the original root of a relocated installation reappeared, for
+    /// example a copy), a distinct one is derived so data is never shared.
+    fn fresh_id(&self, runtime_id: &str, origin: Origin, root: &Path) -> InstallationId {
+        let mut id = InstallationId::derive(runtime_id, origin, root);
+        let mut salt = 1u32;
+        while self.records.contains_key(&id) {
+            id = InstallationId::derive(
+                runtime_id,
+                origin,
+                &root.join(format!("\0vi-launcher-duplicate-{salt}")),
+            );
+            salt += 1;
+        }
+        id
+    }
+
+    /// Gives every discovered installation a persisted record and resolves
+    /// unambiguous legacy data. Returns the identifier of each discovered
+    /// installation in order, and whether the document changed.
+    pub fn reconcile(
+        &mut self,
+        discovered: &[Discovered],
+        backups: &[BackupSource],
+    ) -> (Vec<InstallationId>, bool) {
+        let mut changed = false;
+        let mut ids = Vec::with_capacity(discovered.len());
+        for item in discovered {
+            let id = match self.find(item.runtime_id, item.root) {
+                Some(id) => id.clone(),
+                None => {
+                    let id = self.fresh_id(item.runtime_id, item.origin, item.root);
+                    self.records.insert(
+                        id.clone(),
+                        InstallationRecord::new(item.runtime_id, item.origin, item.root),
+                    );
+                    changed = true;
+                    id
+                }
+            };
+            ids.push(id);
+        }
+
+        // Legacy acceptance follows an installation only when it is the one
+        // installation of that runtime and its executable is the exact one
+        // that was accepted. Otherwise the user accepts again.
+        let runtimes: Vec<String> = self.unassigned.accepted.keys().cloned().collect();
+        for runtime in runtimes {
+            let candidates: Vec<usize> = discovered
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.runtime_id == runtime)
+                .map(|(index, _)| index)
+                .collect();
+            let [index] = candidates.as_slice() else {
+                continue;
+            };
+            let accepted = &self.unassigned.accepted[&runtime];
+            let record = &self.records[&ids[*index]];
+            if record.accepted.is_some()
+                || (discovered[*index].executable)().as_deref() != Some(accepted.sha256.as_str())
+            {
+                continue;
+            }
+            let accepted = self.unassigned.accepted.remove(&runtime).expect("present");
+            if let Some(record) = self.records.get_mut(&ids[*index]) {
+                record.accepted = Some(accepted);
+            }
+            changed = true;
+        }
+
+        // A backup belongs to the one installation whose root contains the
+        // profile it was taken from. Zero or several matches: unassigned.
+        let owned: BTreeSet<String> = self
+            .records
+            .values()
+            .flat_map(|record| record.backups.iter().cloned())
+            .collect();
+        for backup in backups {
+            if owned.contains(backup.id) {
+                continue;
+            }
+            let owners: Vec<InstallationId> = backup
+                .root
+                .map(|root| {
+                    self.records
+                        .iter()
+                        .filter(|(_, record)| root.starts_with(&record.root))
+                        .map(|(id, _)| id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            match owners.as_slice() {
+                [owner] => {
+                    if let Some(record) = self.records.get_mut(owner) {
+                        record.backups.insert(backup.id.to_owned());
+                    }
+                    self.unassigned.backups.remove(backup.id);
+                    changed = true;
+                }
+                _ => {
+                    changed |= self.unassigned.backups.insert(backup.id.to_owned());
+                }
+            }
+        }
+        (ids, changed)
+    }
+
+    /// Re-associates a detached record with the installation now found at
+    /// another root, keeping the detached record's identifier, settings,
+    /// backups and history. `current` is the record discovery created for
+    /// the new root; it must be new (no acceptance, no backups) and is
+    /// removed. Acceptance is kept only if the executable at the new root has
+    /// exactly the accepted digest. Returns whether acceptance was kept.
+    pub fn relocate(
+        &mut self,
+        detached: &InstallationId,
+        current: &InstallationId,
+        attached: &BTreeSet<InstallationId>,
+        executable: Option<&str>,
+    ) -> Result<bool, String> {
+        if detached == current {
+            return Err("Choose a different installation to move this one to".into());
+        }
+        if attached.contains(detached) {
+            return Err(
+                "That installation is still present at its original folder. A copy cannot take over its identity."
+                    .into(),
+            );
+        }
+        if !attached.contains(current) {
+            return Err("The new location is not a discovered installation".into());
+        }
+        let old = self.records.get(detached).ok_or("Unknown installation")?;
+        let new = self.records.get(current).ok_or("Unknown installation")?;
+        if old.runtime_id != new.runtime_id {
+            return Err("Both folders must contain the same runtime".into());
+        }
+        if old.origin != Origin::External || new.origin != Origin::External {
+            return Err("Only external installations can be relocated".into());
+        }
+        if new.accepted.is_some() || !new.backups.is_empty() || !new.relocations.is_empty() {
+            return Err(
+                "The new location already has its own acceptance or backups, so it cannot be merged automatically"
+                    .into(),
+            );
+        }
+        let to = new.root.clone();
+        self.records.remove(current);
+        let record = self.records.get_mut(detached).expect("checked above");
+        let kept = match (&record.accepted, executable) {
+            (Some(accepted), Some(actual)) => {
+                crate::lifecycle::verify_digest(actual, &accepted.sha256)
+            }
+            (None, _) => true,
+            (Some(_), None) => false,
+        };
+        if !kept {
+            record.accepted = None;
+        }
+        record.relocations.push(Relocation {
+            from: record.root.clone(),
+            to: to.clone(),
+            at: storage::now(),
+            acceptance_kept: kept,
+        });
+        record.root = to;
+        Ok(kept)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn accepted(sha: &str) -> Accepted {
+        Accepted {
+            sha256: sha.into(),
+            wrapper_sha256: None,
+            at: 1,
+        }
+    }
+
+    fn found<'a>(
+        runtime: &'a str,
+        root: &'a Path,
+        exe: &'a dyn Fn() -> Option<String>,
+    ) -> Discovered<'a> {
+        Discovered {
+            runtime_id: runtime,
+            origin: Origin::External,
+            root,
+            executable: exe,
+        }
+    }
+
+    #[test]
+    fn identifiers_persist_and_survive_relocation() {
+        let mut document = Installations::default();
+        let (a, b) = (
+            Path::new("/srv/games/example-cnf"),
+            Path::new("/srv/games/moved-cnf"),
+        );
+        let exe = || Some("e".repeat(64));
+        let (ids, changed) = document.reconcile(&[found("cnf-v117-amd", a, &exe)], &[]);
+        assert!(changed);
+        let original = ids[0].clone();
+        assert_eq!(
+            original,
+            InstallationId::derive("cnf-v117-amd", Origin::External, a)
+        );
+        document.records.get_mut(&original).unwrap().accepted = Some(accepted(&"e".repeat(64)));
+
+        // Same root next start: same identifier, no change.
+        let (again, changed) = document.reconcile(&[found("cnf-v117-amd", a, &exe)], &[]);
+        assert_eq!(again[0], original);
+        assert!(!changed);
+
+        // The folder moved: discovery sees a new installation.
+        let (moved, _) = document.reconcile(&[found("cnf-v117-amd", b, &exe)], &[]);
+        let fresh = moved[0].clone();
+        assert_ne!(fresh, original);
+        let attached = BTreeSet::from([fresh.clone()]);
+        let kept = document
+            .relocate(&original, &fresh, &attached, Some(&"e".repeat(64)))
+            .unwrap();
+        assert!(kept);
+        assert!(!document.records.contains_key(&fresh));
+        let record = &document.records[&original];
+        assert_eq!(record.root, b);
+        assert_eq!(record.relocations[0].from, a);
+        // Discovery at the new root now resolves to the original identifier.
+        let (after, _) = document.reconcile(&[found("cnf-v117-amd", b, &exe)], &[]);
+        assert_eq!(after[0], original);
+    }
+
+    #[test]
+    fn relocation_refuses_copies_and_never_transfers_acceptance_to_other_bytes() {
+        let mut document = Installations::default();
+        let (a, b) = (Path::new("/srv/games/a"), Path::new("/srv/games/b"));
+        let exe = || Some("e".repeat(64));
+        let (ids, _) = document.reconcile(&[found("cnf", a, &exe), found("cnf", b, &exe)], &[]);
+        document.records.get_mut(&ids[0]).unwrap().accepted = Some(accepted(&"e".repeat(64)));
+        // Both still present: moving A onto B would let a copy take A's identity.
+        let both = BTreeSet::from([ids[0].clone(), ids[1].clone()]);
+        assert!(document.relocate(&ids[0], &ids[1], &both, None).is_err());
+
+        // A is gone, B has a different executable: identity moves, acceptance does not.
+        let only_b = BTreeSet::from([ids[1].clone()]);
+        let kept = document
+            .relocate(&ids[0], &ids[1], &only_b, Some(&"f".repeat(64)))
+            .unwrap();
+        assert!(!kept);
+        assert!(document.records[&ids[0]].accepted.is_none());
+        assert!(!document.records[&ids[0]].relocations[0].acceptance_kept);
+    }
+
+    #[test]
+    fn a_reappearing_original_root_gets_a_new_identifier() {
+        let mut document = Installations::default();
+        let (a, b) = (Path::new("/srv/games/a"), Path::new("/srv/games/b"));
+        let exe = || None;
+        let (ids, _) = document.reconcile(&[found("cnf", a, &exe)], &[]);
+        let (moved, _) = document.reconcile(&[found("cnf", b, &exe)], &[]);
+        document
+            .relocate(
+                &ids[0],
+                &moved[0],
+                &BTreeSet::from([moved[0].clone()]),
+                None,
+            )
+            .unwrap();
+        // A copy now appears at the original root.
+        let (both, _) = document.reconcile(&[found("cnf", a, &exe), found("cnf", b, &exe)], &[]);
+        assert_eq!(both[1], ids[0]);
+        assert_ne!(both[0], ids[0]);
+    }
+
+    #[test]
+    fn legacy_acceptance_is_claimed_only_by_the_single_matching_installation() {
+        let digest = "e".repeat(64);
+        let matching = || Some("e".repeat(64));
+        let other = || Some("f".repeat(64));
+        let (a, b) = (Path::new("/srv/games/a"), Path::new("/srv/games/b"));
+
+        // Two installations of the runtime: ambiguous, nothing is claimed.
+        let mut document = Installations::default();
+        document
+            .unassigned
+            .accepted
+            .insert("cnf".into(), accepted(&digest));
+        let (ids, _) = document.reconcile(
+            &[found("cnf", a, &matching), found("cnf", b, &matching)],
+            &[],
+        );
+        assert!(ids.iter().all(|id| document.records[id].accepted.is_none()));
+        assert!(document.unassigned.accepted.contains_key("cnf"));
+
+        // One installation with different executable bytes: not claimed.
+        let mut document = Installations::default();
+        document
+            .unassigned
+            .accepted
+            .insert("cnf".into(), accepted(&digest));
+        let (ids, _) = document.reconcile(&[found("cnf", a, &other)], &[]);
+        assert!(document.records[&ids[0]].accepted.is_none());
+
+        // One installation with the accepted executable: claimed once.
+        let (ids, changed) = document.reconcile(&[found("cnf", a, &matching)], &[]);
+        assert!(changed);
+        assert_eq!(
+            document.records[&ids[0]].accepted.as_ref().unwrap().sha256,
+            digest
+        );
+        assert!(document.unassigned.accepted.is_empty());
+    }
+
+    #[test]
+    fn backups_have_at_most_one_owner() {
+        let mut document = Installations::default();
+        let (a, nested) = (Path::new("/srv/games/a"), Path::new("/srv/games/a/inner"));
+        let b = Path::new("/srv/games/b");
+        let exe = || None;
+        let save_a = Path::new("/srv/games/b/saves/profile");
+        let save_nested = Path::new("/srv/games/a/inner/saves");
+        let backups = [
+            BackupSource {
+                id: "1-b",
+                root: Some(save_a),
+            },
+            BackupSource {
+                id: "2-nested",
+                root: Some(save_nested),
+            },
+            BackupSource {
+                id: "3-legacy",
+                root: None,
+            },
+        ];
+        let (ids, _) = document.reconcile(
+            &[
+                found("cnf", a, &exe),
+                found("cnf", nested, &exe),
+                found("cnf", b, &exe),
+            ],
+            &backups,
+        );
+        assert_eq!(
+            document.records[&ids[2]].backups,
+            BTreeSet::from(["1-b".to_owned()])
+        );
+        // Under two roots, or without a recorded source: shared, not duplicated.
+        assert!(document.records[&ids[0]].backups.is_empty());
+        assert!(document.records[&ids[1]].backups.is_empty());
+        assert_eq!(
+            document.unassigned.backups,
+            BTreeSet::from(["2-nested".to_owned(), "3-legacy".to_owned()])
+        );
+        // Ownership is stable on the next pass.
+        let (_, changed) = document.reconcile(
+            &[
+                found("cnf", a, &exe),
+                found("cnf", nested, &exe),
+                found("cnf", b, &exe),
+            ],
+            &backups,
+        );
+        assert!(!changed);
+    }
+
+    #[test]
+    fn newer_or_malformed_documents_are_not_replaced() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(INSTALLATIONS);
+        std::fs::write(&path, r#"{"version": 99}"#).unwrap();
+        assert!(
+            Installations::load(&path)
+                .unwrap_err()
+                .contains("supports up to")
+        );
+        std::fs::write(&path, b"{ nope").unwrap();
+        assert!(Installations::load(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ nope");
+        std::fs::write(&path, r#"{"version":1,"records":{},"future":1}"#).unwrap();
+        let mut document = Installations::load(&path).unwrap();
+        document.save(&path).unwrap();
+        let saved: serde_json::Value = storage::json(&path).unwrap();
+        assert_eq!(saved["future"], serde_json::json!(1));
+    }
+}

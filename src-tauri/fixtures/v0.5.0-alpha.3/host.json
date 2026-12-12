@@ -1,0 +1,6 @@
+{
+  "version": 2,
+  "runtimeRoots": ["/srv/games/example-cnf"],
+  "gameDirectory": "/srv/games/example-cnf",
+  "execution": "standard"
+}

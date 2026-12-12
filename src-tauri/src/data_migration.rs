@@ -15,10 +15,12 @@
 //! documents are rejected without resetting them to defaults.
 
 use crate::adapters::{Adapter, Settings};
+use crate::contract::InstallationId;
 use crate::host_config::{HOST_CONFIG, HOST_VERSION, HostConfig};
+use crate::installations::{INSTALLATIONS, InstallationRecord, Installations};
 use crate::lifecycle::{ACTIVE_VERSIONS_VERSION, ActivePointers};
 use crate::paths::AppPaths;
-use crate::registry::{REGISTRY_VERSION, RegistryState};
+use crate::registry::{LegacyRegistryState, Origin, REGISTRY_VERSION, RegistryState};
 use crate::session::{SESSIONS_VERSION, SessionsDocument};
 use crate::storage;
 use serde::{Deserialize, Serialize};
@@ -30,7 +32,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Current dataset schema. Individual documents also carry their own version.
-pub const DATA_VERSION: u32 = 2;
+pub const DATA_VERSION: u32 = 3;
 /// Current preferences schema. Version 0 is the oldest unversioned format.
 pub const PREFERENCES_VERSION: u32 = crate::PREFERENCES_VERSION;
 
@@ -89,19 +91,44 @@ enum Fault {
     AfterSessions,
     AfterHost,
     AfterActiveVersions,
+    AfterInstallations,
     AfterMarker,
 }
 
-/// Document inventory. Order is also the write order.
-const DOCUMENTS: [(&str, &str); 7] = [
+/// Document inventory, backed up and journaled together. The marker is
+/// written last.
+const DOCUMENTS: [(&str, &str); 8] = [
     ("preferences", PREFERENCES),
     ("sessions", SESSIONS),
     ("registry", REGISTRY),
     ("recordings", RECORDINGS),
     ("host", HOST_CONFIG),
     ("activeVersions", ACTIVE_VERSIONS),
+    ("installations", INSTALLATIONS),
     ("marker", MARKER),
 ];
+
+/// Documents added after the journal format was introduced. A journal from an
+/// older launcher does not list them.
+const ADDED_DOCUMENTS: [&str; 1] = ["installations"];
+
+/// `registry.json` as found on disk.
+#[derive(Clone, Debug)]
+enum RegistryDocument {
+    /// Schemas 1 and 2: roots and acceptance per runtime ID.
+    Legacy(LegacyRegistryState),
+    /// Schema 3: installation identifiers.
+    Current(RegistryState),
+}
+
+impl RegistryDocument {
+    fn version(&self) -> u32 {
+        match self {
+            Self::Legacy(state) => state.version,
+            Self::Current(state) => state.version,
+        }
+    }
+}
 
 fn document_path(paths: &AppPaths, key: &str) -> Option<PathBuf> {
     let name = DOCUMENTS
@@ -118,10 +145,11 @@ struct Inspected {
     preferences: Option<Value>,
     preference_version: u32,
     sessions: Option<SessionsDocument>,
-    registry: Option<RegistryState>,
+    registry: Option<RegistryDocument>,
     recordings: Option<BTreeSet<String>>,
     host: Option<HostConfig>,
     active: Option<ActivePointers>,
+    installations: Option<Installations>,
     marker: Option<Marker>,
 }
 
@@ -133,6 +161,7 @@ impl Inspected {
             || self.recordings.is_some()
             || self.host.is_some()
             || self.active.is_some()
+            || self.installations.is_some()
     }
 
     fn lowest_version(&self, marker: u32) -> u32 {
@@ -144,7 +173,7 @@ impl Inspected {
             version = version.min(sessions.version);
         }
         if let Some(registry) = &self.registry {
-            version = version.min(registry.version);
+            version = version.min(registry.version());
         }
         if let Some(host) = &self.host {
             version = version.min(host.version.max(1));
@@ -168,7 +197,7 @@ impl Inspected {
         let registry_current = self
             .registry
             .as_ref()
-            .is_none_or(|state| state.version >= REGISTRY_VERSION);
+            .is_none_or(|state| state.version() >= REGISTRY_VERSION);
         let host_current = self
             .host
             .as_ref()
@@ -254,18 +283,31 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
     let sessions = crate::session::read_sessions(&paths.data.join(SESSIONS))?;
 
     let registry_path = paths.data.join(REGISTRY);
-    let registry = match storage::json::<RegistryState>(&registry_path) {
-        Ok(mut state) => {
-            if state.version > REGISTRY_VERSION {
-                return Err(newer_document(
-                    &registry_path,
-                    state.version,
-                    REGISTRY_VERSION,
-                ));
+    let registry = match storage::json::<Value>(&registry_path) {
+        Ok(value) => {
+            if !value.is_object() {
+                return Err(unsafe_document(&registry_path, "expected a JSON object"));
             }
             // A missing version in an otherwise valid file is schema 1.
-            state.version = state.version.max(1);
-            Some(state)
+            let version = value
+                .get("version")
+                .and_then(Value::as_u64)
+                .unwrap_or(1)
+                .max(1) as u32;
+            if version > REGISTRY_VERSION {
+                return Err(newer_document(&registry_path, version, REGISTRY_VERSION));
+            }
+            Some(if version < 3 {
+                let mut state: LegacyRegistryState = serde_json::from_value(value)
+                    .map_err(|error| unsafe_document(&registry_path, error))?;
+                state.version = version;
+                RegistryDocument::Legacy(state)
+            } else {
+                RegistryDocument::Current(
+                    serde_json::from_value(value)
+                        .map_err(|error| unsafe_document(&registry_path, error))?,
+                )
+            })
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(unsafe_document(&registry_path, error)),
@@ -309,6 +351,13 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
         Err(error) => return Err(unsafe_document(&active_path, error)),
     };
 
+    let installations_path = paths.data.join(INSTALLATIONS);
+    let installations = match fs::symlink_metadata(&installations_path) {
+        Ok(_) => Some(Installations::load(&installations_path)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unsafe_document(&installations_path, error)),
+    };
+
     Ok(Inspected {
         preferences,
         preference_version,
@@ -317,6 +366,7 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
         recordings,
         host,
         active,
+        installations,
         marker: read_marker(&paths.data)?,
     })
 }
@@ -386,11 +436,31 @@ fn apply(
         }
     }
 
-    if let Some(registry) = &inspected.registry
-        && registry.version < REGISTRY_VERSION
-    {
-        let mut registry = registry.clone();
-        registry.version = REGISTRY_VERSION;
+    let legacy = match &inspected.registry {
+        Some(RegistryDocument::Legacy(state)) => Some(state.clone()),
+        Some(RegistryDocument::Current(_)) => None,
+        // Managed pointers without a registry still need a registry.
+        None => inspected
+            .active
+            .as_ref()
+            .map(|_| LegacyRegistryState::default()),
+    };
+    if let Some(legacy) = legacy {
+        let (registry, installations) = fold_registry(
+            paths,
+            &legacy,
+            inspected.active.as_ref(),
+            inspected.preferences.as_ref(),
+            inspected.installations.clone(),
+        );
+        let mut installations = installations;
+        installations
+            .save(&paths.data.join(INSTALLATIONS))
+            .map_err(|error| format!("Cannot write installation records: {error}"))?;
+        changed.push("installations");
+        if fault == Some(Fault::AfterInstallations) {
+            return Err("injected failure after installation records".into());
+        }
         storage::write_json(&paths.data.join(REGISTRY), &registry)
             .map_err(|error| format!("Cannot write registry: {error}"))?;
         changed.push("registry");
@@ -425,6 +495,131 @@ fn apply(
         }
     }
     Ok(changed)
+}
+
+/// Dataset 3: turns per-runtime roots, acceptance and managed pointers into
+/// installation records and identifier-based registry selections.
+///
+/// - An active root becomes that installation's record, seeded with the
+///   derived identifier, the runtime's settings and its acceptance.
+/// - An `active-versions.json` pointer selects the managed installation only
+///   when the registry has no selection for that runtime; previous pointers
+///   become rollback history. The file itself is left untouched as a backup.
+/// - Acceptance for a runtime without an active root cannot be tied to one
+///   installation and stays unassigned (never copied).
+fn fold_registry(
+    paths: &AppPaths,
+    legacy: &LegacyRegistryState,
+    pointers: Option<&ActivePointers>,
+    preferences: Option<&Value>,
+    existing: Option<Installations>,
+) -> (RegistryState, Installations) {
+    let managed = paths.data.join("runtimes");
+    let mut records = existing.unwrap_or_default();
+    let mut state = RegistryState {
+        extra: legacy.extra.clone(),
+        ..RegistryState::default()
+    };
+    let mut skipped = Map::new();
+    let seed = |records: &mut Installations, runtime: &str, root: &Path| {
+        if let Some(id) = records.find(runtime, root) {
+            return Some(id.clone());
+        }
+        let origin = if root.starts_with(&managed) {
+            Origin::Managed
+        } else {
+            Origin::External
+        };
+        let id = InstallationId::derive(runtime, origin, root);
+        // A runtime ID this launcher cannot use produces no identifier.
+        InstallationId::parse(id.as_str()).ok()?;
+        records
+            .records
+            .entry(id.clone())
+            .or_insert_with(|| InstallationRecord::new(runtime, origin, root));
+        Some(id)
+    };
+    let settings = |runtime: &str| {
+        preferences
+            .and_then(|value| value.get("settings"))
+            .and_then(|settings| settings.get(runtime))
+            .and_then(|value| serde_json::from_value::<Settings>(value.clone()).ok())
+    };
+
+    let mut accepted = legacy.accepted.clone();
+    for (runtime, root) in &legacy.active {
+        let Some(id) = seed(&mut records, runtime, root) else {
+            skipped.insert(runtime.clone(), json!(root));
+            continue;
+        };
+        let record = records.records.get_mut(&id).expect("seeded");
+        if record.settings.is_none() {
+            record.settings = settings(runtime);
+        }
+        if let Some(acceptance) = accepted.remove(runtime)
+            && record.accepted.is_none()
+        {
+            record.accepted = Some(acceptance);
+        }
+        state.active.insert(runtime.clone(), id);
+    }
+
+    if let Some(pointers) = pointers {
+        let root = |runtime: &str, version: &str| {
+            crate::managed::safe_version(version)
+                .ok()
+                .filter(|_| storage::id(runtime))
+                .map(|version| managed.join(runtime).join(version))
+        };
+        for (runtime, version) in &pointers.active {
+            let Some(path) = root(runtime, version) else {
+                continue;
+            };
+            let Some(id) = seed(&mut records, runtime, &path) else {
+                continue;
+            };
+            match state.active.get(runtime) {
+                None => {
+                    if let Some(record) = records.records.get_mut(&id)
+                        && record.settings.is_none()
+                    {
+                        record.settings = settings(runtime);
+                    }
+                    state.active.insert(runtime.clone(), id);
+                }
+                Some(current) if *current != id => {
+                    state.history.entry(runtime.clone()).or_default().push(id);
+                }
+                Some(_) => {}
+            }
+        }
+        for (runtime, version) in &pointers.previous {
+            let Some(path) = root(runtime, version) else {
+                continue;
+            };
+            let Some(id) = seed(&mut records, runtime, &path) else {
+                continue;
+            };
+            let history = state.history.entry(runtime.clone()).or_default();
+            if state.active.get(runtime) != Some(&id) && !history.contains(&id) {
+                history.push(id);
+            }
+        }
+    }
+
+    for (runtime, acceptance) in accepted {
+        records
+            .unassigned
+            .accepted
+            .entry(runtime)
+            .or_insert(acceptance);
+    }
+    if !skipped.is_empty() {
+        state
+            .extra
+            .insert("unmigratedActive".into(), Value::Object(skipped));
+    }
+    (state, records)
 }
 
 fn write_marker(data: &Path, extra: Map<String, Value>) -> Result<(), String> {
@@ -549,10 +744,13 @@ fn recover_pending(paths: &AppPaths) -> Result<(), String> {
         ));
     }
     if !storage::id(&journal.directory)
-        || journal.files.len() != DOCUMENTS.len()
+        || !journal
+            .files
+            .keys()
+            .all(|key| DOCUMENTS.iter().any(|(document, _)| document == key))
         || !DOCUMENTS
             .iter()
-            .all(|(key, _)| journal.files.contains_key(*key))
+            .all(|(key, _)| journal.files.contains_key(*key) || ADDED_DOCUMENTS.contains(key))
     {
         return Err("The pending migration journal is invalid. Do not delete it.".into());
     }
@@ -843,7 +1041,15 @@ mod tests {
         let registry: RegistryState = storage::json(&paths.data.join(REGISTRY)).unwrap();
         assert_eq!(registry.version, REGISTRY_VERSION);
         assert_eq!(registry.extra["futureRegistryField"], json!(true));
-        assert_eq!(registry.active["cnf-v117-amd"], PathBuf::from("/srv/Games"));
+        assert_eq!(
+            registry.active["cnf-v117-amd"],
+            InstallationId::derive("cnf-v117-amd", Origin::External, Path::new("/srv/Games"))
+        );
+        let records = Installations::load(&paths.data.join(INSTALLATIONS)).unwrap();
+        assert_eq!(
+            records.records[&registry.active["cnf-v117-amd"]].root,
+            PathBuf::from("/srv/Games")
+        );
 
         let host = HostConfig::load(&paths.config.join(HOST_CONFIG)).unwrap();
         assert_eq!(host.version, HOST_VERSION);
@@ -1118,6 +1324,187 @@ mod tests {
         assert_eq!(mode, 0o700);
     }
 
+    const ALPHA3: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/fixtures/v0.5.0-alpha.3");
+
+    /// Stages the alpha.3 dataset-2 documents. The CNF v1.1.7 settings come
+    /// from the bundled descriptor so they are always valid.
+    fn stage_alpha3(temp: &tempfile::TempDir) -> (AppPaths, Settings) {
+        let paths = paths(temp);
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::create_dir_all(&paths.config).unwrap();
+        let read = |name: &str| fs::read_to_string(Path::new(ALPHA3).join(name)).unwrap();
+        let settings = crate::adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == "cnf-v117-amd")
+            .unwrap()
+            .named_settings(crate::adapters::Preset::Quality)
+            .unwrap();
+        let mut preferences: Value = serde_json::from_str(&read("preferences.json")).unwrap();
+        preferences["settings"]["cnf-v117-amd"] = serde_json::to_value(&settings).unwrap();
+        fs::write(
+            paths.data.join(PREFERENCES),
+            serde_json::to_vec_pretty(&preferences).unwrap(),
+        )
+        .unwrap();
+        for name in [
+            "registry.json",
+            "active-versions.json",
+            "sessions.json",
+            "data-version.json",
+        ] {
+            fs::write(paths.data.join(name), read(name)).unwrap();
+        }
+        fs::write(paths.config.join(HOST_CONFIG), read("host.json")).unwrap();
+        (paths, settings)
+    }
+
+    fn snapshot(paths: &AppPaths) -> Vec<(&'static str, Option<Vec<u8>>)> {
+        DOCUMENTS
+            .iter()
+            .map(|(key, _)| (*key, fs::read(document_path(paths, key).unwrap()).ok()))
+            .collect()
+    }
+
+    #[test]
+    fn alpha3_registry_and_pointers_fold_into_installation_records() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, settings) = stage_alpha3(&temp);
+        let pointers_before = fs::read(paths.data.join(ACTIVE_VERSIONS)).unwrap();
+
+        let report = run(&paths).unwrap();
+        assert!(report.migrated);
+        assert_eq!((report.from, report.to), (2, 3));
+        assert!(report.files.contains(&"installations"));
+        assert!(report.files.contains(&"registry"));
+
+        let registry = RegistryState::load(&paths.data.join(REGISTRY)).unwrap();
+        let records = Installations::load(&paths.data.join(INSTALLATIONS)).unwrap();
+        assert_eq!(registry.extra["futureRegistryField"], json!(true));
+
+        // An active external root becomes that installation's record, with
+        // the runtime's settings and acceptance.
+        let external = Path::new("/srv/games/example-cnf");
+        let cnf = InstallationId::derive("cnf-v117-amd", Origin::External, external);
+        assert_eq!(registry.active["cnf-v117-amd"], cnf);
+        let record = &records.records[&cnf];
+        assert_eq!(record.root, external);
+        assert_eq!(record.origin, Origin::External);
+        assert_eq!(record.settings.as_ref(), Some(&settings));
+        assert_eq!(record.accepted.as_ref().unwrap().sha256, "1".repeat(64));
+
+        // Managed pointers become a managed record and rollback history.
+        let managed = |version: &str| {
+            InstallationId::derive(
+                "cnf-v124-amd",
+                Origin::Managed,
+                &paths.data.join("runtimes/cnf-v124-amd").join(version),
+            )
+        };
+        assert_eq!(registry.active["cnf-v124-amd"], managed("v1.2.4"));
+        assert_eq!(registry.history["cnf-v124-amd"], vec![managed("v1.2.3")]);
+        assert_eq!(records.records[&managed("v1.2.4")].origin, Origin::Managed);
+
+        // Acceptance without an active root is not guessed onto anything.
+        let custom = &records.unassigned.accepted["custom-runtime"];
+        assert_eq!(custom.sha256, "2".repeat(64));
+        assert_eq!(
+            custom.wrapper_sha256.as_deref(),
+            Some("3".repeat(64).as_str())
+        );
+        assert!(
+            records
+                .records
+                .values()
+                .all(|record| record.runtime_id != "custom-runtime")
+        );
+        let acceptances = records
+            .records
+            .values()
+            .filter(|record| record.accepted.is_some())
+            .count();
+        assert_eq!(acceptances, 1);
+
+        // active-versions.json stays as it was, as a read-only backup.
+        assert_eq!(
+            fs::read(paths.data.join(ACTIVE_VERSIONS)).unwrap(),
+            pointers_before
+        );
+
+        // A second start changes nothing.
+        let before = snapshot(&paths);
+        let again = run(&paths).unwrap();
+        assert!(!again.migrated && again.backup.is_none());
+        assert_eq!(snapshot(&paths), before);
+    }
+
+    #[test]
+    fn an_interrupted_dataset_3_migration_restores_every_document() {
+        for fault in [
+            Fault::AfterBackup,
+            Fault::AfterInstallations,
+            Fault::AfterRegistry,
+            Fault::AfterMarker,
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let (paths, _) = stage_alpha3(&temp);
+            let original = snapshot(&paths);
+            assert!(run_with(&paths, Some(fault)).is_err(), "{fault:?}");
+            recover_pending(&paths).unwrap();
+            // installations.json did not exist before, so recovery removed it.
+            assert_eq!(snapshot(&paths), original, "{fault:?}");
+            let report = run(&paths).unwrap();
+            assert!(report.migrated, "{fault:?}");
+            assert!(paths.data.join(INSTALLATIONS).is_file());
+        }
+    }
+
+    #[test]
+    fn a_pending_dataset_2_journal_is_still_recovered() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, _) = stage_alpha3(&temp);
+        let original = snapshot(&paths);
+        // A journal written by the previous release lists no installations.
+        let backup = paths.data.join(MIGRATIONS).join("from-1-to-2-1");
+        storage::private_dir(&paths.data.join(MIGRATIONS)).unwrap();
+        storage::private_dir(&backup).unwrap();
+        let mut files = BTreeMap::new();
+        for (key, _) in DOCUMENTS.iter().filter(|(key, _)| *key != "installations") {
+            let source = document_path(&paths, key).unwrap();
+            let existed = source.is_file();
+            if existed {
+                fs::copy(&source, backup.join(key)).unwrap();
+            }
+            files.insert((*key).to_owned(), existed);
+        }
+        storage::write_json(
+            &paths.data.join(MIGRATIONS).join(JOURNAL),
+            &Journal {
+                version: JOURNAL_VERSION,
+                from: 1,
+                to: 2,
+                created: 1,
+                directory: "from-1-to-2-1".into(),
+                files,
+            },
+        )
+        .unwrap();
+        fs::write(paths.data.join(PREFERENCES), b"{\"partial\": true}").unwrap();
+        recover_pending(&paths).unwrap();
+        assert_eq!(snapshot(&paths), original);
+    }
+
+    #[test]
+    fn a_newer_installation_document_blocks_migration_without_changes() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, _) = stage_alpha3(&temp);
+        fs::write(paths.data.join(INSTALLATIONS), br#"{"version": 9}"#).unwrap();
+        let before = snapshot(&paths);
+        let error = run(&paths).unwrap_err();
+        assert!(error.contains("supports up to"), "{error}");
+        assert_eq!(snapshot(&paths), before);
+        assert!(!paths.data.join(MIGRATIONS).join(JOURNAL).exists());
+    }
+
     #[test]
     fn version_constants_match_the_document_owners() {
         assert_eq!(PREFERENCES_VERSION, crate::PREFERENCES_VERSION);
@@ -1128,6 +1515,11 @@ mod tests {
             ACTIVE_VERSIONS_VERSION,
             crate::lifecycle::ACTIVE_VERSIONS_VERSION
         );
-        assert_eq!(DATA_VERSION, 2);
+        assert_eq!(DATA_VERSION, 3);
+        assert_eq!(
+            crate::installations::INSTALLATIONS_VERSION,
+            1,
+            "installations.json schema changes need a dataset migration"
+        );
     }
 }

@@ -24,11 +24,22 @@ export type Capability = { id: string; label: string; available: boolean; detail
 export type OptionGroup = { id: string; label: string; options: string[] }
 export type ContractSource = 'reviewed' | 'imported' | 'userSupplied' | 'managed'
 export type Installation = {
-  /** Stable `<runtime-id>.<16 hex>` identifier derived by the launcher. */
+  /**
+   * Stable `<runtime-id>.<16 hex>` identifier, persisted in installations.json
+   * the first time the installation is seen. Relocation keeps it.
+   */
   installationId: string
   runtimeId: string; version: string; root: string; origin: 'external' | 'managed'
   source: ContractSource
   active: boolean
+}
+
+/** An installation record whose folder was not found. Kept, never deleted. */
+export type DetachedInstallation = {
+  installationId: string
+  runtimeId: string; root: string; origin: 'external' | 'managed'
+  backups: number
+  accepted: boolean
 }
 /** Launcher-derived runtime contract (C01). See docs/RUNTIME-LIFECYCLE-DESIGN.md. */
 export type RuntimeContract = {
@@ -97,6 +108,7 @@ export type Setup = {
   prefs: { selected: string; previous: string | null; settings: Record<string, Settings> }
   runtimes: Runtime[]
   installations: Installation[]
+  detached: DetachedInstallation[]
   discovered: { name: string; kind: string; path: string }[]
   health: Capability[]
   gpuName: string | null
@@ -330,6 +342,9 @@ export const api = {
   importLegacy: (source: string) => invoke<LegacyReport>('import_legacy_gui', { source }),
   diagnosticPreview: (id: string) => invoke<unknown>('diagnostic_preview', { id }),
   selectInstallation: (id: string, root: string) => invoke<void>('select_installation', { id, root }),
+  /** Returns whether executable acceptance was kept (byte-identical executable). */
+  relocateInstallation: (detached: string, current: string) =>
+    invoke<boolean>('relocate_installation', { detached, current }),
   importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),
   rollback: () => invoke<void>('rollback_runtime'),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),

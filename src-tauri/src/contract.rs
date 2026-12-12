@@ -658,6 +658,7 @@ mod tests {
     #[test]
     fn runtime_contract_serializes_for_the_frontend() {
         let runtime = crate::registry::Runtime {
+            installation: None,
             adapter: adapter("cnf-v117-amd"),
             root: PathBuf::from("/srv/Games"),
             origin: Origin::External,

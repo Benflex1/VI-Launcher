@@ -19,6 +19,7 @@ mod host;
 mod host_config;
 mod import_journal;
 mod importer;
+mod installations;
 mod launcher_update;
 mod layout;
 mod lifecycle;
@@ -120,6 +121,8 @@ struct Setup<'a> {
     prefs: &'a Preferences,
     runtimes: Vec<registry::RuntimeSummary<'a>>,
     installations: Vec<registry::InstallationView>,
+    /// Installation records whose folder was not found. Kept, never deleted.
+    detached: Vec<registry::DetachedView>,
     discovered: Vec<adapters::Discovered>,
     health: Vec<Capability>,
     gpu_name: Option<String>,
@@ -387,6 +390,7 @@ impl Engine {
                     adapter.id != "mock-candidate" || prefs.approved.contains(&adapter.id)
                 })
                 .map(|adapter| Runtime {
+                    installation: None,
                     version: adapter
                         .release
                         .clone()
@@ -403,6 +407,8 @@ impl Engine {
                 &[],
                 &data.join("runtimes"),
                 RegistryState::default(),
+                installations::Installations::default(),
+                &[],
                 registry_path,
             );
             (roster, registry)
@@ -416,15 +422,29 @@ impl Engine {
                 .collect();
             descriptors.extend(registry::user_descriptors(config));
             let state = RegistryState::load(&registry_path)?;
-            let registry = Registry::discover(
+            let records =
+                installations::Installations::load(&data.join(installations::INSTALLATIONS))?;
+            let backups = storage::backups(data);
+            let sources: Vec<installations::BackupSource> = backups
+                .iter()
+                .map(|backup| installations::BackupSource {
+                    id: &backup.id,
+                    root: backup.root.as_deref().map(Path::new),
+                })
+                .collect();
+            let mut registry = Registry::discover(
                 &descriptors,
                 runtime_roots,
                 &data.join("runtimes"),
                 state,
+                records,
+                &sources,
                 registry_path,
             );
+            registry.persist()?;
             (registry.active(), registry)
         };
+        let mut registry = registry;
         for adapter in &adapters {
             if let Some(current) = prefs.settings.get_mut(&adapter.id) {
                 adapter.reconcile_settings(current, prefs.version < PREFERENCES_VERSION);
@@ -436,6 +456,25 @@ impl Engine {
                 .settings
                 .entry(adapter.id.clone())
                 .or_insert_with(|| adapter.defaults());
+        }
+        // Settings belong to the active installation. An installation without
+        // its own settings starts from the runtime's current ones.
+        if !mock {
+            for adapter in &adapters {
+                match registry.settings(adapter).cloned() {
+                    Some(mut saved) => {
+                        adapter.reconcile_settings(&mut saved, false);
+                        if adapter.validate(&saved).is_ok() {
+                            prefs.settings.insert(adapter.id.clone(), saved);
+                        }
+                    }
+                    None => {
+                        if let Some(current) = prefs.settings.get(&adapter.id).cloned() {
+                            registry.set_settings(adapter, current)?;
+                        }
+                    }
+                }
+            }
         }
         if !adapters.iter().any(|adapter| adapter.id == prefs.selected) {
             prefs.selected = adapters
@@ -455,6 +494,7 @@ impl Engine {
             adapters::roster(true)
                 .into_iter()
                 .map(|adapter| Runtime {
+                    installation: None,
                     version: adapter
                         .release
                         .clone()
@@ -775,11 +815,14 @@ impl Engine {
         };
         let host_path = self.config.join(crate::paths::HOST_CONFIG);
         let registry_path = self.data.join("registry.json");
+        let installations_path = self.data.join(installations::INSTALLATIONS);
         ImportSnapshot {
             host: read(&host_path),
             registry: read(&registry_path),
+            installations: read(&installations_path),
             host_path,
             registry_path,
+            installations_path,
             roots: self.runtime_roots.clone(),
             game: self.game_directory.clone(),
             execution: self.execution,
@@ -816,6 +859,7 @@ impl Engine {
             self.execution = snapshot.execution;
         }
         restore(&snapshot.registry_path, &snapshot.registry);
+        restore(&snapshot.installations_path, &snapshot.installations);
         if let Err(refresh) = self.refresh() {
             problems.push(format!("reloading the restored state failed: {refresh}"));
         }
@@ -859,7 +903,7 @@ impl Engine {
     /// runtimes never allow a changed wrapper; legacy/user runtimes may use a
     /// wrapper digest the user explicitly accepted.
     fn acceptance(&self, runtime: &Runtime) -> registry::Acceptance<'_> {
-        let accepted = self.registry.accepted(&runtime.id);
+        let accepted = self.registry.accepted(runtime);
         registry::Acceptance {
             exe_digest: accepted.map(|item| item.sha256.as_str()),
             wrapper_digest: accepted.and_then(|item| item.wrapper_sha256.as_deref()),
@@ -1114,7 +1158,11 @@ impl Engine {
 
     /// Validates and persists graphics settings for a runtime.
     fn save_settings(&mut self, id: &str, settings: Settings) -> Result<()> {
-        self.adapter(id)?.validate(&settings)?;
+        let runtime = self.adapter(id)?.clone();
+        runtime.validate(&settings)?;
+        if !self.mock {
+            self.registry.set_settings(&runtime, settings.clone())?;
+        }
         let previous = self.prefs.settings.insert(id.to_owned(), settings);
         if let Err(error) = storage::write_json(&self.data.join("preferences.json"), &self.prefs) {
             match previous {
@@ -1441,6 +1489,10 @@ struct ImportSnapshot {
     /// `None`: not a regular file, never touched. `Some(None)`: did not exist.
     host: Option<Option<Vec<u8>>>,
     registry: Option<Option<Vec<u8>>>,
+    /// Records discovery may add during an import; restored with the registry
+    /// so a failed import leaves no detached record behind.
+    installations_path: PathBuf,
+    installations: Option<Option<Vec<u8>>>,
     roots: Vec<PathBuf>,
     game: PathBuf,
     execution: ExecutionMode,
@@ -1481,6 +1533,7 @@ fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
             })
             .collect(),
         installations: state.registry.installation_views(&state.adapters),
+        detached: state.registry.detached(),
         discovered: if state.dev {
             let mut seen = std::collections::BTreeSet::new();
             state
@@ -3003,10 +3056,8 @@ fn lifecycle_activate(app: State<'_, App>, id: String, version: String) -> Resul
                 .into(),
         );
     }
-    let mut pointers = lifecycle::ActivePointers::load(&state.data.join("active-versions.json"))?;
-    pointers.activate(&id, &version);
-    pointers.save(&state.data.join("active-versions.json"))?;
-    // Register the managed root as an installation and select it.
+    // The registry is the only active-installation record.
+    state.refresh()?;
     state
         .registry
         .select(&id, &target.path)
@@ -3023,21 +3074,17 @@ fn lifecycle_rollback(app: State<'_, App>, id: String) -> Result<Option<String>>
     }
     managed_gate(state.adapter(&id)?)?;
     let _lease = state.exclusive()?;
-    let path = state.data.join("active-versions.json");
-    let mut pointers = lifecycle::ActivePointers::load(&path)?;
-    let previous = pointers.rollback(&id);
-    pointers.save(&path)?;
-    if let Some(version) = &previous {
-        let store = managed::ManagedStore::new(&state.data);
-        if let Some(target) = store
-            .list_versions(&id)
-            .into_iter()
-            .find(|item| &item.version == version)
-        {
-            let _ = state.registry.select(&id, &target.path);
-        }
-        state.refresh()?;
-    }
+    // Rollback history lives in the registry. It covers every installation
+    // kind, so the previous selection may be external.
+    let previous = state.registry.rollback(&id)?.and_then(|root| {
+        state
+            .registry
+            .installations()
+            .iter()
+            .find(|runtime| runtime.id == id && runtime.root == root)
+            .map(|runtime| runtime.version.clone())
+    });
+    state.refresh()?;
     Ok(previous)
 }
 
@@ -3209,7 +3256,8 @@ fn accept_runtime(app: State<'_, App>, id: String) -> Result<()> {
         (exe, if allow { wrapper } else { None }, allow)
     };
     let _ = allow_wrapper;
-    state.registry.accept(&id, &digest, wrapper_digest)
+    let runtime = state.adapter(&id)?.clone();
+    state.registry.accept(&runtime, &digest, wrapper_digest)
 }
 
 #[tauri::command]
@@ -3231,6 +3279,20 @@ fn select_installation(app: State<'_, App>, id: String, root: String) -> Result<
     }
     state.registry.select(&id, Path::new(&root))?;
     state.refresh()
+}
+
+/// Re-associates a detached installation record with the installation now
+/// found in another folder. The executable there is hashed; acceptance moves
+/// only if it is byte-identical. Nothing is written into either folder.
+#[tauri::command]
+fn relocate_installation(app: State<'_, App>, detached: String, current: String) -> Result<bool> {
+    let mut state = engine(&app)?;
+    let _lease = state.exclusive()?;
+    let detached = contract::InstallationId::parse(&detached)?;
+    let current = contract::InstallationId::parse(&current)?;
+    let kept = state.registry.relocate(&detached, &current)?;
+    state.refresh()?;
+    Ok(kept)
 }
 
 #[tauri::command]
@@ -3542,6 +3604,7 @@ fn main() -> Result<()> {
             lifecycle_download,
             lifecycle_repair,
             lifecycle_verify,
+            relocate_installation,
             lifecycle_activate,
             lifecycle_rollback,
             lifecycle_remove,
@@ -3682,6 +3745,7 @@ mod tests {
         // Reviewed descriptors are refused too, with a native contract added.
         for adapter in adapters::roster(false) {
             let mut runtime = Runtime {
+                installation: None,
                 adapter,
                 root: temp.path().join("Games"),
                 origin: Origin::External,
@@ -3917,10 +3981,13 @@ mod tests {
         let migrate = |old: Settings| {
             let mut prefs = Preferences::default();
             prefs.settings.insert(adapter.id.clone(), old);
+            // Fresh launcher data each time, so no installation record from an
+            // earlier pass carries settings over.
+            let data = tempfile::tempdir().unwrap();
             Engine::detect(
                 &[games.path().to_path_buf()],
                 games.path(),
-                games.path(),
+                data.path(),
                 false,
                 &mut prefs,
             )
@@ -4187,7 +4254,8 @@ mod tests {
             assert_eq!(runtime.trust, Trust::Official);
             adapters::hash_file(&runtime.path(&runtime.binary)).unwrap()
         };
-        state.registry.accept(&id, &actual, None).unwrap();
+        let accepted = state.adapter(&id).unwrap().clone();
+        state.registry.accept(&accepted, &actual, None).unwrap();
         let runtime = state.adapter(&id).unwrap();
         let acceptance = state.acceptance(runtime);
         assert!(runtime.wrapper_bytes(&runtime.root, &acceptance).is_err());
@@ -4489,7 +4557,7 @@ mod tests {
         // A pre-existing pointer for another runtime must survive untouched.
         fs::write(
             &registry,
-            r#"{"version":2,"active":{"other":"/somewhere"},"accepted":{}}"#,
+            r#"{"version":3,"active":{"other":"other.0123456789abcdef"}}"#,
         )
         .unwrap();
         let registry_before = fs::read(&registry).unwrap();
