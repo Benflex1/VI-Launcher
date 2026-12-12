@@ -10,9 +10,9 @@ Semantic Versioning once it reaches a public release.
 
 Security maintenance pre-release on top of alpha.4. No data migration.
 Tagged at `f795f63`; the published artifacts are the attested bytes of
-release-candidate run `49009020264`, on which owner acceptance passed. Descriptors gain the optional
-`launchRoot` field, and the Runtimes page offers re-acceptance of a changed
-wrapper.
+release-candidate run `49009020264`, on which owner acceptance passed.
+Descriptors gain the optional `launchRoot` field, and the Runtimes page
+offers re-acceptance of a changed wrapper.
 
 ### Security
 
