@@ -26,6 +26,8 @@ describe('Tauri IPC contract', () => {
     expect(invoke).toHaveBeenNthCalledWith(1, 'import_runtime', { folder: '/srv/Games/runtime', descriptor: undefined })
     expect(invoke).toHaveBeenNthCalledWith(2, 'select_runtime', { id: 'cnf-v117-amd' })
     expect(invoke).toHaveBeenNthCalledWith(3, 'launch', { kind: 'DiagnosticPlay' })
+    await api.launch('Play', 'modded')
+    expect(invoke).toHaveBeenLastCalledWith('launch', { kind: 'Play', session: 'modded' })
   })
 
   it('passes graphics settings and destructive confirmations', async () => {

@@ -69,7 +69,7 @@ pub enum StateKind {
 }
 
 impl StateKind {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Saves => "saves",
             Self::Cache => "cache",
@@ -429,10 +429,14 @@ pub trait LaunchContribution {
 }
 
 /// A modded launch that passed every check. Only this type may reach the
-/// session builder (S7, not wired yet).
+/// session builder, which runs the contract's reviewed modded wrapper with
+/// [`AuthorizedModLaunch::environment`] and nothing else from mod management.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthorizedModLaunch {
     pub source: PathBuf,
+    /// `storage::tree_digest` of `source` when it was authorized. The session
+    /// builder checks it again right before spawning.
+    pub digest: String,
     pub mount: SandboxMount,
     pub wrapper: String,
     pub wrapper_hash: String,
@@ -443,6 +447,68 @@ pub struct AuthorizedModLaunch {
     pub bindings: Vec<StateBinding>,
     /// Save-backup profile for this mod profile's saves.
     pub backup_profile: String,
+}
+
+impl StateAnchor {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Installation => "installation",
+            Self::Home => "home",
+        }
+    }
+}
+
+impl AuthorizedModLaunch {
+    /// The complete launcher-to-wrapper protocol for a modded session. The
+    /// names are fixed here and every value comes from the reviewed contract
+    /// or from launcher-owned directories, never from a mod or a profile
+    /// document:
+    ///
+    /// - `VI_SESSION=modded`
+    /// - `VI_MOD_DEPLOYMENT`: the verified deployment, to bind read-only at
+    /// - `VI_MOD_MOUNT`: the contract's fixed sandbox mount
+    /// - `VI_MOD_WINE_PREFIX`: `isolated` or `not-used`
+    /// - `VI_MOD_STATE_COUNT` and, for each slot `i`, `VI_MOD_STATE_<i>_KIND`,
+    ///   `_ANCHOR` (`installation` or `home`), `_PATH` (relative to the
+    ///   anchor) and `_SOURCE` (the launcher-owned directory to bind there).
+    ///
+    /// The reviewed modded wrapper must bind every slot and must not mount
+    /// the vanilla locations.
+    pub fn environment(&self) -> Vec<(String, std::ffi::OsString)> {
+        let mut env = vec![
+            ("VI_SESSION".into(), "modded".into()),
+            ("VI_MOD_DEPLOYMENT".into(), self.source.clone().into()),
+            ("VI_MOD_MOUNT".into(), self.mount.path().into()),
+            (
+                "VI_MOD_WINE_PREFIX".into(),
+                match self.state.wine_prefix {
+                    WinePrefix::Isolated => "isolated",
+                    WinePrefix::NotUsed => "not-used",
+                }
+                .into(),
+            ),
+            (
+                "VI_MOD_STATE_COUNT".into(),
+                self.bindings.len().to_string().into(),
+            ),
+        ];
+        for (index, binding) in self.bindings.iter().enumerate() {
+            let key = |field: &str| format!("VI_MOD_STATE_{index}_{field}");
+            env.push((key("KIND"), binding.slot.kind.name().into()));
+            env.push((key("ANCHOR"), binding.slot.anchor.name().into()));
+            env.push((key("PATH"), binding.slot.path.clone().into()));
+            env.push((key("SOURCE"), binding.source.clone().into()));
+        }
+        env
+    }
+
+    /// The launcher-owned directory bound at the contract's `Saves` slot.
+    pub fn saves(&self) -> Option<&Path> {
+        self.bindings
+            .iter()
+            .find(|binding| binding.slot.kind == StateKind::Saves)
+            .map(|binding| binding.source.as_path())
+    }
 }
 
 pub const MODDED_LAUNCH_UNAVAILABLE: &str =
@@ -503,6 +569,7 @@ impl ModLaunch {
         }
         Ok(Some(AuthorizedModLaunch {
             source: resolved,
+            digest: actual,
             mount: contract.modded.mount,
             wrapper: contract.modded.wrapper.clone(),
             wrapper_hash: contract.modded.wrapper_hash.clone(),

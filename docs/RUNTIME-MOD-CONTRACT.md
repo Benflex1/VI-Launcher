@@ -377,8 +377,50 @@ recorded digest. The mod profile must be a safe identifier, and any existing
 part of its state root must be a real directory below `state_base`. Only an
 `AuthorizedModLaunch` may reach the session builder;
 it carries a fixed mount and the contract's modded wrapper and state, never
-free-form environment or arguments. **Wiring it into `session.rs` is S7 and
-waits for a reviewed modded wrapper (S3).**
+free-form environment or arguments.
+
+**S7, session wiring (PR #3).** The `launch` command takes an optional
+`session: "vanilla" | "modded"`, which defaults to vanilla. A modded launch:
+
+1. is only Play or Diagnostic Play;
+2. is refused with `MODDED_LAUNCH_UNAVAILABLE` unless the runtime contract
+   reports `Available` support, before mod management is asked;
+3. asks the registered `LaunchContribution` (`Engine::launch_contribution()`,
+   empty until mod management registers its deployments) for the
+   installation's `ModLaunch`. `ModLaunch::authorize` then checks it against
+   `<data>/mods/deploy` and `<data>/mod-state`, and a `Vanilla` answer is
+   refused;
+4. runs the contract's modded wrapper only with its **reviewed hash**. User
+   acceptance of the vanilla wrapper never applies, and a prepared native entry
+   point is never used;
+5. creates each slot directory below the state root, refuses links, and
+   re-hashes the deployment against the authorized `digest` right before
+   spawning;
+6. backs up the modded `Saves` slot under `backup_profile`. The vanilla save
+   profile is neither backed up nor mounted.
+
+The wrapper receives this fixed environment
+(`AuthorizedModLaunch::environment`) on top of the vanilla launch
+environment. Nothing else from mod management reaches it:
+
+| Variable | Value |
+| --- | --- |
+| `VI_SESSION` | `modded` |
+| `VI_MOD_DEPLOYMENT` | Verified deployment; bind it read-only at `VI_MOD_MOUNT` |
+| `VI_MOD_MOUNT` | `/app-cnf/mods` (`SandboxMount`) |
+| `VI_MOD_WINE_PREFIX` | `isolated` or `not-used` |
+| `VI_MOD_STATE_COUNT` | Number of slots |
+| `VI_MOD_STATE_<i>_KIND` / `_ANCHOR` / `_PATH` / `_SOURCE` | Slot kind, `installation` or `home`, path relative to the anchor, and the launcher-owned directory to bind there |
+
+**S3, the reviewed modded wrapper, must** bind every slot's `_SOURCE` at
+`<anchor>/<path>`, bind the deployment read-only at the mount, mask the
+other loader folders, and never mount a vanilla state location. Its hash
+goes into the compiled-in contract. The engine test
+`a_modded_session_runs_only_the_reviewed_modded_wrapper_with_its_own_state`
+covers this protocol with a synthetic contract. It checks the exact
+environment, the separate save backup, the untouched vanilla saves, that a
+changed modded wrapper is refused, and that a deployment changed after it
+was prepared is refused.
 
 Lifecycle rules both sides accept: a version change never carries deployed
 mods to another installation; removal of an installation with deployed mods
@@ -392,6 +434,12 @@ and mod files never live inside the installation.
 - Dataset 3 (C02a/C03): PR #3 at `bf5d2fc`. Dataset 4 (M03) is stacked on
   it in PR #4. Neither side changes `DATA_VERSION` without telling the other.
 
-- **S3** reviewed modded wrapper for CNF v1.2.4-amd (lifecycle/runtime review).
-- **S7** session wiring for `AuthorizedModLaunch` (after S3).
+- **S3** reviewed modded wrapper for CNF v1.2.4-amd (lifecycle/runtime review),
+  implementing the S7 environment above. It is written into the owner's
+  runtime tree, so it needs the owner.
+- **S7** session wiring: done on PR #3. Two follow-ups are left for PR #4:
+  - register `Deployments` in `Engine::launch_contribution()`;
+  - make the Play **Session** field pass `api.launch(kind, 'modded')`. It stays
+    disabled while `runtimes[].contract.capabilities.mods.state` is not
+    `available`.
 - `ModPolicy::CURRENT.verified` flips only after M07 real acceptance.

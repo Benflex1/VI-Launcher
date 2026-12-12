@@ -196,7 +196,25 @@ pub(crate) struct Engine {
     /// Test-only subscriber that records installation-change events.
     #[cfg(test)]
     event_recorder: Option<tests::EventRecorder>,
+    /// Test-only modded launch contribution.
+    #[cfg(test)]
+    contribution: Option<tests::FixedContribution>,
+    /// Test-only mod support, standing in for the compiled-in contracts,
+    /// which are empty and unverified.
+    #[cfg(test)]
+    mod_support: Option<mod_contract::ModSupport>,
     _instance: storage::Lock,
+}
+
+/// Which mutable state a gameplay session uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum SessionKind {
+    /// The installation's own saves and caches.
+    #[default]
+    Vanilla,
+    /// The selected mod profile's deployment and separate modded state.
+    Modded,
 }
 
 impl Engine {
@@ -339,6 +357,10 @@ impl Engine {
             holds: None,
             #[cfg(test)]
             event_recorder: None,
+            #[cfg(test)]
+            contribution: None,
+            #[cfg(test)]
+            mod_support: None,
             _instance: instance,
             status: Status {
                 game_pid: None,
@@ -1093,6 +1115,55 @@ impl Engine {
     }
 
     fn launch(&mut self, kind: LaunchKind) -> Result<()> {
+        self.launch_session(kind, SessionKind::Vanilla)
+    }
+
+    /// The registered modded launch contribution. Mod management registers
+    /// its deployments here; until it does there is none and every modded
+    /// launch is refused.
+    fn launch_contribution(&self) -> Option<Box<dyn mod_contract::LaunchContribution + '_>> {
+        #[cfg(test)]
+        if let Some(contribution) = &self.contribution {
+            return Some(Box::new(contribution.clone()));
+        }
+        None
+    }
+
+    /// Authorizes a modded session for `runtime` or explains why not. The
+    /// runtime's reviewed mod support is checked first, so a runtime without
+    /// a verified contract is refused whatever mod management reports.
+    fn authorize_modded(&self, runtime: &Runtime) -> Result<mod_contract::AuthorizedModLaunch> {
+        let support = self.mod_support(runtime);
+        if support.contract().is_none() {
+            return Err(mod_contract::MODDED_LAUNCH_UNAVAILABLE.into());
+        }
+        let installation = runtime.installation_id();
+        let contribution = self
+            .launch_contribution()
+            .ok_or(mod_contract::MODDED_LAUNCH_UNAVAILABLE)?;
+        contribution
+            .for_launch(&installation)?
+            .authorize(
+                &installation,
+                &support,
+                &self.data.join("mods").join("deploy"),
+                &self.data.join("mod-state"),
+            )?
+            .ok_or_else(|| "Select a mod profile and deploy it before a modded session".into())
+    }
+
+    /// The runtime's reviewed mod support, as its runtime contract reports it.
+    fn mod_support(&self, runtime: &Runtime) -> mod_contract::ModSupport {
+        #[cfg(test)]
+        if let Some(support) = &self.mod_support {
+            return support.clone();
+        }
+        contract::RuntimeContract::of(runtime, contract::LifecyclePolicy::CURRENT)
+            .capabilities
+            .mods
+    }
+
+    fn launch_session(&mut self, kind: LaunchKind, session: SessionKind) -> Result<()> {
         self.tick();
         if kind == LaunchKind::Benchmark {
             // Research benchmarks are developer tooling; saved benchmark
@@ -1109,7 +1180,18 @@ impl Engine {
             .settings
             .get(&adapter.id)
             .ok_or("Runtime settings are unavailable")?;
-        let profile = adapter.profile.clone();
+        let modded = match session {
+            SessionKind::Vanilla => None,
+            SessionKind::Modded => {
+                if !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
+                    return Err("Only Play and Diagnostic Play can start a modded session".into());
+                }
+                Some(self.authorize_modded(adapter)?)
+            }
+        };
+        let profile = modded
+            .as_ref()
+            .map_or_else(|| adapter.profile.clone(), |m| m.backup_profile.clone());
         let processes = self.process_rules();
         let context = LaunchContext {
             runtime_root: &adapter.root,
@@ -1129,6 +1211,7 @@ impl Engine {
                 adapter,
             )
             .eligible,
+            modded: modded.as_ref(),
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
         let gameplay = matches!(
@@ -2457,11 +2540,13 @@ fn save_settings(app: State<'_, App>, id: String, settings: Settings) -> Result<
 }
 
 #[tauri::command]
-async fn launch(app: State<'_, App>, kind: LaunchKind) -> Result<()> {
+async fn launch(app: State<'_, App>, kind: LaunchKind, session: Option<SessionKind>) -> Result<()> {
     let app = app.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || engine(&app)?.launch(kind))
-        .await
-        .map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        engine(&app)?.launch_session(kind, session.unwrap_or_default())
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -4102,6 +4187,222 @@ mod tests {
         fs::write(external.join("game.exe"), b"MZ replaced").unwrap();
         assert!(state.launch(LaunchKind::Play).is_err());
         assert!(state.active.is_none() && !ran.exists());
+    }
+
+    /// A test stand-in for mod management's deployments.
+    #[derive(Clone)]
+    pub(super) struct FixedContribution(pub mod_contract::ModLaunch);
+
+    impl mod_contract::LaunchContribution for FixedContribution {
+        fn for_launch(
+            &self,
+            _installation: &contract::InstallationId,
+        ) -> Result<mod_contract::ModLaunch> {
+            Ok(self.0.clone())
+        }
+    }
+
+    fn wait_for_session(state: &mut Engine) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while state.active.is_some() && Instant::now() < deadline {
+            state.tick();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(state.active.is_none(), "the session did not finish");
+    }
+
+    #[test]
+    fn a_modded_session_runs_only_the_reviewed_modded_wrapper_with_its_own_state() {
+        use mod_contract::*;
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let external = home.join("external runtime");
+        write_import_fixture(&external, "imported-runtime", "Imported");
+        let vanilla_ran = home.join("vanilla-ran");
+        let modded_env = home.join("modded-env");
+        fs::write(
+            external.join("wrap.sh"),
+            format!("#!/bin/bash\nprintf ok > '{}'\n", vanilla_ran.display()),
+        )
+        .unwrap();
+        let modded_wrapper = format!(
+            "#!/bin/bash\nenv | grep -E '^VI_' | sort > '{}'\n",
+            modded_env.display()
+        );
+        fs::write(external.join("modded.sh"), &modded_wrapper).unwrap();
+        fs::create_dir_all(external.join("saves")).unwrap();
+        fs::write(external.join("saves/vanilla.sav"), b"vanilla progress").unwrap();
+        fs::create_dir_all(home.join("Games")).unwrap();
+
+        let data = home.join("data");
+        let mut state = test_engine(home, data.clone(), false).unwrap();
+        let id = state.import_runtime(&external, None).unwrap();
+        state.select(id.clone()).unwrap();
+        let (runtime, digest, wrapper) = {
+            let adapter = state.adapter(&id).unwrap();
+            (
+                adapter.clone(),
+                adapters::hash_file(&adapter.path(&adapter.binary)).unwrap(),
+                adapters::hash_file(&adapter.path(&adapter.wrapper)).ok(),
+            )
+        };
+        state.registry.accept(&runtime, &digest, wrapper).unwrap();
+        state.game_directory = runtime.root.clone();
+        let installation = runtime.installation_id();
+
+        // Every current runtime is refused before mod management is asked.
+        let deployment = data
+            .join("mods/deploy")
+            .join(installation.as_str())
+            .join("default/g000001");
+        fs::create_dir_all(&deployment).unwrap();
+        fs::write(deployment.join("A-one.dll"), b"MZ plugin").unwrap();
+        let modded = ModLaunch::Modded {
+            installation: installation.clone(),
+            profile: "default".into(),
+            deployment: deployment.clone(),
+            digest: storage::tree_digest(&deployment).unwrap(),
+            consented: true,
+        };
+        state.contribution = Some(FixedContribution(modded.clone()));
+        let refused = state
+            .launch_session(LaunchKind::Play, SessionKind::Modded)
+            .unwrap_err();
+        assert_eq!(refused, MODDED_LAUNCH_UNAVAILABLE);
+
+        // A verified contract for this synthetic runtime, test only.
+        let contract = ModContract {
+            adapter_id: runtime.id.clone(),
+            family: runtime.family,
+            release: "1.0".into(),
+            reviewed_wrapper_hash: runtime.wrapper_hash.clone(),
+            mechanism: ModMechanism::CnfNativePlugins,
+            formats: vec!["dll".into(), "asi".into()],
+            architecture: "x64",
+            load_order: LoadOrder::FileNameBytes,
+            asi_hosts: vec![],
+            modded: ModdedLaunch {
+                wrapper: "modded.sh".into(),
+                wrapper_hash: {
+                    use sha2::Digest;
+                    format!("{:x}", sha2::Sha256::digest(modded_wrapper.as_bytes()))
+                },
+                mount: SandboxMount::CnfAppMods,
+                state: ModdedState {
+                    slots: vec![
+                        StateSlot {
+                            kind: StateKind::Saves,
+                            anchor: StateAnchor::Installation,
+                            path: "saves".into(),
+                        },
+                        StateSlot {
+                            kind: StateKind::WinePrefix,
+                            anchor: StateAnchor::Home,
+                            path: ".wine".into(),
+                        },
+                    ],
+                    wine_prefix: WinePrefix::Isolated,
+                    profile: "imported-modded".into(),
+                },
+            },
+            requires_consent: true,
+            review: "synthetic test contract".into(),
+        };
+        state.mod_support = Some(ModSupport::Available {
+            contract: Box::new(contract),
+        });
+
+        // Without a deployed profile there is nothing to authorize.
+        state.contribution = Some(FixedContribution(ModLaunch::Vanilla));
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .unwrap_err()
+                .contains("deploy")
+        );
+        // Only Play and Diagnostic Play can be modded.
+        state.contribution = Some(FixedContribution(modded.clone()));
+        assert!(
+            state
+                .launch_session(LaunchKind::Capture, SessionKind::Modded)
+                .is_err()
+        );
+        assert!(!vanilla_ran.exists() && !modded_env.exists());
+
+        state
+            .launch_session(LaunchKind::Play, SessionKind::Modded)
+            .expect("modded session starts");
+        wait_for_session(&mut state);
+        assert!(!vanilla_ran.exists(), "the vanilla wrapper must not run");
+        let state_root = data
+            .join("mod-state")
+            .join(installation.as_str())
+            .join("default");
+        let saves = state_root.join("00-saves");
+        let prefix = state_root.join("01-wine-prefix");
+        assert!(saves.is_dir() && prefix.is_dir());
+        let expected = [
+            format!("VI_MOD_DEPLOYMENT={}", deployment.display()),
+            "VI_MOD_MOUNT=/app-cnf/mods".into(),
+            "VI_MOD_STATE_0_ANCHOR=installation".into(),
+            "VI_MOD_STATE_0_KIND=saves".into(),
+            "VI_MOD_STATE_0_PATH=saves".into(),
+            format!("VI_MOD_STATE_0_SOURCE={}", saves.display()),
+            "VI_MOD_STATE_1_ANCHOR=home".into(),
+            "VI_MOD_STATE_1_KIND=wine-prefix".into(),
+            "VI_MOD_STATE_1_PATH=.wine".into(),
+            format!("VI_MOD_STATE_1_SOURCE={}", prefix.display()),
+            "VI_MOD_STATE_COUNT=2".into(),
+            "VI_MOD_WINE_PREFIX=isolated".into(),
+            "VI_SESSION=modded".into(),
+        ];
+        assert_eq!(
+            fs::read_to_string(&modded_env)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            expected
+        );
+        // Modded saves are backed up under their own profile, and the
+        // vanilla save profile is not touched.
+        let profiles: Vec<String> = storage::backups(&data)
+            .into_iter()
+            .map(|backup| backup.profile)
+            .collect();
+        assert!(profiles.contains(&"imported-modded-default".to_string()));
+        assert!(!profiles.contains(&"imported-runtime".to_string()));
+        assert_eq!(
+            fs::read(external.join("saves/vanilla.sav")).unwrap(),
+            b"vanilla progress"
+        );
+
+        // A vanilla session afterwards gets no modded environment.
+        fs::remove_file(&modded_env).unwrap();
+        state
+            .launch(LaunchKind::Play)
+            .expect("vanilla still launches");
+        wait_for_session(&mut state);
+        assert!(vanilla_ran.exists() && !modded_env.exists());
+
+        // The modded wrapper is never user-accepted: changed bytes are refused
+        // although the vanilla wrapper of this runtime is accepted.
+        fs::write(external.join("modded.sh"), "#!/bin/bash\nexit 0\n").unwrap();
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .is_err()
+        );
+        fs::write(external.join("modded.sh"), &modded_wrapper).unwrap();
+
+        // A deployment changed after it was prepared is refused.
+        fs::write(deployment.join("B-two.dll"), b"MZ added").unwrap();
+        assert!(
+            state
+                .launch_session(LaunchKind::Play, SessionKind::Modded)
+                .unwrap_err()
+                .contains("changed")
+        );
+        assert!(!modded_env.exists() && state.active.is_none());
     }
 
     #[test]

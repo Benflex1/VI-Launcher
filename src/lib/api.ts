@@ -313,6 +313,8 @@ export type DirectoryCheck = {
   detail?: { hasExpectedLayout?: boolean; note?: string }
 }
 
+export type SessionKind = 'vanilla' | 'modded'
+
 export const api = {
   setup: () => invoke<Setup>('setup_data'),
   rescan: () => invoke<void>('rescan_runtimes'),
@@ -348,7 +350,10 @@ export const api = {
   importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),
   rollback: () => invoke<void>('rollback_runtime'),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
-  launch: (kind: Kind) => invoke<void>('launch', { kind }),
+  /** `session` defaults to vanilla. A modded session is refused unless the
+   * runtime has a verified mod contract and a deployed, consented profile. */
+  launch: (kind: Kind, session?: SessionKind) =>
+    invoke<void>('launch', session ? { kind, session } : { kind }),
   stop: () => invoke<void>('stop'),
   capture: () => invoke<void>('gpu_capture'),
   saves: () => invoke<[Profile[], Backup[]]>('saves'),

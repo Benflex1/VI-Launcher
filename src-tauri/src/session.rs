@@ -1109,6 +1109,34 @@ pub struct LaunchContext<'a> {
     /// to launch. When false, a ready marker is ignored and the reviewed
     /// wrapper path with its integrity checks applies.
     pub native_launch: bool,
+    /// A modded session that passed `ModLaunch::authorize`. `None` is vanilla.
+    pub modded: Option<&'a crate::mod_contract::AuthorizedModLaunch>,
+}
+
+/// Creates the launcher-owned state directories of a modded session and
+/// refuses any that is not a real directory below the authorized state root.
+fn prepare_modded_state(modded: &crate::mod_contract::AuthorizedModLaunch) -> Result<(), String> {
+    let real_dir =
+        |path: &Path| fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir());
+    fs::create_dir_all(&modded.state_root)
+        .map_err(|error| format!("Cannot create the modded state folder: {error}"))?;
+    if !real_dir(&modded.state_root) {
+        return Err("The modded state folder is not a directory".into());
+    }
+    for binding in &modded.bindings {
+        if binding.source.parent() != Some(modded.state_root.as_path()) {
+            return Err("A modded state folder is outside its state root".into());
+        }
+        match fs::create_dir(&binding.source) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(format!("Cannot create modded state: {error}")),
+        }
+        if !real_dir(&binding.source) {
+            return Err("A modded state folder is not a directory".into());
+        }
+    }
+    Ok(())
 }
 
 pub struct Active {
@@ -1161,8 +1189,20 @@ impl Active {
             watchdog: watchdog_enabled,
             processes,
             native_launch,
+            modded,
         } = context;
         let mode = adapter.validate(settings)?;
+        if modded.is_some() {
+            if !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
+                return Err("Only Play and Diagnostic Play can start a modded session".into());
+            }
+            if adapter.family == Family::Mock {
+                return Err("The synthetic runtime has no modded session".into());
+            }
+        }
+        // A modded session always runs the contract's reviewed modded wrapper,
+        // never a prepared native entry point.
+        let native_launch = native_launch && modded.is_none();
         if kind == LaunchKind::DiagnosticPlay && !adapter.detailed_timing {
             return Err("This runtime does not support diagnostic gameplay".into());
         }
@@ -1285,20 +1325,23 @@ impl Active {
                     }
                     (&adapter.wrapper, &adapter.wrapper_hash)
                 }
-                LaunchKind::Play | LaunchKind::DiagnosticPlay => {
-                    (&adapter.wrapper, &adapter.wrapper_hash)
-                }
+                LaunchKind::Play | LaunchKind::DiagnosticPlay => match modded {
+                    Some(modded) => (&modded.wrapper, &modded.wrapper_hash),
+                    None => (&adapter.wrapper, &adapter.wrapper_hash),
+                },
                 LaunchKind::Benchmark | LaunchKind::PrepareShaders => {
                     let task = task.ok_or("This runtime has no audited task entry point")?;
                     (&task.wrapper, &task.hash)
                 }
             };
             // The main launch wrapper may be user-accepted for custom runtimes;
-            // recording and task wrappers always require their reviewed hash.
-            let code = if matches!(
-                kind,
-                LaunchKind::Play | LaunchKind::DiagnosticPlay | LaunchKind::Capture
-            ) {
+            // recording, task and modded wrappers always require their
+            // reviewed hash.
+            let code = if modded.is_none()
+                && matches!(
+                    kind,
+                    LaunchKind::Play | LaunchKind::DiagnosticPlay | LaunchKind::Capture
+                ) {
                 adapter.wrapper_bytes(runtime_root, &acceptance)?
             } else {
                 reviewed_script(&runtime_root.join(script), hash)?
@@ -1355,6 +1398,18 @@ impl Active {
             if kind == LaunchKind::Capture {
                 command.env("VICTORY_EXP_CAPTURE", "1");
             }
+            if let Some(modded) = modded {
+                prepare_modded_state(modded)?;
+                // Same rule as the executable below: the deployment must still
+                // be the one that was authorized.
+                let actual = storage::tree_digest(&modded.source).map_err(|e| e.to_string())?;
+                if actual != modded.digest {
+                    return Err(
+                        "The mod deployment changed after it was prepared; deploy it again".into(),
+                    );
+                }
+                command.envs(modded.environment());
+            }
             // Re-hash right before spawning. The bytes must still be the
             // reviewed build or the build the user accepted for this runtime,
             // the same rule the launch view applied above.
@@ -1384,7 +1439,16 @@ impl Active {
             command
         };
         let mut pre_session_backup = false;
-        if matches!(
+        if let Some(modded) = modded {
+            // Modded saves are backed up under their own profile; the vanilla
+            // save profile is never part of a modded session.
+            let saves = modded
+                .saves()
+                .ok_or("The modded state has no save folder")?;
+            storage::ensure_session_backup(app, saves, &modded.backup_profile)
+                .map_err(|error| format!("Pre-session save backup failed: {error}"))?;
+            pre_session_backup = true;
+        } else if matches!(
             kind,
             LaunchKind::Play
                 | LaunchKind::DiagnosticPlay
