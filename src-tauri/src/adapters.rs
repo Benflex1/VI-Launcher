@@ -10,7 +10,7 @@ pub const CONTRACT_VERSION: u32 = 1;
 /// Highest manifest schema the loader understands. v1 manifests remain valid.
 pub const MANIFEST_VERSION: u32 = 2;
 
-#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub enum Family {
     Cnf,
     Victory,
@@ -576,6 +576,27 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
         for relative in paths {
             if !safe_relative(relative) {
                 return Err(format!("descriptor has an unsafe path: {relative}"));
+            }
+        }
+        for (asset, digest) in &native.archives {
+            let file_name =
+                !asset.is_empty() && !asset.contains('/') && asset != "." && asset != "..";
+            let sha256 = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
+            if !file_name || !sha256 {
+                return Err(format!(
+                    "descriptor has an invalid archive digest for {asset}"
+                ));
+            }
+        }
+        if let Some(authorization) = &native.authorization {
+            let text = |value: &str| !value.trim().is_empty() && value.len() <= 512;
+            let repository = crate::lifecycle::github_repo(&format!(
+                "https://github.com/{}",
+                authorization.repository
+            ))
+            .is_some_and(|repo| repo == authorization.repository);
+            if !repository || !text(&authorization.license) || !text(&authorization.review) {
+                return Err("descriptor has an invalid upstream authorization".into());
             }
         }
     }
@@ -1337,6 +1358,27 @@ mod tests {
             .presets
             .insert("Balanced".into(), adapter.modes[0].id.clone());
         assert!(validate_user_descriptor(&adapter).is_ok());
+    }
+
+    #[test]
+    fn reviewed_descriptors_also_meet_the_untrusted_descriptor_rules() {
+        // Reviewed metadata is trusted by origin, but it must never rely on
+        // that: every bundled descriptor passes the user-descriptor checks.
+        for adapter in roster(false) {
+            assert!(
+                validate_user_descriptor(&adapter).is_ok(),
+                "{}: {:?}",
+                adapter.id,
+                validate_user_descriptor(&adapter)
+            );
+            assert!(crate::storage::id(&adapter.id) && !adapter.id.contains('.'));
+            assert!(adapter.version >= 1 && adapter.version <= MANIFEST_VERSION);
+            assert!(
+                adapter.native_install.is_none(),
+                "{}: a bundled native install contract needs the C02 review first",
+                adapter.id
+            );
+        }
     }
 
     #[test]

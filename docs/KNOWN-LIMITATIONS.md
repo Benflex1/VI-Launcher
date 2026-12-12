@@ -58,11 +58,24 @@ and remain open here until a beta release ships them.
   lock; an old release started with a different runtime and temp directory can
   also bypass the new lock. The runtime's own legacy lock remains the last line of
   defence.
-- `lifecycle_download` accepts the asset URL from the webview and constrains
-  extraction, but does not re-derive the asset list server-side. Since
-  `v0.5.0-alpha.4` the backend refuses every managed download, activation and
-  rollback while managed installation is disabled, so the webview can no longer
-  reach the managed store.
+- **beta:** `lifecycle_download` accepts the asset URL from the webview and
+  constrains extraction, but does not re-derive the asset list server-side.
+  The webview loads only bundled content. Since `v0.5.0-alpha.4` the backend
+  refuses every managed download, activation and rollback, whatever the
+  webview requests, until an authorized install contract is verified (see
+  [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md)). Managed repair
+  downloads the exact recorded asset again; archives are not kept for offline
+  repair.
+- **0.7:** legacy executable acceptance that cannot be tied to exactly one
+  installation stays unassigned after the dataset-3 upgrade, so a runtime with
+  several installations asks for acceptance again. Save backups made by
+  launchers that did not record their source folder are shown as shared, not
+  owned by one installation.
+- **0.7:** a moved external installation is not re-attached automatically. Use
+  **Runtimes → Missing installations → Relocate**. Relocation of managed
+  installations is not supported.
+- **0.7:** a managed release installed before dataset 3 has no launcher record.
+  It can be removed but not activated or repaired.
 - **beta:** a restore request requires an integrity digest in the backup
   metadata. Backups written by very old launchers that never recorded one cannot
   be verified and are refused rather than replacing live saves.
@@ -110,6 +123,9 @@ and remain open here until a beta release ships them.
   data → `v0.5.0-alpha.4`. alpha.4 keeps the alpha.3 dataset unchanged. The
   migration takes a byte-for-byte backup, writes a journal, rewrites known
   documents, and writes the dataset marker last.
+- **0.7 development (`feat/runtime-lifecycle`):** alpha.4 data (dataset 2) is
+  upgraded to dataset 3 (installation records); see
+  [DATA-MIGRATION.md](DATA-MIGRATION.md#dataset-3-installation-records).
 - Supported downgrade path: none automatic. Restore the pre-migration backup;
   older builds refuse newer data without changing it.
 - Malformed and newer-schema documents stop startup, name the file and are left

@@ -22,7 +22,40 @@ export type Option = {
 }
 export type Capability = { id: string; label: string; available: boolean; detail: string; hint: string }
 export type OptionGroup = { id: string; label: string; options: string[] }
-export type Installation = { runtimeId: string; version: string; root: string; origin: 'external' | 'managed'; active: boolean }
+export type ContractSource = 'reviewed' | 'imported' | 'userSupplied' | 'managed'
+export type Installation = {
+  /**
+   * Stable `<runtime-id>.<16 hex>` identifier, persisted in installations.json
+   * the first time the installation is seen. Relocation keeps it.
+   */
+  installationId: string
+  runtimeId: string; version: string; root: string; origin: 'external' | 'managed'
+  source: ContractSource
+  active: boolean
+}
+
+/** An installation record whose folder was not found. Kept, never deleted. */
+export type DetachedInstallation = {
+  installationId: string
+  runtimeId: string; root: string; origin: 'external' | 'managed'
+  backups: number
+  accepted: boolean
+}
+/** Launcher-derived runtime contract (C01). See docs/RUNTIME-LIFECYCLE-DESIGN.md. */
+export type RuntimeContract = {
+  version: number
+  installationId: string
+  source: ContractSource
+  capabilities: {
+    launch: { play: boolean; diagnosticTiming: boolean; record: boolean; capture: boolean; benchmark: boolean; shaderPreparation: boolean }
+    telemetry: boolean
+    saves: { profile: string; savePath: string; sharedRisk: boolean }
+    nativeInstall: boolean
+    mods: { state: 'undeclared' } | { state: 'unavailable'; why: string; reason: string } | { state: 'available'; contract: unknown }
+  }
+  paths: { protected: string[]; state: string[]; conflicts: [string, string][] }
+  managedInstall: { eligible: boolean; reason: string | null }
+}
 export type LegacyReport = {
   source: string; target: string; alreadyImported: boolean
   preferences: boolean; sessions: boolean; registry: boolean; hostConfig: boolean
@@ -66,7 +99,7 @@ export type Runtime = {
   hashMismatch: boolean
   accepted: boolean
   distribution: 'legacy' | 'upstream'
-  nativeInstall: unknown | null
+  contract: RuntimeContract
 }
 export type Setup = {
   version: number
@@ -75,6 +108,7 @@ export type Setup = {
   prefs: { selected: string; previous: string | null; settings: Record<string, Settings> }
   runtimes: Runtime[]
   installations: Installation[]
+  detached: DetachedInstallation[]
   discovered: { name: string; kind: string; path: string }[]
   health: Capability[]
   gpuName: string | null
@@ -243,7 +277,13 @@ export type Candidate = { revision: string; sha256: string; bytes: number; eligi
 
 export type ReleaseAsset = { name: string; url: string; size: number; digestUrl: string | null }
 export type ReleaseInfo = { tag: string; name: string; prerelease: boolean; publishedAt: string; notes: string; assets: ReleaseAsset[] }
-export type InstalledVersion = { id: string; version: string; path: string; adapterId: string }
+export type InstalledVersion = {
+  id: string; version: string; path: string; adapterId: string
+  installationId: string
+  /** `null` for a directory without a launcher install record. */
+  generation: number | null
+}
+export type Verification = { missing: string[]; changed: string[] }
 
 export type LauncherRelease = {
   tag: string; version: string; name: string; prerelease: boolean; publishedAt: string; notes: string
@@ -272,6 +312,8 @@ export type DirectoryCheck = {
   writable?: boolean
   detail?: { hasExpectedLayout?: boolean; note?: string }
 }
+
+export type SessionKind = 'vanilla' | 'modded'
 
 export const api = {
   setup: () => invoke<Setup>('setup_data'),
@@ -302,10 +344,16 @@ export const api = {
   importLegacy: (source: string) => invoke<LegacyReport>('import_legacy_gui', { source }),
   diagnosticPreview: (id: string) => invoke<unknown>('diagnostic_preview', { id }),
   selectInstallation: (id: string, root: string) => invoke<void>('select_installation', { id, root }),
+  /** Returns whether executable acceptance was kept (byte-identical executable). */
+  relocateInstallation: (detached: string, current: string) =>
+    invoke<boolean>('relocate_installation', { detached, current }),
   importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),
   rollback: () => invoke<void>('rollback_runtime'),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
-  launch: (kind: Kind) => invoke<void>('launch', { kind }),
+  /** `session` defaults to vanilla. A modded session is refused unless the
+   * runtime has a verified mod contract and a deployed, consented profile. */
+  launch: (kind: Kind, session?: SessionKind) =>
+    invoke<void>('launch', session ? { kind, session } : { kind }),
   stop: () => invoke<void>('stop'),
   capture: () => invoke<void>('gpu_capture'),
   saves: () => invoke<[Profile[], Backup[]]>('saves'),
@@ -339,6 +387,8 @@ export const api = {
   lifecycleActivate: (id: string, version: string) => invoke<void>('lifecycle_activate', { id, version }),
   lifecycleRollback: (id: string) => invoke<string | null>('lifecycle_rollback', { id }),
   lifecycleRemove: (id: string, version: string) => invoke<number>('lifecycle_remove', { id, version }),
+  lifecycleRepair: (id: string, version: string) => invoke<InstalledVersion>('lifecycle_repair', { id, version }),
+  lifecycleVerify: (id: string, version: string) => invoke<Verification>('lifecycle_verify', { id, version }),
   managedVersions: (id: string) => invoke<InstalledVersion[]>('managed_versions', { id }),
   managedDiskUsage: () => invoke<number>('managed_disk_usage'),
 }

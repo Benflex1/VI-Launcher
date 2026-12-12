@@ -92,6 +92,29 @@ touched, and you can choose folders again in Settings.
   runtime again. If startup reports that it could not restore the journal, fix
   the named file's permissions and restart; do not delete the journal while it
   still names a problem.
+- The import journal also restores `installations.json`, so a crash after the
+  launcher recorded the new installation leaves no stray record behind.
+
+## An interrupted operation could not be recovered
+
+Managed installs, repairs and removals, and mod deployments, write a journal
+in `~/.local/share/vi-launcher/transactions/` before they move any file. On the
+next start the launcher finishes or rolls back each one. If a journal cannot be
+read, is from a newer launcher, or its rollback fails, the launcher keeps it,
+says so at startup and **blocks** what may depend on it:
+
+- every new managed install, repair, removal or mod deployment;
+- launching or activating the managed installation the journal names, or
+  every managed installation when the journal cannot say which.
+
+Installations you imported from your own folders are never written by these
+operations, so their normal play stays available.
+
+Restart the launcher first: recovery is retried on every start. If it keeps
+failing, fix the permissions or free space of the folder the message names.
+Do not delete a journal while the launcher still reports it unless you have a
+backup of that folder, because its saved originals are the only copy needed
+to roll the operation back.
 
 ## Native file dialogs do not open
 

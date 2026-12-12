@@ -28,6 +28,20 @@ npm run check        # includes the frontend tests
 | Graphics draft changes, presets and save action | `src/components/graphics.test.tsx` |
 | Play/Diagnostic Play, Stop, unsupported runtimes and missing capabilities | `src/components/play.test.tsx` |
 | Delete/restore confirmation dialogs | `src/components/library.test.tsx` |
+| Header and Play hero layout at 740–1920 px, with the built CSS and fonts | `qa/layout-check.mjs` (`npm run test:layout`, CI) |
+
+### Responsive layout check
+
+`npm run test:layout` needs a prior `npm run build` and a Chromium or Chrome
+binary (`CHROMIUM=/path/to/chrome`, default `/usr/bin/chromium`). It serves
+`dist/` and `qa/layout-fixture.template.html` from a loopback HTTP server, so
+the real display fonts load; it refuses to measure if they do not. At each
+width it fails on horizontal overflow, page content wider than the window,
+header overlap or clipping, and any Play headline wider than its box. The
+headline is painted with `background-clip: text`, so overflowing glyphs are
+not drawn at all rather than spilling visibly. The headline list in the script
+must follow `src/components/play.tsx`, and the fixture's nav must follow the
+real header.
 
 The migration failure path is covered twice: the app test renders the
 actionable error returned by setup IPC, and the Rust startup text test verifies

@@ -646,7 +646,23 @@ thread_local! {
     static RESTORE_FAULT: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
+/// Restores into the folder the backup was taken from.
+#[cfg(test)]
 pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Result<Backup> {
+    restore_relocated(app, target, profile, key, &[])
+}
+
+/// Restores a backup into `target`. `moves` is the verified relocation
+/// history (`from`, `to`) of the installation that owns `target`, oldest
+/// first: a backup recorded under an earlier root of that same installation
+/// is mapped through it before the paths are compared.
+pub fn restore_relocated(
+    app: &Path,
+    target: &Path,
+    profile: &str,
+    key: &str,
+    moves: &[(PathBuf, PathBuf)],
+) -> io::Result<Backup> {
     if !id(key) {
         return Err(io::Error::other("Invalid backup ID"));
     }
@@ -657,7 +673,13 @@ pub fn restore(app: &Path, target: &Path, profile: &str, key: &str) -> io::Resul
     }
     if let Some(recorded) = &metadata.root {
         let current = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
-        let original = fs::canonicalize(recorded).unwrap_or_else(|_| PathBuf::from(recorded));
+        let mut recorded = PathBuf::from(recorded);
+        for (from, to) in moves {
+            if let Ok(rest) = recorded.strip_prefix(from) {
+                recorded = to.join(rest);
+            }
+        }
+        let original = fs::canonicalize(&recorded).unwrap_or(recorded);
         if current != original {
             return Err(io::Error::other(format!(
                 "This backup was made for {}, but the selected save profile is {}. Restore it from the runtime installation it belongs to, or create a new backup of this profile. Nothing was changed.",
@@ -1049,6 +1071,40 @@ mod tests {
         assert_eq!(fs::read(second.join("slot")).unwrap(), b"second");
         // The owning installation still restores.
         restore(&app, &first, "shared-profile", &snapshot.id).unwrap();
+    }
+
+    #[test]
+    fn a_backup_follows_its_installation_through_a_verified_relocation() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        let other = dir.path().join("other/saves");
+        fs::create_dir_all(old.join("saves")).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        fs::write(old.join("saves/slot"), b"before").unwrap();
+        let snapshot = backup(&app, &old.join("saves"), "profile", "Manual").unwrap();
+        fs::rename(&old, &new).unwrap();
+        fs::write(new.join("saves/slot"), b"after").unwrap();
+
+        // Without the installation's relocation history the path differs.
+        assert!(restore(&app, &new.join("saves"), "profile", &snapshot.id).is_err());
+        // Another installation's history does not unlock it.
+        let unrelated = [(dir.path().join("elsewhere"), new.clone())];
+        assert!(
+            restore_relocated(
+                &app,
+                &new.join("saves"),
+                "profile",
+                &snapshot.id,
+                &unrelated
+            )
+            .is_err()
+        );
+        // Nor does this history let it restore into a different folder.
+        let history = [(old.clone(), new.clone())];
+        assert!(restore_relocated(&app, &other, "profile", &snapshot.id, &history).is_err());
+        restore_relocated(&app, &new.join("saves"), "profile", &snapshot.id, &history).unwrap();
+        assert_eq!(fs::read(new.join("saves/slot")).unwrap(), b"before");
     }
 
     #[test]

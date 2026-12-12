@@ -1,0 +1,38 @@
+{
+  "version": 2,
+  "id": "example-unknown",
+  "family": "Cnf",
+  "name": "Example User Runtime",
+  "revision": "example-1",
+  "provenance": "Synthetic validator fixture; not a real runtime",
+  "wrapper": "run.sh",
+  "wrapperHash": "",
+  "binary": "game.bin",
+  "binaryHash": "",
+  "cacheRoot": "cache",
+  "cacheCompatibility": "example",
+  "profile": "example-user",
+  "savePath": "saves",
+  "modes": [
+    {
+      "id": "default",
+      "output": "1920x1080",
+      "internal": "1280x720",
+      "upscaler": "none",
+      "quality": "Fixed",
+      "frameGeneration": "Off"
+    }
+  ],
+  "presets": {
+    "Balanced": "default"
+  },
+  "options": [],
+  "marker": null,
+  "rayTracing": null,
+  "shaderSet": null,
+  "recording": null,
+  "benchmark": null,
+  "shaderPreparation": null,
+  "updateReview": null,
+  "trusted": true
+}

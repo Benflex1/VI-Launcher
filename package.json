@@ -1,6 +1,6 @@
 {
   "name": "vi-launcher",
-  "version": "0.5.0-alpha.4",
+  "version": "0.7.0-dev.1",
   "private": true,
   "license": "MPL-2.0",
   "repository": {
@@ -23,6 +23,7 @@
     "version:set": "node scripts/version.mjs set",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:layout": "node qa/layout-check.mjs",
     "check": "npm run version:check && npm run build && npm run test && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --locked --manifest-path src-tauri/Cargo.toml && cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke"
   },
   "dependencies": {

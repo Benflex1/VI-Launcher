@@ -48,7 +48,20 @@ export const runtime: Runtime = {
   hashMismatch: false,
   accepted: false,
   distribution: 'legacy',
-  nativeInstall: null,
+  contract: {
+    version: 1,
+    installationId: 'cnf-v117-amd.0123456789abcdef',
+    source: 'reviewed',
+    capabilities: {
+      launch: { play: true, diagnosticTiming: true, record: true, capture: false, benchmark: false, shaderPreparation: false },
+      telemetry: false,
+      saves: { profile: 'cnf', savePath: 'state/data', sharedRisk: false },
+      nativeInstall: false,
+      mods: { state: 'undeclared' },
+    },
+    paths: { protected: ['launch.sh', 'app/game.exe'], state: ['state/cache', 'state/data'], conflicts: [] },
+    managedInstall: { eligible: false, reason: 'Managed installation is not available yet.' },
+  },
 }
 
 export const alternateRuntime: Runtime = {
@@ -86,6 +99,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     },
     runtimes,
     installations: [],
+    detached: [],
     discovered: [],
     health: [{ id: 'wayland', label: 'Wayland', available: true, detail: 'Wayland socket available', hint: '' }],
     gpuName: 'Fixture GPU',

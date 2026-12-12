@@ -6,6 +6,76 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- Declarative runtime contract foundation (v0.7 C01): stable installation
+  identifiers, launcher-assigned contract sources, declared capabilities and
+  protected/state path classification, exposed to the frontend as
+  `runtimes[].contract` and `installations[].installationId`/`source`. Design
+  in `docs/RUNTIME-LIFECYCLE-DESIGN.md` and `docs/RUNTIME-MOD-CONTRACT.md`.
+- Persisted installation records (`installations.json`, dataset 3). Each
+  installation keeps its own settings, executable acceptance and save-backup
+  ownership.
+- Moved installations are re-attached by an explicit, verified relocation from
+  the new "Missing installations" panel. Acceptance carries over only for an
+  identical executable.
+- The registry is now the only record of the active installation. It keeps a
+  rollback history, and `active-versions.json` is kept as a read-only backup.
+- Compatibility catalogue on the Runtimes page: Supported / Unsupported here,
+  Reviewed / Imported / User-supplied / Managed, Managed install, Import-only
+  or Managed install unavailable, and mod availability.
+- `vi-launcher --validate-descriptor <file> [--json]` checks a runtime
+  descriptor offline. Reference: `docs/RUNTIME-DESCRIPTORS.md`.
+- Shared foundation for runtime lifecycle and mod management: archive
+  extraction, unique staging, no-replace commits, free-space checks,
+  cancellation and a recoverable filesystem transaction journal.
+
+### Changed
+
+- The managed runtime store, which is still disabled, was rebuilt on verified
+  launcher records and filesystem transactions:
+  - upstream checksums are matched by exact file name;
+  - archive and executable digests are separate;
+  - repair swaps in a verified replacement generation;
+  - removal keeps saves, which now live outside the runtime files.
+- Managed installation is decided per reviewed contract, not only by the
+  global switch. It needs an upstream authorization record for the runtime's
+  own repository (`nativeInstall.authorization`), a reviewed archive pin and
+  the executable pin. A checksum published next to an archive is still
+  checked, but no longer suffices without the reviewed pin. Install records
+  name the reviewed pin as their provenance.
+- An unreadable, newer or failed operation journal now blocks the operations
+  that may depend on it: new managed installs, repairs, removals and mod
+  deployments, and launching or activating the affected managed installation.
+  It is reported at startup. Previously recovery problems were ignored.
+- Installation changes (activation, rollback, import, repair, relocation and
+  removal) are reported to mod management under the operation lease, and
+  relocation records whether the executable is byte-identical.
+- The modded-state contract lists every writable location (saves, caches,
+  Wine prefix, configuration, logs and others) and must state whether a Wine
+  prefix is used; a modded session gets its own copy of each. Modded sessions
+  remain unavailable.
+- The runtime import journal (version 2) also captures `installations.json`,
+  so a crash after discovery saved a new installation record is rolled back on
+  the next start. Version 1 journals are still recovered.
+
+### Fixed
+
+- Proton detection also searches `compatibilitytools.d` in the Steam root and
+  `/usr/share/steam/compatibilitytools.d`. GE-Proton installed through Steam
+  or ProtonUp-Qt, and distribution packages such as `proton-cachyos`, were
+  reported missing, and runtimes that require Proton were refused. Found
+  during the alpha.4 owner acceptance.
+- Backups taken before an installation was relocated can be restored into it
+  at its new folder. Previously the restore was refused because the backup
+  recorded the old path.
+- A backup is owned only by an installation whose runtime uses the backup's
+  save profile. When two runtime descriptors matched the same folder, its
+  backups stayed unassigned and could pass to the wrong runtime once the other
+  one moved away.
+- Relocating the last missing installation no longer hides the confirmation
+  message.
+
 ## [0.5.0-alpha.4] - Unreleased
 
 Security maintenance candidate on top of alpha.3. No data, descriptor or UI
