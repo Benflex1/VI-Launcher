@@ -116,12 +116,16 @@ impl Default for Installations {
 /// A backup as far as ownership is concerned.
 pub struct BackupSource<'a> {
     pub id: &'a str,
+    /// Save profile the backup was taken from.
+    pub profile: &'a str,
     pub root: Option<&'a Path>,
 }
 
 /// A discovered installation as reconciliation sees it.
 pub struct Discovered<'a> {
     pub runtime_id: &'a str,
+    /// Save profile this installation uses.
+    pub profile: &'a str,
     pub origin: Origin,
     pub root: &'a Path,
     /// Lazily computes the current executable digest.
@@ -236,7 +240,13 @@ impl Installations {
         }
 
         // A backup belongs to the one installation whose root contains the
-        // profile it was taken from. Zero or several matches: unassigned.
+        // profile it was taken from and whose runtime uses that profile. Two
+        // descriptors can match one folder, so the root alone is not enough.
+        // Zero or several matches: unassigned.
+        let profiles: BTreeSet<(&str, &str)> = discovered
+            .iter()
+            .map(|item| (item.runtime_id, item.profile))
+            .collect();
         let owned: BTreeSet<String> = self
             .records
             .values()
@@ -251,7 +261,10 @@ impl Installations {
                 .map(|root| {
                     self.records
                         .iter()
-                        .filter(|(_, record)| root.starts_with(&record.root))
+                        .filter(|(_, record)| {
+                            root.starts_with(&record.root)
+                                && profiles.contains(&(record.runtime_id.as_str(), backup.profile))
+                        })
                         .map(|(id, _)| id.clone())
                         .collect()
                 })
@@ -363,6 +376,7 @@ mod tests {
     ) -> Discovered<'a> {
         Discovered {
             runtime_id: runtime,
+            profile: runtime,
             origin: Origin::External,
             root,
             executable: exe,
@@ -544,14 +558,17 @@ mod tests {
         let backups = [
             BackupSource {
                 id: "1-b",
+                profile: "cnf",
                 root: Some(save_a),
             },
             BackupSource {
                 id: "2-nested",
+                profile: "cnf",
                 root: Some(save_nested),
             },
             BackupSource {
                 id: "3-legacy",
+                profile: "cnf",
                 root: None,
             },
         ];
@@ -584,6 +601,62 @@ mod tests {
             &backups,
         );
         assert!(!changed);
+    }
+
+    #[test]
+    fn a_backup_belongs_only_to_a_runtime_that_uses_its_profile() {
+        // Two descriptors can match the same folder. The save profile a
+        // backup was taken from decides which of them owns it, and the owner
+        // keeps it after it moves away from the shared folder.
+        let mut document = Installations::default();
+        let (shared, moved) = (Path::new("/srv/games/a"), Path::new("/srv/games/a2"));
+        let exe = || None;
+        let saves = Path::new("/srv/games/a/saves");
+        let backups = [
+            BackupSource {
+                id: "1-alpha",
+                profile: "alpha",
+                root: Some(saves),
+            },
+            BackupSource {
+                id: "2-unknown",
+                profile: "retired",
+                root: Some(saves),
+            },
+        ];
+        let (ids, _) = document.reconcile(
+            &[found("alpha", shared, &exe), found("other", shared, &exe)],
+            &backups,
+        );
+        assert_eq!(
+            document.records[&ids[0]].backups,
+            BTreeSet::from(["1-alpha".to_owned()])
+        );
+        assert!(document.records[&ids[1]].backups.is_empty());
+        assert_eq!(
+            document.unassigned.backups,
+            BTreeSet::from(["2-unknown".to_owned()])
+        );
+
+        // alpha moves; the other runtime's record stays at the shared folder.
+        let (moved_ids, _) = document.reconcile(
+            &[found("alpha", moved, &exe), found("other", shared, &exe)],
+            &backups,
+        );
+        let attached: BTreeSet<_> = moved_ids.iter().cloned().collect();
+        document
+            .relocate(&ids[0], &moved_ids[0], &attached, None, None)
+            .unwrap();
+        document.reconcile(
+            &[found("alpha", moved, &exe), found("other", shared, &exe)],
+            &backups,
+        );
+        assert_eq!(
+            document.records[&ids[0]].backups,
+            BTreeSet::from(["1-alpha".to_owned()])
+        );
+        assert!(document.records[&ids[1]].backups.is_empty());
+        assert!(document.unassigned.backups.contains("2-unknown"));
     }
 
     #[test]

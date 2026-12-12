@@ -445,6 +445,7 @@ impl Engine {
                 .iter()
                 .map(|backup| installations::BackupSource {
                     id: &backup.id,
+                    profile: &backup.profile,
                     root: backup.root.as_deref().map(Path::new),
                 })
                 .collect();
@@ -973,16 +974,37 @@ impl Engine {
     }
 
     fn profile(&self, id: &str) -> Result<PathBuf> {
-        // Several installations can share a profile name. Save operations must
-        // target the installation that is actually selected, not the first one
-        // discovery happened to return.
-        let adapter = self
-            .adapters
+        let adapter = self.profile_owner(id)?;
+        storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).map_err(err)
+    }
+
+    /// The installation whose save profile `id` names. Several installations
+    /// can share a profile name. Save operations must target the installation
+    /// that is actually selected, not the first one discovery happened to
+    /// return.
+    fn profile_owner(&self, id: &str) -> Result<&Runtime> {
+        self.adapters
             .iter()
             .find(|adapter| adapter.id == self.prefs.selected && adapter.profile == id)
             .or_else(|| self.adapters.iter().find(|adapter| adapter.profile == id))
-            .ok_or("Unknown save profile")?;
-        storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).map_err(err)
+            .ok_or_else(|| "Unknown save profile".into())
+    }
+
+    /// Verified relocations of the installation that owns profile `id`,
+    /// oldest first, so its backups from earlier folders still restore.
+    fn profile_relocations(&self, id: &str) -> Vec<(PathBuf, PathBuf)> {
+        self.profile_owner(id)
+            .ok()
+            .and_then(|runtime| runtime.installation.as_ref())
+            .and_then(|installation| self.registry.record(installation))
+            .map(|record| {
+                record
+                    .relocations
+                    .iter()
+                    .map(|moved| (moved.from.clone(), moved.to.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn tick(&mut self) {
@@ -2596,8 +2618,9 @@ async fn restore_backup(
     if confirmation != id {
         return Err("Confirm the exact backup before restoring".into());
     }
+    let moves = engine(app.inner())?.profile_relocations(&profile);
     let run = save_operation(app.inner(), profile, move |app, target, profile| {
-        storage::restore(app, target, profile, &id).map_err(err)
+        storage::restore_relocated(app, target, profile, &id, &moves).map_err(err)
     })?;
     tauri::async_runtime::spawn_blocking(run)
         .await
@@ -4868,6 +4891,43 @@ mod tests {
             registry
         );
         assert_eq!(state.active_installation("multi-runtime"), Some(b_id));
+    }
+
+    #[test]
+    fn a_relocated_installation_still_restores_its_earlier_backups() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (old, moved) = (
+            home.join("old drive/Runtime"),
+            home.join("new drive/Runtime"),
+        );
+        write_import_fixture(&old, "moving-runtime", "Moving");
+        fs::create_dir_all(old.join("saves")).unwrap();
+        fs::write(old.join("saves/slot"), b"before the move").unwrap();
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        let id = state.import_runtime(&old, None).unwrap();
+        let original = state.adapter(&id).unwrap().installation_id();
+        let saves = state.profile("moving-runtime").unwrap();
+        let snapshot = storage::backup(&state.data, &saves, "moving-runtime", "Manual").unwrap();
+
+        fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        fs::rename(&old, &moved).unwrap();
+        state.import_runtime(&moved, None).unwrap();
+        let current = state.adapter(&id).unwrap().installation_id();
+        state.relocate_installation(&original, &current).unwrap();
+        fs::write(moved.join("saves/slot"), b"after the move").unwrap();
+
+        let target = state.profile("moving-runtime").unwrap();
+        let moves = state.profile_relocations("moving-runtime");
+        assert_eq!(moves, [(old.clone(), moved.clone())]);
+        storage::restore_relocated(&state.data, &target, "moving-runtime", &snapshot.id, &moves)
+            .unwrap();
+        assert_eq!(
+            fs::read(moved.join("saves/slot")).unwrap(),
+            b"before the move"
+        );
+        let record = state.registry.record(&original).unwrap();
+        assert!(record.backups.contains(&snapshot.id));
     }
 
     #[test]

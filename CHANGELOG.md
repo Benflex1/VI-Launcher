@@ -64,6 +64,15 @@ Semantic Versioning once it reaches a public release.
 - An accepted build passed the launch checks and was then refused with
   "Runtime executable changed during preflight". The final re-hash now accepts
   the reviewed build or the exact accepted build, and nothing else.
+- Backups taken before an installation was relocated can be restored into it
+  at its new folder. Previously the restore was refused because the backup
+  recorded the old path.
+- A backup is owned only by an installation whose runtime uses the backup's
+  save profile. When two runtime descriptors matched the same folder, its
+  backups stayed unassigned and could pass to the wrong runtime once the other
+  one moved away.
+- Relocating the last missing installation no longer hides the confirmation
+  message.
 
 ### Security
 

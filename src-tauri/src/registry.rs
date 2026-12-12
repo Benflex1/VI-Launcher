@@ -406,6 +406,7 @@ impl Registry {
             .zip(&digests)
             .map(|(runtime, digest)| crate::installations::Discovered {
                 runtime_id: &runtime.id,
+                profile: &runtime.profile,
                 origin: runtime.origin,
                 root: &runtime.root,
                 executable: digest.as_ref(),
