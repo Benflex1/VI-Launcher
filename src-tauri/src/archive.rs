@@ -244,6 +244,14 @@ impl Namespace {
                         "{path} is inside {original}, which the archive also lists as a file"
                     )));
                 }
+                // Case-insensitive policies also compare folder spellings:
+                // "Data/a" next to "data/b" would be two folders on Linux
+                // but one on a case-insensitive game filesystem.
+                Some((_, original)) if *original != ancestor => {
+                    return Err(ArchiveError::Collision(format!(
+                        "{ancestor} and {original} would be the same folder"
+                    )));
+                }
                 Some(_) => {}
                 None => {
                     self.seen.insert(key, (Kind::ImpliedDir, ancestor));
@@ -256,7 +264,7 @@ impl Namespace {
                 self.seen.insert(key, (kind, path.to_owned()));
                 Ok(())
             }
-            (Some((Kind::ImpliedDir, _)), Kind::ExplicitDir) => {
+            (Some((Kind::ImpliedDir, original)), Kind::ExplicitDir) if original == path => {
                 self.seen.insert(key, (kind, path.to_owned()));
                 Ok(())
             }
@@ -270,6 +278,9 @@ impl Namespace {
                     }
                     (Kind::File, Kind::File) => {
                         format!("{path} and {original} would be the same file")
+                    }
+                    (Kind::ImpliedDir | Kind::ExplicitDir, Kind::ExplicitDir) => {
+                        format!("{path} and {original} would be the same folder")
                     }
                     _ => format!("{path} is both a file and a folder in the archive"),
                 }))
@@ -747,6 +758,35 @@ pub(crate) mod tests {
         assert!(
             matches!(run(&case, Format::TarGz, Policy::MOD).1, Err(ArchiveError::Collision(m)) if m.contains("same file"))
         );
+        // Folder spellings are compared too, implied or explicit.
+        for entries in [
+            vec![
+                ("Data/a.ini", EntryType::Regular, &b"1"[..]),
+                ("data/b.ini", EntryType::Regular, b"2"),
+            ],
+            vec![
+                ("Data/", EntryType::Directory, &b""[..]),
+                ("data/", EntryType::Directory, b""),
+            ],
+            vec![
+                ("Data/a.ini", EntryType::Regular, &b"1"[..]),
+                ("data/", EntryType::Directory, b""),
+            ],
+        ] {
+            let bytes = targz_bytes(&entries);
+            assert!(run(&bytes, Format::TarGz, Policy::RUNTIME).1.is_ok());
+            assert!(
+                matches!(run(&bytes, Format::TarGz, Policy::MOD).1, Err(ArchiveError::Collision(m)) if m.contains("same folder")),
+                "{entries:?}"
+            );
+        }
+        // The same spelling repeated in paths is not a collision.
+        let same = targz_bytes(&[
+            ("Data/a.ini", EntryType::Regular, b"1"),
+            ("Data/b.ini", EntryType::Regular, b"2"),
+            ("Data/", EntryType::Directory, b""),
+        ]);
+        assert!(run(&same, Format::TarGz, Policy::MOD).1.is_ok());
     }
 
     #[test]
