@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "id": "example-overlay",
+  "name": "Example overlay",
+  "install": "setup.exe /quiet"
+}

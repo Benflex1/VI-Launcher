@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "id": "example-overlay",
+  "name": "Example overlay",
+  "version": "1.2.0",
+  "authors": ["Synthetic Fixture"],
+  "license": "MPL-2.0",
+  "description": "Synthetic test manifest. No real mod exists with this ID.",
+  "runtimes": [{ "family": "cnf", "releases": ["1.2.3-amd", "1.2.4-amd"] }],
+  "requires": ["example-core"],
+  "conflicts": ["example-rival"],
+  "homepage": "https://example.org/mods/example-overlay"
+}

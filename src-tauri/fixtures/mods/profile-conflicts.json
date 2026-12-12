@@ -1,0 +1,38 @@
+{
+  "description": "Synthetic profile for mods::plan tests. File names are placeholders; tests generate a minimal PE header for .dll/.asi entries and never load them.",
+  "mods": [
+    {
+      "id": "example-core",
+      "enabled": true,
+      "manifest": { "schema": 1, "id": "example-core", "name": "Example core", "runtimes": [{ "family": "cnf", "releases": ["1.2.4-amd"] }] },
+      "files": ["ExampleCore.dll", "example-core/settings.ini"]
+    },
+    {
+      "id": "example-overlay",
+      "enabled": true,
+      "manifest": { "schema": 1, "id": "example-overlay", "name": "Example overlay", "requires": ["example-core", "example-missing"], "conflicts": ["example-rival"], "runtimes": [{ "family": "cnf", "releases": ["1.2.3-amd"] }] },
+      "files": ["example-overlay.asi", "shared-fonts.dat"]
+    },
+    {
+      "id": "example-rival",
+      "enabled": true,
+      "files": ["example-rival.asi", "Shared-Fonts.dat"]
+    },
+    {
+      "id": "example-disabled",
+      "enabled": false,
+      "files": ["disabled.asi", "example-overlay.asi"]
+    }
+  ],
+  "expected": {
+    "issueKinds": [
+      "missingDependency",
+      "unknownCompatibility",
+      "unknownCompatibility",
+      "declaredIncompatibility",
+      "fileCollision"
+    ],
+    "deployable": false,
+    "loadOrder": ["ExampleCore.dll", "example-overlay.asi", "example-rival.asi"]
+  }
+}
