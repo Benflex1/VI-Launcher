@@ -408,8 +408,15 @@ Evidence on synthetic data only; no runtime, installation or save is used.
   still verifies.
 
 What this does not prove: behaviour of a real runtime. That needs the
-reviewed S3 wrapper, a registered `ModContract`, `ModPolicy::verified` and
-the S7 wiring, each reviewed separately.
+reviewed S3 wrapper, a registered `ModContract` and `ModPolicy::verified`,
+each reviewed separately. The S3 wrapper must resolve the `installation`
+anchor and the game binary against `VI_INSTALLATION_ROOT`, which every
+wrapper launch receives; a wrapper that cannot reach the verified
+installation is refused (PR #3). Real acceptance therefore includes two
+installations of one runtime: a fixed-root wrapper is refused on the second
+copy, and a modded session on it runs that copy, anchors its modded state
+there and leaves the first copy byte-identical. The synthetic Wine run binds
+the installation at a fixed sandbox path and does not cover this.
 
 ## Implementation status
 
