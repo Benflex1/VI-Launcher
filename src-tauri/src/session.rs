@@ -1035,9 +1035,7 @@ pub fn launch_root_contract(
                 ))
             }
         }
-        None if reviewed => Err(
-            "This reviewed runtime does not declare which installation its wrapper starts, so VI Launcher will not launch it.".into(),
-        ),
+        None if reviewed => Err(crate::adapters::UNVERIFIED_LAUNCH_ROOT.into()),
         None => Ok(RootContract::Undeclared),
     }
 }
