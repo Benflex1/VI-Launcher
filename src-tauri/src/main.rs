@@ -1266,15 +1266,18 @@ impl Engine {
         })
     }
 
-    /// Subscribers to installation changes. Mod management registers its
-    /// handler here; until it does the list is empty. Every caller holds the
-    /// operation lease.
+    /// Subscribers to installation changes: mod management, which never
+    /// transfers enabled mods or consent and disarms an installation whose
+    /// relocated executable is not known to be identical. Every caller holds
+    /// the operation lease.
     fn installation_events(&self) -> Vec<Box<dyn mod_contract::InstallationEvents + '_>> {
         #[cfg(test)]
         if let Some(recorder) = &self.event_recorder {
             return vec![Box::new(recorder.clone())];
         }
-        Vec::new()
+        vec![Box::new(mods::service::ModEvents {
+            service: mods::service::ModService::new(&self.data),
+        })]
     }
 
     /// Asks every subscriber before an installation changes. A refusal stops
@@ -5310,6 +5313,107 @@ mod tests {
             if !identical {
                 break;
             }
+        }
+    }
+
+    /// Without a test recorder the engine notifies mod management, which
+    /// keeps armed profiles after an identical relocation and disarms them
+    /// only when the executable changed. Other installations are untouched.
+    #[test]
+    fn relocation_through_the_engine_disarms_mods_only_for_a_changed_executable() {
+        use mods::profiles::{InstallationProfiles, ModProfiles, Profile, ProfileMod};
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let (mut state, a, b) = two_installations(home);
+        let original = a.installation_id();
+        let digest = adapters::hash_file(&a.path(&a.binary)).unwrap();
+        state.registry.accept(&a, &digest, None).unwrap();
+        let armed = || {
+            let mut entry = InstallationProfiles::default();
+            entry.profiles.insert(
+                "default".into(),
+                Profile {
+                    name: "Default".into(),
+                    mods: vec![ProfileMod {
+                        id: "overlay".into(),
+                        digest: "a".repeat(64),
+                        enabled: true,
+                    }],
+                    resolutions: Default::default(),
+                    created: 1,
+                    updated: 1,
+                },
+            );
+            entry.consent.0.insert(
+                "c".repeat(64),
+                mods::consent::ConsentGrant {
+                    mod_id: "overlay".into(),
+                    digest: "a".repeat(64),
+                    code_files: vec!["overlay.asi".into()],
+                    granted_at: 1,
+                },
+            );
+            entry
+        };
+        let mut document = ModProfiles::default();
+        document
+            .installations
+            .insert(original.as_str().to_string(), armed());
+        document
+            .installations
+            .insert(b.installation_id().as_str().to_string(), armed());
+        let path = home.join("data").join("mod-profiles.json");
+        document.save(&path).unwrap();
+        let profiles = || ModProfiles::load(&path).unwrap();
+
+        let moved = home.join("moved-install");
+        for (bytes, identical) in [(None, true), (Some(&b"MZ other build"[..]), false)] {
+            fs::rename(&a.root, &moved).unwrap();
+            if let Some(bytes) = bytes {
+                fs::write(moved.join("game.exe"), bytes).unwrap();
+            }
+            let mut roots = state.runtime_roots.clone();
+            roots.push(moved.clone());
+            HostConfig::persist(
+                &state.config.join(crate::paths::HOST_CONFIG),
+                roots,
+                None,
+                state.execution,
+            )
+            .unwrap();
+            drop(state);
+            state = test_engine(home, home.join("data"), false).unwrap();
+            let current = state
+                .registry
+                .installations()
+                .iter()
+                .find(|runtime| runtime.root == moved)
+                .map(Runtime::installation_id)
+                .unwrap();
+            assert_eq!(
+                state.relocate_installation(&original, &current).unwrap(),
+                identical
+            );
+            let after = profiles();
+            let entry = &after.installations[original.as_str()];
+            assert_eq!(entry.profiles["default"].mods[0].enabled, identical);
+            assert_eq!(entry.consent.0.is_empty(), !identical);
+            assert_eq!(entry.profiles["default"].mods.len(), 1);
+            assert_eq!(after.installations[b.installation_id().as_str()], armed());
+            if !identical {
+                break;
+            }
+            fs::rename(&moved, &a.root).unwrap();
+            drop(state);
+            state = test_engine(home, home.join("data"), false).unwrap();
+            let back = state
+                .registry
+                .installations()
+                .iter()
+                .find(|runtime| runtime.root == a.root)
+                .map(Runtime::installation_id)
+                .unwrap();
+            state.relocate_installation(&original, &back).unwrap();
         }
     }
 
