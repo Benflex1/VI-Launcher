@@ -77,7 +77,7 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
             <a href={runtime.upstream} target="_blank" rel="noreferrer">{runtime.upstream}</a>.
             VI Launcher does not download or bundle runtime files.
           </p>}
-          {runtime.hashMismatch && !runtime.accepted && <div className="actions">
+          {((runtime.hashMismatch && !runtime.accepted) || runtime.wrapperChanged) && <div className="actions">
             <Button size="sm" variant="outline" disabled={pending || active} onClick={() => accept(runtime.id)}>Accept this build</Button>
           </div>}
           {runtime.accepted && <p className="panel-note"><ShieldCheck size={15} /> You accepted this executable digest for this installation.</p>}

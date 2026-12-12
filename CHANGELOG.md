@@ -61,6 +61,11 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- A user or imported runtime whose launch wrapper changed after its
+  executable was accepted can be accepted again from the Runtimes page.
+  Previously Play was refused with "accept the current wrapper", but the
+  card offered no way to do it. Found during the 0.7 owner acceptance; the
+  defect is also in v0.5.0-alpha.4.
 - Proton detection also searches `compatibilitytools.d` in the Steam root and
   `/usr/share/steam/compatibilitytools.d`. GE-Proton installed through Steam
   or ProtonUp-Qt, and distribution packages such as `proton-cachyos`, were

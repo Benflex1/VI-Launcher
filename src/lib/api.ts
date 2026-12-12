@@ -98,6 +98,8 @@ export type Runtime = {
   origin: 'external' | 'managed'
   hashMismatch: boolean
   accepted: boolean
+  /** The wrapper changed since it was reviewed or accepted, and may be accepted. */
+  wrapperChanged: boolean
   distribution: 'legacy' | 'upstream'
   contract: RuntimeContract
 }
