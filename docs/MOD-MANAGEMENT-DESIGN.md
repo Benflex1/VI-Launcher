@@ -419,11 +419,13 @@ What this does not prove: behaviour of a real runtime. That needs the
 reviewed S3 wrapper, a registered `ModContract` and `ModPolicy::verified`,
 each reviewed separately. The S3 wrapper must resolve the `installation`
 anchor and the game binary against `VI_INSTALLATION_ROOT`, which every
-wrapper launch receives; a wrapper that cannot reach the verified
-installation is refused (PR #3). Real acceptance therefore includes two
-installations of one runtime: a fixed-root wrapper is refused on the second
-copy, and a modded session on it runs that copy, anchors its modded state
-there and leaves the first copy byte-identical. The synthetic Wine run binds
+wrapper launch receives. Modded wrappers follow PR #3's fixed
+`"environment"` launch-root contract: the launcher does not read their
+text, so this is confirmed only by the S3 review bound to the pinned
+wrapper digest (RUNTIME-MOD-CONTRACT §7). Real acceptance therefore
+includes two installations of one runtime: a modded session on the second
+copy runs that copy, anchors its modded state there and leaves the first
+copy byte-identical. The synthetic Wine run binds
 the installation at a fixed sandbox path and does not cover this.
 
 ### Real-runtime acceptance plan (prepared, not run)
@@ -437,8 +439,9 @@ locks are free.
 1. A reviewed descriptor and pinned vanilla wrapper for the runtime under
    test (`cnf-v124-amd` today; v1.3.1 after its reviewed descriptor, see
    MOD-SUPPORT-RESEARCH Finding 5).
-2. The S3 modded wrapper, reviewed with the `environment` launch-root
-   contract: it reads the installation from `VI_INSTALLATION_ROOT`, does not
+2. The S3 modded wrapper, reviewed with the fixed `"environment"`
+   launch-root contract (the launcher does not inspect its text): it starts
+   the installation in `VI_INSTALLATION_ROOT`, does not
    set `LARP_NO_MODS`, binds `VI_MOD_MOUNT` read-only at the larp-root `mods`
    folder, masks the other two loader folders, binds every
    `VI_MOD_STATE_*` slot and keeps every vanilla mount, mask and network
@@ -464,7 +467,7 @@ identical. No real save is opened by a modded session.
 | 2 | Modded Play on B | larp logs `Mod vi-test-plugin loaded` with the path below the deployment mount; the plugin's line is in B's modded prefix under `<data>/mod-state/<B>/<profile>`; B's vanilla saves and prefix and all of A are byte-identical. |
 | 3 | Vanilla Play on B right after | No loader line and no plugin line anywhere; vanilla saves are used. |
 | 4 | Switching to A | Modded is unavailable on A; B's consent and selection do not apply; deploying on A asks for consent again. |
-| 5 | Wrong installation | A wrapper with a fixed root is refused on B; nothing runs. |
+| 5 | Wrong installation | A modded session on B starts B's executable, never A's (process command line and B's modded state); a vanilla launch of B under a `{"home": …}` launch root is refused because the roots differ. |
 | 6 | Save ownership | The pre-session backup of modded saves uses the profile `<contract profile>-<mod profile>`, is shown with B as its owner, and cannot be restored into vanilla saves. |
 | 7 | Consent | Updating the plugin bytes, or revoking consent, refuses the next modded launch until consent is granted again. |
 | 8 | Deployment integrity | A byte changed in the live deployment refuses the launch; verify reports it; rollback restores the previous generation and the launch works again. |
