@@ -20,7 +20,7 @@ export type Option = {
   advanced: boolean
   requiresFrameGeneration: boolean
 }
-export type Capability = { id: string; label: string; available: boolean; detail: string }
+export type Capability = { id: string; label: string; available: boolean; detail: string; hint: string }
 export type OptionGroup = { id: string; label: string; options: string[] }
 export type Installation = { runtimeId: string; version: string; root: string; origin: 'external' | 'managed'; active: boolean }
 export type LegacyReport = {
@@ -91,6 +91,8 @@ export type Setup = {
   performanceProfile: boolean
   performanceAvailable: boolean
   watchdogEnabled: boolean
+  /** Set when this computer is outside the supported configuration. */
+  unsupportedHost: string | null
 }
 export type Metrics = {
   realFps: number | null
@@ -234,6 +236,7 @@ export type Upstream = {
   changes: { sha: string; message: string; date: string }[]
   releases: { tag: string; title: string; notes: string; date: string }[]
   releaseError: string | null
+  changeError: string | null
 }
 export type Staged = { revision: string; sha256: string; location: string; workspace: string | null; built: boolean }
 export type Candidate = { revision: string; sha256: string; bytes: number; eligible: boolean }
@@ -241,6 +244,34 @@ export type Candidate = { revision: string; sha256: string; bytes: number; eligi
 export type ReleaseAsset = { name: string; url: string; size: number; digestUrl: string | null }
 export type ReleaseInfo = { tag: string; name: string; prerelease: boolean; publishedAt: string; notes: string; assets: ReleaseAsset[] }
 export type InstalledVersion = { id: string; version: string; path: string; adapterId: string }
+
+export type LauncherRelease = {
+  tag: string; version: string; name: string; prerelease: boolean; publishedAt: string; notes: string
+  pageUrl: string; assets: { name: string; url: string; size: number }[]
+}
+export type UpdateChannel = 'stable' | 'prerelease'
+export type LauncherUpdate = {
+  installed: string
+  installedPrerelease: boolean
+  channel: UpdateChannel
+  autoCheck: boolean
+  endpoint: string
+  lastChecked: number | null
+  status: 'never' | 'upToDate' | 'available'
+  /** The newer release, even when the notification is dismissed or snoozed. */
+  available: LauncherRelease | null
+  hidden: 'dismissed' | 'snoozed' | null
+  snoozedUntil: number | null
+  error: string | null
+}
+
+export type DirectoryCheck = {
+  valid: boolean
+  reason?: string
+  canCreate?: boolean
+  writable?: boolean
+  detail?: { hasExpectedLayout?: boolean; note?: string }
+}
 
 export const api = {
   setup: () => invoke<Setup>('setup_data'),
@@ -259,7 +290,15 @@ export const api = {
   saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null, execution: 'standard' | 'managed' | 'sandboxed') =>
     invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory, execution }),
   validateDirectory: (path: string, kind: 'runtime' | 'game') =>
-    invoke<{ valid: boolean; reason?: string; writable?: boolean; detail?: { hasExpectedLayout?: boolean; note?: string } }>('validate_directory', { path, kind }),
+    invoke<DirectoryCheck>('validate_directory', { path, kind }),
+  createDirectory: (path: string) => invoke<string>('create_directory', { path }),
+  launcherUpdate: () => invoke<LauncherUpdate>('launcher_update_view'),
+  checkLauncherUpdate: (automatic: boolean) => invoke<LauncherUpdate>('launcher_update_check', { automatic }),
+  launcherUpdateSettings: (autoCheck: boolean, channel: UpdateChannel | null) =>
+    invoke<LauncherUpdate>('launcher_update_settings', { autoCheck, channel }),
+  dismissLauncherUpdate: (version: string, remindLater: boolean) =>
+    invoke<LauncherUpdate>('launcher_update_dismiss', { version, remindLater }),
+  openReleaseLink: (url: string) => invoke<void>('open_release_link', { url }),
   importLegacy: (source: string) => invoke<LegacyReport>('import_legacy_gui', { source }),
   diagnosticPreview: (id: string) => invoke<unknown>('diagnostic_preview', { id }),
   selectInstallation: (id: string, root: string) => invoke<void>('select_installation', { id, root }),

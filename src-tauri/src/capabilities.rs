@@ -46,6 +46,39 @@ pub struct Capability {
     pub label: &'static str,
     pub available: bool,
     pub detail: String,
+    /// What the user can do when the capability is unavailable.
+    pub hint: &'static str,
+}
+
+/// Plain-language recovery step for each capability. Most are optional; the
+/// wording says when a feature only matters for one execution mode.
+pub fn fix_hint(id: &str) -> &'static str {
+    match id {
+        DISPLAY => "Start VI Launcher from a graphical desktop session (Wayland or X11).",
+        WAYLAND => "Log in to a Wayland session, or choose a runtime that also works on X11.",
+        X11 => "Log in to an X11 session, or enable XWayland in your desktop settings.",
+        AUDIO => "Install and start PipeWire (with its PulseAudio bridge) or PulseAudio.",
+        SYSTEMD => {
+            "Only needed for Managed scope. Use Standard execution, or run a systemd user session."
+        }
+        CGROUP => {
+            "Only needed for Managed scope memory limits. Use Standard execution, or enable the cgroup v2 memory controller."
+        }
+        BUBBLEWRAP => {
+            "Only needed for Sandboxed mode. Install the \"bubblewrap\" package, or set tools.bwrap in host.json."
+        }
+        NTSYNC => "Optional. Load the ntsync kernel module (Linux 6.14 or newer).",
+        PROTON => {
+            "Optional. Install Proton through Steam or ProtonUp-Qt, or set \"proton\" in host.json."
+        }
+        GPU => {
+            "Install your graphics driver (Mesa for AMD and Intel, the proprietary driver for NVIDIA)."
+        }
+        TRAY => "Optional. Install busctl (systemd) and use a desktop with a system tray.",
+        POWER_PROFILE => "Optional. Install power-profiles-daemon.",
+        KEEP_AWAKE => "Optional. Install systemd (systemd-inhibit) or KDE's kde-inhibit.",
+        _ => "",
+    }
 }
 
 fn capability(
@@ -59,6 +92,7 @@ fn capability(
         label,
         available,
         detail: detail.into(),
+        hint: fix_hint(id),
     }
 }
 
@@ -293,6 +327,16 @@ mod tests {
             available,
             if available { "ready" } else { "missing" },
         )
+    }
+
+    #[test]
+    fn every_known_capability_explains_how_to_fix_it() {
+        for id in KNOWN {
+            assert!(!fix_hint(id).is_empty(), "{id} has no hint");
+        }
+        assert!(fix_hint("future-capability").is_empty());
+        assert!(fix_hint(BUBBLEWRAP).contains("host.json"));
+        assert_eq!(item(AUDIO, false).hint, fix_hint(AUDIO));
     }
 
     #[test]

@@ -609,7 +609,9 @@ fn external_process(rules: &ProcessRules) -> Option<&'static str> {
 
 pub fn external_conflict(mock: bool, rules: &ProcessRules) -> Option<&'static str> {
     if !mock && crate::coordination::acquire(&runtime_dir()).is_err() {
-        return Some("A guarded runtime operation is active");
+        return Some(
+            "A guarded runtime operation is active. Close any terminal gameplay or benchmark command, or stop the other launcher, then retry.",
+        );
     }
     if mock { None } else { external_process(rules) }
 }
@@ -634,8 +636,11 @@ pub fn idle_locks(app: &Path, mock: bool, rules: &ProcessRules) -> Result<Runtim
     let mut legacy = vec![];
     if !mock {
         for family in [Family::Cnf, Family::Victory] {
-            let lock = storage::lock(&lock_root.join(family.lock().unwrap()))
-                .map_err(|_| "A runtime lock is busy or unavailable")?;
+            let lock = storage::lock(&lock_root.join(family.lock().unwrap())).map_err(|error| {
+                format!(
+                    "A runtime lock is busy or unavailable: {error}. Close any terminal gameplay or benchmark command, or stop the other launcher, then retry."
+                )
+            })?;
             legacy.push((family, lock));
         }
         if let Some(error) = external_process(rules) {
@@ -757,6 +762,13 @@ fn cnf_memory_warning(metrics: &Metrics) -> Option<String> {
 }
 
 const STOP_GRACE: Duration = Duration::from_secs(8);
+/// Time a process group may drain after its leader exits before the launcher
+/// starts terminating the remaining descendants.
+const DESCENDANT_GRACE: Duration = Duration::from_secs(3);
+
+fn group_populated(pid: u32) -> bool {
+    unsafe { libc::kill(-(pid as i32), 0) == 0 }
+}
 
 fn signal_group(pid: u32, signal: i32) -> io::Result<()> {
     if unsafe { libc::kill(-(pid as i32), signal) } == 0 {
@@ -797,7 +809,13 @@ fn term_owned_game(pid: u32, scope: &Path) -> bool {
 fn term_scope(tools: &Tools, unit: &str) -> io::Result<()> {
     let status = systemctl(tools)
         .map_err(io::Error::other)?
-        .args(["kill", "--kill-whom=all", "--signal=SIGTERM", unit])
+        .args([
+            "--no-block",
+            "kill",
+            "--kill-whom=all",
+            "--signal=SIGTERM",
+            unit,
+        ])
         .status()?;
     if status.success() {
         Ok(())
@@ -880,7 +898,13 @@ fn stop_scope(tools: &Tools, unit: &str, force: bool) -> io::Result<()> {
     if force {
         let status = systemctl(tools)
             .map_err(io::Error::other)?
-            .args(["kill", "--kill-whom=all", "--signal=SIGKILL", unit])
+            .args([
+                "--no-block",
+                "kill",
+                "--kill-whom=all",
+                "--signal=SIGKILL",
+                unit,
+            ])
             .status()?;
         if status.success() {
             return Ok(());
@@ -1087,8 +1111,11 @@ pub struct Active {
     exited: Option<Instant>,
     scope_stop_sent: bool,
     scope_term_sent: bool,
+    group_term_sent: bool,
+    group_kill_sent: bool,
     watchdog: Option<CnfWatchdog>,
     stop_grace: Duration,
+    descendant_grace: Duration,
     oom_seen: bool,
     sampled_at: Option<Instant>,
     host_swap_sample: Option<(u64, u64)>,
@@ -1388,6 +1415,8 @@ impl Active {
             exited: None,
             scope_stop_sent: false,
             scope_term_sent: false,
+            group_term_sent: false,
+            group_kill_sent: false,
             watchdog: (!mock && adapter.cnf_memory_watchdog && watchdog_enabled)
                 .then(CnfWatchdog::default),
             stop_grace: if adapter.cnf_memory_watchdog {
@@ -1395,6 +1424,7 @@ impl Active {
             } else {
                 STOP_GRACE
             },
+            descendant_grace: DESCENDANT_GRACE,
             oom_seen: false,
             sampled_at: None,
             host_swap_sample: None,
@@ -1436,6 +1466,26 @@ impl Active {
                 self.oom_seen |= event_count(&events, "oom_kill") > 0;
             }
             let elapsed = self.exited.get_or_insert_with(Instant::now).elapsed();
+            // Without a systemd scope, descendants can outlive the process
+            // group leader. Keep the lease until that group drains, then
+            // escalate. Only the group created for this session is signaled.
+            let leader = self.child.id();
+            if self.scope.is_none() && group_populated(leader) {
+                if !self.group_term_sent && elapsed >= self.descendant_grace {
+                    signal_group(leader, libc::SIGTERM)?;
+                    self.group_term_sent = true;
+                }
+                if self.group_term_sent
+                    && !self.group_kill_sent
+                    && elapsed >= self.descendant_grace + self.stop_grace
+                {
+                    signal_group(leader, libc::SIGKILL)?;
+                    self.group_kill_sent = true;
+                }
+                if group_populated(leader) {
+                    return Ok(false);
+                }
+            }
             // The scope can outlive its leader briefly. Keep the locks until its
             // processes exit and give the log readers time to drain.
             if let Some((unit, path)) = &self.scope
@@ -1445,11 +1495,10 @@ impl Active {
                     && self.stopping.is_none_or(|t| t.elapsed() >= self.stop_grace)
                     && !self.scope_stop_sent
                 {
-                    stop_scope(
-                        &self.tools,
-                        unit,
-                        self.watchdog.is_some() && self.stopping.is_some(),
-                    )?;
+                    // A stop request escalates to SIGKILL after the grace
+                    // period; it must not depend on the memory watchdog being
+                    // enabled for this runtime.
+                    stop_scope(&self.tools, unit, self.stopping.is_some())?;
                     self.scope_stop_sent = true;
                 }
                 return Ok(false);
@@ -1496,21 +1545,25 @@ impl Active {
             self.summary.outcome = "Stopping".into();
             if let Some((unit, _)) = &self.scope {
                 if !self.scope_term_sent {
-                    term_scope(&self.tools, unit)?;
+                    if term_scope(&self.tools, unit).is_err() {
+                        // systemd may be unavailable even though a scope was
+                        // discovered; the session's own group is the fallback.
+                        signal_group(pid, libc::SIGTERM)?;
+                    }
                     self.scope_term_sent = true;
                 }
                 if stopping.elapsed() >= self.stop_grace && !self.scope_stop_sent {
-                    stop_scope(
-                        &self.tools,
-                        unit,
-                        self.watchdog.is_some() && self.stopping.is_some(),
-                    )?;
+                    // A stop request must escalate after the grace period even
+                    // when the memory watchdog is disabled for this runtime.
+                    stop_scope(&self.tools, unit, true)?;
                     self.scope_stop_sent = true;
                 }
             } else if stopping.elapsed() >= self.stop_grace {
                 signal_group(pid, libc::SIGKILL)?;
             }
-        } else if self.summary.synthetic || self.scope.is_some() {
+        } else {
+            // A live child is a running session even when the runtime does not
+            // create a discoverable systemd scope (native managed installs).
             self.summary.outcome = "Running".into();
         }
         self.summary.seconds = self.started.elapsed().as_secs();
@@ -1652,22 +1705,33 @@ impl Active {
         if self.scope.is_none() && !exited {
             self.scope = owned_scope(pid);
         }
+        let mut failure = None;
         if let Some((unit, scope)) = &self.scope {
             if !exited || scope_populated(scope) {
                 let game_signaled = self
                     .game_pid()
                     .is_some_and(|pid| term_owned_game(pid, scope));
-                if !game_signaled {
-                    term_scope(&self.tools, unit).map_err(|e| e.to_string())?;
+                if !game_signaled
+                    && let Err(error) = term_scope(&self.tools, unit)
+                    && let Err(fallback) = signal_group(pid, libc::SIGTERM)
+                {
+                    failure = Some(format!(
+                        "Could not ask systemd to stop the session ({error}) and could not signal its process group ({fallback})."
+                    ));
                 }
                 self.scope_term_sent = true;
             }
-        } else if !exited {
-            signal_group(pid, libc::SIGTERM).map_err(|e| e.to_string())?;
+        } else if !exited && let Err(error) = signal_group(pid, libc::SIGTERM) {
+            failure = Some(error.to_string());
         }
+        // Stopping is recorded even when a signal could not be delivered, so
+        // the monitor keeps retrying and escalates after the grace period.
         self.stopping = Some(Instant::now());
         self.summary.outcome = "Stopping".into();
-        Ok(())
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     pub fn trigger_capture(&self, runtime_root: &Path) -> Result<(), String> {
@@ -2098,8 +2162,11 @@ mod tests {
             exited: None,
             scope_stop_sent: false,
             scope_term_sent: false,
+            group_term_sent: false,
+            group_kill_sent: false,
             watchdog: None,
             stop_grace: Duration::from_secs(10),
+            descendant_grace: DESCENDANT_GRACE,
             oom_seen: false,
             sampled_at: None,
             host_swap_sample: None,
@@ -2175,6 +2242,142 @@ mod tests {
         assert_eq!(active.child.wait().unwrap().signal(), Some(libc::SIGKILL));
         assert!(active.poll().unwrap());
         assert_eq!(active.summary.outcome, "Stopped");
+    }
+
+    #[test]
+    fn a_live_child_is_running_even_without_a_discovered_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let mut active = synthetic_session(root.path(), "exec sleep 30");
+        active.summary.synthetic = false;
+        assert!(!active.poll().unwrap());
+        assert_eq!(active.summary.outcome, "Running");
+        active.child.kill().unwrap();
+        active.child.wait().unwrap();
+    }
+
+    #[test]
+    fn stopping_immediately_after_spawn_is_idempotent_and_reaches_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let mut active = synthetic_session(root.path(), "trap 'exit 0' TERM; sleep 30");
+        active.stop().unwrap();
+        active.stop().unwrap();
+        assert_eq!(active.summary.outcome, "Stopping");
+        for _ in 0..200 {
+            if active.poll().unwrap() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(active.summary.outcome, "Stopped");
+    }
+
+    #[test]
+    fn descendants_left_by_the_leader_are_terminated_before_the_session_finishes() {
+        let root = tempfile::tempdir().unwrap();
+        let mut active = synthetic_session(root.path(), "sleep 30 & exit 0");
+        active.summary.synthetic = false;
+        active.descendant_grace = Duration::from_millis(20);
+        active.stop_grace = Duration::from_millis(50);
+        // The leader exits immediately; the background `sleep` stays in the
+        // same process group. The first poll must not finalise the session.
+        for _ in 0..100 {
+            if active.child.try_wait().unwrap().is_some() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        if active.child.try_wait().unwrap().is_none() {
+            active.child.kill().unwrap();
+            active.child.wait().unwrap();
+            return;
+        }
+        let first = active.poll().unwrap();
+        assert!(!first, "session finished with a descendant still running");
+        let mut finished = false;
+        for _ in 0..200 {
+            if active.poll().unwrap() {
+                finished = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(finished, "the descendant was not drained");
+    }
+
+    #[test]
+    fn scope_escalation_sends_sigkill_and_is_not_watchdog_gated() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("calls");
+        let tool = dir.path().join("systemctl");
+        fs::write(
+            &tool,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
+                log.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        let tools = Tools::new([("systemctl".to_owned(), tool)].into());
+        stop_scope(&tools, "run-fixture.scope", true).unwrap();
+        stop_scope(&tools, "run-fixture.scope", false).unwrap();
+        let calls = fs::read_to_string(&log).unwrap();
+        let calls: Vec<_> = calls.lines().collect();
+        assert!(
+            calls[0].contains("SIGKILL") && calls[0].contains("--no-block"),
+            "{}",
+            calls[0]
+        );
+        assert!(calls[1].contains("stop") && !calls[1].contains("SIGKILL"));
+    }
+
+    #[test]
+    fn the_watchdog_dry_run_requires_two_spaced_samples_above_each_threshold() {
+        let start = Instant::now();
+        let mut watchdog = CnfWatchdog::default();
+        let below = Metrics {
+            host_available: Some(2048 * MIB),
+            gtt_bytes: Some(7680 * MIB),
+            ..Metrics::default()
+        };
+        for step in 0..5 {
+            assert!(
+                watchdog
+                    .sample(start + Duration::from_secs(step * 5), &below)
+                    .is_none()
+            );
+        }
+        let low_host = Metrics {
+            host_available: Some(2047 * MIB),
+            ..Metrics::default()
+        };
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(25), &low_host)
+                .is_none()
+        );
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(30), &low_host)
+                .is_some()
+        );
+        // A clean sample resets the streak.
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(35), &below)
+                .is_none()
+        );
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(40), &low_host)
+                .is_none()
+        );
+        assert!(
+            watchdog
+                .sample(start + Duration::from_secs(45), &low_host)
+                .is_some()
+        );
     }
 
     #[test]

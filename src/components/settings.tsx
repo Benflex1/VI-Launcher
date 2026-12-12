@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { FolderOpen, HardDrive, Plus, ShieldCheck, Trash2, X } from 'lucide-react'
+import { FolderOpen, FolderPlus, HardDrive, Plus, ShieldCheck, X } from 'lucide-react'
 import { api, type Setup } from '@/lib/api'
+import { describeFolder, missingFolders, type FolderNote } from '@/lib/folders'
 import { Button } from './ui/button'
 import { Empty, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
@@ -32,8 +33,9 @@ export function SettingsPage({ setup, pending, run, refresh }: {
   const [execution, setExecution] = useState<Execution>(setup.execution)
   const [watchdog, setWatchdog] = useState(setup.watchdogEnabled)
   const [newRoot, setNewRoot] = useState('')
-  const [checks, setChecks] = useState<Record<string, string>>({})
-  const [gameNote, setGameNote] = useState('')
+  const [checks, setChecks] = useState<Record<string, FolderNote>>({})
+  const [gameNote, setGameNote] = useState<FolderNote | null>(null)
+  const [missing, setMissing] = useState<string[]>([])
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
@@ -46,18 +48,34 @@ export function SettingsPage({ setup, pending, run, refresh }: {
   const validateRoot = async (path: string) => {
     if (!path.trim()) return
     const result = await api.validateDirectory(path.trim(), 'runtime')
-    setChecks(current => ({ ...current, [path]: result.valid ? (result.writable ? 'Ready' : 'Read-only') : result.reason ?? 'Invalid folder' }))
+    setChecks(current => ({ ...current, [path]: describeFolder(result, 'Ready') }))
   }
 
   const validateGame = async () => {
     if (!gameDir.trim()) return
-    const result = await api.validateDirectory(gameDir.trim(), 'game')
-    setGameNote(result.valid ? (result.detail?.note ?? 'Game directory looks valid.') : (result.reason ?? 'Invalid folder'))
+    setGameNote(describeFolder(await api.validateDirectory(gameDir.trim(), 'game'), 'Game directory looks valid.'))
   }
 
-  const save = () => run(async () => {
+  const create = (path: string, after: () => Promise<void>) => run(async () => {
+    await api.createDirectory(path)
+    await after()
+  }, 'Folder created')
+
+  /** A missing folder becomes a confirmed one-click create, never a raw error. */
+  const save = (createMissing = false) => run(async () => {
     const cleanRoots = roots.map(r => r.trim()).filter(Boolean)
-    await api.saveHostSettings(cleanRoots, gameDir.trim() || null, execution)
+    const game = gameDir.trim()
+    const absent = await missingFolders([
+      ...cleanRoots.map(path => ({ path, kind: 'runtime' as const })),
+      ...(game ? [{ path: game, kind: 'game' as const }] : []),
+    ])
+    if (absent.length && !createMissing) {
+      setMissing(absent)
+      return
+    }
+    for (const path of absent) await api.createDirectory(path)
+    setMissing([])
+    await api.saveHostSettings(cleanRoots, game || null, execution)
     setSaved(true)
     await refresh()
   }, 'Settings saved')
@@ -72,12 +90,14 @@ export function SettingsPage({ setup, pending, run, refresh }: {
       <div className="section-title"><h2><FolderOpen size={18} /> Runtime folders</h2></div>
       <p className="panel-note">Folders that contain runtime installations. External folders are referenced in place; removing them from the list never deletes their files.</p>
       <div className="setting-list">
-        {roots.map((root, i) => <Row key={i} title={root || `Folder ${i + 1}`} description={checks[root] ?? ' '}>
+        {roots.map((root, i) => <Row key={i} title={root || `Folder ${i + 1}`} description={checks[root]?.message ?? ' '}>
           <div className="wizard-path-row">
             <PathField ariaLabel={`Runtime folder ${i + 1}`} value={root}
               onChange={value => setRoots(current => current.map((old, j) => j === i ? value : old))}
               disabled={pending} title="Select runtime folder" />
             <Button size="sm" variant="outline" disabled={pending} onClick={() => validateRoot(root)}><FolderOpen size={14} /> Check</Button>
+            {checks[root]?.canCreate && <Button size="sm" variant="outline" disabled={pending}
+              onClick={() => create(root.trim(), () => validateRoot(root))}><FolderPlus size={14} /> Create folder</Button>}
             {roots.length > 1 && <Button size="sm" variant="ghost" aria-label="Remove folder"
               onClick={() => setRoots(current => current.filter((_, j) => j !== i))}><X size={14} /></Button>}
           </div>
@@ -102,7 +122,9 @@ export function SettingsPage({ setup, pending, run, refresh }: {
           <Button size="sm" variant="outline" disabled={pending} onClick={validateGame}><HardDrive size={14} /> Validate</Button>
         </div>
       </Row>
-      {gameNote && <p className="panel-note">{gameNote}</p>}
+      {gameNote && <p className="panel-note">{gameNote.message}
+        {gameNote.canCreate && <> <Button size="sm" variant="outline" disabled={pending}
+          onClick={() => create(gameDir.trim(), validateGame)}><FolderPlus size={14} /> Create folder</Button></>}</p>}
     </section>
 
     <section className="panel padded">
@@ -127,8 +149,14 @@ export function SettingsPage({ setup, pending, run, refresh }: {
           {watchdog ? 'Enabled for supported runtimes' : 'Disabled'}
         </label>
       </Row>
+      {missing.length > 0 && <Notice>
+        {missing.length === 1 ? 'This folder does not exist yet' : 'These folders do not exist yet'}: {missing.join(', ')}.
+        VI Launcher can create {missing.length === 1 ? 'it' : 'them'} for you; nothing else is changed.
+      </Notice>}
       <div className="actions">
-        <Button disabled={pending} onClick={save}>Save settings</Button>
+        {missing.length > 0
+          ? <Button disabled={pending} onClick={() => save(true)}><FolderPlus /> Create folders and save</Button>
+          : <Button disabled={pending} onClick={() => save()}>Save settings</Button>}
       </div>
     </section>
 
@@ -138,7 +166,7 @@ export function SettingsPage({ setup, pending, run, refresh }: {
         <ul className="wizard-list">
           {setup.health.map(cap => <li key={cap.id}>
             <strong>{cap.label}</strong>
-            <span className={cap.available ? 'good' : 'attention'}>{cap.available ? 'Available' : 'Unavailable'} — {cap.detail}</span>
+            <span className={cap.available ? 'good' : 'attention'}>{cap.available ? 'Available' : 'Unavailable'} — {cap.detail}{!cap.available && cap.hint ? ` · ${cap.hint}` : ''}</span>
           </li>)}
         </ul>}
       <p className="panel-note">Missing optional capabilities never block Standard execution. A runtime that specifically requires a feature explains what to install before Play.</p>

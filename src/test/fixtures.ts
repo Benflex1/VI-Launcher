@@ -1,4 +1,4 @@
-import type { Backup, Preflight, Profile, Runtime, Session, Settings, Setup, Status } from '@/lib/api'
+import type { Backup, LauncherRelease, LauncherUpdate, Preflight, Profile, Runtime, Session, Settings, Setup, Status } from '@/lib/api'
 
 export const runtime: Runtime = {
   id: 'cnf-v117-amd',
@@ -87,7 +87,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     runtimes,
     installations: [],
     discovered: [],
-    health: [{ id: 'wayland', label: 'Wayland', available: true, detail: 'Wayland socket available' }],
+    health: [{ id: 'wayland', label: 'Wayland', available: true, detail: 'Wayland socket available', hint: '' }],
     gpuName: 'Fixture GPU',
     runtimeRoot: '/srv/Games',
     runtimeRoots: ['/srv/Games'],
@@ -102,6 +102,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     performanceProfile: false,
     performanceAvailable: true,
     watchdogEnabled: true,
+    unsupportedHost: null,
     ...overrides,
   }
 }
@@ -192,4 +193,32 @@ export function makeBackup(overrides: Partial<Backup> = {}): Backup {
     inventory: { files: 3, bytes: 1024 },
     ...overrides,
   }
+}
+
+export function makeLauncherUpdate(overrides: Partial<LauncherUpdate> = {}): LauncherUpdate {
+  return {
+    installed: '0.5.0-alpha.2',
+    installedPrerelease: true,
+    channel: 'prerelease',
+    autoCheck: false,
+    endpoint: 'https://api.github.com/repos/Benflex1/VI-Launcher/releases?per_page=30',
+    lastChecked: null,
+    status: 'never',
+    available: null,
+    hidden: null,
+    snoozedUntil: null,
+    error: null,
+    ...overrides,
+  }
+}
+
+export const newerRelease: LauncherRelease = {
+  tag: 'v0.6.0-beta.1',
+  version: '0.6.0-beta.1',
+  name: 'VI Launcher v0.6.0-beta.1',
+  prerelease: true,
+  publishedAt: '2026-12-20T10:00:00Z',
+  notes: 'First public beta.\n- Update notifications',
+  pageUrl: 'https://github.com/Benflex1/VI-Launcher/releases/tag/v0.6.0-beta.1',
+  assets: [{ name: 'VI-Launcher-x86_64.AppImage', size: 52428800, url: 'https://github.com/Benflex1/VI-Launcher/releases/download/v0.6.0-beta.1/VI-Launcher-x86_64.AppImage' }],
 }

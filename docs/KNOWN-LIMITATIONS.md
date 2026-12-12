@@ -1,18 +1,23 @@
-# Known limitations — v0.5.0-alpha.2
+# Known limitations — v0.5.0-alpha.3
 
 This is an alpha. The list below is what the build deliberately does not do, and
 which known risks remain. It is the list referenced by the
-[testing guide](TESTING-GUIDE.md); items marked **beta** are planned to be
-closed before the 0.6 beta gate.
+[testing guide](TESTING-GUIDE.md). Items marked **beta** are planned to be
+closed before the 0.6 beta gate; managed runtime installation is **not** a
+beta item, it belongs to the 0.7 runtime-lifecycle milestone (C02).
+
+The `v0.6.x-beta-hardening` branch resolves several entries below; they are
+listed under [Resolved on the beta-hardening branch](#resolved-on-the-beta-hardening-branch)
+and remain open here until a beta release ships them.
 
 ## Product scope
 
 - **Import-first.** The launcher does not download, install or update runtimes
   for you. No bundled runtime declares a verified native install contract, so
   upstream release entries are shown for reference and marked *Import-only*.
-  (beta: managed installs for verified layouts)
+  (0.7: managed installs for verified layouts; not a beta requirement)
 - No mod management, load-order tooling or shader compilation UI.
-- No launcher self-update and no remote catalogue.
+- No launcher self-update and no remote catalogue. The beta-hardening branch adds update *notifications* only: the launcher never downloads, installs or runs an update.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope for 0.5.x.
 - Runtime and game stability is outside the launcher's control. A launcher
   crash report does not imply the runtime is supported.
@@ -23,9 +28,9 @@ closed before the 0.6 beta gate.
 ## Security and trust
 
 - Artifacts are unsigned. Provenance relies on GitHub OIDC build attestations
-  and published SHA-256 checksums. `v0.5.0-alpha.1` artifacts predate
-  attestations; `v0.5.0-alpha.2` artifacts are attested by the release
-  workflow.
+  and published SHA-256 checksums. `v0.5.0-alpha.1` and `v0.5.0-alpha.2`
+  artifacts have their own published checksums; `v0.5.0-alpha.3` candidate
+  artifacts are attested by the release workflow.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -37,34 +42,48 @@ closed before the 0.6 beta gate.
   not a security boundary.
 - The launcher reads telemetry from the descriptor-declared `telemetryRoot`
   only. Values shown are runtime-reported, not authenticated.
+- Diagnostic reports omit runtime log lines and environment variables by
+  default, and redaction covers the home directory and configured runtime roots
+  only. Review absolute paths outside those roots before sharing a report.
 - **beta:** the coordination directory at `$TMPDIR/vi-launcher-<uid>` is
-  predictable. Another local user who pre-creates it can prevent the launcher
-  from taking the runtime lease (fail-closed, no data loss) until the directory
-  is removed or the host reboots. Recovery instructions are in
+  predictable. A pre-created unsafe directory is now skipped in favour of the
+  user-private fallback, so it no longer blocks a launch. A real lock held by
+  another process still blocks, fail-closed. Recovery instructions are in
   [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+- **beta:** two new launchers contend through every runtime/temp/logind/private
+  path they can resolve, and through the private data directory even when their
+  `XDG_RUNTIME_DIR` and `TMPDIR` differ. Two installations with different
+  `XDG_DATA_HOME` values are separate data sets and do not share the private
+  lock; an old release started with a different runtime and temp directory can
+  also bypass the new lock. The runtime's own legacy lock remains the last line of
+  defence.
 - **beta:** `lifecycle_download` accepts the asset URL from the webview and
   constrains extraction, but does not re-derive the asset list server-side.
   The webview loads only bundled content; a compromised webview could still
   request a download into the managed store.
-- **beta:** import rollback restores `host.json` with a best-effort write (not
-  the atomic JSON writer) and does not roll back the active-runtime pointer.
-  A crash during rollback can leave configuration drift.
+- **beta:** a restore request requires an integrity digest in the backup
+  metadata. Backups written by very old launchers that never recorded one cannot
+  be verified and are refused rather than replacing live saves.
+- **beta:** a launcher crash while a native/prepared runtime is running can leave
+  that runtime alive. Locks are released with the process; reopening the launcher
+  detects it only through the legacy runtime lock or a matching process under a
+  configured root. There is no persisted "session was running" record yet.
+- **beta:** a wrapper that exits before its systemd scope becomes discoverable
+  can leave that scope running after an immediate Stop. This needs a real-runtime
+  acceptance run and a wrapper that changes process group or session.
 
 ## Release pipeline
 
-- The AppImage job builds on `ubuntu-22.04` to keep the glibc 2.35 baseline.
-  Those runners are deprecated (2026-09-17) and retire 2027-04-17. **beta:**
-  move to a pinned glibc 2.35 container before that date.
+- The AppImage job runs on `ubuntu-24.04` inside a digest-pinned `ubuntu:22.04`
+  container, so the glibc 2.35 baseline no longer depends on the retiring
+  `ubuntu-22.04` runner image. The container digest must be refreshed
+  deliberately (security updates arrive via `apt` at build time).
 - The Arch package builds in `archlinux:latest` with `pacman -Syu`, so package
   contents are not bit-reproducible.
-- Action pins are full SHAs but currently target Node 20 action releases; a
-  future forced Node 24 runtime change is a maintenance risk. **beta:** move to
-  the current major versions and re-pin.
+- Action pins are full SHAs at current Node 24-era major versions; review them each release.
 - The release workflow retains artifacts for 90 days. Publishing the retained
   attested bytes is a manual, owner-approved step; rebuilding locally produces
   unattested files that must not be published in their place.
-- CI does not run `shellcheck`; `docs/v0.5.0-release-readiness.md` still lists it
-  as a manual gate.
 
 ## Platform observations
 
@@ -85,7 +104,7 @@ closed before the 0.6 beta gate.
 
 ## Data migration
 
-- Supported upgrade path: `v0.5.0-alpha.1` data → `v0.5.0-alpha.2`. The
+- Supported upgrade path: `v0.5.0-alpha.1` or `v0.5.0-alpha.2` data → `v0.5.0-alpha.3`. The
   migration takes a byte-for-byte backup, writes a journal, rewrites known
   documents, and writes the dataset marker last.
 - Supported downgrade path: none automatic. Restore the pre-migration backup;
@@ -95,3 +114,58 @@ closed before the 0.6 beta gate.
   migration backup.
 - Mock mode uses a separate data directory (`vi-launcher-mock`) and never reads
   or writes the standard one.
+
+## Resolved on the beta-hardening branch
+
+These were open in alpha.2 and are fixed on `v0.6.x-beta-hardening` with
+regression tests. They ship with the next pre-release.
+
+- **Import rollback.** A failed runtime import restored `host.json` with a
+  best-effort write and left the active-runtime pointer changed. Both
+  `host.json` and `registry.json` are now snapshotted and restored with atomic
+  writes, and a failed restore names the file that needs attention. A
+  write-ahead journal now makes the same recovery possible after the process is
+  killed between the host, descriptor and registry writes; it is replayed before
+  migration or discovery on the next start.
+- **Session stop and descendants.** A stop request now escalates a systemd scope
+  to SIGKILL after the grace period even when the memory watchdog is disabled, a
+  failed `systemctl` call falls back to the session process group and still
+  records `Stopping`, a live child is reported as `Running` without a discovered
+  scope, and descendants left in the session process group keep the lease until
+  they are drained.
+- **Save restore safety.** New backups record the installation root and restores
+  refuse a different installation that shares a profile name. A backup without a
+  digest is refused. Writes that land between the pre-restore backup and the
+  directory exchange are preserved in a named `.vi-restore-*` folder instead of
+  being deleted. Interrupted backup/restore staging and crashed launcher temp
+  files are swept at startup.
+- **Save migration commit.** A migrated version is committed with a
+  no-replace rename, so a version created concurrently cannot be replaced by an
+  empty directory.
+- **Diagnostic reports.** Reports now carry safe host context useful for issue
+  triage (launcher/distribution/kernel/architecture/session/desktop/GPU/
+  capabilities), and the UID redaction no longer corrupts digests or revisions.
+- **Coordination directory.** A predictable `$TMPDIR/vi-launcher-<uid>`
+  directory pre-created by another user no longer prevents the runtime lease. An
+  unsafe predictable directory is skipped, the session lock and a lock in the
+  user's private data directory still apply, and without a logind session the
+  session directory itself moves into the private data directory. Unsafe session
+  or logind directories and real contention still fail closed.
+- **Download URLs.** `lifecycle_download` now derives the repository from the
+  runtime descriptor and accepts only an exact release-download URL of that
+  repository, with a checksum that belongs to the same release and asset.
+  (Managed installation itself remains disabled; see Product scope.)
+- **Disk-usage labels.** Installations outside `$HOME` (`/opt`, `/mnt`, other
+  drives) are labelled through their absolute root path.
+- **Upstream errors.** Offline, rate-limited, missing or private upstream
+  projects and malformed answers are shown as one actionable sentence instead
+  of raw `curl` or JSON output; a failing commit list no longer hides the
+  release list.
+- **Host configuration errors.** An unreadable or invalid `host.json` now says
+  what is wrong, how to recover without losing data, and no longer shows
+  data-migration advice.
+- **First run.** A missing default folder can be created from the setup wizard
+  and Settings, folder checks distinguish missing, unreadable, read-only and
+  file paths, the wizard can import an installed runtime, capability checks
+  carry recovery hints, and unsupported architectures are explained.
+- **CI.** `shellcheck` and the glibc-baseline tests now run in CI.

@@ -1,6 +1,6 @@
 # VI Launcher alpha testing guide
 
-**Pinned to:** `v0.5.0-alpha.2` (pre-release). Test the exact artifacts named
+**Pinned to:** `v0.5.0-alpha.3` (pre-release). Test the exact artifacts named
 below; results from other builds belong in a separate report.
 
 **Status of this milestone:** alpha. The launcher is import-first. It does not
@@ -31,21 +31,21 @@ prove or disprove four things:
 
 | Artifact | File |
 | --- | --- |
-| Portable AppImage | `vi-launcher-0.5.0-alpha.2-x86_64.AppImage` |
-| Arch package | `vi-launcher-0.5.0_alpha.2-1-x86_64.pkg.tar.zst` |
-| Source tarball | `vi-launcher-0.5.0_alpha.2.tar.gz` |
+| Portable AppImage | `vi-launcher-0.5.0-alpha.3-x86_64.AppImage` |
+| Arch package | `vi-launcher-0.5.0_alpha.3-1-x86_64.pkg.tar.zst` |
+| Source tarball | `vi-launcher-0.5.0_alpha.3.tar.gz` |
 | Checksums | `SHA256SUMS` |
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.5.0-alpha.2-x86_64.AppImage
+chmod +x vi-launcher-0.5.0-alpha.3-x86_64.AppImage
 ```
 
-`v0.5.0-alpha.2` artifacts are built by the release workflow and carry GitHub
+`v0.5.0-alpha.3` artifacts are built by the release workflow and carry GitHub
 build-provenance attestations. If `gh` is available:
 
 ```bash
-gh attestation verify vi-launcher-0.5.0-alpha.2-x86_64.AppImage --repo Benflex1/VI-Launcher
+gh attestation verify vi-launcher-0.5.0-alpha.3-x86_64.AppImage --repo Benflex1/VI-Launcher
 ```
 
 If a checksum or attestation does not match, stop and report it. Do not run the
@@ -101,7 +101,7 @@ answer; say why.
 | 6 | Play | Session starts, telemetry appears, desktop notifications behave |
 | 7 | Stop | Only the launcher's own processes stop; nothing unrelated is killed |
 | 8 | Relaunch | Selected runtime, graphics and history persist |
-| 9 | Diagnostics | Preview is redacted; export lands where you chose |
+| 9 | Diagnostics | Preview is redacted and copyable; the saved report is written under `reports/` in the launcher data directory |
 | 10 | Upgrade from `v0.5.0-alpha.1` | Migration backup and dataset marker appear; second start is clean |
 
 ### Upgrade test (highest value)
@@ -109,7 +109,7 @@ answer; say why.
 If you have `v0.5.0-alpha.1` data, this is the single most valuable report:
 
 1. Copy `~/.config/vi-launcher` and `~/.local/share/vi-launcher` aside.
-2. Install `v0.5.0-alpha.2` over the old version.
+2. Install `v0.5.0-alpha.3` over the old version.
 3. Start once. Confirm a `migrations/` backup directory and a dataset marker
    appear in `~/.local/share/vi-launcher`.
 4. Start a second time. It must start normally with no further migration.
@@ -130,7 +130,11 @@ unchanged and explain how to restore it. Restore the copy afterwards.
 The launcher's own diagnostic report is redacted before it is shown: the home
 path, configured runtime roots, username, hostname and UID are replaced, and
 values behind sensitive keys (`token`, `password`, `secret`, `env`, …) are
-removed. Redaction is a convenience, not a guarantee.
+removed. The report includes safe host context (launcher version, distribution,
+kernel, architecture, session type, desktop name, GPU name/driver and capability
+availability) but no logs, environment variables or save contents. Absolute paths
+outside your home and configured roots are not rewritten. Redaction is a
+convenience, not a guarantee.
 
 Before you attach anything, remove or replace:
 
