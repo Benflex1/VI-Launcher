@@ -37,6 +37,11 @@ jobs:
       - run: npm run version:check
       - run: npm run build
       - run: npm run test
+      # The hosted image ships Google Chrome; the check drives it headless.
+      - name: Responsive layout check
+        env:
+          CHROMIUM: /usr/bin/google-chrome
+        run: npm run test:layout
 
   rust:
     name: Rust checks and tests

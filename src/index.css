@@ -90,6 +90,10 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   position: relative;
   isolation: isolate;
   display: grid;
+  /* One column exactly as wide as the window. An implicit auto column grows to
+     its widest child's min-content, and overflow: hidden then clips the page's
+     right edge without a scrollbar. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 68px minmax(0, 1fr);
   height: 100dvh;
   overflow: hidden;
@@ -331,7 +335,8 @@ main { position: relative; overflow: auto; }
   min-height: clamp(380px, calc(100dvh - 68px - 250px), 640px);
   padding-bottom: 6px;
 }
-.hero-content { max-width: 780px; }
+/* A size container, so the headline can be bounded by the space it has. */
+.hero-content { width: min(940px, 100%); container-type: inline-size; }
 .hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .eyebrow, .session-state {
   display: inline-flex;
@@ -382,7 +387,10 @@ main { position: relative; overflow: auto; }
 }
 .hero h2 {
   margin: 0 0 14px;
-  font-size: clamp(46px, 6.2vw, 100px);
+  /* The headline is painted with background-clip: text, so glyphs outside
+     its box are not drawn. The longest word, UNAVAILABLE, is about 9.2em wide
+     at this stretch and weight; 10.6cqi keeps it inside the box. */
+  font-size: clamp(40px, min(6.2vw, 10.6cqi), 100px);
   font-weight: 900;
   line-height: .92;
   letter-spacing: -.025em;
