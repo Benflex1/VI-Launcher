@@ -8,6 +8,7 @@
   "upstream": "https://github.com/gamingwithhomie/larp",
   "wrapper": "cnf-eval/runtime/launch-cnf-v118-stream.sh",
   "wrapperHash": "2ff38b020452612bc0003641dff70b87a04cf71fa7765fe2850a97f9e5a09902",
+  "launchRoot": { "home": "Games" },
   "binary": "cnf-eval/runtime/app-cnf-v118-stream/larp-v118-stream.exe",
   "binaryHash": "9522361eef4f6497e1497783630c0588b39e34472f0d1bb4a917eb2fd53d9199",
   "cacheRoot": "cnf-eval/runtime/state/cache-v118-stream",

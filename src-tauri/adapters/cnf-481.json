@@ -7,6 +7,7 @@
   "provenance": "gamingwithhomie/larp · earlier pinned CNF build",
   "wrapper": "cnf-eval/runtime/launch-cnf.sh",
   "wrapperHash": "7861a658b12686859d165dc61aafbd6218fd004da61be07647187391a8e6e9eb",
+  "launchRoot": { "home": "Games" },
   "binary": "cnf-eval/runtime/app-cnf/larp.exe",
   "binaryHash": "6a16188174f02574f4e8a69eba0ebe6b60a3d1724209aa13a9128fd02b209c95",
   "cacheRoot": "cnf-eval/runtime/state/cache",

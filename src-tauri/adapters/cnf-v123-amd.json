@@ -8,6 +8,7 @@
   "upstream": "https://github.com/larpcity/larp",
   "wrapper": "cnf-eval/runtime/launch-cnf-v123.sh",
   "wrapperHash": "ca3bb0b54f63ccae5824c69d40b830542090480663ee8ab1626d74bf2efb61fc",
+  "launchRoot": { "home": "Games" },
   "binary": "cnf-eval/runtime/app-cnf-v123/larp-v123.exe",
   "binaryHash": "70dbfa1badd73abf09aa2745d826d4e27509d87302e98c7b2d9cd35873b57bdb",
   "shaderSet": {

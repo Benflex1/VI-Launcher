@@ -95,15 +95,30 @@ include:
   - `SSL_CERT_*`;
   - anything starting with `LD_`, `DYLD_`, `BASH_FUNC_`, `PYTHON`, `NODE_`,
     `GIO_` or `VI_` (the launcher's own namespace).
-- **Installation root.** The launcher runs the wrapper as a copy in its own
-  data folder, with that folder as the working directory, and sets
-  `VI_INSTALLATION_ROOT` to the installation it verified. A wrapper finds its
-  installation either through that variable or through a folder it names, as
-  an absolute path or below `$HOME`, `${HOME}` or `~`. The launch is refused
-  when the wrapper's exact bytes do neither for the selected installation,
-  because a wrapper with a fixed folder would start another copy than the one
-  whose executable and saves were verified. To use several installations of
-  one runtime, write the wrapper against `VI_INSTALLATION_ROOT`.
+- **Launch root.** The launcher runs the wrapper as a copy in its own data
+  folder, with that folder as the working directory, and sets
+  `VI_INSTALLATION_ROOT` to the installation it verified. `launchRoot` states
+  which installation the launch, recording and task wrappers start:
+  - `"launchRoot": "environment"`: the wrapper starts the installation in
+    `VI_INSTALLATION_ROOT`, so every installation of the runtime can launch.
+  - `"launchRoot": {"home": "Games"}`: the wrapper always starts the
+    installation in that folder below the home directory. The value must be a
+    plain relative path. Selecting any other installation refuses the launch
+    before the wrapper runs.
+
+  The launcher compares folders; it does not interpret the wrapper. For a
+  bundled reviewed runtime, `launchRoot` is reviewed together with the pinned
+  `wrapperHash`, so the declaration describes those exact bytes, and a
+  reviewed descriptor without `launchRoot` never launches. All bundled CNF and
+  Victory descriptors declare `{"home": "Games"}`.
+
+  A user or legacy descriptor without `launchRoot` gets a configuration check
+  instead: the launch is refused unless the wrapper's text mentions
+  `VI_INSTALLATION_ROOT` or spells out the selected folder (absolute, or below
+  `$HOME`, `${HOME}` or `~`). This catches a wrapper written for another
+  folder. It is not a security boundary: text matching cannot prove what a
+  script does, and you accepted that wrapper's digest yourself. Declare
+  `launchRoot` instead of relying on it.
 - **Size.** At most 2 MiB.
 - **Archive pins.** `nativeInstall.archives` maps an exact release asset file
   name to a 64-character SHA-256. This archive pin is separate from the

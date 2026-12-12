@@ -404,9 +404,12 @@ The wrapper receives this fixed environment
 (`AuthorizedModLaunch::environment`) on top of the vanilla launch
 environment. The vanilla environment includes `VI_INSTALLATION_ROOT`, the
 folder of the installation the launcher verified. The launcher sets it
-after every other variable, and the launch is refused unless the wrapper's
-bytes read it or name that folder. S3 must resolve the `installation` anchor
-against it, never against `$HOME`. Nothing else from mod management reaches it:
+after every other variable. A modded wrapper follows the fixed
+`"environment"` launch-root contract: its S3 review, bound to its pinned
+digest, must confirm that it starts the installation in
+`VI_INSTALLATION_ROOT` and resolves the `installation` anchor against it,
+never against `$HOME` or another fixed folder. The launcher does not inspect
+the wrapper text; the descriptor's own `launchRoot` does not apply to it. Nothing else from mod management reaches it:
 
 | Variable | Value |
 | --- | --- |

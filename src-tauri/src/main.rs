@@ -5275,6 +5275,62 @@ mod tests {
     }
 
     #[test]
+    fn a_declared_launch_root_decides_by_folder_not_by_wrapper_text() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let marker = home.join("ran");
+        let (first, second) = (home.join("Games"), home.join("second-install"));
+        let declare = |launch_root: serde_json::Value| {
+            for dir in [&first, &second] {
+                write_import_fixture(dir, "declared-runtime", "Declared");
+                let path = dir.join("vi-runtime.json");
+                let mut manifest: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                manifest["launchRoot"] = launch_root.clone();
+                fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+                // The text names the variable, but the declaration decides.
+                fs::write(
+                    dir.join("wrap.sh"),
+                    format!(
+                        "#!/bin/bash\nprintf '%s' \"${{VI_INSTALLATION_ROOT}}\" > '{}'\n",
+                        marker.display()
+                    ),
+                )
+                .unwrap();
+            }
+        };
+
+        // A wrapper declared to start the copy in ~/Games never starts B,
+        // whatever its text says, and the refusal comes before it runs.
+        declare(serde_json::json!({"home": "Games"}));
+        let mut state = test_engine(home, home.join("data"), false).unwrap();
+        state.import_runtime(&first, None).unwrap();
+        state.import_runtime(&second, None).unwrap();
+        state
+            .select_installation("declared-runtime", &second)
+            .unwrap();
+        accept_active(&mut state, "declared-runtime");
+        let refused = state.launch(LaunchKind::Play).unwrap_err();
+        assert!(
+            refused.contains("always starts the installation in"),
+            "{refused}"
+        );
+        assert!(state.active.is_none() && !marker.exists());
+        state
+            .select_installation("declared-runtime", &first)
+            .unwrap();
+        accept_active(&mut state, "declared-runtime");
+        state
+            .launch(LaunchKind::Play)
+            .expect("the declared folder launches");
+        wait_for_session(&mut state);
+        assert_eq!(
+            fs::read_to_string(&marker).unwrap(),
+            first.to_str().unwrap()
+        );
+    }
+
+    #[test]
     fn a_user_descriptor_registers_only_the_folders_it_was_imported_from() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();

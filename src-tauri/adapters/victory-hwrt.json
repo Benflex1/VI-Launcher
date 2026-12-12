@@ -8,6 +8,7 @@
   "upstream": "https://github.com/lobomfz/VIctory-xmem",
   "wrapper": "victory-xmem-runtime-97c995c/launch-final-t14.sh",
   "wrapperHash": "215846040dfa9bfc6a66ed0869680518d62fa99db8c64456fe03f5c737995411",
+  "launchRoot": { "home": "Games" },
   "binary": "victory-xmem-runtime-97c995c-fg/app-hwrt/victory-hwrt342-consolidated.exe",
   "binaryHash": "3b440a37fd1e0ba0dbbe16e48ac704a1021b1e17925366b34175dee39a30e046",
   "cacheRoot": "victory-xmem-runtime-97c995c-fg/sets/hwrt342-consolidated/cache",

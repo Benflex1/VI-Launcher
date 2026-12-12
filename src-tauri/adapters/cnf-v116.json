@@ -7,6 +7,7 @@
   "provenance": "gamingwithhomie/larp · linux-test · local particle, exposure and memory fixes",
   "wrapper": "cnf-eval/runtime/launch-cnf-v116.sh",
   "wrapperHash": "6f794d7047d7c9f09674b49af55fb72232cfd44d448629237a107226f88d3611",
+  "launchRoot": { "home": "Games" },
   "binary": "cnf-eval/runtime/app-cnf-v116/larp-v116-fix.exe",
   "binaryHash": "bb7a8584d61fe170e127e5fe18c9840c4e9a2645bbb048b19f783f067c5366ce",
   "cacheRoot": "cnf-eval/runtime/state/cache-v116",

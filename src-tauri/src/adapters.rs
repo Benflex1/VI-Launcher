@@ -38,6 +38,23 @@ pub struct GameDirArg {
     pub subpath: Option<String>,
 }
 
+/// Which installation a runtime's launch wrapper starts. It is part of the
+/// descriptor, so for a reviewed runtime it is reviewed together with the
+/// pinned wrapper digest: the declaration states what those exact bytes do.
+///
+/// In JSON this is `"launchRoot": "environment"` or
+/// `"launchRoot": {"home": "Games"}`.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum LaunchRoot {
+    /// The wrapper starts the installation named by `VI_INSTALLATION_ROOT`,
+    /// so it can start any installation of the runtime.
+    Environment,
+    /// The wrapper always starts the installation at this folder below the
+    /// home directory, whichever installation is selected.
+    Home(String),
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mode {
@@ -384,6 +401,10 @@ pub struct Adapter {
     /// value is the game build folder (containing the executable).
     #[serde(default)]
     pub game_dir_arg: Option<GameDirArg>,
+    /// Which installation the launch, recording and task wrappers start.
+    /// Required for reviewed runtimes; see [`LaunchRoot`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_root: Option<LaunchRoot>,
     /// Clean upstream native install/launch contract. Absent for legacy
     /// customized adapters, which stay on the reviewed-wrapper path.
     #[serde(default)]
@@ -572,6 +593,13 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
         if !safe_relative(relative) {
             return Err(format!("descriptor has an unsafe path: {relative}"));
         }
+    }
+    if let Some(LaunchRoot::Home(relative)) = &adapter.launch_root
+        && !safe_relative(relative)
+    {
+        return Err(format!(
+            "descriptor has an unsafe launchRoot folder: {relative:?}"
+        ));
     }
     if let Some(native) = &adapter.native_install {
         let mut paths = vec![native.entry_point.as_str()];
@@ -1047,6 +1075,38 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_reviewed_adapter_declares_its_launch_root() {
+        for adapter in roster(false) {
+            assert_eq!(
+                adapter.launch_root,
+                Some(LaunchRoot::Home("Games".into())),
+                "{}",
+                adapter.id
+            );
+        }
+    }
+
+    #[test]
+    fn launch_roots_parse_and_stay_below_home() {
+        let parse = |json: &str| serde_json::from_str::<LaunchRoot>(json).unwrap();
+        assert_eq!(parse(r#""environment""#), LaunchRoot::Environment);
+        assert_eq!(
+            parse(r#"{"home":"Games/cnf"}"#),
+            LaunchRoot::Home("Games/cnf".into())
+        );
+        let mut adapter = roster(false).remove(0);
+        adapter.wrapper_hash.clear();
+        adapter.binary_hash.clear();
+        for bad in ["/abs", "../up", "", "Games/../x"] {
+            adapter.launch_root = Some(LaunchRoot::Home(bad.into()));
+            let error = validate_user_descriptor(&adapter).unwrap_err();
+            assert!(error.contains("launchRoot"), "{bad}: {error}");
+        }
+        adapter.launch_root = Some(LaunchRoot::Home("Games/cnf-eval/runtime".into()));
+        assert!(validate_user_descriptor(&adapter).is_ok());
+    }
 
     #[test]
     fn the_launcher_environment_namespace_is_reserved() {

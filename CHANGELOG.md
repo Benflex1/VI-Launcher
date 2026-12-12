@@ -105,10 +105,18 @@ Semantic Versioning once it reaches a public release.
   names a fixed folder, such as `$HOME/Games/cnf-eval/runtime`, started that
   copy even when another installation of the same runtime was selected. The
   launcher verified and backed up the selected installation, but the wrapper
-  ran a different executable and wrote different saves. A wrapper must now
-  name the selected installation's folder or read the new
-  `VI_INSTALLATION_ROOT` variable; otherwise the launch is refused. Found
-  during the 0.7 owner acceptance with two copies of an imported runtime.
+  ran a different executable and wrote different saves. Found during the 0.7
+  owner acceptance with two copies of an imported runtime.
+  - Descriptors now declare `launchRoot`: `"environment"` for a wrapper that
+    reads the new `VI_INSTALLATION_ROOT` variable, or `{"home": "<folder>"}`
+    for a wrapper that always starts one folder. The launcher refuses any
+    other installation before the wrapper runs. Bundled descriptors declare
+    `{"home": "Games"}`, reviewed with their pinned wrapper digests, and a
+    reviewed descriptor without a declaration does not launch.
+  - User descriptors without `launchRoot` keep a text check that the wrapper
+    mentions `VI_INSTALLATION_ROOT` or the selected folder. It catches
+    configuration mistakes and is documented as not being a security
+    guarantee.
 - Descriptors can no longer set variables starting with `VI_`. That
   namespace belongs to the launcher.
 

@@ -72,11 +72,14 @@ and remain open here until a beta release ships them.
   several installations asks for acceptance again. Save backups made by
   launchers that did not record their source folder are shown as shared, not
   owned by one installation.
-- **0.7:** a wrapper with a fixed folder, such as the reviewed CNF and
-  Victory wrappers (`$HOME/Games/...`), launches only the installation in that
-  folder. Selecting another copy of the same runtime refuses Play with an
-  explanation. A wrapper that reads `VI_INSTALLATION_ROOT` works for every
-  copy; see `docs/RUNTIME-DESCRIPTORS.md`.
+- **0.7:** the bundled CNF and Victory runtimes declare that their reviewed
+  wrappers start the installation in `~/Games`. A reviewed runtime found or
+  imported anywhere else is recognised, but Play refuses it with an
+  explanation. A descriptor whose wrapper reads `VI_INSTALLATION_ROOT` works
+  for every copy; see `launchRoot` in `docs/RUNTIME-DESCRIPTORS.md`.
+- **0.7:** for user descriptors that do not declare `launchRoot`, the check
+  that the wrapper reaches the selected installation is a text match. It
+  catches configuration mistakes but is not proof of what the wrapper does.
 - **0.7:** a moved external installation is not re-attached automatically. Use
   **Runtimes → Missing installations → Relocate**. Relocation of managed
   installations is not supported.
