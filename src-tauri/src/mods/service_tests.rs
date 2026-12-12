@@ -974,3 +974,300 @@ fn views_and_edits_use_the_page_field_names() {
         .is_err()
     );
 }
+
+/// Synthetic end-to-end acceptance under Wine. A self-built harmless plugin
+/// and an independent test host (`qa/mod-e2e`) stand in for a mod and the
+/// runtime: the library imports, consents and deploys the plugins, the
+/// shared `ModLaunch::authorize` checks the launch against a synthetic
+/// verified contract (test only), and the host runs in a bubblewrap sandbox
+/// laid out the way the S3 request describes. A vanilla session must load
+/// nothing and never see modded state; the modded session must load the
+/// plugins in byte order and keep its saves, caches and Wine prefix apart.
+/// No real runtime, installation or save is involved.
+#[test]
+#[ignore = "needs x86_64-w64-mingw32-gcc, wine and bwrap; about a minute"]
+fn synthetic_plugin_runs_only_in_the_isolated_modded_session() {
+    use crate::contract::ContractSource;
+    use crate::mod_contract::{ModPolicy, ModSupport, SandboxMount, WinePrefix};
+    use crate::mod_contract::{StateAnchor, StateKind, StateSlot};
+    use std::process::Command;
+
+    const INSTALL: &str = "/srv/install";
+    const HOME: &str = "/home/session";
+    const PREFIX: &str = ".local/share/cnf/prefix";
+
+    let work = tempfile::tempdir().unwrap();
+    let work = work.path();
+    let qa = Path::new(env!("CARGO_MANIFEST_DIR")).join("../qa/mod-e2e");
+    let build = |out: &str, args: &[&str]| -> Vec<u8> {
+        let path = work.join(out);
+        let status = Command::new("x86_64-w64-mingw32-gcc")
+            .args(["-O2", "-Wall", "-Wextra", "-Werror"])
+            .args(args)
+            .arg("-o")
+            .arg(&path)
+            .status()
+            .expect("x86_64-w64-mingw32-gcc is installed");
+        assert!(status.success(), "building {out}");
+        fs::read(path).unwrap()
+    };
+    let plugin = |name: &str| {
+        build(
+            &format!("{name}.plugin"),
+            &[
+                "-shared",
+                &format!("-DPLUGIN_NAME=\"{name}\""),
+                qa.join("plugin.c").to_str().unwrap(),
+            ],
+        )
+    };
+    let host = build("host.exe", &[qa.join("host.c").to_str().unwrap()]);
+
+    // Import, profile, consent and deploy through the service.
+    let f = fixture();
+    let targets = [target(A, true)];
+    let first = f.import(
+        "first",
+        &[
+            ("A-one.dll", &plugin("A-one")),
+            ("a-three.asi", &plugin("a-three")),
+            ("vi-mod.json", &manifest("first", "1.0")),
+        ],
+        1,
+    );
+    let second = f.import(
+        "second",
+        &[
+            ("B-two.dll", &plugin("B-two")),
+            ("vi-mod.json", &manifest("second", "1.0")),
+        ],
+        2,
+    );
+    f.edit(
+        &targets,
+        A,
+        Edit::CreateProfile {
+            profile: "default".into(),
+            name: "Default".into(),
+        },
+    )
+    .unwrap();
+    for record in [&first, &second] {
+        for edit in [
+            Edit::AddMod {
+                profile: "default".into(),
+                digest: record.digest.clone(),
+            },
+            Edit::SetEnabled {
+                profile: "default".into(),
+                mod_id: record.id.clone(),
+                enabled: true,
+            },
+        ] {
+            f.edit(&targets, A, edit).unwrap();
+        }
+        grant(&f, &targets, A, record);
+    }
+    f.service.deploy(&targets, A, "default", 10).unwrap();
+
+    // Authorize the launch the way the session builder will.
+    let installation = InstallationId::parse(A).unwrap();
+    let adapter = adapter();
+    let support = ModSupport::derive(
+        ContractSource::Reviewed,
+        &adapter,
+        ModPolicy { verified: true },
+        &[crate::mod_contract::tests::synthetic(&adapter)],
+    );
+    let document = f.service.profiles().unwrap();
+    let ledger = &document.installations[A].consent;
+    let deployments = &f.service.deployments;
+    let launch = deployments
+        .launch(&installation, "default", &f.service.library, ledger)
+        .unwrap()
+        .authorize(
+            &installation,
+            &support,
+            &deployments.root(),
+            &deployments.state_base(),
+        )
+        .unwrap()
+        .expect("a consented modded launch is authorized");
+    assert_eq!(launch.mount, SandboxMount::CnfAppMods);
+    assert_eq!(launch.state.wine_prefix, WinePrefix::Isolated);
+    for binding in &launch.bindings {
+        fs::create_dir_all(&binding.source).unwrap();
+    }
+    let bound = |kind: StateKind| {
+        launch
+            .bindings
+            .iter()
+            .find(|b| b.slot.kind == kind)
+            .unwrap()
+    };
+
+    // A synthetic installation with vanilla state in place.
+    let game = work.join("game");
+    for slot in &launch.state.slots {
+        if slot.anchor == StateAnchor::Installation {
+            fs::create_dir_all(game.join(&slot.path)).unwrap();
+        }
+    }
+    let vanilla_saves = game.join(&adapter.save_path);
+    fs::write(vanilla_saves.join("vanilla.sav"), b"vanilla progress").unwrap();
+    fs::write(work.join("host.exe"), &host).unwrap();
+    let vanilla_home = work.join("vanilla-home");
+    fs::create_dir_all(vanilla_home.join(PREFIX)).unwrap();
+    let snapshot = |dir: &Path| -> BTreeMap<String, Vec<u8>> {
+        fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                let bytes = fs::read(entry.path()).unwrap_or_default();
+                (entry.file_name().to_string_lossy().into_owned(), bytes)
+            })
+            .collect()
+    };
+
+    let mount = launch.mount.path();
+    let run = |modded: bool| {
+        let mut command = Command::new("bwrap");
+        command
+            .args(["--unshare-all", "--die-with-parent", "--new-session"])
+            .args([
+                "--clearenv",
+                "--ro-bind",
+                "/usr",
+                "/usr",
+                "--ro-bind",
+                "/etc",
+                "/etc",
+            ])
+            .args([
+                "--symlink",
+                "usr/bin",
+                "/bin",
+                "--symlink",
+                "usr/bin",
+                "/sbin",
+            ])
+            .args([
+                "--symlink",
+                "usr/lib",
+                "/lib",
+                "--symlink",
+                "usr/lib",
+                "/lib64",
+            ])
+            .args(["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"])
+            .args(["--tmpfs", "/app-cnf", "--ro-bind"])
+            .arg(work.join("host.exe"))
+            .arg("/app-cnf/host.exe")
+            .arg("--ro-bind")
+            .arg(&game)
+            .arg(INSTALL);
+        let bind = |command: &mut Command, source: &Path, slot: &StateSlot| {
+            let base = match slot.anchor {
+                StateAnchor::Installation => INSTALL,
+                StateAnchor::Home => HOME,
+            };
+            command
+                .arg("--bind")
+                .arg(source)
+                .arg(format!("{base}/{}", slot.path));
+        };
+        if modded {
+            command.arg("--ro-bind").arg(&launch.source).arg(mount);
+            command.args(["--tmpfs", HOME]);
+            for binding in &launch.bindings {
+                bind(&mut command, &binding.source, &binding.slot);
+            }
+        } else {
+            command
+                .args(["--dir", mount])
+                .arg("--bind")
+                .arg(&vanilla_home)
+                .arg(HOME);
+            for slot in &launch.state.slots {
+                if slot.anchor == StateAnchor::Installation {
+                    bind(&mut command, &game.join(&slot.path), slot);
+                }
+            }
+        }
+        let saves = format!("Z:{INSTALL}/{}", adapter.save_path).replace('/', "\\");
+        let output = command
+            .args(["--remount-ro", "/app-cnf", "--chdir", "/tmp"])
+            .args(["--setenv", "PATH", "/usr/bin", "--setenv", "HOME", HOME])
+            .args(["--setenv", "WINEPREFIX", &format!("{HOME}/{PREFIX}")])
+            .args(["--setenv", "WINEDEBUG", "-all"])
+            .args(["--setenv", "WINEDLLOVERRIDES", "mscoree,mshtml="])
+            // Wait for wineserver so the prefix is written before the
+            // sandbox ends.
+            .args([
+                "sh",
+                "-c",
+                "wine \"$@\"; s=$?; wineserver -w; exit $s",
+                "sh",
+            ])
+            .args(["Z:\\app-cnf\\host.exe", "Z:\\app-cnf\\mods", &saves])
+            .output()
+            .expect("bwrap and wine are installed");
+        assert!(
+            output.status.success(),
+            "{} session failed: {}\n{}",
+            if modded { "modded" } else { "vanilla" },
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+
+    let before = snapshot(&vanilla_saves);
+    run(true);
+    let modded_saves = &bound(StateKind::Saves).source;
+    let modded = snapshot(modded_saves);
+    assert_eq!(
+        String::from_utf8_lossy(&modded["session.log"]),
+        "plugins 3\nA-one.dll 0\nB-two.dll 0\na-three.asi 0\n",
+        "top-level plugins load in byte order of the file name"
+    );
+    for name in ["A-one", "B-two", "a-three"] {
+        assert!(modded.contains_key(&format!("plugin-{name}.marker")));
+    }
+    assert_eq!(modded["host.sav"], b"session\n");
+    assert_eq!(snapshot(&vanilla_saves), before, "vanilla saves untouched");
+    let modded_prefix = bound(StateKind::WinePrefix).source.clone();
+    assert!(modded_prefix.join("system.reg").is_file());
+    assert!(
+        fs::read_dir(vanilla_home.join(PREFIX))
+            .unwrap()
+            .next()
+            .is_none(),
+        "the vanilla prefix is not used"
+    );
+    assert!(deployments.verify(&installation, "default").is_ok());
+
+    run(false);
+    let vanilla = snapshot(&vanilla_saves);
+    assert_eq!(
+        String::from_utf8_lossy(&vanilla["session.log"]),
+        "plugins 0\n"
+    );
+    assert_eq!(vanilla["vanilla.sav"], b"vanilla progress");
+    assert_eq!(vanilla["host.sav"], b"session\n");
+    assert!(!vanilla.keys().any(|name| name.ends_with(".marker")));
+    assert_eq!(snapshot(modded_saves), modded, "modded saves untouched");
+    assert!(vanilla_home.join(PREFIX).join("system.reg").is_file());
+    assert!(!vanilla_home.join(PREFIX).starts_with(&launch.state_root));
+    for slot in &launch.state.slots {
+        if slot.anchor == StateAnchor::Installation && slot.path != adapter.save_path {
+            assert!(
+                fs::read_dir(game.join(&slot.path))
+                    .unwrap()
+                    .next()
+                    .is_none(),
+                "nothing was written to vanilla {}",
+                slot.path
+            );
+        }
+    }
+}
