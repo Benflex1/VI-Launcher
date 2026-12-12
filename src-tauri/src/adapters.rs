@@ -1114,6 +1114,39 @@ mod tests {
         assert_eq!(seen, 10);
     }
 
+    /// The launcher checks `requiredFiles` below the configured game
+    /// directory, and a positional wrapper receives that directory plus
+    /// `subpath`. Both must name the same tree: every required file lies
+    /// below the forwarded folder, so the wrapper checks what the launcher
+    /// checked, and the reviewed CNF wrappers find each file directly in the
+    /// folder they receive as `$2`.
+    #[test]
+    fn a_forwarded_game_directory_is_the_tree_the_launcher_checked() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("adapters");
+        let mut forwarded = 0;
+        for entry in fs::read_dir(dir).unwrap() {
+            let adapter: Adapter =
+                serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
+            let Some(contract) = &adapter.game_dir_arg else {
+                continue;
+            };
+            assert!(!adapter.required_files.is_empty(), "{}", adapter.id);
+            let below = contract
+                .subpath
+                .as_deref()
+                .map_or_else(std::path::PathBuf::new, std::path::PathBuf::from);
+            for file in &adapter.required_files {
+                let rest = Path::new(file).strip_prefix(&below).unwrap_or_else(|_| {
+                    panic!("{}: {file} is not below {}", adapter.id, below.display())
+                });
+                // The reviewed wrappers test `$game/<file>` directly.
+                assert_eq!(rest.components().count(), 1, "{}: {file}", adapter.id);
+            }
+            forwarded += 1;
+        }
+        assert_eq!(forwarded, 4);
+    }
+
     #[test]
     fn a_reviewed_runtime_without_a_launch_root_is_refused_before_play() {
         let root = tempfile::tempdir().unwrap();

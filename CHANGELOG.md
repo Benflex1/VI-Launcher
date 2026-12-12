@@ -71,6 +71,13 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- The bundled CNF runtimes (v1.1.7, v1.1.8-stream, v1.2.3, v1.2.4) now get
+  the `GTA6-Build` folder when the configured game directory differs from
+  the runtime folder. They were given the folder above it, so the wrapper
+  found no game files and exited with code 1 without a message. The launcher
+  had checked the required files in `GTA6-Build`, so it and the wrapper now
+  use the same tree. A test ties every descriptor's required files to the
+  folder it forwards. Found during the 0.8 modded-session acceptance.
 - The Saves page names the installation each backup belongs to. Installations
   of one runtime share a save profile name, so their backups could not be
   told apart. Found during the 0.7 owner acceptance.

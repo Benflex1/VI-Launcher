@@ -2161,11 +2161,14 @@ mod tests {
         let same = game_directory_argument(&adapter, LaunchKind::Play, &root, &root).unwrap();
         assert!(same.is_none());
 
-        // External existing directory: passed through as a positional path.
+        // External directory: the build folder below it is passed as a
+        // positional path, the same tree whose required files were checked.
+        assert!(game_directory_argument(&adapter, LaunchKind::Play, &root, &game).is_err());
+        fs::create_dir_all(game.join("GTA6-Build")).unwrap();
         let arg = game_directory_argument(&adapter, LaunchKind::Play, &root, &game)
             .unwrap()
             .expect("an argument");
-        assert_eq!(arg, game);
+        assert_eq!(arg, game.join("GTA6-Build"));
 
         // Missing external directory is an actionable error.
         let missing = temp.path().join("nope");
