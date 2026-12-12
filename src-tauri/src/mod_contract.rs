@@ -328,7 +328,7 @@ pub struct ModPolicy {
     pub candidate: Option<String>,
 }
 
-/// Names the candidate contract revision to test, e.g. `cnf-v124-amd@1`.
+/// Names the candidate contract revision to test, e.g. `cnf-v124-amd@2`.
 pub const CANDIDATE_ENV: &str = "VI_LAUNCHER_MOD_CANDIDATE";
 
 impl ModPolicy {
@@ -386,7 +386,7 @@ pub fn reviewed_contracts() -> Vec<ModContract> {
 /// SHA-256 of `qa/mod-acceptance/launch-cnf-v124-modded.sh`, the candidate
 /// S3 modded wrapper for CNF v1.2.4-amd. A test keeps the two in step.
 pub const CNF_V124_MODDED_WRAPPER_HASH: &str =
-    "aa29e088d64302f38ab4daf4e365c1755764a2eae3d8541883585cf5eb149ba9";
+    "8fa6296ce2410b11a4e75f8026d533614da0e64e92db424393414322f7d6aa29";
 
 /// Reviewed candidate contracts, for internal acceptance testing only. They
 /// are never available in production (see [`ModPolicy::current`]).
@@ -403,7 +403,8 @@ pub fn candidate_contracts() -> Vec<ModContract> {
         binary_hash: "57f74952e7c90f97dff19777ba7f798608616a9b52e315d65ded6b84932bd03e".into(),
         reviewed_wrapper_hash: "a592fc2700797efbcae4952aa82939029ce8394feff61593e585883d89acd91f"
             .into(),
-        revision: 1,
+        // Revision 2: the modded wrapper runs no host-side helper.
+        revision: 2,
         mechanism: ModMechanism::CnfNativePlugins,
         formats: vec!["dll".into(), "asi".into()],
         architecture: "x64",
@@ -429,7 +430,7 @@ pub fn candidate_contracts() -> Vec<ModContract> {
             },
         },
         requires_consent: true,
-        review: "Candidate revision 1 for internal acceptance: docs/MOD-MANAGEMENT-DESIGN.md \
+        review: "Candidate revision 2 for internal acceptance: docs/MOD-MANAGEMENT-DESIGN.md \
                  (Acceptance (M07)) and qa/mod-acceptance/launch-cnf-v124-modded.sh. Not verified."
             .into(),
     }]
@@ -970,6 +971,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_candidate_wrapper_starts_no_host_helper() {
+        let text = include_str!("../../qa/mod-acceptance/launch-cnf-v124-modded.sh");
+        let code: Vec<&str> = text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.starts_with('#'))
+            .collect();
+        for name in [
+            "cnf-mem-watchdog",
+            "cnf-telemetry",
+            "CNF_WATCHDOG",
+            "CNF_TELEMETRY",
+            "python",
+        ] {
+            assert!(
+                !code.iter().any(|line| line.contains(name)),
+                "{name} in the modded wrapper"
+            );
+        }
+        // No background job: the sandbox is the launcher's foreground child.
+        assert!(!code.iter().any(|line| line.ends_with(" &")));
+        assert_eq!(
+            code.iter()
+                .filter(|line| line.starts_with("exec \"${cmd[@]}\""))
+                .count(),
+            1
+        );
+        assert_eq!(
+            code.iter().rev().find(|line| !line.is_empty()),
+            Some(&"run_bwrap")
+        );
+    }
+
+    #[test]
     fn candidate_contracts_match_their_reviewed_runtime() {
         let candidates = candidate_contracts();
         assert!(!candidates.is_empty());
@@ -1000,7 +1035,7 @@ pub(crate) mod tests {
     fn a_candidate_needs_a_dev_build_developer_mode_and_the_exact_revision() {
         let adapter = adapter();
         let contracts = registered_contracts();
-        let opted = [("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@1")];
+        let opted = [("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@2")];
         let derive = |version: &str, vars: &[(&str, &str)]| {
             let policy = ModPolicy::from_environment(version, environment(vars));
             ModSupport::derive(ContractSource::Reviewed, &adapter, &policy, &contracts)
@@ -1031,7 +1066,13 @@ pub(crate) mod tests {
             "0.8.0-dev.1",
             &[("VI_LAUNCHER_DEV", "yes"), opted[1]]
         )));
-        for key in ["cnf-v124-amd", "cnf-v124-amd@2", "cnf-v124-amd@1 ", "*"] {
+        for key in [
+            "cnf-v124-amd",
+            "cnf-v124-amd@1",
+            "cnf-v124-amd@3",
+            "cnf-v124-amd@2 ",
+            "*",
+        ] {
             assert!(not_verified(derive(
                 "0.8.0-dev.1",
                 &[opted[0], (CANDIDATE_ENV, key)]

@@ -68,13 +68,15 @@ Semantic Versioning once it reaches a public release.
   covers the pinned larp v1.3.1 release and which runtime can carry the
   first reviewed mod contract.
 - An internal acceptance candidate for mod support on CNF v1.2.4-amd
-  (contract `cnf-v124-amd@1` and the modded wrapper
+  (contract `cnf-v124-amd@2` and the modded wrapper
   `qa/mod-acceptance/launch-cnf-v124-modded.sh`), with a session runbook in
   `qa/mod-acceptance`. It is not verified. It is available only in a `-dev`
   launcher version started with `VI_LAUNCHER_DEV=1` and
-  `VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@1`. It is labelled "Mod acceptance
+  `VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@2`. It is labelled "Mod acceptance
   candidate · Not verified", logged at start-up and named in diagnostic
-  reports. Production builds report mods as not verified.
+  reports. Production builds report mods as not verified. Its modded wrapper
+  runs no host-side memory watchdog or telemetry helper. VI Launcher
+  supervises the session itself, so modded sessions show no live telemetry.
 - Mod contracts are bound to the runtime release, executable digest, vanilla
   and modded wrapper digests and a contract revision. A contract counts as
   verified only with an exact acceptance record, and none exists yet. A

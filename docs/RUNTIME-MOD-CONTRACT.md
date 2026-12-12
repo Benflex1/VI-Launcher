@@ -154,7 +154,7 @@ pub struct ContractVerification {
 }
 pub fn verified_contracts() -> Vec<ContractVerification>;  // empty today
 pub fn reviewed_contracts() -> Vec<ModContract>;           // empty today
-pub fn candidate_contracts() -> Vec<ModContract>;          // cnf-v124-amd@1
+pub fn candidate_contracts() -> Vec<ModContract>;          // cnf-v124-amd@2
 pub fn registered_contracts() -> Vec<ModContract>;         // reviewed + candidates
 
 pub struct ModPolicy { pub verified: Vec<ContractVerification>, pub candidate: Option<String> }

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Starts the 0.8.0-dev.2 acceptance candidate against the disposable tree as a
+# Starts the 0.8.0-dev.3 acceptance candidate against the disposable tree as a
 # transient user service with an isolated HOME and XDG directories.
 # Usage: VI_ACCEPT=<prepared dir> start.sh <unit name> <AppImage or binary>
 #
 # Only this run opts into the candidate contract: VI_LAUNCHER_DEV=1 and
-# VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@1 are set for the service alone, and
+# VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@2 are set for the service alone, and
 # the launcher ignores them unless its version is a -dev build.
 # XDG_RUNTIME_DIR stays the real session directory so Wayland and audio work
 # and the shared CNF session lock still contends with any other session.
@@ -17,7 +17,7 @@ exec systemd-run --user --collect --unit="$unit" --description="VI Launcher mod 
     --setenv=HOME="$accept/home" \
     --setenv=XDG_CONFIG_HOME="$accept/config" --setenv=XDG_DATA_HOME="$accept/data" \
     --setenv=XDG_CACHE_HOME="$accept/cache" --setenv=XDG_STATE_HOME="$accept/state" \
-    --setenv=VI_LAUNCHER_DEV=1 --setenv=VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@1 \
+    --setenv=VI_LAUNCHER_DEV=1 --setenv=VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@2 \
     --setenv=WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" --setenv=DISPLAY="${DISPLAY:-}" \
     --setenv=XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
     --setenv=DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}" \

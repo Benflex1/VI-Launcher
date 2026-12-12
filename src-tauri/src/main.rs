@@ -4364,7 +4364,7 @@ mod tests {
         )
         .unwrap();
         let modded_wrapper = format!(
-            "#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" || exit 1\nenv | grep -E '^VI_' | sort > '{}'\n",
+            "#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" || exit 1\nenv | sort > '{}'\n",
             modded_env.display()
         );
         fs::write(external.join("modded.sh"), &modded_wrapper).unwrap();
@@ -4502,8 +4502,22 @@ mod tests {
             fs::read_to_string(&modded_env)
                 .unwrap()
                 .lines()
+                .filter(|line| line.starts_with("VI_"))
                 .collect::<Vec<_>>(),
             expected
+        );
+        // The wrapper inherits nothing from the launcher's own environment
+        // (cargo sets CARGO_* for this test process), so no inherited switch
+        // can enable anything the reviewed wrapper does not.
+        let inherited: Vec<_> = fs::read_to_string(&modded_env)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("CARGO_") || line.starts_with("RUST_"))
+            .map(str::to_owned)
+            .collect();
+        assert!(
+            std::env::var_os("CARGO_MANIFEST_DIR").is_some() && inherited.is_empty(),
+            "{inherited:?}"
         );
         // Modded saves are backed up under their own profile, and the
         // vanilla save profile is not touched.

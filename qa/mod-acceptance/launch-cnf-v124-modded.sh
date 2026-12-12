@@ -14,6 +14,11 @@ set -euo pipefail
 #    two shader caches, Wine prefix, logs, home) are bound from the launcher-owned
 #    VI_MOD_STATE_<i>_SOURCE folders; the slot set must match exactly.
 #  - Modded saves are never seeded from vanilla saves.
+#  - Revision 2: no host-side helper runs. The memory watchdog and telemetry
+#    scripts are gone, and so are their CNF_WATCHDOG / CNF_TELEMETRY switches.
+#    The sandbox is always exec'd in the foreground, so VI Launcher supervises
+#    it directly (scope memory limits below, its own watchdog and stop handling).
+#    Live telemetry is not produced for modded sessions.
 #
 # Vanilla header follows.
 # Isolated, sandboxed desktop gameplay launcher for CNF v1.2.4-amd (candidate)
@@ -39,10 +44,7 @@ set -euo pipefail
 #   CNF_KEPT_MIPS_MB=1024           (default: 1024 MiB with 8s quarantine + PR #595)
 #   CNF_HOST_RAM_FLOOR_MB=768       (default: 768 MiB; 0 = off)
 #   CNF_FSR_DARK_FIX=0|1            (default: 0 — set 1 for upstream PR #1206 LARP_FSR_AUTO_EXPOSURE=0 + PRE_EXPOSURE=0.25)
-#   CNF_TELEMETRY=1|0               (default: 1 — writes .telemetry.csv + .telemetry.json beside session log)
-#   CNF_TELEMETRY_INTERVAL_S=5      (default: 5s)
 #   CNF_PRESENT_TIMING=0|1          (default: 0 — set 1 for per-frame 1%/0.1% lows in .telemetry.json)
-#   CNF_WATCHDOG=1|0                (default: 1 — pass 0 for GUI-owned VI Launcher runs)
 
 fail() { echo "Modded session refused: $*" >&2; exit 1; }
 [[ "${VI_SESSION:-}" == modded ]] || fail "start it from VI Launcher as a modded session"
@@ -87,8 +89,6 @@ proton=/usr/share/steam/compatibilitytools.d/proton-cachyos-slr
 
 larp_exe="$base/app-cnf-v124/larp-v124.exe"
 larp_sha="57f74952e7c90f97dff19777ba7f798608616a9b52e315d65ded6b84932bd03e"
-watchdog_bin="$base/cnf-mem-watchdog.sh"
-telemetry_bin="$base/cnf-telemetry.py"
 
 preset="${1:-1440p-fg-qual}"
 mode="run"
@@ -117,9 +117,6 @@ host_ram_floor_mb="${CNF_HOST_RAM_FLOOR_MB:-768}"
 fsr_dark_fix="${CNF_FSR_DARK_FIX:-0}"
 present_timing="${CNF_PRESENT_TIMING:-0}"
 stream_budget="${CNF_STREAM_BUDGET:-}"
-watchdog_on="${CNF_WATCHDOG:-1}"
-telemetry_on="${CNF_TELEMETRY:-1}"
-telemetry_interval="${CNF_TELEMETRY_INTERVAL_S:-5}"
 
 exec 9>"${XDG_RUNTIME_DIR}/cnf-larp.lock"
 flock -n 9 || { echo "A CNF session is already active" >&2; exit 1; }
@@ -191,12 +188,10 @@ printf 'root:x:0:\ncnf:x:%s:\n' "$gid" > "$base/etc/group"
 
 session_ts="$(date +%Y%m%d-%H%M%S)"
 session_log_rel="logs/play-cnf-v124-modded-${preset}-${session_ts}.log"
-session_log_host="$logs_src/${session_log_rel#logs/}"
 
-echo "Launching CNF v1.2.4-amd MODDED (deployment $deployment): preset=$preset output=$output fsr=$fsr_scale fg=$fg($fg_gen) kept_mips=${kept_mips_mb}MB ram_floor=${host_ram_floor_mb}MB darkfix=$fsr_dark_fix watchdog=$watchdog_on telemetry=$telemetry_on"
+echo "Launching CNF v1.2.4-amd MODDED (deployment $deployment): preset=$preset output=$output fsr=$fsr_scale fg=$fg($fg_gen) kept_mips=${kept_mips_mb}MB ram_floor=${host_ram_floor_mb}MB darkfix=$fsr_dark_fix"
 
 run_bwrap() {
-    local use_exec="${1:-0}"
     local cmd=(
         systemd-run --user --scope --collect -q
         -p MemoryHigh=21G
@@ -292,8 +287,7 @@ run_bwrap() {
         --chdir /home/cnf/state
         /usr/bin/bash -s -- "$mode"
     )
-    if [[ "$use_exec" == "1" ]]; then
-        exec "${cmd[@]}" <<'INNER'
+    exec "${cmd[@]}" <<'INNER'
 set -euo pipefail
 state=/home/cnf/state
 proton=/home/cnf/proton
@@ -356,89 +350,7 @@ extra_args=()
 if [[ -n "$CNF_STREAM_BUDGET" ]]; then extra_args+=(--stream-budget "$CNF_STREAM_BUDGET"); fi
 wine /app-cnf/larp.exe run 'Z:\game\game_scarlett_master.exe' --execute --console "$CNF_CONSOLE" "${extra_args[@]}" 2>&1 | tee "$log"
 INNER
-    else
-        "${cmd[@]}" <<'INNER'
-set -euo pipefail
-state=/home/cnf/state
-proton=/home/cnf/proton
-export WINESERVER="$proton/files/bin/wineserver"
-export WINEFSYNC=1
-export WINEDEBUG=-all
-export GLIBC_TUNABLES=glibc.pthread.rseq=0
-wine() { LD_LIBRARY_PATH="$proton/files/lib/x86_64-linux-gnu" "$proton/files/bin/wine" "$@"; }
-if [[ "$1" != probe ]]; then trap 'timeout 5s "$WINESERVER" -k >/dev/null 2>&1 || true' EXIT; fi
-mkdir -p "$state"/{cache-v124,data-v124,logs,mesa-cache-v124,vkd3d-cache-v124}
-export MESA_SHADER_CACHE_DIR="$state/mesa-cache-v124"
-export MESA_SHADER_CACHE_MAX_SIZE=10G
-export VKD3D_SHADER_CACHE_PATH="$state/vkd3d-cache-v124"
-export RADV_PERFTEST=nosam
-export DISABLE_LSFGVK=1
-export DISABLE_MANGOHUD=1
-export LARP_NO_ADVISOR=1
-export LARP_LANGUAGE=en
-export LARP_GAME_DIR='Z:\game'
-export LARP_CACHE_DIR='Z:\home\cnf\state\cache-v124'
-export LARP_DATA_DIR='Z:\home\cnf\state\data-v124'
-export LARP_DXIL='Z:\app-dxc\dxil.dll'
-export LARP_SHADER_REPLACE='Z:\app-cnf\shader-replace'
-export LARP_VIEW_HEAP=uncapped
-export LARP_FSR_PATH='Z:\sdk'
-export LARP_WINE_NO_SPARSE="$CNF_NO_SPARSE"
-export LARP_ALIAS_SHARE="$CNF_ALIAS_SHARE"
-export LARP_MEMORY_ORPHANS="$CNF_MEMORY_ORPHANS"
-export LARP_KEPT_MIPS_MB="$CNF_KEPT_MIPS_MB"
-export LARP_HOST_RAM_FLOOR_MB="$CNF_HOST_RAM_FLOOR_MB"
-if [[ "$CNF_FSR_DARK_FIX" == "1" ]]; then export LARP_FSR_AUTO_EXPOSURE=0; export LARP_FSR_PRE_EXPOSURE=0.25; fi
-if [[ "$CNF_PRESENT_TIMING" == "1" ]]; then export LARP_PRESENT_TIMING=1; fi
-export LARP_RESOLUTION="$CNF_OUTPUT"
-export LARP_DISPLAY_MODE="$CNF_DISPLAY_MODE"
-export LARP_FRAME_RATE="$CNF_FRAME_RATE"
-export LARP_UPSCALER='fsr'
-export LARP_UPSCALER_SCALE="$CNF_FSR_SCALE"
-export LARP_FRAME_GENERATION="$CNF_FG"
-export LARP_FRAME_GENERATOR="$CNF_FG_GEN"
-export WINEDLLOVERRIDES='mmdevapi=b;d3d12,d3d12core,dxgi=n;d3dcompiler_47=n,b;winemenubuilder.exe=d'
-log="$state/$CNF_LOG_REL"
-extra_args=()
-if [[ -n "$CNF_STREAM_BUDGET" ]]; then extra_args+=(--stream-budget "$CNF_STREAM_BUDGET"); fi
-wine /app-cnf/larp.exe run 'Z:\game\game_scarlett_master.exe' --execute --console "$CNF_CONSOLE" "${extra_args[@]}" 2>&1 | tee "$log"
-INNER
-    fi
 }
 
-# Foreground exec for probe or GUI-owned runs (CNF_WATCHDOG=0 + CNF_TELEMETRY=0)
-# so VI Launcher retains direct child PID / systemd-run scope ownership.
-if [[ "$mode" == "probe" || ( "$watchdog_on" != "1" && "$telemetry_on" != "1" ) ]]; then
-    run_bwrap 1
-    exit $?
-fi
-
-wd_log="$logs_src/watchdog-modded-${session_ts}.log"
-run_bwrap 0 &
-game_pid=$!
-wd_pid=""
-tel_pid=""
-cleanup_helpers() {
-    if [[ -n "$wd_pid" ]] && kill -0 "$wd_pid" 2>/dev/null; then
-        kill "$wd_pid" 2>/dev/null || true
-    fi
-    if [[ -n "$tel_pid" ]] && kill -0 "$tel_pid" 2>/dev/null; then
-        kill -TERM "$tel_pid" 2>/dev/null || true
-        wait "$tel_pid" 2>/dev/null || true
-    fi
-}
-trap cleanup_helpers EXIT INT TERM
-
-if [[ "$watchdog_on" == "1" && -x "$watchdog_bin" ]]; then
-    "$watchdog_bin" --pid "$game_pid" --log "$wd_log" &
-    wd_pid=$!
-fi
-if [[ "$telemetry_on" == "1" && -x "$telemetry_bin" ]]; then
-    python3 "$telemetry_bin" --pid "$game_pid" --log "$session_log_host" --out-prefix "${session_log_host%.log}" --interval "$telemetry_interval" &
-    tel_pid=$!
-fi
-
-wait "$game_pid"
-rc=$?
-cleanup_helpers
-exit "$rc"
+# Always exec in the foreground: VI Launcher owns the process and its scope.
+run_bwrap

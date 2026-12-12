@@ -377,7 +377,7 @@ A modded session gets `<data>/mod-state/<installation-id>/<mod profile>`
 contract's `ModdedState` declaration: one directory per declared slot (saves,
 caches, Wine prefix and so on), never the vanilla save path, and a separate
 save-backup profile. Only the unverified acceptance candidate
-`cnf-v124-amd@1` declares one (seven slots, see below).
+`cnf-v124-amd@2` declares one (seven slots, see below).
 
 ## Acceptance (M07)
 
@@ -450,14 +450,18 @@ locks are free.
    sandbox, and the prefix `AppData\Local\larp\mods` is masked. It binds
    exactly the seven reviewed `VI_MOD_STATE_*` slots in order (saves, cache,
    two shader caches, Wine prefix, logs, home), mounts no vanilla state and
-   keeps every other vanilla mount, mask and network restriction. Byte
-   review passed as an acceptance candidate
-   ([MOD-WRAPPER-REVIEW.md](MOD-WRAPPER-REVIEW.md)); its notes on the
-   unpinned host helpers and the modded telemetry location are resolved or
-   recorded before the contract is proposed as verified.
-3. The candidate contract `cnf-v124-amd@1` (`candidate_contracts()`), bound
+   keeps every other vanilla mount, mask and network restriction. Revision 2
+   runs no host-side helper. The memory watchdog and telemetry scripts are
+   removed, along with their switches. The sandbox always runs in the
+   foreground under VI Launcher's own supervision: scope memory limits, the
+   launcher's CNF memory watchdog and its stop handling. Modded sessions
+   therefore show no live telemetry, which is accepted as a limitation.
+   Revision 1 passed byte review as an acceptance candidate. Revision 2
+   needs its own review of the diff
+   ([MOD-WRAPPER-REVIEW.md](MOD-WRAPPER-REVIEW.md)).
+3. The candidate contract `cnf-v124-amd@2` (`candidate_contracts()`), bound
    to release `1.2.4-amd`, the executable digest, the vanilla and modded
-   wrapper digests and revision 1. It is registered in every build but
+   wrapper digests and revision 2. It is registered in every build but
    available only under the candidate gate below, and always reported as
    "Mod acceptance candidate · Not verified". A modded session starts only
    the exact executable the contract names, with no fallback to a build the
@@ -492,7 +496,7 @@ after, and the two must be identical.
 
 Only when every case passes, and the before and after production manifests
 match, is an acceptance record written. A `ContractVerification` for exactly
-`cnf-v124-amd@1` (adapter, release, executable digest, vanilla and modded
+`cnf-v124-amd@2` (adapter, release, executable digest, vanilla and modded
 wrapper digests, revision) is then proposed for review in
 `verified_contracts()`, and the contract moves to `reviewed_contracts()`.
 Any change to the contract or the modded wrapper is a new revision and needs
@@ -509,7 +513,7 @@ considered only when all of these hold:
 - `VI_LAUNCHER_MOD_CANDIDATE` names the exact `<adapter>@<revision>`.
 
 Descriptors and the webview cannot set either variable. Without the gate
-the contract reports `notVerified`. The 0.8.0-dev.2 acceptance build is
+the contract reports `notVerified`. The 0.8.0-dev.3 acceptance build is
 attested and retained but not published, and attestation does not verify
 the contract.
 
@@ -546,7 +550,7 @@ refused for vanilla saves.
 
 Disabled, by design: modded launch in production. The whole path is wired
 (S7 session builder, registered contribution, Play field). The candidate
-contract `cnf-v124-amd@1` and its S3 wrapper are prepared for internal
+contract `cnf-v124-amd@2` and its S3 wrapper are prepared for internal
 acceptance only, behind the candidate gate. Production needs an exact
 acceptance record in `verified_contracts()`, which comes only after
 real-runtime acceptance and review.

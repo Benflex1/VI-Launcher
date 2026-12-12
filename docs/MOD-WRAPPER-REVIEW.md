@@ -7,7 +7,33 @@ verified only by real-runtime acceptance of that exact contract revision
 (`verified_contracts()`, see
 [MOD-MANAGEMENT-DESIGN.md](MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan-prepared-not-run)).
 
-## `launch-cnf-v124-modded.sh` (cnf-v124-amd@1)
+## `launch-cnf-v124-modded.sh` (cnf-v124-amd@2)
+
+| Field | Value |
+| --- | --- |
+| File | `qa/mod-acceptance/launch-cnf-v124-modded.sh`, installed as `cnf-eval/runtime/launch-cnf-v124-modded.sh` |
+| SHA-256 | `8fa6296ce2410b11a4e75f8026d533614da0e64e92db424393414322f7d6aa29` (`CNF_V124_MODDED_WRAPPER_HASH`) |
+| Derived from | revision 1 below (`aa29e088…`); the change is limited to the helpers |
+| Executable, launch root | unchanged from revision 1 |
+| Reviewed at | **pending an independent byte review of the diff from revision 1** |
+| Result | Acceptance candidate once that review passes. Not verified. |
+
+**Change from revision 1 (resolves note a; note b becomes a documented limitation)**
+
+- The host-side helpers `cnf-mem-watchdog.sh` and `cnf-telemetry.py` are removed, together with the `CNF_WATCHDOG`, `CNF_TELEMETRY` and `CNF_TELEMETRY_INTERVAL_S` switches that started them. No host-side code from the installation runs besides the pinned executable inside the sandbox.
+- The sandbox is always exec'd in the foreground, and the non-exec branch with its duplicate inner script is gone. VI Launcher's own supervision covers the session:
+  - the wrapper's `systemd-run --scope` limits (`MemoryHigh=21G`, `MemoryMax=22G`, `MemorySwapMax=0`);
+  - the launcher's in-process CNF memory watchdog on the scope's cgroup;
+  - its stop handling for the scope and the process group.
+- Inherited environment variables cannot re-enable a helper, for three reasons:
+  - The wrapper no longer has any code that reads such a switch or starts a helper. A unit test (`the_candidate_wrapper_starts_no_host_helper`) checks the pinned bytes for this.
+  - The session builder clears the environment before setting the reviewed variables. The engine test checks that nothing from the launcher's own environment reaches the modded wrapper.
+  - The sandbox itself starts with `--clearenv`.
+- **Limitation, accepted for this revision:** modded sessions produce no live telemetry in the launcher.
+
+Notes c–e of revision 1 still apply unchanged.
+
+## `launch-cnf-v124-modded.sh` (cnf-v124-amd@1, superseded)
 
 | Field | Value |
 | --- | --- |
