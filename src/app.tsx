@@ -1,6 +1,6 @@
 import { Activity, ArrowUpCircle, Boxes, Download, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type Kind, type LauncherUpdate, type Preset, type Settings, type Setup, type Status } from '@/lib/api'
+import { api, type Kind, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { PlayPage } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
@@ -152,8 +152,9 @@ export function App() {
     await api.settings(runtime.id, resolvePreset(runtime, settings, preset))
     await refreshSetup()
   }, 'Graphics preset saved')
-  const launch = (kind: Kind) => void run(async () => {
-    await api.launch(kind)
+  // Vanilla sends exactly `{ kind }`; only a modded choice adds `session`.
+  const launch = (kind: Kind, session: SessionKind = 'vanilla') => void run(async () => {
+    await (session === 'modded' ? api.launch(kind, session) : api.launch(kind))
     setStatus(await api.status(page === 'Diagnostics'))
   })
   const stop = () => void run(async () => { await api.stop(); setStatus(await api.status(page === 'Diagnostics')) })
@@ -215,7 +216,7 @@ export function App() {
       {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
       {setup && <>
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
-          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={() => launch('Play')} onDiagnosticPlay={() => launch('DiagnosticPlay')}
+          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
           onStop={stop} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')}
           onSessionOptions={(keepAwake, performanceProfile) => void run(async () => {

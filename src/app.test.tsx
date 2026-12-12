@@ -108,6 +108,35 @@ describe('Application shell', () => {
     expect(stop).toHaveBeenCalledOnce()
   })
 
+  it('adds the session only for a modded launch', async () => {
+    prepare()
+    const installationId = 'cnf-v117-amd.0123456789abcdef'
+    const supported = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {} } } } }
+    vi.spyOn(api, 'setup').mockResolvedValue({
+      ...makeSetup(), runtimes: [supported],
+      installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', origin: 'external', source: 'reviewed', active: true }],
+    })
+    vi.spyOn(modsApi, 'state').mockResolvedValue({
+      problem: null, installations: [], detached: [], installation: installationId, library: [],
+      profiles: { installationId, supported: true, selected: 'night', profiles: [{
+        id: 'night', name: 'Night', created: 1, updated: 1, mods: [], deploymentProblem: null,
+        plan: { issues: [], loadOrder: [], staged: 1, deployable: true },
+        deployment: { version: 1, installation: installationId, profile: 'night', current: { name: 'g000001', digest: 'a'.repeat(64), mods: [], files: 1, created: 1 }, previous: null },
+      }] },
+    })
+    const launch = vi.spyOn(api, 'launch').mockResolvedValue(undefined)
+    render(<App />)
+
+    await screen.findByText('Ready to play')
+    const main = within(screen.getByRole('main'))
+    await userEvent.click(main.getByRole('button', { name: 'Play' }))
+    expect(launch).toHaveBeenLastCalledWith('Play')
+    await waitFor(() => expect(main.getByRole('option', { name: 'Modded · Night' })).toBeEnabled())
+    await userEvent.selectOptions(main.getByRole('combobox', { name: 'Session' }), 'modded')
+    await userEvent.click(main.getByRole('button', { name: 'Play' }))
+    expect(launch).toHaveBeenLastCalledWith('Play', 'modded')
+  })
+
   it('keeps development-only update controls out of release mode', async () => {
     prepare()
     vi.spyOn(api, 'managedVersions').mockResolvedValue([])
