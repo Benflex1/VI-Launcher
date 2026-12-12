@@ -825,11 +825,12 @@ fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
     let inspected = inspect(paths)?;
     let marker = inspected.marker.as_ref();
     let marker_version = marker.map_or(0, |marker| marker.version);
-    // Without a marker, the documents themselves identify the schema. With a
-    // marker, use the lowest known version so a partially applied migration is
-    // completed rather than trusted.
+    // The marker names the dataset. Document schemas are numbered per
+    // document, so they only identify a dataset that predates the marker.
+    // A partially applied migration is still completed, because
+    // needs_migration checks every document.
     let from = if marker.is_some() {
-        inspected.lowest_version(marker_version)
+        marker_version
     } else {
         inspected.lowest_version(DATA_VERSION)
     };
@@ -1503,6 +1504,18 @@ mod tests {
         assert!(error.contains("supports up to"), "{error}");
         assert_eq!(snapshot(&paths), before);
         assert!(!paths.data.join(MIGRATIONS).join(JOURNAL).exists());
+    }
+
+    #[test]
+    fn the_marker_names_the_source_dataset() {
+        // Sessions, host and active-versions stay at schema 2 in dataset 3.
+        // The report and backup name must still say dataset 3.
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, _) = stage_alpha3(&temp);
+        run(&paths).unwrap();
+        // Before the fix this mixed in document schemas and reported 2.
+        let report = run(&paths).unwrap();
+        assert_eq!(report.from, DATA_VERSION);
     }
 
     #[test]

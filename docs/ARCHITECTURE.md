@@ -80,6 +80,35 @@ reviewed-wrapper checks. The design and the shared mod-management interfaces
 are in [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md) and
 [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
 
+## Installations and the managed store (v0.7 C02a–C05)
+
+**Identity and selection.**
+- `installations.rs` persists one record per installation in
+  `installations.json`, keyed by `InstallationId`.
+- Discovery seeds new records with the derived identifier. After that the
+  record is authoritative. It holds per-installation settings, executable
+  acceptance, owned save backups and relocation history.
+- `registry.json` schema 3 is the only record of the active installation per
+  runtime, with a bounded rollback history.
+- Relocation is an explicit user action. A copy never inherits an identity.
+
+**Shared foundation.** Mod management uses the same primitives:
+- `archive.rs`: bounded extraction that rejects links and collisions;
+- `staging.rs`: unique staging directories, free-space checks and
+  `RENAME_NOREPLACE` commits;
+- `transaction.rs`: a filesystem journal recovered at startup;
+- `cancel.rs`.
+
+**Managed store** (`managed.rs`):
+- Install, repair and removal are transactions.
+- Launcher records live in `managed-records/`, outside runtime files.
+- Persistent state lives in `runtime-state/<installation-id>/`, so a repair
+  replaces a whole generation without touching saves.
+- Everything stays behind `LifecyclePolicy`.
+
+**Descriptor validation.** `descriptor_check.rs` backs
+`--validate-descriptor`; see [RUNTIME-DESCRIPTORS.md](RUNTIME-DESCRIPTORS.md).
+
 ## Launcher update notifications
 
 `launcher_update.rs` is notification only. It reads the public release list of

@@ -13,6 +13,31 @@ Semantic Versioning once it reaches a public release.
   protected/state path classification, exposed to the frontend as
   `runtimes[].contract` and `installations[].installationId`/`source`. Design
   in `docs/RUNTIME-LIFECYCLE-DESIGN.md` and `docs/RUNTIME-MOD-CONTRACT.md`.
+- Persisted installation records (`installations.json`, dataset 3). Each
+  installation keeps its own settings, executable acceptance and save-backup
+  ownership.
+- Moved installations are re-attached by an explicit, verified relocation from
+  the new "Missing installations" panel. Acceptance carries over only for an
+  identical executable.
+- The registry is now the only record of the active installation. It keeps a
+  rollback history, and `active-versions.json` is kept as a read-only backup.
+- Compatibility catalogue on the Runtimes page: Supported / Unsupported here,
+  Reviewed / Imported / User-supplied / Managed, Managed install, Import-only
+  or Managed install unavailable, and mod availability.
+- `vi-launcher --validate-descriptor <file> [--json]` checks a runtime
+  descriptor offline. Reference: `docs/RUNTIME-DESCRIPTORS.md`.
+- Shared foundation for runtime lifecycle and mod management: archive
+  extraction, unique staging, no-replace commits, free-space checks,
+  cancellation and a recoverable filesystem transaction journal.
+
+### Changed
+
+- The managed runtime store, which is still disabled, was rebuilt on verified
+  launcher records and filesystem transactions:
+  - upstream checksums are matched by exact file name;
+  - archive and executable digests are separate;
+  - repair swaps in a verified replacement generation;
+  - removal keeps saves, which now live outside the runtime files.
 
 ### Security
 

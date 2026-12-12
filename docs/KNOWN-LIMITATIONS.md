@@ -63,6 +63,18 @@ and remain open here until a beta release ships them.
   branch the backend refuses every managed download, activation and rollback,
   whatever the webview requests, until an authorized install contract is
   verified (see [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md)).
+  Managed repair downloads the exact recorded asset again; archives are not
+  kept for offline repair.
+- **0.7:** legacy executable acceptance that cannot be tied to exactly one
+  installation stays unassigned after the dataset-3 upgrade, so a runtime with
+  several installations asks for acceptance again. Save backups made by
+  launchers that did not record their source folder are shown as shared, not
+  owned by one installation.
+- **0.7:** a moved external installation is not re-attached automatically. Use
+  **Runtimes → Missing installations → Relocate**. Relocation of managed
+  installations is not supported.
+- **0.7:** a managed release installed before dataset 3 has no launcher record.
+  It can be removed but not activated or repaired.
 - **beta:** a restore request requires an integrity digest in the backup
   metadata. Backups written by very old launchers that never recorded one cannot
   be verified and are refused rather than replacing live saves.

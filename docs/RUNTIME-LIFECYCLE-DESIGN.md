@@ -237,6 +237,48 @@ synthetic fixtures under `src-tauri/fixtures/descriptors/`, and a
 `--validate-descriptor <file>` CLI mode that prints the derived contract
 (source `UserSupplied`), path conflicts and validation errors without importing.
 
+### Implemented: C02a, C03, C04, C05 (PR #3)
+
+The shared primitives are `archive`, `staging`, `transaction` and `cancel`
+([RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md) §6).
+
+| Change | Location | Deviation from the proposal |
+| --- | --- | --- |
+| Exact checksum parsing: GNU and BSD lines, exact asset name, 64 hex, conflicting entries refused, bare digest only in `<asset>.sha256`; release-wide `SHA256SUMS[.txt]` attached by name | `lifecycle.rs` | — |
+| Reviewed archive pins `nativeInstall.archives` (asset name → SHA-256), separate from the executable pin | `native.rs`, `adapters.rs` | — |
+| Managed store with transactional install, repair, removal and startup recovery. An archive needs an upstream checksum or a reviewed pin. Launcher records live in `managed-records/`. | `managed.rs` | Records are per release (`managed-records/<runtime>/<release>.json`), not per installation ID. Downloads are deleted after use, and repair downloads the exact recorded asset again. |
+| Persistent state of managed installs lives in `runtime-state/<installation-id>/`, outside every generation | `native.rs::prepare_staged` | Added. Without it, a repair would have replaced saves. |
+| `installations.json` and registry schema 3: the registry is the only active-installation authority, with rollback history | `installations.rs`, `registry.rs` | Acceptance is **not** copied to every installation (the proposal said it would be). It goes only to the active installation, or later to the single installation whose executable matches. Otherwise it stays unassigned. Backups have at most one owner. |
+| Explicit, verified relocation; detached records | `installations.rs`, `registry.rs`, `relocate_installation` | Resolves §6.3: an explicit user action. No marker file is written. |
+| Dataset 3 migration with an alpha.3 fixture | `data_migration.rs` | Resolves §6.4: two consecutive datasets (3 here, 4 for mod profiles). |
+| `--validate-descriptor` CLI, fixtures and [RUNTIME-DESCRIPTORS.md](RUNTIME-DESCRIPTORS.md) | `descriptor_check.rs` | Prints findings rather than the full derived contract. A test keeps it in agreement with discovery. |
+| Compatibility catalogue and missing-installation panel | `src/lib/catalogue.ts`, `library.tsx` | — |
+
+Managed installation remains disabled (`LifecyclePolicy::CURRENT`).
+
+### Upstream distribution contracts (investigated 2026-12-12, nothing enabled)
+
+Only public release metadata and one checksum list were read. No runtime
+archive was downloaded.
+
+| Upstream | License | Release assets | Integrity data | Fit for a managed install contract |
+| --- | --- | --- | --- | --- |
+| `larpcity/larp` | GPL-3.0 | `larp-<tag>-<variant>-FULL.zip` and `-UPDATE.zip` per platform/GPU variant | `SHA256SUMS.txt` per release: uppercase hex for every archive, plus per-variant `larp.exe (<variant>)` executable digests | Technically suitable. The exact list shape is covered by a parser test. The published executable digest could cross-check the extracted executable. |
+| `lobomfz/VIctory-xmem` | GPL-3.0 | One rolling `xmemlauncher-latest` tag with a Flatpak bundle | Per-asset `.sha256` | Not suitable. It ships the project's own launcher as a Flatpak, not a runtime archive, and the tag is mutable. It stays import-only. |
+| `gamingwithhomie/larp` | Declared by one bundled descriptor | — | — | Not examined further. The reviewed adapters pin local freeze builds. |
+
+GPL-3.0 permits obtaining and redistributing these runtime binaries. Game
+content is never involved. That does not by itself settle §6.1. What still
+needs a decision by the owner:
+
+- Agreement, or at least no objection, from the upstream to automated
+  third-party installation.
+- Stable asset naming.
+- Reviewed per-release archive pins in a bundled descriptor.
+- One real end-to-end verified install and launch.
+
+Until then `LifecyclePolicy::CURRENT.managed_install` stays `false`.
+
 ## 5. Recommended execution plan
 
 1. **Coordination checkpoint (now).** Agree the shared interfaces in

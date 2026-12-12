@@ -52,6 +52,37 @@ identifier before C03 maps 1:1. After C03 the persisted record, not the
 derivation, is authoritative: relocation keeps the identifier and changes the
 stored root.
 
+**Implemented (C03, `src-tauri/src/installations.rs`, `registry.rs`).**
+
+```rust
+pub struct Installations {                        // installations.json, schema 1
+    pub version: u32,
+    pub records: BTreeMap<InstallationId, InstallationRecord>,
+    pub unassigned: Unassigned,                   // legacy data tied to no single installation
+}
+pub struct InstallationRecord {
+    pub runtime_id: String, pub origin: Origin, pub root: PathBuf, pub created: u64,
+    pub settings: Option<Settings>, pub accepted: Option<Accepted>,
+    pub backups: BTreeSet<String>, pub relocations: Vec<Relocation>,
+}
+impl Registry {
+    pub fn record(&self, id: &InstallationId) -> Option<&InstallationRecord>;
+    pub fn detached(&self) -> Vec<DetachedView>;  // also Setup.detached
+    pub fn relocate(&mut self, detached: &InstallationId, current: &InstallationId)
+        -> Result<bool, String>;                  // true: acceptance kept
+}
+```
+
+- Discovery gives every installation a record; `Runtime::installation_id()`
+  returns the persisted identifier.
+- A copy of a relocated installation that appears at its old root gets a
+  distinct identifier; it never shares data.
+- Managed installations are identified by `runtimes/<runtime>/<release>`,
+  which repairs keep, so a repaired generation keeps its identifier.
+- `InstallationEvents::after_change` is not called yet. The mod side will
+  request it when M06 needs a consumer; relocation keeps the identifier, so
+  mod documents need no change today.
+
 Rules for mod management:
 
 1. Key every mod profile, deployment record and consent by `InstallationId`.
@@ -283,7 +314,12 @@ mods to another installation; removal of an installation with deployed mods
 asks `before_change` first; repair compares only the reviewed file manifest,
 and mod files never live inside the installation.
 
-## 8. Open items
+## 8. Status and open items
+
+- Foundation: `feat/runtime-shared-foundation` at `56bdaff` (adds the
+  case-variant folder collision fix to `1e7f6a8`).
+- Dataset 3 (C02a/C03): PR #3 at `bf5d2fc`. Dataset 4 (M03) is stacked on
+  it in PR #4. Neither side changes `DATA_VERSION` without telling the other.
 
 - **S3** reviewed modded wrapper for CNF v1.2.4-amd (lifecycle/runtime review).
 - **S7** session wiring for `AuthorizedModLaunch` (after S3).

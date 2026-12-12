@@ -733,6 +733,34 @@ mod tests {
     }
 
     #[test]
+    fn the_observed_upstream_checksum_list_shape_is_parsed() {
+        // Shape of larpcity/larp v1.3.1 SHA256SUMS.txt (synthetic digests):
+        // uppercase hex, CRLF, and per-variant executable lines whose names
+        // carry a parenthetical. The archive and the executable digest are
+        // separate entries.
+        let (full, exe) = (A.to_uppercase(), B.to_uppercase());
+        let list = format!(
+            "{exe}  larp.exe (Windows NVIDIA)\r\n{full}  larp-v1.3.1-linux-linux-FULL.zip\r\n{B}  larp-v1.3.1-linux-linux-UPDATE.zip\r\n{exe}  larp.exe (Linux/Proton)\r\n"
+        );
+        assert_eq!(
+            parse_checksums(
+                &list,
+                "larp-v1.3.1-linux-linux-FULL.zip",
+                ChecksumFile::Aggregate
+            ),
+            Ok(Some(A.into()))
+        );
+        assert_eq!(
+            parse_checksums(&list, "larp.exe (Linux/Proton)", ChecksumFile::Aggregate),
+            Ok(Some(B.into()))
+        );
+        assert_eq!(
+            checksum_role("x.zip", "SHA256SUMS.txt"),
+            Some(ChecksumFile::Aggregate)
+        );
+    }
+
+    #[test]
     fn checksum_roles_are_exact() {
         assert_eq!(
             checksum_role("a.zip", "a.zip.sha256"),
