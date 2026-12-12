@@ -282,6 +282,11 @@ impl Registry {
                         continue;
                     }
                     adapter.normalize();
+                    // A managed manifest is as untrusted as a user descriptor:
+                    // the same path and environment rules apply.
+                    if crate::adapters::validate_user_descriptor(&adapter).is_err() {
+                        continue;
+                    }
                     push(Runtime {
                         adapter,
                         root: version.path(),
@@ -585,6 +590,50 @@ mod tests {
         assert_eq!(descriptors.len(), 1);
         assert_eq!(descriptors[0].adapter.id, "valid-user");
         assert_eq!(descriptors[0].trust, Trust::User);
+    }
+
+    #[test]
+    fn managed_manifests_obey_the_user_descriptor_rules() {
+        let temp = tempfile::tempdir().unwrap();
+        let managed = temp.path().join("managed");
+        let write = |id: &str, version: &str, edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value =
+                serde_json::from_str(include_str!("../adapters/cnf-v117-amd.json")).unwrap();
+            value["id"] = id.into();
+            edit(&mut value);
+            let dir = managed.join(id).join(version);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("manifest.json"),
+                serde_json::to_vec(&value).unwrap(),
+            )
+            .unwrap();
+        };
+        write("plain", "1", &|_| {});
+        write("escape", "1", &|value| {
+            value["wrapper"] = "../../outside.sh".into()
+        });
+        write("preload", "1", &|value| {
+            value["fixedEnv"] = serde_json::json!({"LD_PRELOAD": "/tmp/x.so"});
+        });
+        write("absolute", "1", &|value| {
+            value["savePath"] = "/home/user/saves".into()
+        });
+        let registry = Registry::discover(
+            &[],
+            &[],
+            &managed,
+            RegistryState::default(),
+            temp.path().join("registry.json"),
+        );
+        let ids: Vec<_> = registry
+            .installations()
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect();
+        assert_eq!(ids, ["plain"]);
+        let only = &registry.installations()[0];
+        assert_eq!(only.trust, Trust::User);
     }
 
     #[test]

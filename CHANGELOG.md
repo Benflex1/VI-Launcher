@@ -4,6 +4,20 @@ Notable changes to VI Launcher. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 Semantic Versioning once it reaches a public release.
 
+## [Unreleased]
+
+### Security
+
+- The backend now refuses managed runtime download, activation and rollback
+  while managed installation is disabled. Previously only the UI hid these
+  actions.
+- A prepared native installation can no longer launch without the reviewed
+  wrapper, executable pin and acceptance checks.
+- Manifests in the managed runtime store obey the same path and environment
+  rules as user descriptors.
+- Managed-store operations hold the operation lease, so they cannot overlap a
+  session or another runtime operation.
+
 ## [0.5.0-alpha.3] - 2026-12-12
 
 Import, session, save-safety and support hardening. Linux x86_64; import-first

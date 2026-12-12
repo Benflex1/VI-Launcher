@@ -970,6 +970,9 @@ impl Engine {
             acceptance: self.acceptance(adapter),
             watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
             processes: &processes,
+            // Managed installation is disabled, so a prepared native install
+            // never launches; the reviewed wrapper path and its checks apply.
+            native_launch: MANAGED_INSTALL_ENABLED,
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
         let gameplay = matches!(
@@ -2776,11 +2779,13 @@ async fn lifecycle_download(
     asset: lifecycle::ReleaseAsset,
     version: String,
 ) -> Result<lifecycle::InstalledVersion> {
-    let (tools, data, pinned_archive_digest, native_contracts) = {
+    let (tools, data, pinned_archive_digest, native_contracts, lease) = {
         let state = engine(app.inner())?;
         if state.active.is_some() {
             return Err("Stop the running session before installing a runtime".into());
         }
+        // Server-side gate: the webview cannot enable managed installation.
+        managed_gate()?;
         // The webview only names the runtime. The source repository comes from
         // the runtime descriptor and the asset must be one of its release files.
         let repo = state
@@ -2807,9 +2812,19 @@ async fn lifecycle_download(
                     .map(|contract| (runtime.id.clone(), contract))
             })
             .collect();
-        (state.tools.clone(), state.data.clone(), pin, contracts)
+        let lease = state.exclusive()?;
+        (
+            state.tools.clone(),
+            state.data.clone(),
+            pin,
+            contracts,
+            lease,
+        )
     };
     tauri::async_runtime::spawn_blocking(move || {
+        // Sessions and other runtime operations stay excluded until the
+        // installation has finished or failed.
+        let _lease = lease;
         let store = lifecycle::ManagedStore::new(&data);
         let dir = data.join("downloads").join(&id);
         let archive = lifecycle::download_asset(&tools, &asset, &dir)?;
@@ -2864,12 +2879,31 @@ async fn lifecycle_download(
     .map_err(err)?
 }
 
+/// Managed runtime installation stays disabled until an authorized upstream
+/// install contract is verified end to end. Compiled in, so no preference,
+/// descriptor or webview request can turn it on.
+const MANAGED_INSTALL_ENABLED: bool = false;
+const MANAGED_INSTALL_DISABLED: &str = "Managed installation is not available yet. It stays disabled until an authorized upstream install contract has been verified end to end; import an existing installation instead.";
+
+/// Refuses managed download, activation and rollback while managed
+/// installation is disabled. The UI hid these actions, but the backend did
+/// not enforce it.
+fn managed_gate() -> Result<()> {
+    if MANAGED_INSTALL_ENABLED {
+        Ok(())
+    } else {
+        Err(MANAGED_INSTALL_DISABLED.into())
+    }
+}
+
 #[tauri::command]
 fn lifecycle_activate(app: State<'_, App>, id: String, version: String) -> Result<()> {
     let mut state = engine(&app)?;
     if state.active.is_some() {
         return Err("Stop the running session before switching versions".into());
     }
+    managed_gate()?;
+    let _lease = state.exclusive()?;
     let store = lifecycle::ManagedStore::new(&state.data);
     let installed = store.list_versions(&id);
     let target = installed
@@ -2894,6 +2928,8 @@ fn lifecycle_rollback(app: State<'_, App>, id: String) -> Result<Option<String>>
     if state.active.is_some() {
         return Err("Stop the running session before rolling back".into());
     }
+    managed_gate()?;
+    let _lease = state.exclusive()?;
     let path = state.data.join("active-versions.json");
     let mut pointers = lifecycle::ActivePointers::load(&path)?;
     let previous = pointers.rollback(&id);
@@ -2918,6 +2954,9 @@ fn lifecycle_remove(app: State<'_, App>, id: String, version: String) -> Result<
     if state.active.is_some() {
         return Err("Stop the running session before removing a version".into());
     }
+    // Removal only deletes launcher-owned managed versions, so it stays
+    // available for cleanup, but never concurrently with another operation.
+    let _lease = state.exclusive()?;
     let active_version = state
         .registry
         .state()
@@ -3532,6 +3571,12 @@ mod tests {
         );
         assert!(session_notification(&summary("a", LaunchKind::Play, "Completed")).is_none());
         assert!(session_notification(&summary("a", LaunchKind::Play, "Stopped")).is_none());
+    }
+
+    #[test]
+    fn managed_lifecycle_is_refused_while_disabled() {
+        const { assert!(!MANAGED_INSTALL_ENABLED) };
+        assert_eq!(managed_gate().unwrap_err(), MANAGED_INSTALL_DISABLED);
     }
 
     #[test]

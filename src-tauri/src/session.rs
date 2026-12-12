@@ -939,8 +939,12 @@ fn prepared_native_command(
     home: &Path,
     tools: &Tools,
     kind: LaunchKind,
+    permitted: bool,
 ) -> Result<Option<Command>, String> {
-    if !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
+    // The native path does not verify wrapper or executable pins. Until
+    // managed installation is enabled, a ready marker inside a runtime folder
+    // must never bypass the reviewed-wrapper checks.
+    if !permitted || !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
         return Ok(None);
     }
     let Some(contract) = adapter.native_install.as_ref() else {
@@ -1098,6 +1102,9 @@ pub struct LaunchContext<'a> {
     pub watchdog: bool,
     /// Descriptor-provided process names and the roots they may belong to.
     pub processes: &'a ProcessRules,
+    /// A prepared native install may launch. When false, a ready marker is
+    /// ignored and the reviewed wrapper path with its integrity checks applies.
+    pub native_launch: bool,
 }
 
 pub struct Active {
@@ -1149,6 +1156,7 @@ impl Active {
             acceptance,
             watchdog: watchdog_enabled,
             processes,
+            native_launch,
         } = context;
         let mode = adapter.validate(settings)?;
         if kind == LaunchKind::DiagnosticPlay && !adapter.detailed_timing {
@@ -1195,9 +1203,15 @@ impl Active {
                     });
             }
             command
-        } else if let Some(native) =
-            prepared_native_command(adapter, runtime_root, game_directory, home, tools, kind)?
-        {
+        } else if let Some(native) = prepared_native_command(
+            adapter,
+            runtime_root,
+            game_directory,
+            home,
+            tools,
+            kind,
+            native_launch,
+        )? {
             // Clean upstream managed installation: launch through the runtime's
             // own prepared entry point, never the legacy ~/Games wrapper.
             native
@@ -2178,6 +2192,47 @@ mod tests {
             _wrapper: None,
             _locks: idle_locks(app, true, &ProcessRules::default()).unwrap(),
         }
+    }
+
+    #[test]
+    fn a_ready_native_install_is_ignored_unless_the_lifecycle_policy_permits_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("runtime");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("start.sh"), b"#!/bin/bash\nexit 0\n").unwrap();
+        fs::write(root.join("runtime.exe"), b"MZ fixture").unwrap();
+        let contract = crate::native::InstallContract {
+            entry_point: "start.sh".into(),
+            required_files: vec!["runtime.exe".into()],
+            persistent_dirs: vec!["state".into()],
+            save_subpath: Some("state/saves".into()),
+            ..Default::default()
+        };
+        crate::native::finalize_installed(&root, &contract).unwrap();
+        assert!(root.join("install-ready.json").is_file());
+        let mut adapter = crate::adapters::roster(false).remove(0);
+        adapter.native_install = Some(contract);
+        let tools = Tools::default();
+        let command = |permitted, kind| {
+            prepared_native_command(
+                &adapter,
+                &root,
+                temp.path(),
+                temp.path(),
+                &tools,
+                kind,
+                permitted,
+            )
+            .unwrap()
+        };
+        // The current policy never permits it, so the reviewed wrapper path
+        // and its pins decide whether the runtime can launch.
+        const { assert!(!crate::MANAGED_INSTALL_ENABLED) };
+        assert!(command(false, LaunchKind::Play).is_none());
+        assert!(command(false, LaunchKind::DiagnosticPlay).is_none());
+        // The mechanism itself still works once a reviewed contract is admitted.
+        assert!(command(true, LaunchKind::Play).is_some());
+        assert!(command(true, LaunchKind::Record).is_none());
     }
 
     #[test]
