@@ -870,8 +870,11 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
   .live-chip span, .update-chip span { display: none; }
   .topbar { gap: 14px; }
 }
-/* A live session or update chip needs room: the nav drops its icons first. */
-.topbar:has(.live-chip, .update-chip) nav button svg { display: none; }
+/* In a narrow window, a live session or update chip needs room: the nav drops
+   its icons first. Wider windows fit both chips beside the icons. */
+@media (max-width: 959px) {
+  .topbar:has(.live-chip, .update-chip) nav button svg { display: none; }
+}
 @media (max-width: 1199px) {
   .topbar { --nav-pad: clamp(4px, .68vw, 14px); }
 }
