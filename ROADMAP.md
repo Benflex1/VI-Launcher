@@ -57,7 +57,7 @@ visiting advanced settings. Plan: [docs/v0.9-SIMPLIFICATION-PLAN.md](docs/v0.9-S
 | ID | Priority | Deliverable |
 | --- | --- | --- |
 | S01 | P0 | One-screen first run: choose the game folder; runtimes are found, imported and selected automatically with the hardware recommendation applied. |
-| S02 | P0 | Executable confirmation on Play (*Accept & Play*), remembered per executable digest and withdrawable. Closes #12. |
+| S02 | P0 | Trust given once: the safety warning of an install or import, or *Accept & Play* for a changed executable or wrapper, remembered per digest. A relocation is no longer blocked by trusting the moved copy. Closes #12. |
 | S03 | P0 | Mods in three steps: import (with code consent) → enabled in an automatic Default profile → Play. Deployment is prepared automatically; failures are reported, never silently replaced by vanilla. |
 | S04 | P0 | Simple vanilla/modded switch and runtime switch on Play. |
 | S05 | P0 | Seven-page navigation (Play, Graphics, Runtimes, Mods, Saves, Diagnostics, Settings); launcher updates in Settings. Graphics changes save immediately. |
@@ -71,8 +71,13 @@ visiting advanced settings. Plan: [docs/v0.9-SIMPLIFICATION-PLAN.md](docs/v0.9-S
 Gate: the core workflows above work end to end on a real installation and the
 automated suite passes. No silent data loss and no weakened security boundary.
 
-Status: S01–S11 are implemented on the `v0.9` branch and pass the automated
-suite. The end-to-end session on a real installation is still to be done.
+Status: S01–S11 are implemented and pass the automated suite and the
+end-to-end session on a real installation (all ten steps of
+[docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md)). Added during that session:
+user environment variables on the Graphics page, mod profile transfer
+between runtimes, and mods on trusted runtimes that load them themselves
+(LarpCity, VODKA). Prepared for release as `v0.9.0`
+([release notes](docs/RELEASE-NOTES-v0.9.0.md)).
 
 ## 0.10 — Distribution
 

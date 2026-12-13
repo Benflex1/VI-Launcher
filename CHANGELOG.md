@@ -6,10 +6,14 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
-v0.9, the Simplicity & Usability update, in development on the `v0.9`
-branch. Fewer pages, fewer steps and less code, with the same visual
-identity and the same save, consent and sandbox protections. Launcher data
-from `v0.8.0` (dataset 4) is upgraded to dataset 5.
+## [0.9.0] - 2026-12-13
+
+The Simplicity & Usability update. Fewer pages, fewer steps and less code,
+with the same visual identity and the same save, consent and sandbox
+protections. One-click installs of five community runtimes, and mods on
+LarpCity and VODKA as well as CNF v1.2.4-amd. Launcher data from `v0.8.0`
+(dataset 4) and older is upgraded to dataset 5. See the
+[release notes](docs/RELEASE-NOTES-v0.9.0.md).
 
 ### Added
 
