@@ -81,7 +81,6 @@ const DEFAULT_SNAPSHOT_LIMIT: u32 = 10;
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Preferences {
     pub(crate) selected: String,
-    pub(crate) previous: Option<String>,
     /// Settings of each runtime's active installation. Stored with the
     /// installation records; kept here for the frontend.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -1236,8 +1235,7 @@ impl Engine {
             return Ok(());
         }
         let previous = self.prefs.clone();
-        let old = std::mem::replace(&mut self.prefs.selected, id);
-        self.prefs.previous = Some(old);
+        self.prefs.selected = id;
         self.save_preferences(previous)
     }
 
@@ -2261,25 +2259,6 @@ fn select_runtime(app: State<'_, App>, id: String) -> Result<()> {
 }
 
 #[tauri::command]
-fn rollback_runtime(app: State<'_, App>) -> Result<()> {
-    let mut state = engine(&app)?;
-    let _lease = state.exclusive()?;
-    let previous = state
-        .prefs
-        .previous
-        .clone()
-        .ok_or("There is no previous runtime selection")?;
-    let adapter = state.adapter(&previous)?;
-    if let Some(error) = adapter
-        .view(&adapter.root, &state.acceptance(adapter))
-        .launch_issue
-    {
-        return Err(error);
-    }
-    state.select(previous)
-}
-
-#[tauri::command]
 fn save_settings(app: State<'_, App>, id: String, settings: Settings) -> Result<()> {
     engine(&app)?.save_settings(&id, settings)
 }
@@ -3221,7 +3200,6 @@ fn main() -> Result<()> {
             cnf_telemetry_snapshot,
             import_cnf_telemetry,
             select_runtime,
-            rollback_runtime,
             accept_runtime,
             first_run,
             revoke_runtime_acceptance,
@@ -3932,7 +3910,6 @@ mod tests {
         drop(state);
         state = test_engine(home.path(), app, false).unwrap();
         assert_eq!(state.prefs.selected, candidate.id);
-        assert_eq!(state.prefs.previous.as_deref(), Some("cnf-v117-amd"));
         assert_eq!(state.prefs.settings[&candidate.id], candidate.defaults());
         assert!(
             !state.prefs.settings["cnf-v117-amd"]

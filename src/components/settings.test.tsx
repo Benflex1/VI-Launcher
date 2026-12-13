@@ -17,9 +17,9 @@ describe('Settings folders', () => {
     const create = vi.spyOn(api, 'createDirectory').mockImplementation(async path => { created = true; return path })
     const save = vi.spyOn(api, 'saveHostSettings').mockResolvedValue({ runtimeRoots: ['/home/p/Games'], gameDirectory: '/home/p/Games', execution: 'standard' })
     const refresh = vi.fn().mockResolvedValue(undefined)
-    render(<SettingsPage setup={setup} pending={false} run={run} refresh={refresh} />)
+    render(<SettingsPage setup={setup} pending={false} run={run} refresh={refresh} open={vi.fn()} />)
 
-    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save folders' }))
     expect(await screen.findByText(/does not exist yet: \/home\/p\/Games/)).toBeInTheDocument()
     expect(create).not.toHaveBeenCalled()
     expect(save).not.toHaveBeenCalled()
@@ -34,11 +34,24 @@ describe('Settings folders', () => {
     vi.spyOn(api, 'validateDirectory').mockResolvedValue({ valid: false, canCreate: false, reason: 'VI Launcher is not allowed to read that folder.' })
     const save = vi.spyOn(api, 'saveHostSettings')
     const failing = async (action: () => Promise<void>) => { await action().catch(() => undefined) }
-    render(<SettingsPage setup={setup} pending={false} run={failing} refresh={vi.fn()} />)
+    render(<SettingsPage setup={setup} pending={false} run={failing} refresh={vi.fn()} open={vi.fn()} />)
 
-    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Save folders' }))
     await waitFor(() => expect(api.validateDirectory).toHaveBeenCalled())
     expect(save).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: /Create folders/ })).not.toBeInTheDocument()
+  })
+})
+
+describe('Settings as the place for runtimes, updates and diagnostics', () => {
+  it('opens each of them and leaves the execution mode to host.json', async () => {
+    const open = vi.fn()
+    render(<SettingsPage setup={makeSetup()} pending={false} run={run} refresh={vi.fn()} open={open} />)
+    await userEvent.click(screen.getByRole('button', { name: /Manage runtimes/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Updates/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Diagnostics/ }))
+    expect(open.mock.calls).toEqual([['Runtimes'], ['Updates'], ['Diagnostics']])
+    expect(screen.queryByLabelText('Execution mode')).not.toBeInTheDocument()
+    expect(screen.getByText(/set "execution" in host.json/)).toBeInTheDocument()
   })
 })

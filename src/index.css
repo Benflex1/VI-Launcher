@@ -664,6 +664,8 @@ main { position: relative; overflow: auto; }
 .setting-row p, .flat-row p { margin-top: 3px; color: var(--soft-text); font-size: 12.5px; overflow-wrap: anywhere; }
 .setting-row .select-wrap { width: 200px; flex-shrink: 0; }
 .row-value { color: white; font-size: 13px; font-weight: 550; text-align: right; font-variant-numeric: tabular-nums; }
+.back-link { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 10px; padding: 4px 0; color: var(--color-muted); font-size: 13px; font-weight: 600; }
+.back-link:hover { color: white; }
 .advanced > summary { display: flex; justify-content: space-between; align-items: center; padding: 18px 24px; color: white; font-size: 15px; font-weight: 650; list-style: none; }
 .advanced > summary::-webkit-details-marker { display: none; }
 .advanced > summary svg { color: var(--color-muted); transition: transform .3s var(--ease); }

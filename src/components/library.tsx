@@ -6,9 +6,9 @@ import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { LauncherUpdates } from './launcher-updates'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
-export function RuntimesPage({ setup, pending, active, select, rollback, refresh, accept, revoke, installation, importRuntime }: {
+export function RuntimesPage({ setup, pending, active, select, refresh, accept, revoke, installation, importRuntime }: {
   setup: Setup; pending: boolean; active: boolean
-  select: (id: string) => void; rollback: () => void; refresh: () => void
+  select: (id: string) => void; refresh: () => void
   accept: (runtime: Runtime) => void; revoke: (id: string) => void; installation: (id: string, root: string) => void
   importRuntime: (folder: string, descriptor?: string) => void
 }) {
@@ -19,7 +19,6 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
   const [relocation, setRelocation] = useState<{ text: string; error: boolean } | null>(null)
   return <>
     <Header title="Runtimes" description={`Adapter interface v${setup.version}`} actions={<>
-      <Button variant="outline" disabled={pending || active || !setup.prefs.previous} onClick={rollback}><RotateCcw /> Roll back selection</Button>
       <BusyButton variant="outline" busy={pending} onClick={refresh}><RefreshCw /> Rescan</BusyButton>
     </>} />
     <details className="panel advanced">

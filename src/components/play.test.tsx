@@ -125,6 +125,18 @@ describe('Play page session states', () => {
     render(playPage())
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled())
+    // Only the check that needs attention is listed.
+    const checks = screen.getByRole('region', { name: 'Before you play' })
+    expect(checks).toHaveTextContent('GPU memory')
+    expect(checks).not.toHaveTextContent('Game files')
+  })
+
+  it('shows no pre-launch checks while everything is in order', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    render(playPage())
+    await waitFor(() => expect(api.preflight).toHaveBeenCalled())
+    expect(screen.queryByRole('region', { name: 'Before you play' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/memory cap/)).not.toBeInTheDocument()
   })
 })
 

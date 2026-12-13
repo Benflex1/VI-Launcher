@@ -40,6 +40,6 @@ export function catalogue(runtime: Runtime): CatalogueTag[] {
 export function fallbackNotice(setup: Setup, runtimeId: string | undefined): string | null {
   const missing = setup.missingActive.find(item => item.runtimeId === runtimeId)
   return missing
-    ? `The selected installation at ${missing.root} was not found. Play uses ${missing.using} instead. If you moved it, relocate it under Runtimes → Missing installations.`
+    ? `The selected installation at ${missing.root} was not found. Play uses ${missing.using} instead. If you moved it, relocate it under Settings → Runtimes → Missing installations.`
     : null
 }

@@ -4,7 +4,7 @@
 
 - Open **Settings → Runtime folders** and confirm the folder that contains your
   runtime is listed. Existing installations can be imported in place from
-  **Runtimes → Import a runtime folder**.
+  **Settings → Manage runtimes → Import a runtime folder**.
 - A built-in runtime is only offered when its expected layout and integrity pins
   match. A modified or newer build can still be imported as a user runtime, but
   the launcher treats it as unverified until you accept its wrapper digest.

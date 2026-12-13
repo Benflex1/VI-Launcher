@@ -91,7 +91,6 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     devTools: false,
     prefs: {
       selected: selectedRuntime?.id ?? runtime.id,
-      previous: null,
       settings: selectedRuntime ? { [selectedRuntime.id]: settings } : {},
       ...overrides.prefs,
     },

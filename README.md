@@ -60,7 +60,7 @@
 
 1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.8.0) and verify `SHA256SUMS`.
 2. **Obtain a runtime** from its own upstream project and install it as that project instructs.
-3. Finish the first-run setup (it can create your folders and import an installed runtime), or later open **Runtimes → Import a runtime folder** and select the existing folder. Nothing is moved or executed during import.
+3. Finish the first-run setup: choose your game folder and the launcher finds the runtime next to it. You can also open **Settings → Manage runtimes → Import a runtime folder** later. Nothing is moved or executed during import.
 4. Select the runtime, review **Graphics**, and choose **Save**.
 5. Start **Play** and stop the session from the launcher.
 
@@ -96,7 +96,7 @@ No runtime currently declares a verified native install contract, so managed (au
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
 - The v0.7.0 and v0.8.0 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
-- The launcher can tell you that a newer release exists (Updates page) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, managed runtime installation and Windows execution are out of scope for the current milestone.
+- The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, managed runtime installation and Windows execution are out of scope for the current milestone.
 
 See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.8.0.md) for this build.
 

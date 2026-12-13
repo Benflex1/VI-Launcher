@@ -1,4 +1,4 @@
-import { ChevronDown, RotateCcw, Save, SlidersHorizontal, Star } from 'lucide-react'
+import { ChevronDown, RotateCcw, SlidersHorizontal, Star } from 'lucide-react'
 import type { Mode, Option, Runtime, Settings } from '@/lib/api'
 import { Button } from './ui/button'
 import { availablePresets, Empty, Header, resolvePreset, Row, Select } from './shared'
@@ -10,13 +10,12 @@ const modeFields = [
   ['frameGeneration', 'Frame generation', 'Inserts intermediate frames. Diagnostics reports these separately.'],
 ] as const
 
-export function GraphicsPage({ runtime, running, draft, change, save, dirty, pending }: {
+/** Every change is saved right away by `change`. */
+export function GraphicsPage({ runtime, running, draft, change, pending }: {
   runtime?: Runtime
   running: boolean
   draft?: Settings
   change: (settings: Settings) => void
-  save: () => void
-  dirty: boolean
   pending: boolean
 }) {
   if (!runtime || !draft) return <><Header title="Graphics" /><Empty title="No runtime selected" /></>
@@ -56,12 +55,10 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
       : 'Xbox Series S console defaults'
     : runtime.rayTracing
   return <>
-    <Header title="Graphics" description={runtime.name} actions={
-      <Button onClick={save} disabled={!dirty || pending}><Save /> Save settings</Button>
-    } />
+    <Header title="Graphics" description={`${runtime.name} · changes are saved automatically`} />
     <section className="panel padded">
       <div className="section-title"><h2><SlidersHorizontal size={18} /> Graphics preset</h2>
-        <div className="actions">{dirty && <span className="attention">Unsaved changes</span>}
+        <div className="actions">
           {runtime.presets.Recommended && <Button variant="ghost" size="sm" disabled={pending || draft.preset === 'Recommended'}
             onClick={() => change(resolvePreset(runtime, draft, 'Recommended'))}><RotateCcw /> Reset to recommended</Button>}
         </div>
@@ -71,7 +68,7 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
           className={preset === 'Recommended' ? 'recommended-preset' : undefined} aria-pressed={draft.preset === preset}
           onClick={() => change(resolvePreset(runtime, draft, preset))}>{preset === 'Recommended' && <Star size={14} />}{preset}</button>)}
       </div>
-      <p className="panel-note">{running ? 'Restart the game session to apply saved changes.' : draft.preset === 'Recommended' ? (runtime.optIn ? 'Experimental configuration with detailed frame timing.' : 'Frozen CNF configuration for the RX 7900 XTX. Saved changes apply on the next launch.') : 'Save to apply these settings on the next launch. Available choices depend on the current combination.'}</p>
+      <p className="panel-note">{running ? 'Changes apply when the game is started again.' : draft.preset === 'Recommended' ? (runtime.optIn ? 'Experimental configuration with detailed frame timing.' : 'The recommended configuration for this runtime. Changes apply on the next launch.') : 'Changes apply on the next launch. Available choices depend on the current combination.'}</p>
     </section>
     <section className="panel setting-list" aria-label="Display">
       <h2 className="setting-heading">Display and timing</h2>

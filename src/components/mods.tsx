@@ -460,7 +460,7 @@ function Detached({ view, installation, installationId, locked, ask }: {
 }) {
   return <section aria-label="Detached profiles">
     <div className="section-title advanced-title"><h2><Unlink size={18} /> Profiles of missing installations</h2><span>{view.detached.length}</span></div>
-    <p className="panel-note">These installations are no longer found. Their profiles are kept unchanged and never deleted automatically. If the runtime only moved, relocate it under Runtimes and its profiles return. To forget an installation there, delete its profiles here first.</p>
+    <p className="panel-note">These installations are no longer found. Their profiles are kept unchanged and never deleted automatically. If the runtime only moved, relocate it under Settings → Runtimes and its profiles return. To forget an installation there, delete its profiles here first.</p>
     <div className="setting-list">
       {view.detached.map(item => <Row key={item.installationId} title={`${item.runtimeId} · ${item.profiles.join(', ')}`}
         description={`${item.root ? `${item.root} · ` : ''}${item.profiles.length} profile${item.profiles.length === 1 ? '' : 's'} · ${item.enabledMods} enabled mod${item.enabledMods === 1 ? '' : 's'} · ${item.consents} code consent${item.consents === 1 ? '' : 's'} · ${item.installationId}`}>

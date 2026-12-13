@@ -19,7 +19,7 @@ function runtimesPage(overrides: {
     pending={false}
     active={false}
     select={overrides.select ?? vi.fn()}
-    rollback={vi.fn()}
+   
     refresh={vi.fn()}
     accept={overrides.accept ?? vi.fn()}
     revoke={overrides.revoke ?? vi.fn()}
@@ -40,7 +40,7 @@ describe('Runtime import and selection', () => {
   it('selects a runtime installation', async () => {
     const select = vi.fn()
     render(runtimesPage({
-      setup: makeSetup({ runtimes: [runtime, alternateRuntime], prefs: { selected: runtime.id, previous: null, settings: {} } }),
+      setup: makeSetup({ runtimes: [runtime, alternateRuntime], prefs: { selected: runtime.id, settings: {} } }),
       select,
     }))
     await userEvent.click(screen.getByRole('button', { name: 'Select build' }))
@@ -94,7 +94,7 @@ describe('Compatibility catalogue and missing installations', () => {
     const setup = makeSetup({
       detached: [{ installationId: 'cnf-v130-import.00000000000000dd', runtimeId: 'cnf-v130-import', root: '/srv/games/alt', backups: 0, accepted: false }],
     })
-    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()} rollback={vi.fn()}
+    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
       refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
 
     await userEvent.click(screen.getByRole('button', { name: 'Forget' }))
@@ -116,7 +116,7 @@ describe('Compatibility catalogue and missing installations', () => {
       ],
       detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 2, accepted: true }],
     })
-    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()} rollback={vi.fn()}
+    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
       refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
 
     expect(screen.getByText('Missing installations')).toBeInTheDocument()
@@ -141,7 +141,7 @@ describe('Compatibility catalogue and missing installations', () => {
     })
     const after = makeSetup({ installations, detached: [] })
     const page = (setup: typeof before, refresh: () => void) => <RuntimesPage setup={setup} pending={false} active={false}
-      select={vi.fn()} rollback={vi.fn()} refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />
+      select={vi.fn()} refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />
     const view = render(page(before, () => view.rerender(page(after, vi.fn()))))
 
     await userEvent.selectOptions(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')

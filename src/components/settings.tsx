@@ -1,36 +1,22 @@
 import { useEffect, useState } from 'react'
-import { FolderOpen, FolderPlus, HardDrive, Plus, ShieldCheck, X } from 'lucide-react'
+import { Activity, Boxes, ChevronDown, Download, FolderOpen, FolderPlus, HardDrive, Plus, ShieldCheck, X } from 'lucide-react'
 import { api, type Setup } from '@/lib/api'
 import { describeFolder, missingFolders, type FolderNote } from '@/lib/folders'
 import { Button } from './ui/button'
-import { Empty, Header, Notice, PathField, Row, Select, type Run } from './shared'
+import { Empty, Header, Notice, PathField, Row, type Run } from './shared'
 
-type Execution = 'standard' | 'managed' | 'sandboxed'
+/** Where Settings leads: the pages that used to be top-level. */
+export type SettingsTarget = 'Runtimes' | 'Updates' | 'Diagnostics'
 
-const EXECUTION_INFO: Record<Execution, { title: string; detail: string }> = {
-  standard: {
-    title: 'Standard',
-    detail: 'Launch the runtime directly. No Bubblewrap or systemd scope is required. The runtime’s own wrapper still applies its checks and sandbox.',
-  },
-  managed: {
-    title: 'Managed scope',
-    detail: 'Run inside a systemd user scope for reliable process cleanup and memory metrics. Requires systemd. If it cannot start, launch fails — it is never silently downgraded.',
-  },
-  sandboxed: {
-    title: 'Sandboxed',
-    detail: 'Require Bubblewrap isolation in addition to the runtime wrapper. If the sandbox cannot start, launch fails and asks you to fix the dependency or choose another mode.',
-  },
-}
-
-export function SettingsPage({ setup, pending, run, refresh }: {
+export function SettingsPage({ setup, pending, run, refresh, open }: {
   setup: Setup
   pending: boolean
   run: Run
   refresh: () => Promise<void>
+  open: (page: SettingsTarget) => void
 }) {
   const [roots, setRoots] = useState<string[]>(setup.runtimeRoots.length ? setup.runtimeRoots : [''])
   const [gameDir, setGameDir] = useState(setup.gameDirectory)
-  const [execution, setExecution] = useState<Execution>(setup.execution)
   const [watchdog, setWatchdog] = useState(setup.watchdogEnabled)
   const [newRoot, setNewRoot] = useState('')
   const [checks, setChecks] = useState<Record<string, FolderNote>>({})
@@ -41,9 +27,8 @@ export function SettingsPage({ setup, pending, run, refresh }: {
   useEffect(() => {
     setRoots(setup.runtimeRoots.length ? setup.runtimeRoots : [''])
     setGameDir(setup.gameDirectory)
-    setExecution(setup.execution)
     setWatchdog(setup.watchdogEnabled)
-  }, [setup.runtimeRoots, setup.gameDirectory, setup.execution, setup.watchdogEnabled])
+  }, [setup.runtimeRoots, setup.gameDirectory, setup.watchdogEnabled])
 
   const validateRoot = async (path: string) => {
     if (!path.trim()) return
@@ -75,16 +60,46 @@ export function SettingsPage({ setup, pending, run, refresh }: {
     }
     for (const path of absent) await api.createDirectory(path)
     setMissing([])
-    await api.saveHostSettings(cleanRoots, game || null, execution)
+    // The execution mode is kept as configured in host.json.
+    await api.saveHostSettings(cleanRoots, game || null, setup.execution)
     setSaved(true)
     await refresh()
   }, 'Settings saved')
 
   const missingOptional = setup.health.filter(cap => !cap.available)
+  const selected = setup.runtimes.find(runtime => runtime.id === setup.prefs.selected)
 
   return <>
-    <Header title="Settings" description="Folders, execution and host capabilities" />
+    <Header title="Settings" description="Runtimes, folders and launcher updates" />
     {saved && <Notice>Settings saved. They apply to the next session.</Notice>}
+
+    <section className="panel padded" aria-label="Launcher">
+      <div className="setting-list">
+        <Row title="Runtimes" description={`${setup.runtimes.length} runtime${setup.runtimes.length === 1 ? '' : 's'}${selected ? ` · ${selected.name} selected` : ''}. Import, accept, relocate or forget installations.`}>
+          <Button size="sm" variant="outline" onClick={() => open('Runtimes')}><Boxes /> Manage runtimes</Button>
+        </Row>
+        <Row title="Launcher updates" description="Check for a newer VI Launcher and read what changed.">
+          <Button size="sm" variant="outline" onClick={() => open('Updates')}><Download /> Updates</Button>
+        </Row>
+        <Row title="Diagnostics" description="Session telemetry, logs, benchmarks and a report for bug reports.">
+          <Button size="sm" variant="outline" onClick={() => open('Diagnostics')}><Activity /> Diagnostics</Button>
+        </Row>
+      </div>
+    </section>
+
+    <section className="panel padded">
+      <div className="section-title"><h2><HardDrive size={18} /> Game directory</h2></div>
+      <Row title="Game files location" description="The folder that contains your game files. First-run setup fills this in.">
+        <div className="wizard-path-row">
+          <PathField ariaLabel="Game directory" value={gameDir} onChange={setGameDir}
+            disabled={pending} title="Select game directory" />
+          <Button size="sm" variant="outline" disabled={pending} onClick={validateGame}><HardDrive size={14} /> Validate</Button>
+        </div>
+      </Row>
+      {gameNote && <p className="panel-note">{gameNote.message}
+        {gameNote.canCreate && <> <Button size="sm" variant="outline" disabled={pending}
+          onClick={() => create(gameDir.trim(), validateGame)}><FolderPlus size={14} /> Create folder</Button></>}</p>}
+    </section>
 
     <section className="panel padded">
       <div className="section-title"><h2><FolderOpen size={18} /> Runtime folders</h2></div>
@@ -111,44 +126,6 @@ export function SettingsPage({ setup, pending, run, refresh }: {
           </div>
         </Row>
       </div>
-    </section>
-
-    <section className="panel padded">
-      <div className="section-title"><h2><HardDrive size={18} /> Game directory</h2></div>
-      <Row title="Game files location" description="Where game files such as GTA6-Build live. Leave it equal to a runtime folder unless a runtime documents a separate layout.">
-        <div className="wizard-path-row">
-          <PathField ariaLabel="Game directory" value={gameDir} onChange={setGameDir}
-            disabled={pending} title="Select game directory" />
-          <Button size="sm" variant="outline" disabled={pending} onClick={validateGame}><HardDrive size={14} /> Validate</Button>
-        </div>
-      </Row>
-      {gameNote && <p className="panel-note">{gameNote.message}
-        {gameNote.canCreate && <> <Button size="sm" variant="outline" disabled={pending}
-          onClick={() => create(gameDir.trim(), validateGame)}><FolderPlus size={14} /> Create folder</Button></>}</p>}
-    </section>
-
-    <section className="panel padded">
-      <div className="section-title"><h2><ShieldCheck size={18} /> Execution and protection</h2></div>
-      <Row title="Execution mode" description={EXECUTION_INFO[execution].detail}>
-        <Select aria-label="Execution mode" value={execution} disabled={pending}
-          onChange={e => setExecution(e.target.value as Execution)}>
-          <option value="standard">Standard</option>
-          <option value="managed">Managed scope (systemd)</option>
-          <option value="sandboxed">Sandboxed (Bubblewrap)</option>
-        </Select>
-      </Row>
-      <p className="panel-note">Memory watchdogs are automatic for runtimes that define them and only stop launcher-owned sessions after repeated critical readings. Keep-awake and performance profile options are on the Play page.</p>
-      <Row title="Launcher memory watchdog" description="When supported by the selected runtime, the launcher monitors available RAM, GTT and scope memory and can request a graceful stop after repeated critical readings. Turn off to leave all stop authority to the runtime wrapper.">
-        <label className="check" title="Applies from the next session">
-          <input type="checkbox" checked={watchdog} disabled={pending}
-            onChange={event => {
-              const value = event.target.checked
-              setWatchdog(value)
-              void run(async () => { await api.setWatchdog(value); await refresh() }, value ? 'Watchdog enabled' : 'Watchdog disabled')
-            }} />
-          {watchdog ? 'Enabled for supported runtimes' : 'Disabled'}
-        </label>
-      </Row>
       {missing.length > 0 && <Notice>
         {missing.length === 1 ? 'This folder does not exist yet' : 'These folders do not exist yet'}: {missing.join(', ')}.
         VI Launcher can create {missing.length === 1 ? 'it' : 'them'} for you; nothing else is changed.
@@ -156,12 +133,28 @@ export function SettingsPage({ setup, pending, run, refresh }: {
       <div className="actions">
         {missing.length > 0
           ? <Button disabled={pending} onClick={() => save(true)}><FolderPlus /> Create folders and save</Button>
-          : <Button disabled={pending} onClick={() => save()}>Save settings</Button>}
+          : <Button disabled={pending} onClick={() => save()}>Save folders</Button>}
       </div>
     </section>
 
-    <section className="panel padded">
-      <div className="section-title"><h2>Host capabilities</h2><span className="good">{missingOptional.length === 0 ? 'All detected' : `${missingOptional.length} optional missing`}</span></div>
+
+
+    <details className="panel advanced">
+      <summary>Advanced <ChevronDown size={16} /></summary>
+      <div className="setting-list">
+        <Row title="Launcher memory watchdog" description="For runtimes that support it, the launcher watches available RAM, GTT and scope memory and asks for a graceful stop after repeated critical readings. Turn it off to leave all stop authority to the runtime wrapper. Applies from the next session.">
+          <label className="check">
+            <input type="checkbox" checked={watchdog} disabled={pending}
+              onChange={event => {
+                const value = event.target.checked
+                setWatchdog(value)
+                void run(async () => { await api.setWatchdog(value); await refresh() }, value ? 'Watchdog enabled' : 'Watchdog disabled')
+              }} />
+            {watchdog ? 'Enabled for supported runtimes' : 'Disabled'}
+          </label>
+        </Row>
+      </div>
+      <div className="section-title advanced-title"><h2><ShieldCheck size={18} /> Host capabilities</h2><span className="good">{missingOptional.length === 0 ? 'All detected' : `${missingOptional.length} optional missing`}</span></div>
       {setup.mock ? <Empty title="Synthetic mode">Host checks are not used in mock mode.</Empty> :
         <ul className="wizard-list">
           {setup.health.map(cap => <li key={cap.id}>
@@ -169,7 +162,7 @@ export function SettingsPage({ setup, pending, run, refresh }: {
             <span className={cap.available ? 'good' : 'attention'}>{cap.available ? 'Available' : 'Unavailable'} — {cap.detail}{!cap.available && cap.hint ? ` · ${cap.hint}` : ''}</span>
           </li>)}
         </ul>}
-      <p className="panel-note">Missing optional capabilities never block Standard execution. A runtime that specifically requires a feature explains what to install before Play.</p>
-    </section>
+      <p className="panel-note">Missing optional capabilities never block Play. A runtime that requires a feature explains what to install before Play. To require a systemd scope or Bubblewrap for every launch, set "execution" in host.json.</p>
+    </details>
   </>
 }

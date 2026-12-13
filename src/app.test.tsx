@@ -34,11 +34,11 @@ describe('Application shell', () => {
     expect(complete).toHaveBeenCalledOnce()
   })
 
-  it('imports and selects a runtime from the Runtimes page', async () => {
+  it('imports and selects a runtime from Settings › Runtimes', async () => {
     prepare()
     const setup = makeSetup({
       runtimes: [runtime, alternateRuntime],
-      prefs: { selected: runtime.id, previous: null, settings: {} },
+      prefs: { selected: runtime.id, settings: {} },
     })
     const importRuntime = vi.spyOn(api, 'importRuntime').mockResolvedValue(runtime.id)
     const select = vi.spyOn(api, 'select').mockResolvedValue(undefined)
@@ -46,13 +46,19 @@ describe('Application shell', () => {
     render(<App />)
 
     await screen.findByText('Ready to play')
-    await userEvent.click(screen.getByRole('button', { name: 'Runtimes' }))
+    const nav = within(screen.getByRole('navigation', { name: 'Launcher pages' }))
+    expect(nav.getAllByRole('button').map(button => button.textContent)).toEqual(['Play', 'Graphics', 'Mods', 'Saves', 'Settings'])
+    await userEvent.click(nav.getByRole('button', { name: 'Settings' }))
+    await userEvent.click(screen.getByRole('button', { name: /Manage runtimes/ }))
+    expect(nav.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
     await userEvent.type(screen.getByLabelText('Runtime folder'), '/srv/New Runtime')
     await userEvent.click(screen.getByRole('button', { name: 'Import runtime' }))
     expect(importRuntime).toHaveBeenCalledWith('/srv/New Runtime', undefined)
 
     await userEvent.click(screen.getByRole('button', { name: 'Select build' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
+    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Settings' }))
+    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument()
   })
 
   it('opens the Mods page from navigation without affecting play', async () => {
@@ -70,7 +76,7 @@ describe('Application shell', () => {
     expect(state).toHaveBeenCalled()
   })
 
-  it('saves changed graphics settings', async () => {
+  it('saves a graphics change right away', async () => {
     prepare()
     const setup = makeSetup()
     const save = vi.spyOn(api, 'settings').mockResolvedValue(undefined)
@@ -80,7 +86,6 @@ describe('Application shell', () => {
     await screen.findByText('Ready to play')
     await userEvent.click(screen.getByRole('button', { name: 'Graphics' }))
     await userEvent.selectOptions(screen.getByLabelText('Display mode'), 'windowed')
-    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
     await waitFor(() => expect(save).toHaveBeenCalledWith(runtime.id, {
       preset: 'Custom',
       mode: '1440p',

@@ -324,7 +324,7 @@ These are requests, not changes made by this branch.
 
 ## UI (M06, implemented)
 
-`src/components/mods.tsx` is in the navigation (Alt+4) and talks to the mod
+`src/components/mods.tsx` is in the navigation (Alt+3) and talks to the mod
 service over IPC (`src/lib/mods.ts`); there is no mock data. It follows the
 existing page anatomy (`Header`, `panel` sections, `setting-row`, `Notice`,
 `confirm-dialog`) and sections:

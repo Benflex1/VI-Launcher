@@ -1,4 +1,4 @@
-import { Activity, ArrowUpRight, AudioLines, Blocks, Boxes, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert, WifiOff } from 'lucide-react'
+import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type Preflight, type Runtime, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
 import { Button } from './ui/button'
@@ -153,10 +153,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
       </section>
       <section className="panel system-panel" aria-label="System">
         <div className="section-title"><h2><ShieldCheck size={18} /> System</h2><span className={healthy ? 'good' : 'attention'}>{healthy ? 'Ready' : 'Check required'}</span></div>
-        {setup.mock ? <p className="panel-note"><Cpu size={15} /> Synthetic runtime and telemetry</p> : <>
-          <p className="panel-note"><WifiOff size={15} /> Network isolated · read-only game mount</p>
-          <p className="panel-note"><AudioLines size={15} /> 22 GiB memory cap · swap disabled</p>
-        </>}
+        {setup.mock && <p className="panel-note"><Cpu size={15} /> Synthetic runtime and telemetry</p>}
         <div className="session-options" role="group" aria-label="During gameplay">
           <label className="check" title={setup.keepAwakeAvailable ? undefined : 'kde-inhibit or systemd-inhibit is not installed'}>
             <input type="checkbox" checked={setup.keepAwake} disabled={pending || !setup.keepAwakeAvailable}
@@ -210,14 +207,16 @@ function usePreflight(runtime: string | undefined, active: boolean) {
 
 const stateIcon = { Ok: CircleCheck, Warn: TriangleAlert, Fail: CircleX }
 
+/** Shown only when a pre-launch check needs attention, and only those checks. */
 function PreflightPanel({ preflight }: { preflight: Preflight }) {
-  const attention = preflight.checks.filter(check => check.state !== 'Ok').length
+  const attention = preflight.checks.filter(check => check.state !== 'Ok')
+  if (!attention.length) return null
   return <section className="panel preflight" aria-label="Before you play">
     <div className="section-title"><h2>Before you play</h2>
-      <span className={attention ? 'attention' : 'good'}>{attention ? `${attention} to check` : 'All clear'}</span>
+      <span className="attention">{attention.length} to check</span>
     </div>
     <ul>
-      {preflight.checks.map(check => {
+      {attention.map(check => {
         const Icon = stateIcon[check.state]
         return <li key={check.id} className={`preflight-${check.state.toLowerCase()}`}>
           <Icon size={17} aria-label={check.state === 'Ok' ? 'Ready' : check.state === 'Warn' ? 'Warning' : 'Blocking'} />

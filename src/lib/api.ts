@@ -116,7 +116,7 @@ export type Setup = {
   version: number
   mock: boolean
   devTools: boolean
-  prefs: { selected: string; previous: string | null; settings: Record<string, Settings> }
+  prefs: { selected: string; settings: Record<string, Settings> }
   runtimes: Runtime[]
   installations: Installation[]
   detached: DetachedInstallation[]
@@ -353,7 +353,6 @@ export const api = {
   relocateInstallation: (detached: string, current: string) =>
     invoke<boolean>('relocate_installation', { detached, current }),
   importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),
-  rollback: () => invoke<void>('rollback_runtime'),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
   /** `session` defaults to vanilla. A modded session is refused unless the
    * runtime has a verified mod contract and a deployed, consented profile. */

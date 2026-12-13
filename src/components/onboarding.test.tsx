@@ -9,7 +9,7 @@ const run = async (action: () => Promise<void>) => { await action() }
 
 describe('First-time setup', () => {
   it('finds the game and its runtime from one folder and continues to Play', async () => {
-    let setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', previous: null, settings: {} } })
+    let setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })
     const firstRun = vi.spyOn(api, 'firstRun').mockResolvedValue({
       gameDirectory: '/srv/Game Files', gameFilesFound: true, runtime: runtime.id, imported: true,
     })
@@ -33,7 +33,7 @@ describe('First-time setup', () => {
   })
 
   it('offers to choose the runtime folder when none was found', async () => {
-    const setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', previous: null, settings: {} } })
+    const setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })
     vi.spyOn(api, 'firstRun').mockResolvedValue({ gameDirectory: '/srv/Game', gameFilesFound: false, runtime: null, imported: false })
     const importRuntime = vi.spyOn(api, 'importRuntime').mockResolvedValue('cnf-v117-amd')
     render(<OnboardingView setup={setup} run={run} refresh={vi.fn()} onClose={vi.fn()} />)
@@ -48,7 +48,7 @@ describe('First-time setup', () => {
   })
 
   it('shows a refusal as an error and stays usable', async () => {
-    const setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', previous: null, settings: {} } })
+    const setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })
     vi.spyOn(api, 'importRuntime').mockRejectedValue('No supported runtime layout was found. Nothing was changed.')
     render(<OnboardingView setup={setup} run={run} refresh={vi.fn()} onClose={vi.fn()} />)
 

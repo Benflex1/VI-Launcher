@@ -103,7 +103,7 @@ shipped in `v0.5.0-alpha.3` and are included in this release.
   launchers that did not record their source folder are shown as shared, not
   owned by one installation.
 - **0.7:** a moved external installation is not re-attached automatically. Use
-  **Runtimes → Missing installations → Relocate**. Relocation of managed
+  **Settings → Runtimes → Missing installations → Relocate**. Relocation of managed
   installations is not supported.
 - **0.7:** a reviewed runtime declares the folder its pinned wrapper starts
   (`launchRoot`). A second installation of it in another folder, for example

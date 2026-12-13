@@ -543,7 +543,9 @@ fn fold_state(paths: &AppPaths, inspected: &Inspected) -> Result<State, String> 
         .unwrap_or_default();
     if !existing && let Some(mut value) = preferences {
         if let Some(object) = value.as_object_mut() {
-            for retired in ["version", "approved", "settings"] {
+            // `previous` was the selection history behind "Roll back
+            // selection", removed in v0.9.
+            for retired in ["version", "approved", "settings", "previous"] {
                 object.remove(retired);
             }
         }
@@ -1764,6 +1766,8 @@ mod tests {
                 .contains_key("custom-runtime")
         );
         assert!(!state.extra.contains_key("history"));
+        // So is the old runtime selection history.
+        assert!(!state.preferences.extra.contains_key("previous"));
         assert!(!run(&paths).unwrap().migrated);
     }
 
