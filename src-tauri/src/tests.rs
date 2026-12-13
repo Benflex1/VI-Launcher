@@ -2099,6 +2099,36 @@ fn a_relocation_never_lets_backups_cross_into_another_installation() {
     assert_eq!(fs::read(old.join("saves/slot")).unwrap(), b"B");
 }
 
+/// Issue #12: importing a moved copy trusts it, and the original's
+/// identity, settings and backups must still move onto it afterwards.
+#[test]
+fn a_trusted_import_of_a_moved_copy_does_not_block_relocation() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (old, moved) = (home.join("old/Runtime"), home.join("new/Runtime"));
+    write_import_fixture(&old, "moving-runtime", "Moving");
+    fs::create_dir_all(old.join("saves")).unwrap();
+    let mut state = test_engine(home, home.join("data"), false).unwrap();
+    let id = state.import_runtime(&old, None).unwrap();
+    state.trust_runtime(&id).unwrap();
+    let original = state.adapter(&id).unwrap().installation_id();
+    let saves = state.profile(&id).unwrap();
+    storage::backup(&state.data, &saves, &id, "Manual").unwrap();
+
+    fs::create_dir_all(moved.parent().unwrap()).unwrap();
+    fs::rename(&old, &moved).unwrap();
+    state.import_runtime(&moved, None).unwrap();
+    state.trust_runtime(&id).unwrap();
+    let copy = state.adapter(&id).unwrap().installation_id();
+    assert_ne!(original, copy);
+
+    assert!(state.relocate_installation(&original, &copy).unwrap());
+    let runtime = state.adapter(&id).unwrap().clone();
+    assert_eq!(runtime.installation_id(), original);
+    let view = runtime.view(&moved, &state.acceptance(&runtime));
+    assert_eq!(view.launch_issue, None, "the moved copy stays trusted");
+}
+
 #[test]
 fn relocation_reports_whether_the_executable_is_identical() {
     let root = tempfile::tempdir().unwrap();

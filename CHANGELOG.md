@@ -69,6 +69,8 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
 
 ### Fixed
 
+- Trusting a moved copy by importing it no longer blocks moving the
+  original installation's settings and backups onto it (#12).
 - First run imports only a layout that matches a bundled descriptor, never a
   `vi-runtime.json` found beside the game.
 

@@ -301,9 +301,12 @@ impl Installations {
     /// Re-associates a detached record with the installation now found at
     /// another root, keeping the detached record's identifier, settings,
     /// backups and history. `current` is the record discovery created for
-    /// the new root; it must be new (no acceptance, no backups) and is
+    /// the new root; it must have no backups or history of its own and is
     /// removed. Acceptance is kept only if the executable at the new root has
-    /// exactly the accepted digest. Returns whether acceptance was kept.
+    /// exactly the accepted digest. Trust the user gave the new root itself
+    /// (an import confirms the safety warning) is carried over when it names
+    /// the executable there, so trusting a moved copy never blocks the move.
+    /// `acceptance_kept` says whether the installation is still trusted.
     pub fn relocate(
         &mut self,
         detached: &InstallationId,
@@ -329,12 +332,15 @@ impl Installations {
         if old.runtime_id != new.runtime_id {
             return Err("Both folders must contain the same runtime".into());
         }
-        if new.accepted.is_some() || !new.backups.is_empty() || !new.relocations.is_empty() {
+        if !new.backups.is_empty() || !new.relocations.is_empty() {
             return Err(
-                "The new location already has its own acceptance or backups, so it cannot be merged automatically"
+                "The new location already has its own backups, so it cannot be merged automatically"
                     .into(),
             );
         }
+        let trusted_here = new.accepted.clone().filter(|accepted| {
+            executable.is_some_and(|actual| same_digest(actual, &accepted.sha256))
+        });
         let to = new.root.clone();
         self.records.remove(current);
         let record = self.records.get_mut(detached).expect("checked above");
@@ -350,14 +356,14 @@ impl Installations {
             }
             (_, None) => false,
         };
-        if !kept {
-            record.accepted = None;
+        if !kept || record.accepted.is_none() {
+            record.accepted = trusted_here.clone();
         }
         let relocation = Relocation {
             from: record.root.clone(),
             to: to.clone(),
             at: storage::now(),
-            acceptance_kept: kept,
+            acceptance_kept: kept || trusted_here.is_some(),
             executable_identical: identical,
         };
         record.relocations.push(relocation.clone());
@@ -533,6 +539,76 @@ mod tests {
         assert!(!moved.acceptance_kept && !moved.executable_identical);
         assert!(document.records[&ids[0]].accepted.is_none());
         assert!(!document.records[&ids[0]].relocations[0].acceptance_kept);
+    }
+
+    /// Issue #12: importing a moved copy trusts it (the safety warning), and
+    /// that trust must not block moving the original's identity onto it. The
+    /// copy's own trust is carried over for exactly its executable; backups
+    /// at the new location still refuse the merge.
+    #[test]
+    fn trust_given_to_the_new_location_moves_with_it() {
+        let (a, b) = (Path::new("/srv/games/a"), Path::new("/srv/games/b"));
+        let new_exe = "f".repeat(64);
+        for (old_trust, new_trust, expected) in [
+            // Changed executable: the old trust goes, the copy's own stays.
+            (
+                Some("e".repeat(64)),
+                Some(new_exe.clone()),
+                Some(new_exe.clone()),
+            ),
+            // Never trusted before the move: the copy's own trust stays.
+            (None, Some(new_exe.clone()), Some(new_exe.clone())),
+            // Trust given for other bytes than those now there is not carried.
+            (None, Some("0".repeat(64)), None),
+        ] {
+            let mut document = Installations::default();
+            let (ids, _) = document.reconcile(&[found("cnf", a, &|| None)], &[]);
+            let (moved, _) = document.reconcile(&[found("cnf", b, &|| None)], &[]);
+            document.records.get_mut(&ids[0]).unwrap().accepted =
+                old_trust.as_deref().map(accepted);
+            document.records.get_mut(&moved[0]).unwrap().accepted =
+                new_trust.as_deref().map(accepted);
+            let relocation = document
+                .relocate(
+                    &ids[0],
+                    &moved[0],
+                    &BTreeSet::from([moved[0].clone()]),
+                    Some(&new_exe),
+                    None,
+                )
+                .unwrap();
+            let trust = document.records[&ids[0]]
+                .accepted
+                .as_ref()
+                .map(|item| item.sha256.clone());
+            assert_eq!(trust, expected);
+            assert_eq!(
+                relocation.acceptance_kept,
+                old_trust.is_none() || expected.is_some()
+            );
+            assert!(!relocation.executable_identical);
+            assert!(!document.records.contains_key(&moved[0]));
+        }
+
+        let mut document = Installations::default();
+        let (ids, _) = document.reconcile(&[found("cnf", a, &|| None)], &[]);
+        let (moved, _) = document.reconcile(&[found("cnf", b, &|| None)], &[]);
+        document
+            .records
+            .get_mut(&moved[0])
+            .unwrap()
+            .backups
+            .insert("backup".into());
+        let error = document
+            .relocate(
+                &ids[0],
+                &moved[0],
+                &BTreeSet::from([moved[0].clone()]),
+                Some(&new_exe),
+                None,
+            )
+            .unwrap_err();
+        assert!(error.contains("own backups"), "{error}");
     }
 
     #[test]

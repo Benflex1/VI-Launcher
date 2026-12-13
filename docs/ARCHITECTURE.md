@@ -76,8 +76,12 @@ mod interfaces are in [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
   existing records, so an imported folder stays known without changing
   `host.json`.
 - Relocation is an explicit user action. A copy never inherits an identity.
+  Trust the user gave the new folder (by importing it) moves with it when it
+  names the executable there; backups at the new folder refuse the merge.
 - An executable that differs from the reviewed pin is confirmed once on Play
-  and remembered for that digest; a changed wrapper always needs review.
+  and remembered for that digest. A reviewed runtime's changed wrapper is
+  never accepted; a user runtime whose wrapper changed is confirmed again on
+  Play.
 
 **Shared foundation.** Mod management uses these primitives:
 - `archive.rs`: bounded extraction that rejects links and collisions;
