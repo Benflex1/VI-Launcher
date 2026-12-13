@@ -1,6 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Baseline: v0.5.0-alpha.5 (security maintenance, published 12 December 2026; alpha.4 was 12 December 2026; alpha.3 was 12 December 2026; alpha.2 was 10 December 2026; alpha.1 was 9 December 2026). Roadmap updated 12 December 2026.
+Baseline: v0.5.0-alpha.5 (security maintenance, published 12 December 2026; alpha.4 was 12 December 2026; alpha.3 was 12 December 2026; alpha.2 was 10 December 2026; alpha.1 was 9 December 2026). Roadmap updated 13 December 2026.
 
 ## Product goal
 
@@ -81,6 +81,40 @@ Gate: at least one authorized install contract proven end to end before managed 
 ## 0.8 — Mod management
 
 Goal: provide a safe, accessible integrated mod manager for supported runtime layouts. Build on the runtime contracts, version management and data migration work from earlier milestones. Support local, lawfully obtained mods first; do not bundle proprietary assets or promise compatibility with unverified mod formats.
+
+Status (2026-12-13): the v0.8 development milestone is complete on `master`
+at the internal version `0.8.0-dev.6`. It has not been released or tagged.
+Design and evidence are in
+[docs/MOD-MANAGEMENT-DESIGN.md](docs/MOD-MANAGEMENT-DESIGN.md) and
+[docs/RUNTIME-MOD-CONTRACT.md](docs/RUNTIME-MOD-CONTRACT.md).
+
+- M01–M06 are implemented with backend and frontend regression tests:
+  - the local mod library with import and preview;
+  - profiles with consent;
+  - conflict detection;
+  - transactional deployment generations with verify and rollback;
+  - the integrated Mods page.
+- **M07 real-runtime acceptance passed on disposable state** with a harmless
+  test plugin:
+  - cases 0–11 on `0.8.0-dev.4`
+    ([record](docs/v0.8.0-dev.4-m07-acceptance.md));
+  - the protected-inputs regression on `0.8.0-dev.5`
+    ([record](docs/v0.8.0-dev.5-m07-regression.md));
+  - production-mode acceptance on `0.8.0-dev.6`
+    ([record](docs/v0.8.0-dev.6-production-acceptance.md)).
+
+  Production data was byte-identical throughout.
+- **One verified mod-loading contract:** `cnf-v124-amd@3` (CNF v1.2.4-amd),
+  owner-approved on 2026-12-13.
+  - It binds the executable, both wrappers, the protected runtime inputs and
+    the contract revision.
+  - Modded Play is available only while all of them match, and it fails
+    closed otherwise.
+  - Every other runtime is organize-only.
+- **Still open:** independent tester evidence for M07, which E01/E02 collect.
+- **Accepted limitations tracked for v0.9:** #10 (live telemetry in modded
+  sessions), #11 (modded backup restore in the UI), #12 (withdrawing an
+  executable acceptance) and #13 (separate modded shader-cache compilation).
 
 | ID | Priority | Deliverable | Acceptance criteria |
 | --- | --- | --- | --- |
