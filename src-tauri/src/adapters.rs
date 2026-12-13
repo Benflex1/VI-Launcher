@@ -40,7 +40,7 @@ pub struct GameDirArg {
 
 /// Shown for a reviewed runtime whose launch root could not be verified
 /// against its pinned wrapper bytes. Such a runtime never launches.
-pub const UNVERIFIED_LAUNCH_ROOT: &str = "VI Launcher could not verify which installation this runtime's reviewed launch wrapper starts, so it will not launch it. Choose another reviewed runtime under Manage runtimes.";
+pub const UNVERIFIED_LAUNCH_ROOT: &str = "VI Launcher could not verify which installation this runtime's reviewed launch wrapper starts, so it will not launch it. Choose another reviewed runtime on the Runtimes page.";
 
 /// Which installation a runtime's launch wrapper starts. It is part of the
 /// descriptor, so for a reviewed runtime it is reviewed together with the
@@ -827,7 +827,7 @@ impl Adapter {
             None
         } else if hash_mismatch && !accepted {
             Some(if hash.is_none() {
-                "Runtime executable is missing. Restore the runtime folder, or choose another runtime under Manage runtimes.".into()
+                "Runtime executable is missing. Restore the runtime folder, or choose another runtime on the Runtimes page.".into()
             } else {
                 "The executable hash differs from the reviewed build. Accept it once if you trust this file.".into()
             })

@@ -106,6 +106,8 @@ tooling and timestamps; compare the published SHA-256 instead.
    changes on the Graphics page are saved at once.
 4. Play starts a supervised session and backs up the runtime's saves first.
    A build that differs from the reviewed one asks once before it runs.
+   Runtimes you install or import are trusted when you confirm their safety
+   warning, and Play does not ask again.
 
 Data from an earlier launcher installation is offered for import on the same
 screen; the original is never changed.

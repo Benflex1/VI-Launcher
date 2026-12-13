@@ -477,18 +477,15 @@ impl Engine {
                 fs::remove_file(&existing).map_err(err)?;
             }
             let id = engine.import_runtime_locked(&root, None)?;
-            // The accepted digest covers the executable, not the package's
-            // scripts. A new package therefore always asks again on Play,
-            // even when only its scripts changed.
-            if replaced
-                && let Some(runtime) = engine
-                    .registry
-                    .active()
-                    .into_iter()
-                    .find(|runtime| runtime.id == id)
-            {
+            // The user confirmed they trust the project before its first
+            // install and chose to update it since, so the package that is
+            // now in place is trusted as it is: Play does not ask again.
+            // A new package always replaces the earlier trust.
+            if replaced {
+                let runtime = engine.adapter(&id)?.clone();
                 engine.registry.revoke(&runtime)?;
             }
+            engine.trust_runtime(&id)?;
             Ok(id)
         })
     }
@@ -1223,6 +1220,20 @@ impl Engine {
                 .and_then(|accepted| accepted.wrapper_sha256.clone())
         };
         self.registry.accept(&runtime, &exe, wrapper_digest)
+    }
+
+    /// Records that the user trusts the active installation of a user or
+    /// imported runtime as it is now: its executable and wrapper digests.
+    /// Called only after the user confirmed the safety warning of an install
+    /// or import. Reviewed runtimes keep their pins and are left alone.
+    pub(crate) fn trust_runtime(&mut self, id: &str) -> Result<()> {
+        let runtime = self.adapter(id)?.clone();
+        if runtime.trust == Trust::Official {
+            return Ok(());
+        }
+        let exe = adapters::hash_file(&runtime.path(&runtime.binary))
+            .map_err(|error| format!("Cannot read the runtime executable: {error}"))?;
+        self.accept_runtime(id, &exe, true)
     }
 
     /// Validates and persists graphics settings for a runtime.

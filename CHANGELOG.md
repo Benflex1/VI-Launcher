@@ -24,26 +24,33 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
 - A failed action offers a button to the page that fixes it (Mods, Manage
   runtimes or Settings).
 - An accepted executable can be withdrawn in the runtime details (#12).
-- One-click runtime installs in Manage runtimes and first run: VODKA,
+- One-click runtime installs on the Runtimes page and in first run: VODKA,
   LarpCity, larp-amd, MiniXS and VIctory-xmem (through its Xmemlauncher), always
   the newest release. The launcher asks you to make sure a project is safe
   first, verifies the download against the SHA-256 GitHub records, keeps saves
   and the Wine prefix across updates, and imports the result as a
-  user-supplied runtime. Importing a runtime folder you already have stays
-  available.
+  user-supplied runtime that Play starts without a further question.
+  Importing a runtime folder you already have stays available and shows the
+  same warning.
+- Runtime cards say where a runtime came from and whether Play can start it,
+  and link to Graphics, Saves, the runtime folder, the project page and the
+  release notes. Hashes and paths are under Details.
 
 ### Changed
 
-- Six pages: Play, Graphics, Mods, Saves, Diagnostics and Settings. Manage
-  runtimes and Updates open from Settings. Folder settings are saved as soon
-  as a folder is chosen or removed.
+- Seven pages: Play, Graphics, Runtimes, Mods, Saves, Diagnostics and
+  Settings. Updates opens from Settings. Folder settings are saved as soon as
+  a folder is chosen or removed; removing every runtime folder no longer
+  brings back `~/Games`.
 - Installing a mod starts from **Choose archive…** or **Choose folder…**; the
   preview opens at once. Installing is one step: the preview asks for code consent, a Default
   profile is created if needed, and the mod is enabled. Deployment, its
   verification and rollback are no longer user operations; Play rebuilds the
   deployment when the profile changed or verification fails.
-- A build whose executable differs from the reviewed one is confirmed once
-  on Play (**Accept & Play**) and remembered for that digest.
+- Trust is given once: the safety warning of an install or import, or, for
+  a build whose executable differs from the reviewed one or changed after it
+  was trusted, **Accept & Play** on Play. The card's *Accept this build*
+  button is gone.
 - Graphics changes are saved immediately.
 - Preferences, the active installation per runtime and the installation
   records live in one `state.json`, replaced atomically on every change.

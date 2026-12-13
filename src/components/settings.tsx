@@ -1,13 +1,13 @@
 import { useState } from 'react'
-import { Boxes, ChevronDown, Download, FolderOpen, FolderPlus, HardDrive, ShieldCheck, X } from 'lucide-react'
+import { ChevronDown, Download, FolderOpen, FolderPlus, HardDrive, ShieldCheck, X } from 'lucide-react'
 import { api, type Setup } from '@/lib/api'
 import { describeFolder } from '@/lib/folders'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
 import { Empty, Header, Notice, Row, type Run } from './shared'
 
-/** Where Settings leads: the pages that used to be top-level. */
-export type SettingsTarget = 'Runtimes' | 'Updates'
+/** Where Settings leads. */
+export type SettingsTarget = 'Updates'
 
 export function SettingsPage({ setup, pending, run, refresh, open }: {
   setup: Setup
@@ -50,16 +50,12 @@ export function SettingsPage({ setup, pending, run, refresh, open }: {
   const removeRoot = (root: string) => saveFolders(roots.filter(item => item !== root), game, 'Folder removed')
 
   const missingOptional = setup.health.filter(cap => !cap.available)
-  const selected = setup.runtimes.find(runtime => runtime.id === setup.prefs.selected)
 
   return <>
-    <Header title="Settings" description="Runtimes, folders and launcher updates" />
+    <Header title="Settings" description="Folders and launcher updates" />
 
     <section className="panel padded" aria-label="Launcher">
       <div className="setting-list">
-        <Row title="Runtimes" description={`${setup.runtimes.length} runtime${setup.runtimes.length === 1 ? '' : 's'}${selected ? ` · ${selected.name} selected` : ''}`}>
-          <Button size="sm" variant="outline" onClick={() => open('Runtimes')}><Boxes /> Manage runtimes</Button>
-        </Row>
         <Row title="Launcher updates" description="Check for a newer VI Launcher and read what changed.">
           <Button size="sm" variant="outline" onClick={() => open('Updates')}><Download /> Updates</Button>
         </Row>
@@ -73,7 +69,8 @@ export function SettingsPage({ setup, pending, run, refresh, open }: {
         <Row title="Game" description={game || 'Not chosen yet'}>
           <Button size="sm" variant="outline" disabled={pending} onClick={() => void changeGame()}><HardDrive size={14} /> Change…</Button>
         </Row>
-        {roots.map(root => <Row key={root} title="Runtimes" description={root}>
+        {roots.length === 0 && <Row title="Runtime folders" description="None. Runtimes you installed or imported are still found." />}
+        {roots.map(root => <Row key={root} title="Runtime folder" description={root}>
           <Button size="sm" variant="ghost" aria-label={`Remove ${root}`} disabled={pending}
             onClick={() => void removeRoot(root)}><X size={14} /> Remove</Button>
         </Row>)}

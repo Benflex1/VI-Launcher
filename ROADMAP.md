@@ -60,7 +60,7 @@ visiting advanced settings. Plan: [docs/v0.9-SIMPLIFICATION-PLAN.md](docs/v0.9-S
 | S02 | P0 | Executable confirmation on Play (*Accept & Play*), remembered per executable digest and withdrawable. Closes #12. |
 | S03 | P0 | Mods in three steps: import (with code consent) → enabled in an automatic Default profile → Play. Deployment is prepared automatically; failures are reported, never silently replaced by vanilla. |
 | S04 | P0 | Simple vanilla/modded switch and runtime switch on Play. |
-| S05 | P0 | Six-page navigation (Play, Graphics, Mods, Saves, Diagnostics, Settings); runtime management and launcher updates in Settings. Graphics changes save immediately. |
+| S05 | P0 | Seven-page navigation (Play, Graphics, Runtimes, Mods, Saves, Diagnostics, Settings); launcher updates in Settings. Graphics changes save immediately. |
 | S06 | P0 | Remove disabled and obsolete code: managed installation, developer build pipeline, unregistered runtime descriptors, mod candidate contracts, redundant legacy locks. |
 | S07 | P0 | One consolidated state document with automatic migration that preserves existing user data. |
 | S08 | P1 | Restore modded save backups from Saves. Closes #11. |

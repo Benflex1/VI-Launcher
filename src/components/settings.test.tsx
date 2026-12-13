@@ -43,13 +43,13 @@ describe('Settings folders', () => {
   })
 })
 
-describe('Settings as the place for runtimes and updates', () => {
-  it('opens each of them and leaves the execution mode to host.json', async () => {
+describe('Settings as the place for updates', () => {
+  it('opens Updates and leaves the execution mode to host.json', async () => {
     const open = vi.fn()
     render(<SettingsPage setup={makeSetup()} pending={false} run={run} refresh={vi.fn()} open={open} />)
-    await userEvent.click(screen.getByRole('button', { name: /Manage runtimes/ }))
+    expect(screen.queryByRole('button', { name: /Manage runtimes/ })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /Updates/ }))
-    expect(open.mock.calls).toEqual([['Runtimes'], ['Updates']])
+    expect(open.mock.calls).toEqual([['Updates']])
     expect(screen.queryByLabelText('Execution mode')).not.toBeInTheDocument()
     expect(screen.getByText(/set "execution" in host.json/)).toBeInTheDocument()
   })

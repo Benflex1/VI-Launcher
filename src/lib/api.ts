@@ -363,7 +363,10 @@ export const api = {
   forgetMissingInstallation: (id: string) => invoke<void>('forget_missing_installation', { id }),
   relocateInstallation: (detached: string, current: string) =>
     invoke<boolean>('relocate_installation', { detached, current }),
-  importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),
+  /** `trusted`: the user confirmed the safety warning, so Play does not ask again. */
+  importRuntime: (folder: string, descriptor?: string, trusted?: boolean) =>
+    invoke<string>('import_runtime', { folder, descriptor, trusted }),
+  openRuntimeFolder: (id: string) => invoke<void>('open_runtime_folder', { id }),
   runtimeCatalog: () => invoke<CatalogRuntime[]>('runtime_catalog'),
   installProgress: () => invoke<InstallProgress | null>('runtime_install_progress'),
   /** Installs or updates a catalogue runtime to its project's newest release. */

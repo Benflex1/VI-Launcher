@@ -629,6 +629,7 @@ fn main() -> Result<()> {
             commands::runtimes::revoke_runtime_acceptance,
             commands::runtimes::import_runtime,
             commands::runtimes::runtime_catalog,
+            commands::runtimes::open_runtime_folder,
             commands::runtimes::runtime_install_progress,
             commands::runtimes::install_runtime,
             commands::runtimes::select_installation,

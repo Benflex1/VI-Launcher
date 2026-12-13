@@ -2632,17 +2632,18 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
 
     let saves = installed.join("state/data/save.bin");
     fs::write(&saves, b"keep").unwrap();
-    // An update whose executable is unchanged still asks again on Play.
-    let digest = {
-        use sha2::{Digest, Sha256};
-        format!("{:x}", Sha256::digest(b"MZ one"))
+    // The install is trusted at once: Play does not ask.
+    let trusted = |state: &Engine| {
+        state
+            .registry
+            .accepted(&active(state))
+            .map(|accepted| accepted.sha256.clone())
     };
-    state.accept_runtime("minixs", &digest, true).unwrap();
-    assert!(state.registry.accepted(&active(&state)).is_some());
-    let same = release_of("MiniXS.exe", "v1.0.1", b"MZ one");
-    let staged = runtime_install::stage_bytes(&data, minixs, &same, b"MZ one").unwrap();
-    state.install_runtime(minixs, &same, Some(staged)).unwrap();
-    assert!(state.registry.accepted(&active(&state)).is_none());
+    let digest = |bytes: &[u8]| {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(bytes))
+    };
+    assert_eq!(trusted(&state), Some(digest(b"MZ one")));
     let second = release_of("MiniXS.exe", "v1.1.0", b"MZ two");
     let staged = runtime_install::stage_bytes(&data, minixs, &second, b"MZ two").unwrap();
     state

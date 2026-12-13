@@ -1,10 +1,11 @@
-import { Activity, ArrowUpCircle, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
+import { Activity, ArrowUpCircle, Boxes, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Kind, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { PlayPage } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
-import { RuntimesPage, SavesPage, UpdatesPage } from '@/components/library'
+import { SavesPage, UpdatesPage } from '@/components/library'
+import { RuntimesPage } from '@/components/runtimes'
 import { DiagnosticsPage } from '@/components/diagnostics'
 import { SettingsPage, type SettingsTarget } from '@/components/settings'
 import { ModsPage } from '@/components/mods'
@@ -14,19 +15,20 @@ import { duration, Empty, Header, Notice, resolvePreset } from '@/components/sha
 const pages = [
   { title: 'Play', icon: Gamepad2 },
   { title: 'Graphics', icon: SlidersHorizontal },
+  { title: 'Runtimes', icon: Boxes },
   { title: 'Mods', icon: Puzzle },
   { title: 'Saves', icon: HardDrive },
   { title: 'Diagnostics', icon: Activity },
   { title: 'Settings', icon: Settings2 },
 ] as const
-/** Runtimes and Updates open from Settings (and the topbar chips). */
+/** Updates opens from Settings (and the topbar chip). */
 type Page = typeof pages[number]['title'] | SettingsTarget
-const section = (page: Page) => (page === 'Runtimes' || page === 'Updates' ? 'Settings' : page)
+const section = (page: Page) => (page === 'Updates' ? 'Settings' : page)
 /** Backend errors name the place where they are fixed; the toast opens it. */
 const fixes: [RegExp, Page, string][] = [
   [/on the Mods page/, 'Mods', 'Open Mods'],
   [/on the Saves page/, 'Saves', 'Open Saves'],
-  [/under Manage runtimes/, 'Runtimes', 'Manage runtimes'],
+  [/on the Runtimes page/, 'Runtimes', 'Open Runtimes'],
   [/in Settings/, 'Settings', 'Open Settings'],
 ]
 
@@ -254,18 +256,18 @@ export function App() {
         {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={saveGraphics} pending={pending} />}
         {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)} select={chooseRuntime}
           refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
-          accept={build => void run(async () => {
-            if (!build.hash) return
-            await api.accept(build.id, build.hash, true)
-            await refreshSetup()
-          }, 'Build accepted')}
-          revoke={id => void run(async () => { await api.revokeAcceptance(id); await refreshSetup() }, 'Acceptance withdrawn. The next launch asks again.')}
+          revoke={id => void run(async () => { await api.revokeAcceptance(id); await refreshSetup() }, 'No longer trusted. Play asks before it runs this build.')}
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
-          importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')}
+          importRuntime={(folder, descriptor, trusted) => void run(async () => {
+            const id = await api.importRuntime(folder, descriptor, trusted)
+            await api.select(id)
+            await refreshSetup()
+          }, 'Runtime imported and selected')}
           onInstalled={async (outcome, fresh) => {
             if (fresh) await api.select(outcome.id)
             await refreshSetup()
-          }} />}
+          }}
+          open={setPage} />}
         {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
         {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run}
           launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} />}

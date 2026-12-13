@@ -8,15 +8,15 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 ## Product scope
 
-- **Runtime installs: five projects, newest release only.** Manage runtimes
+- **Runtime installs: five projects, newest release only.** The Runtimes page
   installs the newest release of VODKA, LarpCity, larp-amd, MiniXS or
   VIctory-xmem in one click, or imports a runtime folder you already have.
   Accepted limitations:
   - nobody reviews these projects. The download must match the SHA-256 that
     GitHub records for the release file. That proves the file arrived intact,
     not that it is safe; the launcher asks you to make sure first;
-  - an installed runtime is user-supplied: Play asks once to accept its
-    executable, and mods are organize-only on it;
+  - an installed runtime is user-supplied: the safety warning is the only
+    confirmation, and mods are organize-only on it;
   - there is no version choice, rollback or uninstall in the launcher. To
     remove one, delete `~/.local/share/vi-launcher/runtimes/<id>` and
     `~/.config/vi-launcher/runtimes/<id>.json`, then rescan;
@@ -95,7 +95,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
   launchers that did not record their source folder are shown as shared, not
   owned by one installation.
 - **0.7:** a moved external installation is not re-attached automatically. Use
-  **Settings → Manage runtimes → Missing installations → Relocate**.
+  **Runtimes → Missing installations → Relocate**.
 - **0.7:** a reviewed runtime declares the folder its pinned wrapper starts
   (`launchRoot`). A second installation of it in another folder, for example
   a library root on another drive, still shows Play, and Play is then refused

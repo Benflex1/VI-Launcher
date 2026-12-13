@@ -49,7 +49,8 @@ earlier setup is **imported**. Neither can:
   reviewed contracts (see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)).
   No descriptor field enables it.
 - skip **integrity checks**. Without a pinned `wrapperHash` or `binaryHash`,
-  you are asked to accept the executable digest before the first launch.
+  the executable and wrapper digests are trusted when you confirm the safety
+  warning of the import; otherwise Play asks before the first launch.
   Acceptance belongs to that one installation. It is not shared with other
   installations of the same runtime, and it does not survive a changed
   executable.
@@ -137,7 +138,7 @@ include:
 
 ## Installed runtimes
 
-Manage runtimes installs the newest release of five projects (VODKA,
+The Runtimes page installs the newest release of five projects (VODKA,
 LarpCity, larp-amd, MiniXS and VIctory-xmem) into
 `~/.local/share/vi-launcher/runtimes/<id>`:
 
@@ -149,11 +150,12 @@ LarpCity, larp-amd, MiniXS and VIctory-xmem) into
 | `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins and a Console profile option. |
 | `vi-install.json` | The installed tag, file name and SHA-256. |
 
-The descriptor is imported like any other, so Play asks once to accept the
-executable. The accepted digest covers that executable only; the package's
-scripts are covered by the download check. Every install of a new package
-therefore withdraws the acceptance, and Play asks again even when only the
-scripts changed. A later install replaces only a
+The descriptor is imported like any other. Confirming the safety warning
+before the first install, and choosing Update later, records the installed
+executable and wrapper as trusted, so Play starts it without asking. The
+trusted digest covers the executable and wrapper; the package's scripts are
+covered by the download check. Every install replaces the earlier trust with
+the package now in place. A later install replaces only a
 descriptor whose `provenance` says an earlier install wrote it.
 
 The wrappers use the Proton path in `state/proton-path` when that file

@@ -34,7 +34,7 @@ describe('Application shell', () => {
     expect(complete).toHaveBeenCalledOnce()
   })
 
-  it('imports and selects a runtime from Settings › Runtimes', async () => {
+  it('imports and selects a runtime from the Runtimes tab', async () => {
     prepare()
     const setup = makeSetup({
       runtimes: [runtime, alternateRuntime],
@@ -47,18 +47,18 @@ describe('Application shell', () => {
 
     await screen.findByText('Ready to play')
     const nav = within(screen.getByRole('navigation', { name: 'Launcher pages' }))
-    expect(nav.getAllByRole('button').map(button => button.textContent)).toEqual(['Play', 'Graphics', 'Mods', 'Saves', 'Diagnostics', 'Settings'])
-    await userEvent.click(nav.getByRole('button', { name: 'Settings' }))
-    await userEvent.click(screen.getByRole('button', { name: /Manage runtimes/ }))
-    expect(nav.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')
+    expect(nav.getAllByRole('button').map(button => button.textContent)).toEqual(['Play', 'Graphics', 'Runtimes', 'Mods', 'Saves', 'Diagnostics', 'Settings'])
+    await userEvent.click(nav.getByRole('button', { name: 'Runtimes' }))
+    expect(nav.getByRole('button', { name: 'Runtimes' })).toHaveAttribute('aria-current', 'page')
     await userEvent.type(screen.getByLabelText('Runtime folder'), '/srv/New Runtime')
     await userEvent.click(screen.getByRole('button', { name: 'Import runtime' }))
-    expect(importRuntime).toHaveBeenCalledWith('/srv/New Runtime', undefined)
+    expect(importRuntime).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'I trust it, import' }))
+    await waitFor(() => expect(importRuntime).toHaveBeenCalledWith('/srv/New Runtime', undefined, true))
+    await waitFor(() => expect(select).toHaveBeenCalledWith(runtime.id))
 
-    await userEvent.click(screen.getByRole('button', { name: 'Select build' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use this runtime' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
-    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Settings' }))
-    expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument()
   })
 
   it('opens the Mods page from navigation without affecting play', async () => {

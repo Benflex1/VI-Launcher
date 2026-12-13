@@ -4,7 +4,7 @@
 
 - Open **Settings → Folders** and confirm the folder that contains your
   runtime is listed. Existing installations can be imported in place from
-  **Settings → Manage runtimes → Import a runtime folder**.
+  **Runtimes → Use a runtime you already have**.
 - A built-in runtime is only offered when its expected layout and integrity pins
   match. A modified or newer build can still be imported as a user runtime, but
   the launcher treats it as unverified until you accept its wrapper digest.
@@ -43,7 +43,7 @@ Folders are chosen with the file picker, so they always exist.
 - **"supports 64-bit Intel/AMD (x86_64) Linux only."** The launcher runs on other
   systems for inspection but supported runtimes are not expected to launch.
 - **No runtime was detected.** On the first-run screen choose the folder of
-  an installed runtime, or use **Settings → Manage runtimes** later. Import
+  an installed runtime, or use the **Runtimes** tab later. Import
   never executes the folder.
 
 ## A host configuration (`host.json`) error at startup
@@ -126,7 +126,7 @@ folder field.
   runtime wrapper, a held coordination lock or a failed integrity check stop the
   launch.
 - A failed launch names where it is fixed; the message offers a button to
-  that page (Mods, Manage runtimes or Settings).
+  that page (Mods, Runtimes or Settings).
 - If `host.json` sets `"execution": "sandboxed"`, Bubblewrap must be installed
   and permitted. A requested sandbox failure is reported; the launcher never
   retries unsandboxed automatically.

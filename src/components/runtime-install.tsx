@@ -40,7 +40,7 @@ export function InstallRuntimes({ disabled, onInstalled }: {
         error: false,
         text: outcome.unchanged
           ? `${runtime.name} ${outcome.tag} is the newest release and already installed.`
-          : `${runtime.name} ${outcome.tag} is installed${runtime.installed ? '' : ' and selected'}. Press Play; the first launch asks you to accept its executable.`,
+          : `${runtime.name} ${outcome.tag} is installed${runtime.installed ? '' : ' and selected'}. Press Play to start it.`,
       })
     } catch (error) {
       setMessage({ text: String(error), error: true })
@@ -79,23 +79,33 @@ export function InstallRuntimes({ disabled, onInstalled }: {
         </span>
       </div>)}
     </div>
-    {confirming && <div className="install-warning" role="alertdialog" aria-label={`Install ${confirming.name}?`}>
-      <ShieldAlert size={20} aria-hidden />
-      <div>
-        <strong>Make sure {confirming.name} is safe before you install it</strong>
-        <p>
-          {confirming.name} is made by a community project, not by VI Launcher, and nobody reviewed its code for you.
-          It runs with your user's permissions and can read and change your files. Look at{' '}
-          <a href={confirming.url} target="_blank" rel="noreferrer">{confirming.url.replace('https://', '')}</a>{' '}
-          and install it only if you trust the project.
-        </p>
-        <div className="actions">
-          <Button size="sm" onClick={() => void install(confirming)}>I trust it, install</Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
-        </div>
-      </div>
-    </div>}
+    {confirming && <TrustWarning name={confirming.name} url={confirming.url} confirm="I trust it, install"
+      onConfirm={() => void install(confirming)} onCancel={() => setConfirming(null)} />}
   </section>
+}
+
+/**
+ * The one confirmation before a runtime first runs: nobody reviewed it, it
+ * runs with the user's permissions, and the user must make sure it is safe.
+ */
+export function TrustWarning({ name, url, confirm, onConfirm, onCancel }: {
+  name: string; url?: string; confirm: string; onConfirm: () => void; onCancel: () => void
+}) {
+  return <div className="install-warning" role="alertdialog" aria-label={`Trust ${name}?`}>
+    <ShieldAlert size={20} aria-hidden />
+    <div>
+      <strong>Make sure {name} is safe before you use it</strong>
+      <p>
+        Nobody reviewed this runtime for you. It runs with your user's permissions and can read and change your files.
+        {url ? <> Look at <a href={url} target="_blank" rel="noreferrer">{url.replace('https://', '')}</a> and continue</> : ' Continue'} only
+        if you trust where it comes from. Play will not ask again.
+      </p>
+      <div className="actions">
+        <Button size="sm" onClick={onConfirm}>{confirm}</Button>
+        <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
+      </div>
+    </div>
+  </div>
 }
 
 function InstallState({ progress }: { progress: InstallProgress | null }) {

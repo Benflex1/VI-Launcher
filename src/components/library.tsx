@@ -8,110 +8,12 @@ import { InstallRuntimes } from './runtime-install'
 import { pickPath } from '@/lib/picker'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
-export function RuntimesPage({ setup, pending, active, select, refresh, accept, revoke, installation, importRuntime, onInstalled }: {
-  setup: Setup; pending: boolean; active: boolean
-  select: (id: string) => void; refresh: () => void
-  accept: (runtime: Runtime) => void; revoke: (id: string) => void; installation: (id: string, root: string) => void
-  importRuntime: (folder: string, descriptor?: string) => void
-  onInstalled: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
-}) {
-  const [folder, setFolder] = useState('')
-  const [descriptor, setDescriptor] = useState('')
-  // Kept here, not in the panel: a successful relocation usually resolves the
-  // last missing installation, which unmounts the panel on refresh.
-  const [relocation, setRelocation] = useState<{ text: string; error: boolean } | null>(null)
-  const chooseFolder = async () => {
-    const chosen = await pickPath({ kind: 'directory', title: 'Choose a runtime folder' })
-    if (chosen) importRuntime(chosen)
-  }
-  return <>
-    <Header title="Runtimes" description={`Adapter interface v${setup.version}`} actions={<>
-      <BusyButton variant="outline" busy={pending} onClick={refresh}><RefreshCw /> Rescan</BusyButton>
-    </>} />
-    {!setup.mock && <InstallRuntimes disabled={pending || active} onInstalled={onInstalled} />}
-    <section className="panel padded" aria-label="Use a runtime you already have">
-      <div className="setting-list">
-        <Row title="Use a runtime you already have" description="Choose its folder. A folder with a vi-runtime.json descriptor or a supported layout is used in place; nothing in it runs until you press Play.">
-          <Button size="sm" variant="outline" disabled={pending || active} onClick={() => void chooseFolder()}><FolderOpen size={14} /> Choose folder…</Button>
-        </Row>
-      </div>
-      <details className="advanced import-advanced">
-        <summary>Type a path or use a descriptor from another place <ChevronDown size={16} /></summary>
-        <div className="setting-list">
-          <Row title="Runtime folder">
-            <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={setFolder}
-              disabled={pending} title="Select runtime folder" />
-          </Row>
-          <Row title="Descriptor (optional)" description="Defaults to vi-runtime.json inside the folder.">
-            <PathField ariaLabel="Descriptor path" kind="manifest" placeholder="vi-runtime.json" value={descriptor} onChange={setDescriptor}
-              disabled={pending} title="Select runtime descriptor" />
-          </Row>
-          <div className="actions">
-            <Button size="sm" variant="outline" disabled={pending || !folder.trim()}
-              onClick={() => importRuntime(folder.trim(), descriptor.trim() || undefined)}>Import runtime</Button>
-          </div>
-        </div>
-      </details>
-    </section>
-    {!setup.runtimes.length && <Empty title="No installed builds" />}
-    <div className="runtime-list">
-      {setup.runtimes.map(runtime => {
-        const selected = setup.prefs.selected === runtime.id
-        return <article className={`panel runtime-card ${selected ? 'selected' : ''}`} key={runtime.id}>
-          <div className="section-title"><h2><Box size={18} /> {runtime.name}</h2>
-            <Button size="sm" variant={selected ? 'ghost' : 'outline'} disabled={pending || active || selected}
-              onClick={() => select(runtime.id)}>{selected ? <><Check /> Selected</> : 'Select build'}</Button>
-          </div>
-          <p>{runtime.provenance}</p>
-          <ul className="catalogue" aria-label={`${runtime.name} compatibility`}>
-            {catalogue(runtime).map(tag => <li key={tag.id} className={tag.tone} title={tag.detail}>{tag.label}</li>)}
-          </ul>
-          <dl className="facts">
-            <div><dt>Version</dt><dd>{runtime.version}</dd></div>
-            <div><dt>Source</dt><dd>{runtime.trust}</dd></div>
-            <div><dt>Revision</dt><dd>{runtime.revision}</dd></div>
-            <div><dt>Cache compatibility</dt><dd>{runtime.cacheCompatibility} · {runtime.cache}</dd></div>
-            <div><dt>Save profile</dt><dd>{runtime.profile}{runtime.experimental ? ' · Experimental build' : runtime.family === 'Cnf' ? ' · Stable fallback' : ''}</dd></div>
-            {runtime.hash && <div className="fact-full"><dt>Executable SHA-256</dt><dd className="mono">{runtime.hash}</dd></div>}
-            {runtime.expectedHash && runtime.expectedHash !== runtime.hash && <div className="fact-full"><dt>Expected SHA-256</dt><dd className="mono">{runtime.expectedHash}</dd></div>}
-          </dl>
-          {runtime.launchIssue && <Notice error>{runtime.launchIssue}</Notice>}
-          {fallbackNotice(setup, runtime.id) && <Notice>{fallbackNotice(setup, runtime.id)}</Notice>}
-          {runtime.launchIssue && runtime.upstream && <p className="panel-note flow">
-            Get or verify this runtime from its upstream project:{' '}
-            <a href={runtime.upstream} target="_blank" rel="noreferrer">{runtime.upstream}</a>.
-          </p>}
-          {((runtime.hashMismatch && !runtime.accepted) || runtime.wrapperChanged) && <div className="actions">
-            <Button size="sm" variant="outline" disabled={pending || active || !runtime.hash} onClick={() => accept(runtime)}>Accept this build</Button>
-          </div>}
-          {runtime.accepted && <div className="actions">
-            <p className="panel-note"><ShieldCheck size={15} /> You accepted this executable digest for this installation.</p>
-            <Button size="sm" variant="ghost" disabled={pending || active} onClick={() => revoke(runtime.id)}>Withdraw acceptance</Button>
-          </div>}
-          {!runtime.launchIssue && runtime.family !== 'Mock' && <p className="panel-note"><ShieldCheck size={15} /> Wrapper and executable match reviewed hashes</p>}
-          {setup.installations.filter(item => item.runtimeId === runtime.id).length > 1 &&
-            <Row title="Installation" description="Several installations of this runtime were found. The active one is used for launching.">
-              <Select aria-label="Runtime installation" value={setup.installations.find(item => item.runtimeId === runtime.id && item.active)?.root} disabled={pending || active}
-                onChange={event => installation(runtime.id, event.target.value)}>
-                {setup.installations.filter(item => item.runtimeId === runtime.id).map(item =>
-                  <option key={item.root} value={item.root}>{item.version} · {item.root}</option>)}
-              </Select>
-            </Row>}
-        </article>
-      })}
-    </div>
-    {relocation && setup.detached.length === 0 && <Notice error={relocation.error}>{relocation.text}</Notice>}
-    {setup.detached.length > 0 && <DetachedPanel setup={setup} pending={pending || active} refresh={refresh}
-      message={relocation} setMessage={setRelocation} />}
-  </>
-}
-
 /**
  * Installation records whose folder was not found. Their settings, backups
  * and acceptance are kept. If the folder was moved, the user can attach the
  * record to the installation now found elsewhere; the launcher verifies it.
  */
-function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
+export function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
   setup: Setup; pending: boolean; refresh: () => void
   message: { text: string; error: boolean } | null
   setMessage: (message: { text: string; error: boolean } | null) => void
@@ -134,8 +36,8 @@ function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
     try {
       const kept = await api.relocateInstallation(detached, current)
       setMessage({ error: false, text: kept
-        ? 'Installation moved. Its settings, backups and executable acceptance were kept.'
-        : 'Installation moved. Its settings and backups were kept; the executable differs, so accept it again before launching.' })
+        ? 'Installation moved. Its settings, backups and trust were kept.'
+        : 'Installation moved. Its settings and backups were kept; the executable differs, so Play asks before it runs it.' })
       refresh()
     } catch (error) {
       setMessage({ error: true, text: String(error) })
@@ -150,7 +52,7 @@ function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
         const candidates = setup.installations.filter(installation =>
           installation.runtimeId === item.runtimeId)
         return <Row key={item.installationId} title={item.runtimeId}
-          description={`${item.root}${item.backups ? ` · ${item.backups} backup${item.backups === 1 ? '' : 's'}` : ''}${item.accepted ? ' · executable accepted' : ''}`}>
+          description={`${item.root}${item.backups ? ` · ${item.backups} backup${item.backups === 1 ? '' : 's'}` : ''}${item.accepted ? ' · trusted' : ''}`}>
           {forgetting === item.installationId
             ? <div className="actions">
               <span className="row-value">Its settings and executable acceptance are removed. Backups and files are kept.</span>

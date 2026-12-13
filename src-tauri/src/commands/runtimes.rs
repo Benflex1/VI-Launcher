@@ -1,4 +1,4 @@
-//! Commands for Manage runtimes: import, selection, acceptance and installations.
+//! Commands for the Runtimes page: installs, import, selection, trust and installations.
 
 use crate::*;
 
@@ -40,15 +40,42 @@ pub(crate) fn revoke_runtime_acceptance(app: State<'_, App>, id: String) -> Resu
     state.registry.revoke(&runtime)
 }
 
+/// Imports a runtime folder. `trusted` says the user confirmed the safety
+/// warning for it, so Play starts it without asking again.
 #[tauri::command]
 pub(crate) fn import_runtime(
     app: State<'_, App>,
     folder: String,
     descriptor: Option<String>,
+    trusted: Option<bool>,
 ) -> Result<String> {
     let folder = PathBuf::from(folder);
     let descriptor = descriptor.map(PathBuf::from);
-    engine(&app)?.import_runtime(&folder, descriptor.as_deref())
+    let mut state = engine(&app)?;
+    let id = state.import_runtime(&folder, descriptor.as_deref())?;
+    if trusted == Some(true) {
+        state.trust_runtime(&id)?;
+    }
+    Ok(id)
+}
+
+/// Opens a runtime's folder in the file manager.
+#[tauri::command]
+pub(crate) fn open_runtime_folder(app: State<'_, App>, id: String) -> Result<()> {
+    let state = engine(&app)?;
+    let root = state.adapter(&id)?.root.clone();
+    let opener = state
+        .tools
+        .find("xdg-open")
+        .ok_or("No file manager opener (xdg-open) was found.")?;
+    std::process::Command::new(opener)
+        .arg(&root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the folder: {error}"))
 }
 
 #[tauri::command]
