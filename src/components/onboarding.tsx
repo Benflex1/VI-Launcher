@@ -1,11 +1,9 @@
 import { useState } from 'react'
-import { ArrowRight, Check, FolderOpen, FolderPlus, HardDrive, Import, RefreshCw, ShieldCheck } from 'lucide-react'
-import { api, type LegacyReport, type Setup } from '@/lib/api'
-import { describeFolder, missingFolders, type FolderNote } from '@/lib/folders'
+import { Check, Import, Play, Search } from 'lucide-react'
+import { api, type FirstRun, type LegacyReport, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
-import { Empty, Header, Notice, PathField, Row, type Run } from './shared'
-
-type Step = 'welcome' | 'folders' | 'runtimes' | 'ready'
+import { Header, Notice, PathField, Row, type Run } from './shared'
+import { InstallRuntimes } from './runtime-install'
 
 interface Props {
   setup: Setup
@@ -14,34 +12,16 @@ interface Props {
   onClose: () => void
 }
 
-const STEPS: { id: Step; title: string }[] = [
-  { id: 'welcome', title: 'Welcome' },
-  { id: 'folders', title: 'Game directory' },
-  { id: 'runtimes', title: 'Runtime' },
-  { id: 'ready', title: 'Ready' },
-]
-
-/** Integrated first-run view rendered inside the application shell. It is not
- * a modal: it replaces the page area until setup is finished or skipped. */
-export function OnboardingView({ setup, run, refresh, onClose }: Props) {
-  const [step, setStep] = useState<Step>('welcome')
+/** First run on one screen: the user points at their game and VI Launcher
+ * finds the runtime, selects it and applies the recommended graphics. It is
+ * not a modal: it replaces the page area until setup is finished or skipped. */
+export function OnboardingView({ setup, refresh, onClose }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [folder, setFolder] = useState('')
+  const [result, setResult] = useState<FirstRun | null>(null)
   const [report, setReport] = useState<LegacyReport | null>(null)
-  const [roots, setRoots] = useState<string[]>(
-    setup.runtimeRoots.length ? setup.runtimeRoots : [setup.runtimeRoot],
-  )
-  const [gameDir, setGameDir] = useState(setup.gameDirectory)
-  const [newRoot, setNewRoot] = useState('')
-  const [rootCheck, setRootCheck] = useState<Record<string, FolderNote>>({})
-  const [gameCheck, setGameCheck] = useState<FolderNote | null>(null)
-  const [missing, setMissing] = useState<string[]>([])
-  const [importFolder, setImportFolder] = useState('')
-  const [imported, setImported] = useState('')
-
-  const index = STEPS.findIndex(item => item.id === step)
-  const next = () => setStep(STEPS[Math.min(index + 1, STEPS.length - 1)].id)
-  const back = () => setStep(STEPS[Math.max(index - 1, 0)].id)
+  const [runtimeFolder, setRuntimeFolder] = useState('')
 
   const guard = async (work: () => Promise<void>) => {
     setBusy(true)
@@ -57,58 +37,18 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
 
   const importLegacy = () => guard(async () => {
     if (!setup.legacyData) return
-    const result = await api.importLegacy(setup.legacyData)
-    setReport(result)
+    setReport(await api.importLegacy(setup.legacyData))
     await refresh()
   })
 
-  const validateRoot = async (path: string) => {
-    if (!path.trim()) return
-    const result = await api.validateDirectory(path.trim(), 'runtime')
-    setRootCheck(current => ({ ...current, [path]: describeFolder(result, 'Ready') }))
-  }
-
-  const validateGame = async () => {
-    if (!gameDir.trim()) return
-    setGameCheck(describeFolder(await api.validateDirectory(gameDir.trim(), 'game'), 'Game directory looks valid.'))
-  }
-
-  const createFolder = (path: string, after: () => Promise<void>) => guard(async () => {
-    await api.createDirectory(path)
-    await after()
-  })
-
-  /** Checks every folder before saving so a missing one becomes a one-click
-   * "Create folder" instead of a raw failure. */
-  const saveFolders = (createMissing = false) => guard(async () => {
-    const cleanRoots = roots.map(r => r.trim()).filter(Boolean)
-    const game = gameDir.trim()
-    const absent = await missingFolders([
-      ...cleanRoots.map(path => ({ path, kind: 'runtime' as const })),
-      ...(game ? [{ path: game, kind: 'game' as const }] : []),
-    ])
-    if (absent.length && !createMissing) {
-      setMissing(absent)
-      return
-    }
-    for (const path of absent) await api.createDirectory(path)
-    setMissing([])
-    await api.saveHostSettings(cleanRoots, game || null, setup.execution)
+  const findGame = () => guard(async () => {
+    setResult(await api.firstRun(folder.trim()))
     await refresh()
-    next()
   })
 
   const importRuntime = () => guard(async () => {
-    const folder = importFolder.trim()
-    if (!folder) return
-    await api.importRuntime(folder)
-    setImported(folder)
-    setImportFolder('')
-    await refresh()
-  })
-
-  const rescan = () => guard(async () => {
-    await api.rescan()
+    await api.importRuntime(runtimeFolder.trim())
+    setRuntimeFolder('')
     await refresh()
   })
 
@@ -119,133 +59,66 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
   })
 
   const selected = setup.runtimes.find(runtime => runtime.id === setup.prefs.selected)
-  const gpu = setup.gpuName ?? 'Unknown GPU'
-  const availableCaps = setup.health.filter(cap => cap.available).length
-  const missingRequired = setup.health.filter(
-    cap => !cap.available && selected?.requires.includes(cap.id),
-  )
+  const recommendation = setup.recommendation
 
   return (
     <div className="content onboarding-content" key="onboarding">
-      <Header title="Welcome to VI Launcher" description="A short one-time setup. You can skip it and change everything later in Settings."
+      <Header title="Welcome to VI Launcher" description="Show VI Launcher where your game is. It finds a supported runtime and sets everything else up."
         actions={<Button variant="ghost" size="sm" disabled={busy} onClick={finish}>Skip setup</Button>} />
 
-      <ol className="wizard-steps" aria-label="Setup progress">
-        {STEPS.map((item, i) => (
-          <li key={item.id} aria-current={i === index ? 'step' : undefined}
-            className={i < index ? 'done' : i === index ? 'current' : ''}>
-            {i < index ? <Check size={13} /> : i + 1} {item.title}
-          </li>
-        ))}
-      </ol>
-
       {error && <Notice error>{error}</Notice>}
+      {setup.unsupportedHost && <Notice error>{setup.unsupportedHost}</Notice>}
 
-      {step === 'welcome' && <section className="panel padded wizard-body">
-        <p>VI Launcher manages game-compatibility runtimes. It does not install or redistribute the games themselves.</p>
-        {setup.unsupportedHost && <Notice error>{setup.unsupportedHost}</Notice>}
-        {setup.legacyData && !report && <div className="panel padded">
-          <div className="section-title"><h3><Import size={16} /> Existing setup found</h3></div>
-          <p className="panel-note flow">Data from a previous installation was found at <code>{setup.legacyData}</code>. Import settings, saves, backups and history without changing the original.</p>
-          <div className="actions">
-            <Button disabled={busy} onClick={importLegacy}><Import /> Import existing setup</Button>
-            <Button variant="outline" disabled={busy} onClick={next}>Start fresh</Button>
-          </div>
-        </div>}
-        {report && <Notice>Imported {report.backups} backups, {report.traces} session traces and {report.logs} logs. The original folder was not modified.</Notice>}
-        {!setup.legacyData && setup.runtimes.length > 0 && <Notice>Your current runtimes, settings and saves were detected. You can review folders or continue to Play.</Notice>}
-        <div className="actions wizard-footer">
-          <Button variant="ghost" disabled={busy} onClick={finish}>Skip for now</Button>
-          <Button disabled={busy} onClick={next}>Continue <ArrowRight size={15} /></Button>
+      {setup.legacyData && !report && <section className="panel padded">
+        <div className="section-title"><h3><Import size={16} /> Existing setup found</h3></div>
+        <p className="panel-note flow">Data from a previous installation was found at <code>{setup.legacyData}</code>. Import its settings, saves, backups and history without changing the original.</p>
+        <div className="actions">
+          <Button disabled={busy} onClick={importLegacy}><Import /> Import existing setup</Button>
         </div>
       </section>}
+      {report && <Notice>Imported {report.backups} backups, {report.traces} session traces and {report.logs} logs. The original folder was not modified.</Notice>}
 
-      {step === 'folders' && <section className="panel padded wizard-body">
-        <Row title="Game directory" description="Where the game build lives. The runtime's own instructions describe the folder layout it expects; it can be separate from the runtime installation.">
-          <div className="wizard-paths">
-            <div className="wizard-path-row">
-              <PathField ariaLabel="Game directory" value={gameDir} onChange={setGameDir}
-                disabled={busy} title="Select game directory" />
-              <Button size="sm" variant="outline" disabled={busy} onClick={validateGame}><HardDrive size={14} /> Validate</Button>
-            </div>
-            {gameCheck && <p className="panel-note">{gameCheck.message}
-              {gameCheck.canCreate && <> <Button size="sm" variant="outline" disabled={busy}
-                onClick={() => createFolder(gameDir.trim(), validateGame)}><FolderPlus size={14} /> Create folder</Button></>}</p>}
+      <section className="panel padded wizard-body">
+        <Row title="Where is your game?" description="Choose the folder with your game files. VI Launcher looks for a supported runtime in and around it. Nothing there is run or changed.">
+          <div className="wizard-path-row">
+            <PathField ariaLabel="Game folder" placeholder="/path/to/game" value={folder} onChange={setFolder}
+              disabled={busy} title="Select game folder" />
+            <Button disabled={busy || !folder.trim()} onClick={findGame}><Search size={15} /> Find</Button>
           </div>
         </Row>
-        <Row title="Runtime folders" description="Folders that contain runtime installations. Add more than one if builds live in different places.">
-          <div className="wizard-paths">
-            {roots.map((root, i) => <div key={i} className="wizard-path-row">
-              <PathField ariaLabel={`Runtime folder ${i + 1}`} value={root}
-                onChange={value => setRoots(current => current.map((old, j) => j === i ? value : old))}
-                disabled={busy} title="Select runtime folder" />
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => validateRoot(root)}><FolderOpen size={14} /> Check</Button>
-              {roots.length > 1 && <Button size="sm" variant="ghost" aria-label="Remove folder"
-                onClick={() => setRoots(current => current.filter((_, j) => j !== i))}>×</Button>}
-            </div>)}
-            <div className="wizard-path-row">
-              <PathField ariaLabel="Add another runtime folder" placeholder="/path/to/runtimes" value={newRoot}
-                onChange={setNewRoot} disabled={busy} title="Select runtime folder" />
-              <Button size="sm" variant="outline" disabled={busy || !newRoot.trim()}
-                onClick={() => { if (newRoot.trim()) { setRoots(current => [...current, newRoot.trim()]); setNewRoot('') } }}>Add</Button>
-            </div>
-            {Object.entries(rootCheck).map(([path, check]) => <p key={path} className="panel-note" title={path}>{check.message}
-              {check.canCreate && <> <Button size="sm" variant="outline" disabled={busy}
-                onClick={() => createFolder(path.trim(), () => validateRoot(path))}><FolderPlus size={14} /> Create folder</Button></>}</p>)}
-          </div>
-        </Row>
-        {missing.length > 0 && <Notice>
-          {missing.length === 1 ? 'This folder does not exist yet' : 'These folders do not exist yet'}: {missing.join(', ')}.
-          VI Launcher can create {missing.length === 1 ? 'it' : 'them'} for you; nothing else is changed.
-        </Notice>}
-        <div className="actions wizard-footer">
-          <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
-          {missing.length > 0
-            ? <Button disabled={busy} onClick={() => saveFolders(true)}><FolderPlus /> Create folders and save</Button>
-            : <Button disabled={busy} onClick={() => saveFolders()}>Save folders <ArrowRight size={15} /></Button>}
-        </div>
-      </section>}
 
-      {step === 'runtimes' && <section className="panel padded wizard-body">
-        <div className="section-title"><h3>Detected hardware and runtimes</h3></div>
-        <p className="panel-note">{gpu} · {availableCaps} host capabilities available. Missing optional features never block Standard play.</p>
-        {setup.runtimes.length === 0
-          ? <Empty title="No runtimes detected">Choose the folder of a runtime you already installed below, or rescan the folders you saved. VI Launcher does not download or bundle runtimes; get one from its own upstream project first.</Empty>
-          : <ul className="wizard-list">
-              {setup.runtimes.map(runtime => <li key={runtime.id}>
-                <strong>{runtime.name}</strong>
-                <span>{runtime.version} · {runtime.origin} · {runtime.trust}{runtime.launchIssue ? ' · needs attention' : ' · ready'}</span>
-              </li>)}
-            </ul>}
-        <Row title="Add an installed runtime" description="Select the folder of a runtime you already have. It is used in place and nothing in it is executed. Supported layouts are recognised automatically.">
-          <div className="wizard-paths">
-            <div className="wizard-path-row">
-              <PathField ariaLabel="Runtime to import" placeholder="/path/to/runtime" value={importFolder}
-                onChange={setImportFolder} disabled={busy} title="Select runtime folder" />
-              <Button size="sm" variant="outline" disabled={busy || !importFolder.trim()} onClick={importRuntime}>Import runtime</Button>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={rescan}><RefreshCw size={14} /> Rescan</Button>
-            </div>
-            {imported && <p className="panel-note"><Check size={13} /> Imported {imported}.</p>}
-          </div>
-        </Row>
-        {missingRequired.length > 0 && <Notice error>Missing for the selected runtime: {missingRequired.map(cap => `${cap.label} (${cap.detail}${cap.hint ? `. ${cap.hint}` : ''})`).join('; ')}. You can continue; Play will explain what to install.</Notice>}
-        <div className="actions wizard-footer">
-          <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
-          <Button disabled={busy} onClick={next}>Continue <ArrowRight size={15} /></Button>
-        </div>
-      </section>}
+        {(result || selected) && <ul className="wizard-list" aria-label="Setup result">
+          {result && <li><strong>Game</strong><span>{result.gameFilesFound
+            ? result.gameDirectory
+            : `${result.gameDirectory} · the game files a runtime expects were not found here; Play checks again before launching`}</span></li>}
+          <li><strong>Runtime</strong><span>{selected
+            ? `${selected.name}${result?.imported ? ` · found in ${selected.root}` : ''}`
+            : 'Not found'}</span></li>
+          {selected && recommendation.preset && <li><strong>Graphics</strong>
+            <span>{recommendation.preset} · {recommendation.reason}</span></li>}
+        </ul>}
 
-      {step === 'ready' && <section className="panel padded wizard-body">
-        <Empty title="You're ready">
-          {selected ? <>Press <strong>Play</strong> on the Play page. Settings and saves are kept; folders and execution options can change later in Settings.</>
-            : <>Add a runtime from the Runtimes page when you have one installed. Everything else is ready.</>}
-        </Empty>
-        <p className="panel-note"><ShieldCheck size={14} /> Sandboxing stays optional and is off unless you enable it. Memory watchdogs run for runtimes that define them and can be turned off in Settings; diagnostics only run when you request them.</p>
+        {!selected && (result || setup.runtimes.length === 0) &&
+          <Row title="Runtime not found?" description="Choose the folder of a runtime you already have, or install one below.">
+            <div className="wizard-path-row">
+              <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={runtimeFolder}
+                onChange={setRuntimeFolder} disabled={busy} title="Select runtime folder" />
+              <Button variant="outline" disabled={busy || !runtimeFolder.trim()} onClick={importRuntime}>Add runtime</Button>
+            </div>
+          </Row>}
+
+        {!selected && !setup.mock && (result || setup.runtimes.length === 0) &&
+          <InstallRuntimes disabled={busy} onInstalled={async outcome => {
+            await api.select(outcome.id)
+            await refresh()
+          }} />}
+
         <div className="actions wizard-footer">
-          <Button variant="outline" disabled={busy} onClick={back}>Back</Button>
-          <Button disabled={busy} onClick={finish}><Check /> Finish</Button>
+          <Button disabled={busy || !selected} onClick={finish}>
+            {selected ? <><Play fill="currentColor" /> Continue to Play</> : <><Check /> Continue</>}
+          </Button>
         </div>
-      </section>}
+      </section>
     </div>
   )
 }

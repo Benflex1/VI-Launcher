@@ -26,6 +26,11 @@ pub struct HostConfig {
     pub runtime_root: Option<PathBuf>,
     /// Ordered runtime installation roots. Falls back to `runtime_root` or `~/Games`.
     pub runtime_roots: Vec<PathBuf>,
+    /// The user removed every runtime folder in Settings, so `~/Games` is not
+    /// searched either. Written only when set, so older launchers can still
+    /// read the file otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub no_default_root: bool,
     /// Where game files live, when different from the runtime roots.
     pub game_directory: Option<PathBuf>,
     /// Proton/compatibility tool directory override.
@@ -129,6 +134,9 @@ impl HostConfig {
         if let Some(root) = &self.runtime_root {
             return vec![root.clone()];
         }
+        if self.no_default_root {
+            return vec![];
+        }
         vec![home.join("Games")]
     }
 
@@ -168,6 +176,24 @@ impl HostConfig {
         Self::persist(config_path, runtime_roots, game_directory, execution)
     }
 
+    /// Changes only the game directory, keeping every other setting.
+    pub fn set_game_directory(config_path: &Path, game: &Path) -> Result<HostConfig, String> {
+        if !game.is_absolute() || !game.is_dir() {
+            return Err(format!(
+                "{} is not an existing game directory.",
+                game.display()
+            ));
+        }
+        let mut config = HostConfig::load(config_path)?;
+        config.version = HOST_VERSION;
+        config.game_directory = Some(game.to_path_buf());
+        if let Some(parent) = config_path.parent() {
+            crate::storage::private_dir(parent).map_err(|error| error.to_string())?;
+        }
+        crate::storage::write_json(config_path, &config).map_err(|error| error.to_string())?;
+        Ok(config)
+    }
+
     /// Persists overrides without requiring every existing root to be readable
     /// right now. Runtime import uses this so an absent default `~/Games` or a
     /// temporarily unmounted configured root cannot block registering a folder
@@ -185,6 +211,8 @@ impl HostConfig {
             .collect();
         config.version = HOST_VERSION;
         config.runtime_root = None;
+        // Saving an empty list means "no runtime folders", not "the default".
+        config.no_default_root = roots.is_empty();
         config.runtime_roots = roots;
         config.game_directory = game_directory.filter(|game| game.is_absolute());
         config.execution = execution;
@@ -370,14 +398,37 @@ mod tests {
         // Reload from disk and resolve defaults.
         let home = dir.path().join("home");
         let loaded = HostConfig::load(&config_path).unwrap();
-        assert_eq!(loaded.runtime_roots(&home), vec![root]);
+        assert_eq!(loaded.runtime_roots(&home), vec![root.clone()]);
         assert_eq!(loaded.game_directory(&home), game);
         assert_eq!(loaded.execution, ExecutionMode::Sandboxed);
 
-        // Empty roots clear overrides and fall back to ~/Games.
+        // Removing every folder leaves none, not the default ~/Games, and
+        // survives a reload. Adding one again brings back only that one.
         let cleared =
             HostConfig::save(&config_path, vec![], None, ExecutionMode::Standard).unwrap();
-        assert!(cleared.runtime_roots.is_empty());
-        assert_eq!(cleared.runtime_roots(&home), vec![home.join("Games")]);
+        assert!(cleared.runtime_roots(&home).is_empty());
+        assert!(
+            HostConfig::load(&config_path)
+                .unwrap()
+                .runtime_roots(&home)
+                .is_empty()
+        );
+        let again = HostConfig::save(
+            &config_path,
+            vec![root.clone()],
+            None,
+            ExecutionMode::Standard,
+        )
+        .unwrap();
+        assert_eq!(again.runtime_roots(&home), vec![root]);
+        assert!(
+            !fs::read_to_string(&config_path)
+                .unwrap()
+                .contains("noDefaultRoot")
+        );
+        // A file without the field (every earlier launcher) keeps the default.
+        let earlier: HostConfig =
+            serde_json::from_str(r#"{"version":2,"runtimeRoots":[]}"#).unwrap();
+        assert_eq!(earlier.runtime_roots(&home), vec![home.join("Games")]);
     }
 }

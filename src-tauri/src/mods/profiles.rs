@@ -4,14 +4,15 @@
 //!   installations of one runtime keep separate profiles. The key uses the
 //!   shared `<runtime-id>.<hex16>` format of `contract::InstallationId`; this
 //!   branch validates the format locally until the shared foundation lands.
-//! - Vanilla is the absence of a selected profile. It never depends on any
-//!   mod, deployment or consent.
+//! - Whether Play loads mods is the user's Play choice, not part of this
+//!   document. Vanilla never depends on any mod, deployment or consent.
 //! - A profile whose installation is no longer discovered is *detached*: kept
 //!   unchanged, shown, never deleted automatically. It moves to a new
 //!   installation only through [`ModProfiles::relocate`], which the shared
 //!   explicit relocation mechanism will call.
-//! - Each modded profile maps to its own mutable-state slot
-//!   ([`modded_state_slot`]) so a modded session never writes vanilla saves.
+//! - Each modded profile has its own mutable state below
+//!   `<data>/mod-state/<installation>/<profile>`, so a modded session never
+//!   writes vanilla saves.
 //! - Consent grants live per installation ([`ConsentLedger`]).
 //!
 //! Persistence follows DATA-MIGRATION.md: explicit `version`, newer and
@@ -44,12 +45,6 @@ pub fn valid_installation_key(value: &str) -> bool {
     crate::contract::InstallationId::parse(value).is_ok()
 }
 
-/// The mutable-state slot a modded session of this profile uses. Distinct
-/// from vanilla (which has no slot) and from every other profile.
-pub fn modded_state_slot(installation: &str, profile: &str) -> String {
-    format!("{installation}/mods-{profile}")
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProfileMod {
@@ -75,13 +70,32 @@ pub struct Profile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstallationProfiles {
-    /// Selected profile; `None` is vanilla.
+    /// The profile modded Play uses; `None` means the Default profile, or
+    /// the first one when there is no Default (see [`Self::active`]).
     #[serde(default)]
     pub selected: Option<String>,
     #[serde(default)]
     pub profiles: BTreeMap<String, Profile>,
     #[serde(default)]
     pub consent: ConsentLedger,
+}
+
+/// Id and name of the profile created for the first installed mod.
+pub const DEFAULT_PROFILE: (&str, &str) = ("default", "Default");
+
+impl InstallationProfiles {
+    /// The profile modded Play uses.
+    pub fn active(&self) -> Option<&str> {
+        self.selected
+            .as_deref()
+            .filter(|id| self.profiles.contains_key(*id))
+            .or_else(|| {
+                self.profiles
+                    .contains_key(DEFAULT_PROFILE.0)
+                    .then_some(DEFAULT_PROFILE.0)
+            })
+            .or_else(|| self.profiles.keys().next().map(String::as_str))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,15 +117,6 @@ impl Default for ModProfiles {
             extra: BTreeMap::new(),
         }
     }
-}
-
-/// Attached or detached view of one installation's profiles.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InstallationStatus {
-    pub installation: String,
-    pub detached: bool,
-    pub profiles: usize,
 }
 
 fn name_problem(name: &str) -> Option<String> {
@@ -263,18 +268,6 @@ impl ModProfiles {
             .collect()
     }
 
-    /// Attached/detached status against the installations discovered now.
-    pub fn status(&self, discovered: &BTreeSet<String>) -> Vec<InstallationStatus> {
-        self.installations
-            .iter()
-            .map(|(installation, entry)| InstallationStatus {
-                installation: installation.clone(),
-                detached: !discovered.contains(installation),
-                profiles: entry.profiles.len(),
-            })
-            .collect()
-    }
-
     fn entry(&mut self, installation: &str) -> Result<&mut InstallationProfiles, String> {
         if !valid_installation_key(installation) {
             return Err("Invalid installation identifier".into());
@@ -343,8 +336,8 @@ impl ModProfiles {
         Ok(())
     }
 
-    /// Deletes a profile. If it was selected, the installation returns to
-    /// vanilla. Library content is not touched.
+    /// Deletes a profile. If it was selected, modded Play returns to the
+    /// Default profile. Library content is not touched.
     pub fn delete_profile(&mut self, installation: &str, id: &str) -> Result<(), String> {
         let entry = self
             .installations
@@ -360,7 +353,54 @@ impl ModProfiles {
         Ok(())
     }
 
-    /// Selects a profile, or vanilla with `None`.
+    /// Copies a profile's mods, with their enabled state, versions and
+    /// conflict choices, to another installation as a new profile. Only the
+    /// mod list moves: consent stays with the installation it was given for,
+    /// so code mods ask again before they load there, and the profile's saves
+    /// and prepared copy stay behind. Returns the new profile's id.
+    pub fn transfer_profile(
+        &mut self,
+        from: &str,
+        profile: &str,
+        to: &str,
+        now: u64,
+    ) -> Result<String, String> {
+        if from == to {
+            return Err("Choose another installation to transfer the profile to".into());
+        }
+        let source = self
+            .installations
+            .get(from)
+            .and_then(|entry| entry.profiles.get(profile))
+            .ok_or("That mod profile does not exist")?
+            .clone();
+        let entry = self.entry(to)?;
+        if entry.profiles.len() >= MAX_PROFILES {
+            return Err(format!(
+                "The other installation already has {MAX_PROFILES} profiles"
+            ));
+        }
+        let id = (1..=MAX_PROFILES + 1)
+            .map(|n| match n {
+                1 => profile.to_owned(),
+                n => format!("{profile}-{n}"),
+            })
+            .find(|id| domain::valid_id(id) && !entry.profiles.contains_key(id))
+            .ok_or("No free profile id is left on the other installation")?;
+        entry.profiles.insert(
+            id.clone(),
+            Profile {
+                name: source.name,
+                mods: source.mods,
+                resolutions: source.resolutions,
+                created: now,
+                updated: now,
+            },
+        );
+        Ok(id)
+    }
+
+    /// Chooses the profile modded Play uses; `None` returns to Default.
     pub fn select(&mut self, installation: &str, profile: Option<&str>) -> Result<(), String> {
         let entry = self.entry(installation)?;
         if let Some(id) = profile
@@ -593,14 +633,6 @@ mod tests {
         assert!(doc.select(A, Some("missing")).is_err());
         doc.delete_profile(A, "default").unwrap();
         assert_eq!(doc.installations[A].selected, None);
-        assert_ne!(
-            modded_state_slot(A, "default"),
-            modded_state_slot(A, "other")
-        );
-        assert_ne!(
-            modded_state_slot(A, "default"),
-            modded_state_slot(B, "default")
-        );
     }
 
     #[test]
@@ -635,10 +667,6 @@ mod tests {
     fn detached_profiles_are_kept_and_moved_only_by_explicit_relocation() {
         let mut doc = ModProfiles::default();
         doc.create_profile(A, "p", "P", 1).unwrap();
-        let discovered = BTreeSet::from([B.to_owned()]);
-        let status = doc.status(&discovered);
-        assert_eq!(status.len(), 1);
-        assert!(status[0].detached);
         assert!(doc.installations.contains_key(A));
 
         doc.create_profile(B, "q", "Q", 1).unwrap();

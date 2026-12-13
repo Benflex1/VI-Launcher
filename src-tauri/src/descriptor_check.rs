@@ -4,8 +4,9 @@
 //! `vi-runtime.json` with exactly the rules the launcher applies when it
 //! imports or discovers a user descriptor, without touching launcher data,
 //! runtime folders or the network. It also states what a user descriptor can
-//! never do: it is always "user-supplied", it cannot make a runtime reviewed,
-//! qualify it for managed installation or declare mod support.
+//! never do: it is always "user-supplied", it cannot make a runtime reviewed
+//! or qualify it for managed installation. It may declare that its own
+//! wrapper loads mods (`"mods"`), which the user trusts with the runtime.
 
 use crate::adapters::{self, Adapter};
 use serde::Serialize;
@@ -134,18 +135,18 @@ pub fn check_bytes(bytes: &[u8]) -> Report {
     }
     report.push(
         Level::Note,
-        "Imported as user-supplied. A descriptor cannot make a runtime reviewed, or qualify it for managed installation or mod support",
+        "Imported as user-supplied. A descriptor cannot make a runtime reviewed",
     );
-    if let Some(native) = &adapter.native_install {
-        if !native.archives.is_empty() {
-            report.push(
-                Level::Note,
-                "nativeInstall.archives is ignored for user-supplied descriptors: only bundled reviewed descriptors can pin archives",
-            );
-        }
+    if adapter.mods.is_some() {
         report.push(
             Level::Note,
-            "nativeInstall is accepted but has no effect while managed installation is disabled",
+            "Declares its own mod loading: modded Play runs this wrapper with VI_SESSION=modded and launcher-owned saves, Wine prefix and settings folders, which it must use instead of its own",
+        );
+    }
+    if adapter.native_install.is_some() {
+        report.push(
+            Level::Note,
+            "nativeInstall is ignored: VI Launcher does not install runtimes",
         );
     }
     report
@@ -231,12 +232,7 @@ mod tests {
 
         let native = fixture("valid-native.json");
         assert!(native.valid, "{}", native.render());
-        assert!(has(&native, Level::Note, "archives is ignored"));
-        assert!(has(
-            &native,
-            Level::Note,
-            "managed installation is disabled"
-        ));
+        assert!(has(&native, Level::Note, "nativeInstall is ignored"));
 
         let legacy = fixture("valid-schema1.json");
         assert!(legacy.valid, "{}", legacy.render());
@@ -254,11 +250,6 @@ mod tests {
             (
                 "invalid-no-preset.json",
                 "neither a Recommended nor a Balanced",
-            ),
-            ("invalid-archive-digest.json", "invalid archive digest"),
-            (
-                "invalid-authorization.json",
-                "invalid upstream authorization",
             ),
         ] {
             let report = fixture(name);

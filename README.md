@@ -43,14 +43,15 @@
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
 - **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. The only network request the launcher makes by itself is the optional, off-by-default launcher update check, which reads the public release list of this repository and sends no identifiers.
-- **Upstream-aware.** Browse releases from the runtime's original project, verify checksums when published, and keep unverified layouts **Import-only**.
+- **Mods without the bookkeeping.** Install a mod archive in one step; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load on runtimes with a verified mod contract and on trusted runtimes that load mods themselves, such as LarpCity and VODKA.
 
 ## Features
 
 - Runtime discovery across configurable folders, in-place import, automatic recognition of supported reviewed layouts and multiple installations per runtime.
 - Per-runtime graphics presets, advanced options and hardware-aware recommendations.
 - Session history, standalone telemetry/benchmark import and privacy-safe report export.
-- Save backup, restore, migration, retention and disk-usage controls.
+- Save backup, restore (including modded saves), migration, retention and disk-usage controls.
+- A mod library with profiles, conflict and load-order checks and per-version code consent, and a Mods On/Off switch on Play.
 - Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.
 - Portable AppImage, Arch package and deterministic source tarball.
@@ -60,8 +61,8 @@
 
 1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.8.0) and verify `SHA256SUMS`.
 2. **Obtain a runtime** from its own upstream project and install it as that project instructs.
-3. Finish the first-run setup (it can create your folders and import an installed runtime), or later open **Runtimes → Import a runtime folder** and select the existing folder. Nothing is moved or executed during import.
-4. Select the runtime, review **Graphics**, and choose **Save**.
+3. Finish the first-run setup: choose your game folder and the launcher finds the runtime next to it. You can also open the **Runtimes** tab later to install a community runtime in one click or to use a runtime folder you already have. Nothing is moved or executed during import.
+4. Review **Graphics**; changes are saved automatically.
 5. Start **Play** and stop the session from the launcher.
 
 See the [installation guide](docs/INSTALL.md) for dependencies, first-run steps and checksum commands. If something goes wrong, start with [Troubleshooting](docs/TROUBLESHOOTING.md).
@@ -83,22 +84,22 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | **VIctory-xmem** with a matching reviewed descriptor | Discovery/import; reviewed integrity pins are checked before launch |
 | **Supported reviewed layout without a descriptor** | The folder or its installation root is recognised on import; nothing is executed and reviewed pins still apply |
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
-| **Upstream release pages** | Reference and **Import-only** unless the runtime declares a verified native install contract |
 | **VIctory Flatpak layouts** | Import-only |
+| **VODKA, LarpCity, larp-amd, MiniXS, VIctory-xmem** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 GitHub records. User-supplied: make sure you trust the project first |
 
-No runtime currently declares a verified native install contract, so managed (automatic upstream) installation remains unavailable in v0.8.0. A checksum published upstream proves transport integrity, not that a runtime is safe.
+A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.
 
 ## Release status and limitations
 
 - Linux x86_64 only. Windows support is planned but not shipped.
-- Import-first workflow; upstream releases are **Import-only** until a native contract is verified.
+- Runtime installs cover five community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
 - The v0.7.0 and v0.8.0 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
-- The launcher can tell you that a newer release exists (Updates page) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, managed runtime installation and Windows execution are out of scope for the current milestone.
+- The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, runtime version pinning and Windows execution are out of scope for the current milestone.
 
-See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.8.0.md) for this build.
+See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.0.md) for this build.
 
 ## Community and contributing
 
@@ -115,8 +116,8 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 
 - [Installation and first run](docs/INSTALL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Release notes](docs/RELEASE-NOTES-v0.8.0.md)
-- [Alpha testing guide](docs/TESTING-GUIDE.md)
+- [Release notes](docs/RELEASE-NOTES-v0.9.0.md)
+- [Testing guide](docs/TESTING-GUIDE.md)
 - [Compatibility matrix](docs/COMPATIBILITY-MATRIX.md)
 - [Known limitations](docs/KNOWN-LIMITATIONS.md)
 - [Roadmap](ROADMAP.md)

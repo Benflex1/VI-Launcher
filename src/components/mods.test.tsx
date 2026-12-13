@@ -2,7 +2,10 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ModsPage } from './mods'
-import { modsApi, type ModsView, type PreviewView, type ProfileView, type VersionView } from '@/lib/mods'
+import { modsApi, type Installed, type ModsView, type PreviewView, type ProfileView, type VersionView } from '@/lib/mods'
+import { pickPath } from '@/lib/picker'
+
+vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
 
 const INSTALLATION = 'cnf-v124-amd.037de6c51b5e8012'
 const OVERLAY = 'a'.repeat(64)
@@ -34,14 +37,14 @@ const profile = (overrides: Partial<ProfileView> = {}): ProfileView => ({
   ...overrides,
 })
 
-function makeView(overrides: Partial<ModsView> = {}, supported = false, verification: 'verified' | 'candidate' = 'verified'): ModsView {
+function makeView(overrides: Partial<ModsView> = {}, supported = false): ModsView {
   return {
     problem: null,
     installations: [{
       installationId: INSTALLATION, runtimeId: 'cnf-v124-amd', name: 'CNF v1.2.4', version: '1.2.4-amd', root: '/srv/synthetic/cnf',
       active: true, supported, profiles: 1,
       availability: supported
-        ? { state: 'available', contract: { adapterId: 'cnf-v124-amd', release: '1.2.4-amd', asiHosts: [], requiresConsent: true }, verification }
+        ? { state: 'available', contract: { adapterId: 'cnf-v124-amd', release: '1.2.4-amd', asiHosts: [], requiresConsent: true } }
         : { state: 'loaderDisabled', reason: 'This build can load .dll/.asi mods, but its reviewed launch wrapper disables them (LARP_NO_MODS=1).' },
     }],
     detached: [],
@@ -72,50 +75,34 @@ function renderPage(view: ModsView, props: { running?: boolean } = {}) {
 
 beforeEach(() => { vi.restoreAllMocks() })
 
+const installed = (overrides: Partial<Installed> = {}): Installed => ({ name: 'my-overlay', profile: 'Default', enabled: true, issues: [], ...overrides })
+
 describe('Mods page on an unsupported installation', () => {
-  it('explains clearly what is and is not possible', async () => {
+  it('says once why mods do not load and that Play starts without them', async () => {
     renderPage(makeView())
-    expect(await screen.findByText('Mods are switched off for this runtime')).toBeInTheDocument()
-    expect(screen.getAllByText(/LARP_NO_MODS=1/).length).toBeGreaterThan(0)
-    const can = screen.getByRole('list', { name: 'What you can do' })
-    expect(within(can).getByText(/Mods are never deployed or loaded/)).toBeInTheDocument()
-    expect(within(can).getByText('Vanilla play is unaffected')).toBeInTheDocument()
-    // Nothing but vanilla exists, so there is no session choice to show;
-    // deployment is disabled with its reason, which is stated once.
-    expect(screen.queryByRole('group', { name: 'Session type' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
-    expect(screen.getByText('Needs a reviewed and verified mod contract for this runtime.')).toBeInTheDocument()
+    expect(await screen.findByText(/Mods are switched off for this runtime/)).toBeInTheDocument()
     expect(screen.getAllByText(/LARP_NO_MODS=1/)).toHaveLength(1)
-    expect(screen.getAllByText('Organize only').length).toBeGreaterThan(0)
-    // Nothing claims that this runtime loads the mods.
-    expect(screen.getByText(/This runtime does not load these mods/)).toBeInTheDocument()
-    expect(screen.queryByText(/The runtime loads plugins/)).not.toBeInTheDocument()
-    expect(screen.queryByText('Blocks deployment')).not.toBeInTheDocument()
+    expect(screen.getByText(/Play starts without them/)).toBeInTheDocument()
+    const mods = screen.getByRole('region', { name: 'Your mods' })
+    expect(within(mods).getByText('Organize only')).toBeInTheDocument()
+    // Deployment is automatic; there is nothing to deploy, verify or roll back.
+    for (const name of ['Deploy', 'Roll back', 'Remove deployment']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+    }
+    expect(screen.getByLabelText('Mod profile')).toBeDisabled()
   })
 
-  it('offers a way back to vanilla if a profile is still selected', async () => {
-    const view = makeView()
-    renderPage({ ...view, profiles: { ...view.profiles!, selected: 'default' } })
-    const session = await screen.findByRole('group', { name: 'Session type' })
-    const buttons = within(session).getAllByRole('button')
-    expect(buttons.map(button => button.textContent)).toEqual(['Vanilla'])
-    expect(buttons[0]).toHaveAttribute('aria-pressed', 'false')
-  })
-
-  it('still shows conflicts, compatibility and the effective load order', async () => {
+  it('lists what needs attention and the load order', async () => {
     renderPage(makeView())
-    await screen.findByText('Effective load order')
-    expect(screen.getByText(/shared\/config.ini is supplied by HUD and Overlay/)).toBeInTheDocument()
-    expect(screen.getByText(/This installation cannot load mods/)).toBeInTheDocument()
-    expect(screen.getByText('1. hud.dll')).toBeInTheDocument()
-    expect(screen.getByText('2. overlay.asi')).toBeInTheDocument()
-    expect(screen.getByText(/Declared for this release/)).toBeInTheDocument()
-    const conflicts = screen.getByRole('region', { name: 'Conflicts and compatibility' })
-    expect(within(conflicts).getByText('Organize only')).toBeInTheDocument()
-    expect(within(conflicts).queryByText('Ready')).not.toBeInTheDocument()
+    const attention = await screen.findByRole('region', { name: 'Needs attention' })
+    expect(within(attention).getByText(/shared\/config.ini is supplied by HUD and Overlay/)).toBeInTheDocument()
+    expect(within(attention).queryByText(/This installation cannot load mods/)).not.toBeInTheDocument()
+    expect(screen.getByText('1. hud.dll · 2. overlay.asi')).toBeInTheDocument()
+    // Only unusual compatibility declarations are mentioned.
+    expect(screen.queryByText(/Declared for this release/)).not.toBeInTheDocument()
   })
 
-  it('lets the user organize profiles', async () => {
+  it('lets the user enable, resolve, organize profiles and remove mods', async () => {
     renderPage(makeView())
     const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
     await userEvent.click(await screen.findByLabelText('Enable HUD'))
@@ -125,7 +112,7 @@ describe('Mods page on an unsupported installation', () => {
     await userEvent.type(screen.getByLabelText('New profile name'), 'Night Run')
     await userEvent.click(screen.getByRole('button', { name: /Create/ }))
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'createProfile', profile: 'night-run', name: 'Night Run' })
-    await userEvent.click(screen.getByRole('button', { name: 'Remove HUD from profile' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Remove HUD' }))
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'removeMod', profile: 'default', modId: 'hud' })
   })
 
@@ -133,30 +120,61 @@ describe('Mods page on an unsupported installation', () => {
     renderPage(makeView(), { running: true })
     expect(await screen.findByText(/A session is running/)).toBeInTheDocument()
     expect(screen.getByLabelText('Enable HUD')).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Choose archive/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Choose folder/ })).toBeDisabled()
   })
 })
 
-describe('Import', () => {
-  it('previews a folder before importing it under the chosen id', async () => {
-    const state = renderPage(makeView())
+describe('Install', () => {
+  const previewFolder = async () => {
     const previewCall = vi.spyOn(modsApi, 'preview').mockResolvedValue(preview)
-    const importCall = vi.spyOn(modsApi, 'import').mockResolvedValue({ id: 'my-overlay', digest: preview.digest, name: 'my-overlay' })
-    await userEvent.type(await screen.findByLabelText('Mod folder'), '/srv/mods/Example Overlay')
-    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(previewCall).toHaveBeenCalledWith('/srv/mods/Example Overlay', 'folder')
-    const panel = await screen.findByRole('region', { name: 'Import preview' })
+    vi.mocked(pickPath).mockResolvedValue('/srv/mods/Example Overlay')
+    await userEvent.click(await screen.findByRole('button', { name: /Choose folder/ }))
+    await waitFor(() => expect(previewCall).toHaveBeenCalledWith('/srv/mods/Example Overlay', 'folder'))
+    expect(pickPath).toHaveBeenCalledWith(expect.objectContaining({ kind: 'directory' }))
+    return screen.findByRole('region', { name: 'Import preview' })
+  }
+
+  it('installs a previewed folder and allows its code only when ticked', async () => {
+    const state = renderPage(makeView({}, true))
+    const install = vi.spyOn(modsApi, 'install').mockResolvedValue(installed())
+    const panel = await previewFolder()
     expect(within(panel).getByText('overlay.asi')).toBeInTheDocument()
     expect(within(panel).getByText(/Plugin \(runs code\)/)).toBeInTheDocument()
-    expect(within(panel).getByText(/Nothing is run/)).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Install' })).toBeDisabled()
     const id = within(panel).getByLabelText('Mod id')
     await userEvent.clear(id)
     await userEvent.type(id, 'my-overlay')
-    await userEvent.click(within(panel).getByRole('button', { name: 'Import to library' }))
-    expect(importCall).toHaveBeenCalledWith('/srv/mods/Example Overlay', 'folder', preview.digest, 'my-overlay')
+    await userEvent.click(within(panel).getByRole('checkbox'))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Install' }))
+    expect(install).toHaveBeenCalledWith({
+      path: '/srv/mods/Example Overlay', kind: 'folder', digest: preview.digest, id: 'my-overlay', installation: INSTALLATION, allowCode: true,
+    })
     await waitFor(() => expect(state).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('region', { name: 'Import preview' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Mod folder')).toHaveValue('')
+    expect(screen.getByText('my-overlay is installed and enabled. Play loads it next time.')).toBeInTheDocument()
+  })
+
+  it('explains why an installed mod stays disabled', async () => {
+    renderPage(makeView({}, true))
+    const install = vi.spyOn(modsApi, 'install').mockResolvedValue(installed({
+      enabled: false, issues: [{ kind: 'missingDependency', id: 'example-overlay', requires: 'loader', installedButDisabled: false, blocking: true }],
+    }))
+    const panel = await previewFolder()
+    await userEvent.click(within(panel).getByRole('checkbox', { name: /run code/ }))
+    await userEvent.click(within(panel).getByRole('button', { name: 'Install' }))
+    expect(install).toHaveBeenCalledWith(expect.objectContaining({ allowCode: true }))
+    expect(await screen.findByText(/my-overlay is installed but stays disabled: example-overlay requires loader/)).toBeInTheDocument()
+  })
+
+  it('only imports into the library while no runtime is found', async () => {
+    renderPage(makeView({ installations: [], installation: null, profiles: null }))
+    const install = vi.spyOn(modsApi, 'install').mockResolvedValue(installed({ profile: null, enabled: false }))
+    const panel = await previewFolder()
+    expect(within(panel).queryByRole('checkbox')).not.toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Import to library' }))
+    expect(install).toHaveBeenCalledWith(expect.objectContaining({ installation: null, allowCode: false }))
+    expect(await screen.findByText('my-overlay was added to the library.')).toBeInTheDocument()
   })
 
   it('previews archives and refuses packages with problems', async () => {
@@ -166,13 +184,14 @@ describe('Import', () => {
       problems: [{ kind: 'rejectedFile', path: 'setup.exe', class: 'installer' }, { kind: 'notX64Plugin', path: 'old.asi', detail: 'A 32-bit DLL' }],
     }
     const previewCall = vi.spyOn(modsApi, 'preview').mockResolvedValue(rejected)
-    await userEvent.click(await screen.findByRole('button', { name: 'Archive' }))
-    await userEvent.type(screen.getByLabelText('Mod archive'), '/srv/mods/bad.zip')
-    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(previewCall).toHaveBeenCalledWith('/srv/mods/bad.zip', 'archive')
+    vi.mocked(pickPath).mockResolvedValue('/srv/mods/bad.zip')
+    await userEvent.click(await screen.findByRole('button', { name: /Choose archive/ }))
+    await waitFor(() => expect(previewCall).toHaveBeenCalledWith('/srv/mods/bad.zip', 'archive'))
+    expect(pickPath).toHaveBeenCalledWith(expect.objectContaining({ kind: 'archive' }))
     expect(await screen.findByText(/setup.exe is an installer or script/)).toBeInTheDocument()
     expect(screen.getByText(/old.asi: A 32-bit DLL/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Import to library' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Install' })).toBeDisabled()
+    expect(screen.queryByRole('checkbox', { name: /run code/ })).not.toBeInTheDocument()
   })
 })
 
@@ -194,7 +213,7 @@ describe('Execution consent', () => {
     expect(grant).toHaveBeenCalledWith(INSTALLATION, OVERLAY, 'e'.repeat(64))
   })
 
-  it('asks again after a change and can be withdrawn', async () => {
+  it('asks again after a change', async () => {
     renderPage(makeView())
     vi.spyOn(modsApi, 'consentRequest').mockResolvedValueOnce({
       identity: 'e'.repeat(64), state: 'changedSinceConsent',
@@ -206,47 +225,64 @@ describe('Execution consent', () => {
   })
 })
 
-describe('Deployment and recovery on a supported installation', () => {
-  const deployed = profile({
+describe('A supported installation', () => {
+  const ready = profile({
     plan: { issues: [], loadOrder: [{ file: 'overlay.asi', modId: 'overlay' }], staged: 1, deployable: true },
     deployment: {
       version: 1, installation: INSTALLATION, profile: 'default',
       current: { name: 'g000002', digest: '1'.repeat(64), mods: [{ id: 'overlay', digest: OVERLAY }], files: 1, created: 1_765_000_100 },
-      previous: { name: 'g000001', digest: '2'.repeat(64), mods: [{ id: 'overlay', digest: OVERLAY }], files: 1, created: 1_765_000_000 },
+      previous: null,
     },
   })
 
-  it('deploys, verifies and rolls back', async () => {
-    renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [deployed] } }, true))
-    const deploy = vi.spyOn(modsApi, 'deploy').mockResolvedValue(deployed.deployment!)
-    const verify = vi.spyOn(modsApi, 'verifyDeployment').mockResolvedValue(deployed.deployment!)
-    const rollback = vi.spyOn(modsApi, 'rollback').mockResolvedValue(deployed.deployment!)
-    expect(await screen.findByText('Mods are supported')).toBeInTheDocument()
-    expect(screen.getByText('Live: g000002')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
-    expect(deploy).toHaveBeenCalledWith(INSTALLATION, 'default')
-    await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
-    expect(verify).toHaveBeenCalledWith(INSTALLATION, 'default')
-    await userEvent.click(screen.getByRole('button', { name: 'Roll back' }))
-    expect(rollback).toHaveBeenCalledWith(INSTALLATION, 'default')
-    // The profile can be chosen for modded sessions here.
+  it('shows that the mods are ready and lets Play use another profile', async () => {
+    const night = profile({ id: 'night', name: 'Night', mods: [] })
+    renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: 'default', profiles: [ready, night] } }, true))
+    const mods = await screen.findByRole('region', { name: 'Your mods' })
+    expect(within(mods).getByText('Ready for Play')).toBeInTheDocument()
+    expect(within(mods).getByText(/prepared automatically/)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Needs attention' })).not.toBeInTheDocument()
+    expect(screen.getByText(/1 files · .*Rebuilt automatically when the enabled mods change/)).toBeInTheDocument()
     const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
-    await userEvent.click(screen.getByRole('button', { name: 'Default' }))
-    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'default' })
+    await userEvent.selectOptions(screen.getByLabelText('Mod profile'), 'night')
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'night' })
   })
 
-  it('labels an internal acceptance candidate as not verified', async () => {
-    renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [deployed] } }, true, 'candidate'))
-    expect(await screen.findByText('Mod acceptance candidate')).toBeInTheDocument()
-    expect(screen.getByText('Not verified')).toHaveClass('attention')
-    expect(screen.queryByText('Mods are supported')).not.toBeInTheDocument()
-    expect(screen.queryByText('Reviewed contract')).not.toBeInTheDocument()
+  it('keeps profiles outside Advanced and transfers one to another runtime', async () => {
+    const other = { ...makeView().installations[0], installationId: 'larpcity.00000000000000c0', runtimeId: 'larpcity', name: 'LarpCity', version: '0.3', active: false, supported: true, profiles: 0 }
+    renderPage(makeView({ installations: [makeView({}, true).installations[0], other], profiles: { installationId: INSTALLATION, supported: true, selected: 'default', profiles: [profile()] } }, true))
+    const panel = await screen.findByRole('region', { name: 'Mod profiles' })
+    expect(panel.closest('details')).toBeNull()
+    expect(within(panel).getByLabelText('Mod profile')).toBeInTheDocument()
+    expect(within(panel).getByLabelText('New profile name')).toBeInTheDocument()
+    const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
+    const target = screen.getByLabelText('Transfer to')
+    expect(target.closest('details')).not.toBeNull()
+    expect(within(target).getAllByRole('option').map(option => option.textContent)).toEqual(['LarpCity 0.3'])
+    expect(screen.getByText(/Copies only its mods/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Transfer/ }))
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'transferProfile', profile: 'default', to: 'larpcity.00000000000000c0' })
   })
 
-  it('shows a damaged deployment record', async () => {
+  it('says when a runtime loads mods itself with its own modded state', async () => {
+    const view = makeView({}, true)
+    view.installations[0].availability = { state: 'available', contract: { adapterId: 'larpcity', release: '1.3.1', asiHosts: ['vicehook.dll'], requiresConsent: true, mechanism: 'runtime-declared' } }
+    renderPage(view)
+    const mods = await screen.findByRole('region', { name: 'Your mods' })
+    expect(within(mods).getByText(/loads them itself, as its descriptor says; modded Play gives it its own saves, Wine prefix and settings/)).toBeInTheDocument()
+    expect(screen.queryByText(/Organize only/)).not.toBeInTheDocument()
+  })
+
+  it('offers no transfer when only one runtime is installed', async () => {
+    renderPage(makeView({}, true))
+    await screen.findByRole('region', { name: 'Mod profiles' })
+    expect(screen.queryByLabelText('Transfer to')).not.toBeInTheDocument()
+  })
+
+  it('shows a damaged prepared copy, which the next Play rebuilds', async () => {
     renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [profile({ deploymentProblem: 'The mod deployment record is inconsistent' })] } }, true))
     expect(await screen.findByText('The mod deployment record is inconsistent')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+    expect(screen.getByText('Rebuilt on next Play')).toBeInTheDocument()
   })
 })
 
@@ -273,7 +309,7 @@ describe('Library and installation changes', () => {
     vi.spyOn(modsApi, 'verifyLibrary').mockResolvedValue([{ digest: HUD, id: 'hud', problem: 'modified' }])
     await userEvent.click(await screen.findByRole('button', { name: 'Update Overlay' }))
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'updateMod', profile: 'default', digest: OVERLAY_2 })
-    await userEvent.click(screen.getByRole('button', { name: /Verify library/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Verify' }))
     expect(await screen.findByText(/1 library version was modified on disk: HUD/)).toBeInTheDocument()
   })
 
@@ -299,6 +335,6 @@ describe('Library and installation changes', () => {
     renderPage(makeView({ problem: 'mod-profiles.json is invalid', profiles: null }))
     expect(await screen.findByText(/Mod profiles cannot be read: mod-profiles.json is invalid/)).toBeInTheDocument()
     expect(screen.getByText('Overlay')).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Profiles' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Your mods' })).not.toBeInTheDocument()
   })
 })

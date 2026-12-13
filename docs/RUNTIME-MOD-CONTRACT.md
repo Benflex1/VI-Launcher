@@ -6,9 +6,9 @@ management (M01–M07, PR #4). The shared foundation lives on
 `feat/runtime-shared-foundation`; mod management consumes that branch and
 never PR #3's unfinished lifecycle or catalogue work.
 
-Research behind the mod side: PR #4 `docs/MOD-SUPPORT-RESEARCH.md` and
+Research behind the mod side: PR #4 `docs/archive/MOD-SUPPORT-RESEARCH.md` and
 `docs/MOD-MANAGEMENT-DESIGN.md`. Lifecycle rationale:
-[RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md).
+[RUNTIME-LIFECYCLE-DESIGN.md](archive/RUNTIME-LIFECYCLE-DESIGN.md).
 
 Each item is marked **Foundation** (implemented on the shared-foundation
 branch), **C02a/C03** (implemented on PR #3 after the foundation) or
@@ -95,7 +95,7 @@ Rules for mod management:
 
 `Engine::installation_events()` returns the subscribers. Until M06 registers
 the mod handler, the list is empty; registering it is the only change needed
-in `main.rs`. Every call happens under the operation lease and the
+in `engine.rs`. Every call happens under the operation lease and the
 running-session check:
 
 | Operation | `before_change` | `after_change(old, new, …)` |
@@ -120,6 +120,17 @@ running-session check:
   relocation and never reported.
 
 ## 2. Mod capability (typed, reviewed)
+
+Since v0.9 a runtime the user trusted (user-supplied or imported) may also
+declare that its own wrapper loads mods (`"mods"` in its descriptor; see
+[RUNTIME-DESCRIPTORS.md](RUNTIME-DESCRIPTORS.md#mods-the-runtime-loads-itself)).
+`ModContract::declared` turns that into a contract with
+`ModMechanism::RuntimeDeclared`, `SandboxMount::RuntimeDefined` and three
+launcher-owned state slots (saves, Wine prefix, settings). Its modded session
+runs the runtime's own accepted wrapper under the runtime's trust, with no
+sandbox or pins; consent, deployment verification, separate save backups and
+the rest of this section apply unchanged. A reviewed runtime never gets
+support this way, and a reviewed contract for the same ID always decides.
 
 **Foundation.** `src-tauri/src/mod_contract.rs`:
 
@@ -190,8 +201,8 @@ pub enum ModUnavailable { WrapperMismatch, ExecutableMismatch, NotReviewed, NotV
   and either an exact `ContractVerification` (`Verified`) or the candidate
   opt-in (`Candidate`). Exactly one contract is verified: `cnf-v124-amd@3`,
   owner-approved on 2026-12-13 with its acceptance records
-  (`docs/v0.8.0-dev.4-m07-acceptance.md`,
-  `docs/v0.8.0-dev.5-m07-regression.md`). In every build, without any
+  (`docs/archive/v0.8.0-dev.4-m07-acceptance.md`,
+  `docs/archive/v0.8.0-dev.5-m07-regression.md`). In every build, without any
   environment variable, `cnf-v124-amd` is `Available { Verified }` while its
   executable, wrappers and protected inputs match. Every other runtime is
   `Undeclared`. No candidate is registered, so the candidate gate below
@@ -274,7 +285,8 @@ The launcher owns the modded state below
 slot (`NN-<kind>`, stable across sessions). The reviewed modded wrapper binds
 each directory at its slot inside the sandbox. The vanilla locations are never
 mounted into a modded session. Modded saves are backed up under the profile
-`<contract profile>-<mod profile>`.
+`<contract profile>-<mod profile>`, which the Saves page lists and restores
+like any other profile (v0.9).
 - `validate` enforces: adapter ID, family and release match; formats only `dll`/`asi`; consent required; a review
   record; a pinned, runtime-relative modded wrapper different from the vanilla
   wrapper; modded save/cache paths that are safe, overlap no vanilla state
@@ -313,7 +325,7 @@ representable and leaves no mod files in effect.
 
 ## 5. Locking
 
-`Engine::exclusive(&self) -> Result<OperationLease, String>` (`main.rs`):
+`Engine::exclusive(&self) -> Result<OperationLease, String>` (`engine.rs`):
 refuses while a session is active, takes the coordination locks
 (`session::idle_locks`: kernel `flock`, legacy family locks, process scan) and
 raises the operation flag that blocks window close. Hold the returned lease
@@ -539,6 +551,12 @@ and mod files never live inside the installation.
     selected profile is deployable and deployed.
 - Next is joint work: the S3 wrapper and a registered `ModContract`, then M07
   real acceptance with a harmless test plugin.
+- v0.9 made preparation automatic. `LaunchContribution::prepare` runs under
+  the operation lease before `for_launch` and deploys the active profile when
+  its plan changed; any failure stops the modded launch. The active profile
+  is the selected one, else **Default**, else the first. The Play field is
+  now **Mods** (*On*/*Off*, `playWithMods`); a modded Play is never turned
+  into a vanilla one.
 - A `ContractVerification` is added to `verified_contracts()` only after M07
   real acceptance of that exact revision, with its acceptance record and the
   owner's approval. `cnf-v124-amd@3` is the only one.

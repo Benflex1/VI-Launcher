@@ -2,12 +2,12 @@
 
 ## The launcher starts but no runtimes are found
 
-- Open **Settings → Runtime folders** and confirm the folder that contains your
+- Open **Settings → Folders** and confirm the folder that contains your
   runtime is listed. Existing installations can be imported in place from
-  **Runtimes → Import a runtime folder**.
+  **Runtimes → Use a runtime you already have**.
 - A built-in runtime is only offered when its expected layout and integrity pins
   match. A modified or newer build can still be imported as a user runtime, but
-  the launcher treats it as unverified until you accept its wrapper digest.
+  Play asks once (**Accept & Play**) before it runs a build it has not trusted.
 - Check that the folder is readable by your user. Do not move or edit a runtime
   while the launcher is scanning.
 
@@ -27,16 +27,14 @@
   of editing `data-version.json` by hand. Downgrading is not supported in place;
   restore the pre-migration files from `migrations/from-1-to-2-*/` while the
   older launcher is closed.
-- Do not delete `preferences.json`, `sessions.json` or `registry.json` to
-  "start clean"; that discards settings, history or accepted-build decisions.
-  Move them aside only after making a copy.
+- Do not delete `state.json` or `sessions.json` to "start clean"; that
+  discards settings, installations, accepted builds or history. Move them
+  aside only after making a copy.
 
 ## First-run folders
 
-- **"That folder does not exist yet."** Use **Create folder**, or the single
-  **Create folders and save** button on the Save step. The launcher creates only
-  what you confirm, never overwrites an existing folder and refuses paths that
-  are several levels away from an existing folder (usually a typo).
+Folders are chosen with the file picker, so they always exist.
+
 - **"Not allowed to read that folder."** The folder or a parent is not readable by
   your user. Choose a folder you own, or fix the permissions in your file
   manager. Nothing is changed for you.
@@ -44,9 +42,9 @@
   but game data and saves cannot be written there.
 - **"supports 64-bit Intel/AMD (x86_64) Linux only."** The launcher runs on other
   systems for inspection but supported runtimes are not expected to launch.
-- **No runtime was detected.** In the setup wizard use **Add an installed
-  runtime**, or **Rescan** after you installed one. Import never executes the
-  folder.
+- **No runtime was detected.** On the first-run screen choose the folder of
+  an installed runtime, or use the **Runtimes** tab later. Import
+  never executes the folder.
 
 ## A host configuration (`host.json`) error at startup
 
@@ -58,7 +56,7 @@ touched, and you can choose folders again in Settings.
 ## Launcher update checks
 
 - Automatic checks are **off by default**. Turn them on, or check manually, on
-  **Updates → VI Launcher**. Nothing is downloaded or installed; the page links
+  **Settings → Updates**. Nothing is downloaded or installed; the page links
   to the official release page.
 - *Cannot reach api.github.com*: check the connection, VPN or proxy. A manual
   check can be repeated at any time.
@@ -85,30 +83,19 @@ touched, and you can choose folders again in Settings.
   old one from the configuration directory after confirming it is obsolete.
   Re-importing the *same* descriptor is supported and adds a second
   installation without duplicating settings.
-- A failed import is rolled back: no descriptor, runtime root or host setting
-  change is left behind.
-- If the launcher was killed in the middle of an import, the next start restores
-  the previous configuration from a transaction journal and says so. Import the
-  runtime again. If startup reports that it could not restore the journal, fix
-  the named file's permissions and restart; do not delete the journal while it
-  still names a problem.
-- The import journal also restores `installations.json`, so a crash after the
-  launcher recorded the new installation leaves no stray record behind.
+- An import is saved in one write of the launcher state. A failed or
+  interrupted import leaves nothing behind except, at most, the descriptor
+  copy in the configuration directory, which the next import of the same
+  folder reuses. Importing never changes the configured runtime folders.
 
 ## An interrupted operation could not be recovered
 
-Managed installs, repairs and removals, and mod deployments, write a journal
+Mod deployments write a journal
 in `~/.local/share/vi-launcher/transactions/` before they move any file. On the
 next start the launcher finishes or rolls back each one. If a journal cannot be
-read, is from a newer launcher, or its rollback fails, the launcher keeps it,
-says so at startup and **blocks** what may depend on it:
-
-- every new managed install, repair, removal or mod deployment;
-- launching or activating the managed installation the journal names, or
-  every managed installation when the journal cannot say which.
-
-Installations you imported from your own folders are never written by these
-operations, so their normal play stays available.
+read, is from a newer launcher, or its rollback fails, the launcher keeps it and
+blocks new mod deployments until it is resolved. Runtime folders are never
+written by these operations, so vanilla play stays available.
 
 Restart the launcher first: recovery is retried on every start. If it keeps
 failing, fix the permissions or free space of the folder the message names.
@@ -138,32 +125,56 @@ folder field.
 - Resolve the preflight warnings first. Missing game files, an unavailable
   runtime wrapper, a held coordination lock or a failed integrity check stop the
   launch.
-- If sandboxing is enabled, Bubblewrap must be installed and permitted. A
-  requested sandbox failure is reported; the launcher never retries unsandboxed
-  automatically.
-- If the systemd scope backend is enabled, a user systemd session is required.
-  Standard execution does not require systemd, Bubblewrap or Wayland.
+- A failed launch names where it is fixed; the message offers a button to
+  that page (Mods, Runtimes or Settings).
+- If `host.json` sets `"execution": "sandboxed"`, Bubblewrap must be installed
+  and permitted. A requested sandbox failure is reported; the launcher never
+  retries unsandboxed automatically.
+- If `host.json` sets `"execution": "managed"`, a user systemd session is
+  required. The default (standard) execution does not require systemd,
+  Bubblewrap or Wayland.
 - Close terminal gameplay or benchmark commands that hold the launcher's shared
   runtime coordination lock (under `XDG_RUNTIME_DIR`, usually
   `/run/user/<uid>/vi-runtime.lock`).
 - If "A guarded runtime operation is active" appears with no session running,
   a coordination lock is held or its directory is unusable. The launcher locks
-  `$XDG_RUNTIME_DIR/vi-runtime.lock`, `/run/user/<uid>/vi-runtime.lock` (when
-  present), `$TMPDIR/vi-launcher-<uid>/vi-runtime.lock` and
+  `$XDG_RUNTIME_DIR/vi-runtime.lock` (without a logind session directory,
+  `$XDG_DATA_HOME/vi-launcher/run/vi-runtime.lock`) and
   `$XDG_DATA_HOME/vi-launcher/coordination/vi-runtime.lock`. Each directory must
-  be a real directory owned by you and not writable by others. If the
-  predictable `$TMPDIR/vi-launcher-<uid>` directory was created by someone else
-  or has unsafe permissions, the launcher ignores it (it prints one notice to
-  stderr) and relies on the other locks, so it no longer blocks launching.
-  You can remove that directory when it is not a legitimate lock. Without a
-  logind session directory the launcher uses `$XDG_DATA_HOME/vi-launcher/run`
-  instead of a path in `$TMPDIR`. An unsafe
-  session or logind directory still fails closed. Otherwise close any terminal
-  gameplay or benchmark command that holds the lock.
+  be a real directory owned by you and not writable by others; an unsafe
+  directory fails closed. Otherwise close any terminal gameplay or benchmark
+  command that holds the lock.
 - "Cannot acquire the launcher instance lock" means another VI Launcher process
   is still running (its lock lives at
   `$XDG_DATA_HOME/vi-launcher/instance.lock`). Close it and retry. Do not delete
   the lock file while a launcher is running.
+
+## An installed runtime does not start
+
+- Read the session log (Diagnostics). The launcher-written wrapper says what is
+  missing: `umu-run` (install umu-launcher), Flatpak (VIctory-xmem) or the game
+  executable in the game folder chosen in Settings.
+- The runtime chooses its Proton. LarpCity on an AMD card skips GE-Proton
+  before 11-16 and proton-cachyos 11.0 builds before 20261120, which end the
+  game before its first frame, and asks for GE-Proton 11-16 or newer, or
+  Proton Experimental, when nothing else is installed.
+- To use a specific Proton, write its folder to
+  `~/.local/share/vi-launcher/runtimes/<id>/state/proton-path`.
+- The first Play runs the runtime's one-time setup (for VODKA and LarpCity the
+  Microsoft shader compiler, for MiniXS the D3D12 Agility SDK). It needs the
+  network; a failed step is retried on the next Play.
+- LarpCity starts in a window: choose borderless in its settings menu (F10)
+  or press Alt+Enter; the game remembers the choice. Settings the menu marks
+  as fixed by the environment (upscaler, upscaler mode, frame rate) are on the
+  Graphics page.
+- **Shader cache: Not built yet** means the runtime has not compiled shaders
+  in its cache folder yet. The first start of a new or updated runtime is slow
+  while it builds them.
+- An install that stopped with "Its layout changed" found a package the
+  launcher cannot start yet. Nothing was changed; import the runtime folder
+  with your own descriptor instead.
+- "GitHub refused the request because of its rate limit": GitHub allows 60
+  unauthenticated API requests an hour. Try again later.
 
 ## Stop leaves a process
 
@@ -193,7 +204,7 @@ still active. Report a reproducible orphan with the session log and the output o
   samples."** The launcher's own watchdog, for runtimes that support it, saw two
   critical readings at least five seconds apart. It requests the same graceful
   stop as the Stop button and escalates after the grace period. Turn it off under
-  **Settings → Launcher memory watchdog** if the runtime wrapper should own all
+  **Settings → Advanced → Launcher memory watchdog** if the runtime wrapper should own all
   stop decisions; the setting applies from the next session.
 - **"The operating system killed a process in the session after it ran out of
   memory."** Free memory or reduce the runtime's memory use before retrying.
@@ -213,6 +224,9 @@ still active. Report a reproducible orphan with the session log and the output o
 - Restore is refused while a session is active and rejects cross-profile or
   tampered backups. A backup without an integrity digest (from a much older
   launcher) cannot be verified and is refused instead of replacing live saves.
+- Modded saves are listed separately, tagged **Mods**. A modded backup is
+  restored into its mod profile's saves, never into vanilla saves, and modded
+  saves are never offered as a source for **Add latest saves**.
 - Never test restore or delete on the only copy of your progress. Use a
   disposable profile.
 - If a restore is interrupted or the live profile changes while it is prepared,
@@ -238,21 +252,29 @@ Reports are saved as `reports/session-<id>.json` under
 preview to attach the redacted text to an issue. Do not attach raw logs or
 unredacted reports to a public issue.
 
-## Upstream releases show Import-only
+## Mods do not load
 
-That is expected unless the runtime declares a verified native install contract.
-The UI shows the upstream release for reference and disables automatic install;
-use an existing imported build instead. A checksum published upstream proves
-transport integrity, not that the runtime is safe.
+- Mods load on a runtime with a verified mod contract (today CNF v1.2.4-amd,
+  `cnf-v124-amd@3`, while its executable, wrappers and protected files are
+  the reviewed ones) and on runtimes that load mods themselves (installed
+  LarpCity and VODKA). Elsewhere Play says the runtime cannot load mods and
+  starts without them.
+- The first modded Play of LarpCity or VODKA sets up a separate Wine prefix
+  (the shader compiler again), so it takes longer. Modded saves are separate
+  from vanilla saves and appear on the Saves page tagged **Mods**.
+- With **Mods** set to On, Play prepares the active profile first. If a mod
+  needs attention (missing consent, a conflict, a missing dependency), Play
+  stops with a message that opens the Mods page. It never starts vanilla
+  instead. Fix the problem, or set **Mods** to Off on Play.
+- "No mods are enabled" means the active profile has nothing to load. Enable a
+  mod on the Mods page, or switch Mods off.
 
-## Source build controls are missing
+## Research tools are missing
 
-Downloading source revisions, the offline build, candidate validation and the
-development benchmark/recording inventory are developer tooling. They are
-hidden in release builds. Upstream release and commit information remains
-visible. Set `VI_LAUNCHER_DEV=1` before starting the launcher only if you are
-working on descriptor development; imported runtimes are still launched with
-their reviewed pins.
+Research benchmarks and the development recording inventory are developer
+tooling, hidden in release builds. Set `VI_LAUNCHER_DEV=1` before starting the
+launcher only if you are working on runtime development; imported runtimes are
+still launched with their reviewed pins.
 
 ## The tray icon is missing, or the launcher exits at start
 

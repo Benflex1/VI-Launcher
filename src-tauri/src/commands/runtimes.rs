@@ -1,0 +1,191 @@
+//! Commands for the Runtimes page: installs, import, selection, trust and installations.
+
+use crate::*;
+
+#[tauri::command]
+pub(crate) fn rescan_runtimes(app: State<'_, App>) -> Result<()> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the session before rescanning runtimes".into());
+    }
+    state.refresh()
+}
+
+#[tauri::command]
+pub(crate) fn select_runtime(app: State<'_, App>, id: String) -> Result<()> {
+    engine(&app)?.select(id)
+}
+
+/// Accepts the executable of a runtime's active installation: the one-time
+/// confirmation of Accept & Play, or the explicit acceptance in the runtime
+/// details. `digest` is the executable digest the user was shown; nothing is
+/// accepted if the file changed since. `wrapper` also accepts a changed
+/// launch wrapper of a legacy or user runtime.
+#[tauri::command]
+pub(crate) fn accept_runtime(
+    app: State<'_, App>,
+    id: String,
+    digest: String,
+    wrapper: Option<bool>,
+) -> Result<()> {
+    engine(&app)?.accept_runtime(&id, &digest, wrapper.unwrap_or(false))
+}
+
+/// Imports a runtime folder. `trusted` says the user confirmed the safety
+/// warning for it, so Play starts it without asking again.
+#[tauri::command]
+pub(crate) fn import_runtime(
+    app: State<'_, App>,
+    folder: String,
+    descriptor: Option<String>,
+    trusted: Option<bool>,
+) -> Result<String> {
+    let folder = PathBuf::from(folder);
+    let descriptor = descriptor.map(PathBuf::from);
+    let mut state = engine(&app)?;
+    let id = state.import_runtime(&folder, descriptor.as_deref())?;
+    if trusted == Some(true) {
+        state.trust_runtime(&id)?;
+    }
+    Ok(id)
+}
+
+/// Opens a runtime's project or release page in the browser. Only plain
+/// `https` links are accepted; the browser, not the launcher, loads them.
+#[tauri::command]
+pub(crate) fn open_web_link(app: State<'_, App>, url: String) -> Result<()> {
+    if !runtime_install::is_web_link(&url) {
+        return Err("Only https links can be opened.".into());
+    }
+    let opener = engine(&app)?
+        .tools
+        .find("xdg-open")
+        .ok_or("No browser opener (xdg-open) was found. Open the link in your browser yourself.")?;
+    std::process::Command::new(opener)
+        .arg(&url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the browser: {error}"))
+}
+
+/// Opens a runtime's folder in the file manager.
+#[tauri::command]
+pub(crate) fn open_runtime_folder(app: State<'_, App>, id: String) -> Result<()> {
+    let state = engine(&app)?;
+    let root = state.adapter(&id)?.root.clone();
+    let opener = state
+        .tools
+        .find("xdg-open")
+        .ok_or("No file manager opener (xdg-open) was found.")?;
+    std::process::Command::new(opener)
+        .arg(&root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the folder: {error}"))
+}
+
+#[tauri::command]
+pub(crate) fn select_installation(app: State<'_, App>, id: String, root: String) -> Result<()> {
+    engine(&app)?.select_installation(&id, Path::new(&root))
+}
+
+/// Removes the record of a missing installation. Its backups are kept and
+/// nothing on disk changes.
+#[tauri::command]
+pub(crate) fn forget_missing_installation(app: State<'_, App>, id: String) -> Result<()> {
+    let id = contract::InstallationId::parse(&id)?;
+    engine(&app)?.forget_installation(&id)
+}
+
+/// Re-associates a detached installation record with the installation now
+/// found in another folder. The executable there is hashed; acceptance moves
+/// only if it is byte-identical. Nothing is written into either folder.
+#[tauri::command]
+pub(crate) fn relocate_installation(
+    app: State<'_, App>,
+    detached: String,
+    current: String,
+) -> Result<bool> {
+    let detached = contract::InstallationId::parse(&detached)?;
+    let current = contract::InstallationId::parse(&current)?;
+    engine(&app)?.relocate_installation(&detached, &current)
+}
+
+#[tauri::command]
+pub(crate) fn forget_installation(app: State<'_, App>, id: String) -> Result<()> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the session before changing the registry".into());
+    }
+    let _lease = state.exclusive()?;
+    state.registry.forget(&id)?;
+    state.refresh()
+}
+
+/// The runtimes VI Launcher can install, with the release installed of each.
+#[tauri::command]
+pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install::CatalogView>> {
+    let data = engine(&app)?.data.clone();
+    Ok(runtime_install::catalog(&data))
+}
+
+/// The install in progress, if any.
+#[tauri::command]
+pub(crate) fn runtime_install_progress() -> Option<runtime_install::Progress> {
+    runtime_install::progress()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InstallOutcome {
+    id: String,
+    tag: String,
+    /// The newest release was already installed; nothing was downloaded.
+    unchanged: bool,
+}
+
+/// Installs or updates a catalogue runtime to its newest release. The
+/// download happens without holding the launcher state; only putting the
+/// package in place and importing it does.
+#[tauri::command]
+pub(crate) async fn install_runtime(app: State<'_, App>, id: String) -> Result<InstallOutcome> {
+    let entry = runtime_install::entry(&id)?;
+    let (data, tools) = {
+        let state = engine(&app)?;
+        if state.mock {
+            return Err("Runtime installs are disabled in synthetic mode.".into());
+        }
+        if state.active.is_some() {
+            return Err("Stop the session before installing a runtime".into());
+        }
+        (state.data.clone(), state.tools.clone())
+    };
+    let _slot = runtime_install::Slot::claim(entry.id)?;
+    let (release, staged) = tauri::async_runtime::spawn_blocking(move || {
+        let release = runtime_install::fetch_release(&tools, entry)?;
+        let root = runtime_install::root(&data, entry.id);
+        let installed = runtime_install::installed(&data, entry.id);
+        if runtime_install::current(installed.as_ref(), &release)
+            && root.join(runtime_install::DESCRIPTOR).is_file()
+        {
+            return Ok::<_, String>((release, None));
+        }
+        let staged = runtime_install::download_and_stage(&tools, &data, entry, &release)?;
+        Ok((release, Some(staged)))
+    })
+    .await
+    .map_err(err)??;
+    let unchanged = staged.is_none();
+    engine(&app)?.install_runtime(entry, &release, staged)?;
+    Ok(InstallOutcome {
+        id: entry.id.into(),
+        tag: release.tag,
+        unchanged,
+    })
+}

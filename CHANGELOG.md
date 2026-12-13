@@ -6,6 +6,96 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-13
+
+The Simplicity & Usability update. Fewer pages, fewer steps and less code,
+with the same visual identity and the same save, consent and sandbox
+protections. One-click installs of five community runtimes, and mods on
+LarpCity and VODKA as well as CNF v1.2.4-amd. Launcher data from `v0.8.0`
+(dataset 4) and older is upgraded to dataset 5. See the
+[release notes](docs/RELEASE-NOTES-v0.9.0.md).
+
+### Added
+
+- One-screen first run: choose the game folder, and the launcher finds a
+  supported runtime in or around it, imports and selects it, and starts its
+  graphics from the hardware recommendation.
+- Mods On/Off switch on Play. With Mods on, Play prepares the active profile
+  first and refuses to start if a mod needs attention; it never falls back to
+  vanilla silently.
+- Modded save backups appear on the Saves page, tagged **Mods**, and can be
+  restored into their mod profile (#11).
+- A failed action offers a button to the page that fixes it (Mods, Manage
+  runtimes or Settings).
+- One-click runtime installs on the Runtimes page and in first run: VODKA,
+  LarpCity, larp-amd, MiniXS and VIctory-xmem (through its Xmemlauncher), always
+  the newest release. The launcher asks you to make sure a project is safe
+  first, verifies the download against the SHA-256 GitHub records, keeps saves
+  and the Wine prefix across updates, and imports the result as a
+  user-supplied runtime that Play starts without a further question.
+  Importing a runtime folder you already have stays available and shows the
+  same warning.
+- Runtime cards say where a runtime came from and whether Play can start it,
+  and link to Graphics, Saves, the runtime folder, the project page and the
+  release notes. Hashes and paths are under Details.
+- Environment variables on the Graphics page: your own variables for the
+  selected runtime, passed on every Play. Reserved names (`PATH`, `LD_*`,
+  `VI_*` and the like) and variables the descriptor or an option sets are
+  refused, and the launcher's own values always win.
+- Mods on LarpCity and VODKA. A runtime you trusted can declare that it loads
+  mods itself (`"mods"` in its descriptor; installed LarpCity and VODKA do).
+  Play with mods then runs its own wrapper with separate, launcher-owned
+  saves, Wine prefix and settings for each mod profile, backs up those saves
+  first, and still asks before mod code runs. With mods off, both start with
+  their mod loader switched off.
+- Transfer a mod profile to another runtime (Mods → Advanced). The copy gets
+  the same mods, enabled state and conflict choices in a new profile there.
+  Code consent is not copied: code mods ask again.
+
+### Changed
+
+- Seven pages: Play, Graphics, Runtimes, Mods, Saves, Diagnostics and
+  Settings. Updates opens from Settings. Folder settings are saved as soon as
+  a folder is chosen or removed; removing every runtime folder no longer
+  brings back `~/Games`.
+- Installing a mod starts from **Choose archive…** or **Choose folder…**; the
+  preview opens at once. Installing is one step: the preview asks for code consent, a Default
+  profile is created if needed, and the mod is enabled. Deployment, its
+  verification and rollback are no longer user operations; Play rebuilds the
+  deployment when the profile changed or verification fails.
+- Trust is given once: the safety warning of an install or import, or, for
+  a build whose executable differs from the reviewed one, or an imported
+  runtime whose executable or wrapper changed after it was trusted,
+  **Accept & Play** on Play. There is no separate trust to manage: the
+  card's *Accept this build* and *Stop trusting* buttons are gone.
+- Graphics changes are saved immediately.
+- **Use this runtime** opens Play with the chosen runtime.
+- The Mods page opens on the runtime selected for Play, whose profile Play
+  uses, instead of the first runtime with mods.
+- Mod profiles have their own panel on the Mods page instead of sitting
+  under Advanced.
+- Preferences, the active installation per runtime and the installation
+  records live in one `state.json`, replaced atomically on every change.
+  Importing a runtime no longer edits `host.json`.
+- The execution mode is no longer a Settings choice; it stays an advanced
+  `host.json` setting.
+- The launcher locks the session directory and its private data directory
+  only; the predictable `$TMPDIR` lock is gone.
+
+### Removed
+
+- Managed runtime installation, its download, repair, activation and
+  rollback, and the developer source build pipeline.
+- Runtime selection rollback, the import journal, the five unregistered
+  historical runtime descriptors and the mod candidate-contract opt-in.
+
+### Fixed
+
+- Trusting a moved copy by importing it no longer blocks moving the
+  original installation's settings and backups onto it (#12).
+- First run imports only a layout that matches a bundled descriptor, never a
+  `vi-runtime.json` found beside the game.
+
 ## [0.8.0] - 2026-12-13
 
 Tagged at `8c8ce7b`; the published artifacts are the attested bytes of

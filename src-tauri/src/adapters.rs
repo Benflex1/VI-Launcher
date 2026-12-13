@@ -40,13 +40,7 @@ pub struct GameDirArg {
 
 /// Shown for a reviewed runtime whose launch root could not be verified
 /// against its pinned wrapper bytes. Such a runtime never launches.
-pub const UNVERIFIED_LAUNCH_ROOT: &str = "VI Launcher could not verify which installation this runtime's reviewed launch wrapper starts, so it will not launch it. Use another reviewed runtime.";
-
-/// Retired descriptor files whose pinned launch wrappers were not available
-/// for the launch-root review (docs/LAUNCH-ROOT-REVIEW.md). They declare no
-/// launch root, so they would fail closed if they were ever registered.
-#[cfg(test)]
-const UNVERIFIED_LAUNCH_WRAPPERS: [&str; 2] = ["cnf-481", "cnf-v116"];
+pub const UNVERIFIED_LAUNCH_ROOT: &str = "VI Launcher could not verify which installation this runtime's reviewed launch wrapper starts, so it will not launch it. Choose another reviewed runtime on the Runtimes page.";
 
 /// Which installation a runtime's launch wrapper starts. It is part of the
 /// descriptor, so for a reviewed runtime it is reviewed together with the
@@ -134,6 +128,50 @@ pub struct Settings {
     pub preset: Preset,
     pub mode: String,
     pub options: BTreeMap<String, String>,
+    /// Extra environment variables the user set for this runtime. They do
+    /// not belong to a preset. See [`env_problem`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+/// At most this many user environment variables per runtime.
+pub const MAX_USER_ENV: usize = 32;
+
+/// Why a user environment variable cannot be set for `adapter`, if it cannot.
+/// Reserved names (see [`dangerous_env`]) and names the runtime's descriptor
+/// or options set are refused, so nothing is silently overridden.
+pub fn env_problem(adapter: &Adapter, name: &str, value: &str) -> Option<String> {
+    let valid = name.len() <= 128
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !valid {
+        return Some(format!(
+            "{name:?} is not a variable name. Use letters, digits and '_', starting with a letter."
+        ));
+    }
+    if dangerous_env(name) {
+        return Some(format!(
+            "{name} is reserved and cannot be set for a runtime."
+        ));
+    }
+    if adapter.fixed_env.contains_key(name) {
+        return Some(format!("{name} is set by this runtime's descriptor."));
+    }
+    if let Some(option) = adapter.options.iter().find(|option| option.env == name) {
+        return Some(format!(
+            "{name} is set by the {} option. Change it there.",
+            option.label
+        ));
+    }
+    if value.len() > 4096 || value.chars().any(char::is_control) {
+        return Some(format!(
+            "The value of {name} is longer than 4096 bytes or contains control characters."
+        ));
+    }
+    None
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -283,66 +321,19 @@ pub struct TaskSpec {
     pub review: String,
 }
 
-#[derive(Clone, Deserialize)]
+/// Native mods a runtime's own wrapper loads, declared by a descriptor the
+/// user trusted. The wrapper must follow the modded-session protocol
+/// (docs/RUNTIME-DESCRIPTORS.md): keep every piece of state in the
+/// launcher-owned folders it is given and load the mods from
+/// `VI_MOD_DEPLOYMENT`. Reviewed runtimes use compiled-in contracts instead.
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UpdateReview {
-    pub commit: String,
-    pub report: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Discovered {
-    pub name: String,
-    pub kind: &'static str,
-    pub path: String,
-}
-
-/// Developer-only inventory of historical CNF evaluation checkouts. The paths
-/// describe the original research machine and are never required for a user
-/// installation; the GUI exposes this list only in development mode.
-pub fn dev_discover_forks(games: &Path) -> Vec<Discovered> {
-    let folders = [
-        ("cnf-eval/src", "larp-", "Source checkout"),
-        ("cnf-eval/runtime", "app-cnf-v", "Staged runtime"),
-    ];
-    let mut result = vec![];
-    for (relative, prefix, kind) in folders {
-        let Ok(dir) = crate::storage::checked_dir(games, Path::new(relative)) else {
-            continue;
-        };
-        let Ok(entries) = fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten().take(100) {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.starts_with(prefix)
-                || !crate::storage::id(&name)
-                || !entry.file_type().is_ok_and(|kind| kind.is_dir())
-                || matches!(
-                    name.as_str(),
-                    "larp-v116-fix"
-                        | "app-cnf-v116"
-                        | "app-cnf-v117-amd"
-                        | "larp-v118-stream"
-                        | "app-cnf-v118-stream"
-                        | "larp-v123"
-                        | "app-cnf-v123"
-                        | "larp-v124"
-                        | "app-cnf-v124"
-                )
-            {
-                continue;
-            }
-            result.push(Discovered {
-                path: format!("{relative}/{name}"),
-                name,
-                kind,
-            });
-        }
-    }
-    result.sort_by(|a, b| a.path.cmp(&b.path));
-    result
+pub struct DeclaredMods {
+    /// Lower-case extensions the loader accepts: `dll` and/or `asi`.
+    pub formats: Vec<String>,
+    /// Lower-case plugin hosts that load `.asi` files beside them.
+    #[serde(default)]
+    pub asi_hosts: Vec<String>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -386,7 +377,9 @@ pub struct Adapter {
     pub capture: bool,
     pub benchmark: Option<TaskSpec>,
     pub shader_preparation: Option<TaskSpec>,
-    pub update_review: Option<UpdateReview>,
+    /// Retired source-build review record. Accepted and ignored.
+    #[serde(default, rename = "updateReview", skip_serializing)]
+    _update_review: Option<serde_json::Value>,
     #[serde(default)]
     pub cnf_memory_watchdog: bool,
     /// Human-readable runtime release, separate from the reviewed revision.
@@ -415,10 +408,10 @@ pub struct Adapter {
     /// Required for reviewed runtimes; see [`LaunchRoot`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_root: Option<LaunchRoot>,
-    /// Clean upstream native install/launch contract. Absent for legacy
-    /// customized adapters, which stay on the reviewed-wrapper path.
-    #[serde(default)]
-    pub native_install: Option<crate::native::InstallContract>,
+    /// Retired managed-install contract. Accepted and ignored so descriptors
+    /// written for 0.7 still load.
+    #[serde(default, skip_serializing)]
+    pub native_install: Option<serde_json::Value>,
     /// Capability IDs this runtime needs before it can launch.
     #[serde(default)]
     pub requires: Vec<String>,
@@ -442,6 +435,9 @@ pub struct Adapter {
     /// Runtime-relative directory receiving audited GPU captures.
     #[serde(default)]
     pub capture_output: Option<String>,
+    /// Native mods the runtime's wrapper loads itself; see [`DeclaredMods`].
+    #[serde(default)]
+    pub mods: Option<DeclaredMods>,
 }
 
 #[derive(Serialize)]
@@ -480,6 +476,9 @@ pub struct RuntimeView<'a> {
     pub hash_mismatch: bool,
     /// The user accepted this exact executable digest.
     pub accepted: bool,
+    /// The executable is readable but differs from the reviewed build and was
+    /// not accepted. Accept & Play confirms it once, for this digest.
+    pub needs_acceptance: bool,
     /// The launch wrapper changed since it was reviewed or accepted, and the
     /// user may accept the current one for this installation.
     pub wrapper_changed: bool,
@@ -611,39 +610,6 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
             "descriptor has an unsafe launchRoot folder: {relative:?}"
         ));
     }
-    if let Some(native) = &adapter.native_install {
-        let mut paths = vec![native.entry_point.as_str()];
-        paths.extend(native.required_files.iter().map(String::as_str));
-        paths.extend(native.persistent_dirs.iter().map(String::as_str));
-        paths.extend(native.strip_top_level.as_deref());
-        paths.extend(native.save_subpath.as_deref());
-        for relative in paths {
-            if !safe_relative(relative) {
-                return Err(format!("descriptor has an unsafe path: {relative}"));
-            }
-        }
-        for (asset, digest) in &native.archives {
-            let file_name =
-                !asset.is_empty() && !asset.contains('/') && asset != "." && asset != "..";
-            let sha256 = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
-            if !file_name || !sha256 {
-                return Err(format!(
-                    "descriptor has an invalid archive digest for {asset}"
-                ));
-            }
-        }
-        if let Some(authorization) = &native.authorization {
-            let text = |value: &str| !value.trim().is_empty() && value.len() <= 512;
-            let repository = crate::lifecycle::github_repo(&format!(
-                "https://github.com/{}",
-                authorization.repository
-            ))
-            .is_some_and(|repo| repo == authorization.repository);
-            if !repository || !text(&authorization.license) || !text(&authorization.review) {
-                return Err("descriptor has an invalid upstream authorization".into());
-            }
-        }
-    }
     for key in adapter.fixed_env.keys() {
         if dangerous_env(key) {
             return Err(format!(
@@ -657,6 +623,31 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
                 "descriptor option sets a reserved environment variable: {}",
                 option.env
             ));
+        }
+    }
+    if let Some(mods) = &adapter.mods {
+        if mods.formats.is_empty()
+            || mods
+                .formats
+                .iter()
+                .any(|format| !matches!(format.as_str(), "dll" | "asi"))
+        {
+            return Err("descriptor mods.formats may only list \"dll\" and \"asi\"".into());
+        }
+        for host in &mods.asi_hosts {
+            let plain = host.len() <= 64
+                && host.ends_with(".dll")
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
+            if !plain {
+                return Err(format!(
+                    "descriptor mods.asiHosts must be lower-case .dll file names: {host:?}"
+                ));
+            }
+        }
+        if !crate::storage::id(&format!("{}-modded", adapter.profile)) {
+            return Err("descriptor profile cannot name a modded save profile".into());
         }
     }
     Ok(())
@@ -743,14 +734,6 @@ impl Adapter {
         .filter(|recipe| !recipe.review.trim().is_empty())
     }
 
-    pub fn accepts_update(&self, revision: &str, sha: &str) -> bool {
-        self.binary_hash == sha
-            && self
-                .update_review
-                .as_ref()
-                .is_some_and(|review| review.commit == revision && !review.report.trim().is_empty())
-    }
-
     pub fn defaults(&self) -> Settings {
         // Built-in descriptors always define a preset. A user descriptor is
         // rejected at import without one, but a descriptor written by an
@@ -765,6 +748,7 @@ impl Adapter {
                     .iter()
                     .map(|option| (option.id.clone(), option.default.clone()))
                     .collect(),
+                env: BTreeMap::new(),
             })
     }
 
@@ -777,6 +761,7 @@ impl Adapter {
                 .iter()
                 .map(|o| (o.id.clone(), o.default.clone()))
                 .collect(),
+            env: BTreeMap::new(),
         })
     }
 
@@ -827,6 +812,18 @@ impl Adapter {
                 return Err(format!("Unsupported value for {id}"));
             }
         }
+        if settings.env.len() > MAX_USER_ENV {
+            return Err(format!(
+                "At most {MAX_USER_ENV} environment variables can be set"
+            ));
+        }
+        if let Some(problem) = settings
+            .env
+            .iter()
+            .find_map(|(name, value)| env_problem(self, name, value))
+        {
+            return Err(problem);
+        }
         if settings.preset != Preset::Custom
             && self.named_settings(settings.preset).is_none_or(|named| {
                 named.mode != settings.mode || named.options != settings.options
@@ -858,7 +855,7 @@ impl Adapter {
         if populated("shaders") && populated("pipelines") {
             "Present"
         } else {
-            "Incomplete"
+            "Not built yet"
         }
     }
 
@@ -879,11 +876,13 @@ impl Adapter {
         if acceptance.allow_wrapper_change && acceptance.wrapper_digest == Some(actual.as_str()) {
             return Ok(bytes);
         }
-        Err(
-            "The launch wrapper changed since it was reviewed. Restore the reviewed file, \
-             or open Runtime details and accept the current wrapper for this installation."
-                .to_owned(),
-        )
+        Err(if acceptance.allow_wrapper_change {
+            "The launch wrapper changed since you trusted this runtime. Press Accept & Play \
+             if you trust it as it is now."
+        } else {
+            "The launch wrapper changed since it was reviewed. Restore the reviewed file."
+        }
+        .to_owned())
     }
 
     /// The launch wrapper's bytes, as they would run, and their digest.
@@ -926,13 +925,14 @@ impl Adapter {
             && self.read_wrapper(games).is_ok_and(|(_, digest)| {
                 digest != self.wrapper_hash && acceptance.wrapper_digest != Some(digest.as_str())
             });
+        let needs_acceptance = hash_mismatch && !accepted && hash.is_some();
         let launch_issue = if !real {
             None
         } else if hash_mismatch && !accepted {
             Some(if hash.is_none() {
-                "Runtime executable is missing".into()
+                "Runtime executable is missing. Restore the runtime folder, or choose another runtime on the Runtimes page.".into()
             } else {
-                "Runtime executable hash differs from the reviewed build. Review the change, then accept this build if you trust it.".into()
+                "The executable hash differs from the reviewed build. Accept it once if you trust this file.".into()
             })
         } else if !acceptance.allow_wrapper_change && self.launch_root.is_none() {
             Some(UNVERIFIED_LAUNCH_ROOT.into())
@@ -1009,6 +1009,7 @@ impl Adapter {
             requires: &self.requires,
             option_groups: &self.option_groups,
             required_files: &self.required_files,
+            needs_acceptance,
             hash_mismatch,
             accepted,
             wrapper_changed,
@@ -1070,16 +1071,7 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
             namespace: Some(String::new()),
             versioning: Some(SaveVersioning::Plain),
         };
-        let mut candidate = sample.clone();
-        candidate.id = "mock-candidate".into();
-        candidate.name = "CNF · Mock candidate".into();
-        candidate.revision = crate::research::MOCK_REVISION.into();
-        candidate.binary_hash = format!("{:x}", Sha256::digest(crate::research::mock_executable()));
-        candidate.update_review = Some(UpdateReview {
-            commit: crate::research::MOCK_REVISION.into(),
-            report: "Synthetic-only approved fixture".into(),
-        });
-        return vec![sample, candidate];
+        return vec![sample];
     }
     roster
 }
@@ -1106,12 +1098,15 @@ mod tests {
         for entry in fs::read_dir(dir).unwrap() {
             let adapter: Adapter =
                 serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
-            let expected = (!UNVERIFIED_LAUNCH_WRAPPERS.contains(&adapter.id.as_str()))
-                .then(|| LaunchRoot::Home("Games".into()));
-            assert_eq!(adapter.launch_root, expected, "{}", adapter.id);
+            assert_eq!(
+                adapter.launch_root,
+                Some(LaunchRoot::Home("Games".into())),
+                "{}",
+                adapter.id
+            );
             seen += 1;
         }
-        assert_eq!(seen, 10);
+        assert_eq!(seen, roster(false).len());
     }
 
     /// The launcher checks `requiredFiles` below the configured game
@@ -1568,6 +1563,38 @@ mod tests {
     }
 
     #[test]
+    fn declared_mods_name_only_native_plugin_formats_and_plain_hosts() {
+        let mut adapter = roster(false).remove(0);
+        let declare = |formats: &[&str], hosts: &[&str]| {
+            Some(DeclaredMods {
+                formats: formats.iter().map(|s| s.to_string()).collect(),
+                asi_hosts: hosts.iter().map(|s| s.to_string()).collect(),
+            })
+        };
+        adapter.mods = declare(&["dll", "asi"], &["vicehook.dll"]);
+        assert!(validate_user_descriptor(&adapter).is_ok());
+        for (formats, hosts) in [
+            (&[][..], &[][..]),
+            (&["exe"][..], &[][..]),
+            (&["dll"][..], &["../x.dll"][..]),
+            (&["dll"][..], &["ViceHook.dll"][..]),
+            (&["dll"][..], &["host.asi"][..]),
+        ] {
+            adapter.mods = declare(formats, hosts);
+            assert!(
+                validate_user_descriptor(&adapter).is_err(),
+                "{formats:?} {hosts:?}"
+            );
+        }
+        let parsed: DeclaredMods =
+            serde_json::from_str(r#"{"formats":["asi"],"asiHosts":["vicehook.dll"]}"#).unwrap();
+        assert_eq!(parsed.asi_hosts, ["vicehook.dll"]);
+        assert!(
+            serde_json::from_str::<DeclaredMods>(r#"{"formats":["asi"],"mount":"/x"}"#).is_err()
+        );
+    }
+
+    #[test]
     fn reviewed_descriptors_also_meet_the_untrusted_descriptor_rules() {
         // Reviewed metadata is trusted by origin, but it must never rely on
         // that: every bundled descriptor passes the user-descriptor checks.
@@ -1598,20 +1625,5 @@ mod tests {
         assert_eq!(defaults.preset, Preset::Balanced);
         assert!(defaults.mode.is_empty());
         assert_eq!(defaults.options.len(), adapter.options.len());
-    }
-
-    #[test]
-    fn user_descriptors_reject_an_unsafe_native_strip_top_level() {
-        let mut adapter = roster(false).remove(0);
-        adapter.native_install = Some(crate::native::InstallContract {
-            entry_point: "run.sh".into(),
-            strip_top_level: Some("../escape".into()),
-            ..Default::default()
-        });
-        assert!(
-            validate_user_descriptor(&adapter)
-                .unwrap_err()
-                .contains("unsafe path")
-        );
     }
 }

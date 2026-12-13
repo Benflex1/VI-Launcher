@@ -1,4 +1,4 @@
-import { Activity, ArrowUpRight, AudioLines, Blocks, Boxes, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert, WifiOff } from 'lucide-react'
+import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type Preflight, type Runtime, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
 import { Button } from './ui/button'
@@ -16,14 +16,16 @@ interface Props {
   onRuntime: (id: string) => void
   onPreset: (preset: Preset) => void
   onPlay: (session: SessionKind) => void
+  onAcceptAndPlay: (session: SessionKind) => void
   onDiagnosticPlay: (session: SessionKind) => void
   onStop: () => void
   onPrepare: () => void
   onDiagnostics: () => void
   onSessionOptions: (keepAwake: boolean, performanceProfile: boolean) => void
+  onPlayWithMods: (enabled: boolean) => void
 }
 
-export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions }: Props) {
+export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const required = new Set(runtime?.requires ?? [])
@@ -44,12 +46,16 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
   const preflight = usePreflight(runtime?.id, Boolean(active))
   const [logOpen, setLogOpen] = useState(false)
   const blocking = preflight?.checks.find(check => check.state === 'Fail')
-  const issue = runtime?.launchIssue || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
+  // A build that differs from the reviewed one, or a user runtime whose files
+  // changed since it was trusted, is confirmed once, on Play.
+  const confirm = Boolean(runtime?.needsAcceptance || runtime?.wrapperChanged)
+  const issue = (confirm ? null : runtime?.launchIssue) || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
-  const modded = useModdedSession(setup, runtime)
-  const [chosen, setChosen] = useState<SessionKind>('vanilla')
-  // Falls back to vanilla as soon as modded is no longer ready.
-  const session: SessionKind = chosen === 'modded' && modded.ready ? 'modded' : 'vanilla'
+  const mods = useMods(setup, runtime)
+  // With mods on, Play is modded whenever enabled mods can load. If they
+  // cannot be prepared, the launch fails with the reason instead of starting
+  // without them.
+  const session: SessionKind = setup.playWithMods && mods.supported && mods.enabled > 0 ? 'modded' : 'vanilla'
 
   return <>
     <h1 className="sr-only">Play</h1>
@@ -77,16 +83,27 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
             </Button>
             <Button size="lg" variant="outline" onClick={onDiagnostics}><Activity /> Live diagnostics</Button>
           </> : <>
-            <Button size="lg" className="play-button" onClick={() => onPlay(session)} disabled={pending || Boolean(issue) || !runtime}>
-              <Play fill="currentColor" /> Play
-            </Button>
+            {confirm
+              ? <Button size="lg" className="play-button" onClick={() => onAcceptAndPlay(session)} disabled={pending || Boolean(issue)}>
+                <ShieldCheck /> Accept &amp; Play
+              </Button>
+              : <Button size="lg" className="play-button" onClick={() => onPlay(session)} disabled={pending || Boolean(issue) || !runtime}>
+                <Play fill="currentColor" /> Play
+              </Button>}
             {runtime?.detailedTiming && <Button size="lg" variant="outline" onClick={() => onDiagnosticPlay(session)}
-              disabled={pending || Boolean(issue)}><Activity /> Diagnostic Play</Button>}
+              disabled={pending || Boolean(issue) || confirm}><Activity /> Diagnostic Play</Button>}
           </>}
         </div>
       </div>
     </section>
     {issue && <Notice error>{issue}</Notice>}
+    {confirm && !issue && runtime?.hash && <Notice>
+      {runtime.trust === 'official'
+        ? <>This {runtime.name} executable is not the reviewed build. Accept &amp; Play trusts this exact file
+          (SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) for this installation and remembers it.</>
+        : <>{runtime.name} changed since you trusted it. Make sure it is safe: Accept &amp; Play trusts its files as
+          they are now (executable SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) and remembers it.</>}
+    </Notice>}
     {fallbackNotice(setup, runtime?.id) && <Notice>{fallbackNotice(setup, runtime?.id)}</Notice>}
     {active?.explanation && <Notice error>{active.explanation}</Notice>}
     {!active?.explanation && active?.metrics.pressure && <Notice error>{active.metrics.pressure}</Notice>}
@@ -111,7 +128,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
             disabled={pending || Boolean(active)}>Use Recommended</button>
           : <p className="field-hint">{currentMode ? `${currentMode.internal} internal render` : 'Preset applies on next launch'}</p>}
       </div>
-      <SessionTypeField modded={modded} value={session} onChange={setChosen} disabled={pending || Boolean(active)} />
+      <ModsField mods={mods} on={setup.playWithMods} onChange={onPlayWithMods} disabled={pending || Boolean(active)} />
       <div className="launch-field launch-cache">
         <span className="field-label"><HardDrive size={15} /> Shader cache</span>
         <strong className="field-value"><i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}</strong>
@@ -139,10 +156,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
       </section>
       <section className="panel system-panel" aria-label="System">
         <div className="section-title"><h2><ShieldCheck size={18} /> System</h2><span className={healthy ? 'good' : 'attention'}>{healthy ? 'Ready' : 'Check required'}</span></div>
-        {setup.mock ? <p className="panel-note"><Cpu size={15} /> Synthetic runtime and telemetry</p> : <>
-          <p className="panel-note"><WifiOff size={15} /> Network isolated · read-only game mount</p>
-          <p className="panel-note"><AudioLines size={15} /> 22 GiB memory cap · swap disabled</p>
-        </>}
+        {setup.mock && <p className="panel-note"><Cpu size={15} /> Synthetic runtime and telemetry</p>}
         <div className="session-options" role="group" aria-label="During gameplay">
           <label className="check" title={setup.keepAwakeAvailable ? undefined : 'kde-inhibit or systemd-inhibit is not installed'}>
             <input type="checkbox" checked={setup.keepAwake} disabled={pending || !setup.keepAwakeAvailable}
@@ -196,14 +210,16 @@ function usePreflight(runtime: string | undefined, active: boolean) {
 
 const stateIcon = { Ok: CircleCheck, Warn: TriangleAlert, Fail: CircleX }
 
+/** Shown only when a pre-launch check needs attention, and only those checks. */
 function PreflightPanel({ preflight }: { preflight: Preflight }) {
-  const attention = preflight.checks.filter(check => check.state !== 'Ok').length
+  const attention = preflight.checks.filter(check => check.state !== 'Ok')
+  if (!attention.length) return null
   return <section className="panel preflight" aria-label="Before you play">
     <div className="section-title"><h2>Before you play</h2>
-      <span className={attention ? 'attention' : 'good'}>{attention ? `${attention} to check` : 'All clear'}</span>
+      <span className="attention">{attention.length} to check</span>
     </div>
     <ul>
-      {preflight.checks.map(check => {
+      {attention.map(check => {
         const Icon = stateIcon[check.state]
         return <li key={check.id} className={`preflight-${check.state.toLowerCase()}`}>
           <Icon size={17} aria-label={check.state === 'Ok' ? 'Ready' : check.state === 'Warn' ? 'Warning' : 'Blocking'} />
@@ -214,55 +230,52 @@ function PreflightPanel({ preflight }: { preflight: Preflight }) {
   </section>
 }
 
-/** What a modded session would use for the selected runtime, and why it
- * cannot start yet. Modded is offered only when the runtime contract reports
- * verified mod support and the profile selected on the Mods page is
- * deployable and deployed; the backend checks all of it again at launch. */
-export const MODDED_UNAVAILABLE = 'Modded sessions need a reviewed runtime. Play starts vanilla.'
+/** The mods Play would load for the selected runtime: the active profile of
+ * its installation. Mods load only where the runtime contract reports
+ * verified support; the backend checks everything again at launch. */
+export const MODDED_UNAVAILABLE = 'This runtime cannot load mods. Play starts without them.'
 
-export const CANDIDATE_DETAIL = 'This mod contract is an unverified candidate enabled for internal acceptance testing only.'
+type Mods = { profile: string | null; enabled: number; supported: boolean; ready: boolean }
 
-type ModdedSession = { profile: string | null; ready: boolean; hint: string; detail?: string }
-
-function useModdedSession(setup: Setup, runtime: Runtime | undefined): ModdedSession {
+function useMods(setup: Setup, runtime: Runtime | undefined): Mods {
   const installation = runtime && setup.installations.find(item => item.runtimeId === runtime.id && item.active)?.installationId
-  const mods = runtime?.contract?.capabilities.mods
-  const supported = mods?.state === 'available'
-  const candidate = mods?.state === 'available' && mods.verification === 'candidate'
-  const [selected, setSelected] = useState<ProfileView | null>(null)
+  const supported = runtime?.contract?.capabilities.mods.state === 'available'
+  const [profile, setProfile] = useState<ProfileView | null>(null)
   useEffect(() => {
     let current = true
-    setSelected(null)
+    setProfile(null)
     if (!installation) return
     modsApi.state(installation).then(view => {
       const profiles = view.profiles?.installationId === installation ? view.profiles : null
-      if (current) setSelected(profiles?.profiles.find(item => item.id === profiles.selected) ?? null)
+      const active = profiles?.profiles.find(item => item.id === profiles.selected)
+        ?? profiles?.profiles.find(item => item.id === 'default') ?? profiles?.profiles[0]
+      if (current) setProfile(active ?? null)
     }).catch(() => undefined)
     return () => { current = false }
   }, [installation])
-  const profile = selected?.name ?? null
-  if (!supported) return profile
-    ? { profile, ready: false, hint: 'Modded needs a reviewed runtime', detail: MODDED_UNAVAILABLE }
-    : { profile, ready: false, hint: 'No mods are loaded' }
-  if (!selected) return { profile, ready: false, hint: 'Choose a mod profile on the Mods page' }
-  if (!selected.plan.deployable || !selected.deployment || selected.deploymentProblem) {
-    return { profile, ready: false, hint: `Deploy ${selected.name} on the Mods page` }
+  return {
+    profile: profile?.name ?? null,
+    enabled: profile?.mods.filter(mod => mod.enabled).length ?? 0,
+    supported,
+    ready: Boolean(profile?.plan.deployable),
   }
-  return candidate
-    ? { profile, ready: true, hint: `${selected.name} uses its own saves · unverified candidate`, detail: CANDIDATE_DETAIL }
-    : { profile, ready: true, hint: `${selected.name} uses its own saves` }
 }
 
-function SessionTypeField({ modded, value, onChange, disabled }: {
-  modded: ModdedSession; value: SessionKind; onChange: (value: SessionKind) => void; disabled: boolean
+function ModsField({ mods, on, onChange, disabled }: {
+  mods: Mods; on: boolean; onChange: (on: boolean) => void; disabled: boolean
 }) {
+  const usable = mods.supported && mods.enabled > 0
+  const hint = !mods.enabled ? 'No mods enabled'
+    : !mods.supported ? MODDED_UNAVAILABLE
+      : !on ? 'Play starts without mods'
+        : mods.ready ? `${mods.profile} · its own saves` : 'Mods need attention on the Mods page'
   return <div className="launch-field">
-    <label><span className="field-label"><Boxes size={15} /> Session</span>
-      <Select value={value} onChange={event => onChange(event.target.value as SessionKind)} disabled={disabled} title={modded.detail}>
-        <option value="vanilla">Vanilla</option>
-        <option value="modded" disabled={!modded.ready}>{modded.profile ? `Modded · ${modded.profile}` : 'Modded'}</option>
+    <label><span className="field-label"><Boxes size={15} /> Mods</span>
+      <Select value={usable && on ? 'on' : 'off'} onChange={event => onChange(event.target.value === 'on')} disabled={disabled || !usable}>
+        <option value="on">{mods.enabled ? `On · ${mods.enabled} mod${mods.enabled === 1 ? '' : 's'}` : 'On'}</option>
+        <option value="off">Off</option>
       </Select>
     </label>
-    <p className="field-hint" title={modded.detail}>{value === 'vanilla' && modded.ready ? 'No mods are loaded' : modded.hint}</p>
+    <p className="field-hint">{hint}</p>
   </div>
 }

@@ -8,7 +8,7 @@ use serde::Serialize;
 use std::ffi::CString;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path};
 
 /// Result of inspecting a user-supplied folder.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -96,34 +96,6 @@ pub fn inspect(path: &Path) -> Check {
     }
 }
 
-/// Creates a missing folder (and missing parents, at most four levels). Existing
-/// paths are never touched and nothing outside an owned, writable parent is made.
-pub fn create(path: &Path) -> Result<PathBuf, String> {
-    let check = inspect(path);
-    if check.valid {
-        return Ok(path.to_path_buf());
-    }
-    if !check.can_create {
-        return Err(check
-            .reason
-            .unwrap_or_else(|| "That folder cannot be created.".into()));
-    }
-    let missing = path
-        .ancestors()
-        .take_while(|ancestor| !ancestor.exists())
-        .count();
-    if missing > 4 {
-        return Err(
-            "That path is several folders away from anything that exists. Check it for typos, \
-             or create the parent folder first."
-                .into(),
-        );
-    }
-    std::fs::create_dir_all(path)
-        .map_err(|error| format!("Cannot create {}: {error}", path.display()))?;
-    Ok(path.to_path_buf())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -186,32 +158,5 @@ mod tests {
                 "{unreadable:?}"
             );
         }
-    }
-
-    #[test]
-    fn folders_are_created_only_below_a_writable_parent() {
-        let root = tempfile::tempdir().unwrap();
-        let games = root.path().join("Games/Runtimes");
-        assert_eq!(create(&games).unwrap(), games);
-        assert!(games.is_dir());
-        // Creating an existing folder is a harmless no-op that keeps its contents.
-        fs::write(games.join("keep"), "x").unwrap();
-        create(&games).unwrap();
-        assert!(games.join("keep").is_file());
-        // Too many missing levels is treated as a typo.
-        assert!(create(&root.path().join("a/b/c/d/e/f")).is_err());
-        assert!(!root.path().join("a").exists());
-        // A read-only parent is refused with a reason, and nothing is created.
-        let locked = root.path().join("locked");
-        fs::create_dir(&locked).unwrap();
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
-        let outcome = create(&locked.join("Games"));
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-        if unsafe { libc::geteuid() } != 0 {
-            assert!(outcome.unwrap_err().contains("cannot create"));
-            assert!(!locked.join("Games").exists());
-        }
-        assert!(create(Path::new("relative")).is_err());
-        assert!(create(&root.path().join("x/../y")).is_err());
     }
 }

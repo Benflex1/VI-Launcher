@@ -5,13 +5,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { GraphicsPage } from './graphics'
 import { makeSettings, runtime } from '@/test/fixtures'
 
-function Harness({ dirty = true }: { dirty?: boolean }) {
+function Harness() {
   const [draft, setDraft] = useState(makeSettings())
-  const [saved, setSaved] = useState(0)
   return <>
-    <GraphicsPage runtime={runtime} running={false} draft={draft} change={setDraft}
-      save={() => setSaved(value => value + 1)} dirty={dirty} pending={false} />
-    <output data-testid="saved">{saved}</output>
+    <GraphicsPage runtime={runtime} running={false} draft={draft} change={setDraft} pending={false} />
     <output data-testid="draft">{JSON.stringify(draft)}</output>
   </>
 }
@@ -31,16 +28,46 @@ describe('Graphics settings', () => {
     expect(screen.getByTestId('draft')).toHaveTextContent('"mode":"1080p"')
   })
 
-  it('invokes Save only when changes are pending', async () => {
-    const { rerender } = render(<Harness dirty={false} />)
-    expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled()
-    rerender(<Harness dirty />)
-    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
-    expect(screen.getByTestId('saved')).toHaveTextContent('1')
+  it('has no Save button: every change is saved', () => {
+    render(<Harness />)
+    expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument()
+    expect(screen.getByText(/changes are saved automatically/)).toBeInTheDocument()
+  })
+
+  it('lists an installed runtime\'s own options instead of its fixed mode', async () => {
+    const installed = {
+      ...runtime,
+      modes: [{ id: 'default', output: 'Set in the game', internal: 'Set by the runtime', upscaler: 'Runtime default', quality: 'Runtime default', frameGeneration: 'Runtime default' }],
+      presets: { Recommended: 'default' },
+      options: [{ id: 'upscaler', label: 'Upscaler', description: 'What upscales the picture.', default: 'auto', values: { auto: 'Automatic', fsr: 'AMD FSR' }, advanced: false, requiresFrameGeneration: false }],
+      optionGroups: [{ id: 'rendering', label: 'Rendering', options: ['upscaler'] }],
+    }
+    const change = vi.fn()
+    render(<GraphicsPage runtime={installed} running={false} draft={makeSettings({ mode: 'default', options: {} })} change={change} pending={false} />)
+    expect(screen.queryByText('Runtime default')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Upscaler')).toHaveLength(1)
+    await userEvent.selectOptions(screen.getByLabelText('Upscaler'), 'fsr')
+    expect(change).toHaveBeenCalledWith(expect.objectContaining({ preset: 'Custom', options: { upscaler: 'fsr' } }))
+  })
+
+  it('adds and removes the user\'s own environment variables without leaving the preset', async () => {
+    render(<Harness />)
+    expect(screen.getByRole('button', { name: /Add/ })).toBeDisabled()
+    await userEvent.type(screen.getByLabelText('Variable name'), '1BAD')
+    expect(screen.getByRole('button', { name: /Add/ })).toBeDisabled()
+    await userEvent.clear(screen.getByLabelText('Variable name'))
+    await userEvent.type(screen.getByLabelText('Variable name'), 'DXVK_HUD')
+    await userEvent.type(screen.getByLabelText('Variable value'), 'fps')
+    await userEvent.click(screen.getByRole('button', { name: /Add/ }))
+    expect(screen.getByTestId('draft')).toHaveTextContent('"env":{"DXVK_HUD":"fps"}')
+    expect(screen.getByTestId('draft')).not.toHaveTextContent('"preset":"Custom"')
+    expect(screen.getByText('Environment variables (1)')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove DXVK_HUD' }))
+    expect(screen.getByTestId('draft')).toHaveTextContent('"env":{}')
   })
 
   it('shows an empty state without a runtime', () => {
-    render(<GraphicsPage runtime={undefined} running={false} draft={undefined} change={vi.fn()} save={vi.fn()} dirty={false} pending={false} />)
+    render(<GraphicsPage runtime={undefined} running={false} draft={undefined} change={vi.fn()} pending={false} />)
     expect(screen.getByText('No runtime selected')).toBeInTheDocument()
   })
 })

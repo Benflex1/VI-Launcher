@@ -150,6 +150,7 @@ pub enum ImportOutcome {
 }
 
 impl ImportOutcome {
+    #[cfg(test)]
     pub fn record(&self) -> &ModRecord {
         match self {
             Self::Added { record } | Self::AlreadyPresent { record } => record,

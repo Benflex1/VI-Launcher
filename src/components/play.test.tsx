@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
-import { CANDIDATE_DETAIL, MODDED_UNAVAILABLE, PlayPage } from './play'
+import { MODDED_UNAVAILABLE, PlayPage } from './play'
 import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
 
 function playPage(overrides: {
@@ -11,8 +11,10 @@ function playPage(overrides: {
   runtime?: typeof runtime
   status?: ReturnType<typeof makeStatus>
   onPlay?: (session: 'vanilla' | 'modded') => void
+  onAcceptAndPlay?: (session: 'vanilla' | 'modded') => void
   onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
   onStop?: () => void
+  onPlayWithMods?: (enabled: boolean) => void
 } = {}) {
   const setup = overrides.setup ?? makeSetup()
   const selected = overrides.runtime ?? runtime
@@ -27,11 +29,13 @@ function playPage(overrides: {
     onRuntime={vi.fn()}
     onPreset={vi.fn()}
     onPlay={overrides.onPlay ?? vi.fn()}
+    onAcceptAndPlay={overrides.onAcceptAndPlay ?? vi.fn()}
     onDiagnosticPlay={overrides.onDiagnosticPlay ?? vi.fn()}
     onStop={overrides.onStop ?? vi.fn()}
     onPrepare={vi.fn()}
     onDiagnostics={vi.fn()}
     onSessionOptions={vi.fn()}
+    onPlayWithMods={overrides.onPlayWithMods ?? vi.fn()}
   />
 }
 
@@ -73,6 +77,33 @@ describe('Play page session states', () => {
     expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
   })
 
+  it('confirms a changed executable once with Accept & Play', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const onAcceptAndPlay = vi.fn()
+    render(playPage({
+      runtime: { ...runtime, hashMismatch: true, needsAcceptance: true, launchIssue: 'The executable hash differs from the reviewed build.' },
+      onAcceptAndPlay,
+    }))
+
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull()
+    expect(screen.getByText(/trusts this exact file/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Accept & Play' }))
+    expect(onAcceptAndPlay).toHaveBeenCalledWith('vanilla')
+  })
+
+  it('asks again on Play when a trusted runtime\'s files changed', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const onAcceptAndPlay = vi.fn()
+    render(playPage({
+      runtime: { ...runtime, trust: 'user', hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'The executable hash differs from the reviewed build.' },
+      onAcceptAndPlay,
+    }))
+
+    expect(screen.getByText(/changed since you trusted it/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Accept & Play' }))
+    expect(onAcceptAndPlay).toHaveBeenCalledWith('vanilla')
+  })
+
   it('disables Play when a required capability is missing', async () => {
     vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     render(playPage({
@@ -97,6 +128,18 @@ describe('Play page session states', () => {
     render(playPage())
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled())
+    // Only the check that needs attention is listed.
+    const checks = screen.getByRole('region', { name: 'Before you play' })
+    expect(checks).toHaveTextContent('GPU memory')
+    expect(checks).not.toHaveTextContent('Game files')
+  })
+
+  it('shows no pre-launch checks while everything is in order', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    render(playPage())
+    await waitFor(() => expect(api.preflight).toHaveBeenCalled())
+    expect(screen.queryByRole('region', { name: 'Before you play' })).not.toBeInTheDocument()
+    expect(screen.queryByText(/memory cap/)).not.toBeInTheDocument()
   })
 })
 
@@ -114,108 +157,93 @@ describe('Play page session type', () => {
   const installationId = 'cnf-v117-amd.0123456789abcdef'
   const setup = () => ({
     ...makeSetup(),
-    installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', origin: 'external' as const, source: 'reviewed' as const, active: true }],
+    installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', source: 'reviewed' as const, active: true }],
   })
-  const view = (selected: string | null): ModsView => ({
+  const available = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {} } } } }
+  const view = (enabled: number, deployable = true, supported = true): ModsView => ({
     problem: null, installations: [], detached: [], installation: installationId, library: [],
     profiles: {
-      installationId, supported: false, selected,
-      profiles: [{ id: 'night', name: 'Night', mods: [], deployment: null } as unknown as ProfileView],
-    },
-  })
-
-  it('offers only vanilla and names the selected mod profile without loading it', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
-    const state = vi.spyOn(modsApi, 'state').mockResolvedValue(view('night'))
-    const onPlay = vi.fn()
-    render(playPage({ setup: setup(), onPlay }))
-
-    const session = screen.getByRole('combobox', { name: 'Session' })
-    expect(session).toHaveValue('vanilla')
-    const modded = await screen.findByRole('option', { name: 'Modded · Night' })
-    expect(modded).toBeDisabled()
-    expect(screen.getByText('Modded needs a reviewed runtime')).toHaveAttribute('title', MODDED_UNAVAILABLE)
-    expect(state).toHaveBeenCalledWith(installationId)
-
-    await userEvent.click(await screen.findByRole('button', { name: /^Play$/ }))
-    expect(onPlay).toHaveBeenCalledOnce()
-    expect(session).toHaveValue('vanilla')
-  })
-
-  it('says no mods are loaded without a selected profile or when mods cannot be read', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
-    vi.spyOn(modsApi, 'state').mockResolvedValue(view(null))
-    const { unmount } = render(playPage({ setup: setup() }))
-    await waitFor(() => expect(modsApi.state).toHaveBeenCalled())
-    expect(screen.getByText('No mods are loaded')).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: 'Modded' })).toBeDisabled()
-    unmount()
-
-    vi.spyOn(modsApi, 'state').mockRejectedValue('The mod profiles file is newer than this launcher.')
-    render(playPage({ setup: setup() }))
-    await waitFor(() => expect(modsApi.state).toHaveBeenCalled())
-    expect(screen.getByText('No mods are loaded')).toBeInTheDocument()
-    expect(screen.getByRole('combobox', { name: 'Session' })).toHaveValue('vanilla')
-  })
-
-  const available = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {}, verification: 'verified' as const } } } }
-  const profile = (deployed: boolean, deployable = true) => ({
-    ...view('night'),
-    profiles: {
-      installationId, supported: true, selected: 'night',
+      installationId, supported, selected: supported ? 'night' : null,
       profiles: [{
-        id: 'night', name: 'Night', mods: [], deploymentProblem: null,
+        id: 'night', name: 'Night', deploymentProblem: null, deployment: null,
+        mods: Array.from({ length: 3 }, (_, index) => ({ id: `mod-${index}`, enabled: index < enabled })),
         plan: { issues: [], loadOrder: [], staged: 1, deployable },
-        deployment: deployed ? { version: 1, installation: installationId, profile: 'night', current: { name: 'g000001', digest: 'a'.repeat(64), mods: [], files: 1, created: 1 }, previous: null } : null,
       } as unknown as ProfileView],
     },
   })
+  const mods = () => screen.getByRole('combobox', { name: 'Mods' })
 
-  it('starts a modded session only when the runtime supports mods and the selected profile is deployed', async () => {
+  it('keeps mods off with the reason on a runtime that cannot load them', async () => {
     vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
-    vi.spyOn(modsApi, 'state').mockResolvedValue(profile(true))
+    const state = vi.spyOn(modsApi, 'state').mockResolvedValue(view(2, false, false))
+    const onPlay = vi.fn()
+    render(playPage({ setup: setup(), onPlay }))
+    expect(await screen.findByText(MODDED_UNAVAILABLE)).toBeInTheDocument()
+    expect(state).toHaveBeenCalledWith(installationId)
+    expect(mods()).toBeDisabled()
+    expect(mods()).toHaveValue('off')
+    await userEvent.click(screen.getByRole('button', { name: /^Play$/ }))
+    expect(onPlay).toHaveBeenLastCalledWith('vanilla')
+  })
+
+  it('says when no mods are enabled or the mods cannot be read', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    vi.spyOn(modsApi, 'state').mockResolvedValue(view(0))
+    const onPlay = vi.fn()
+    const { unmount } = render(playPage({ setup: setup(), runtime: available, onPlay }))
+    await waitFor(() => expect(modsApi.state).toHaveBeenCalled())
+    expect(screen.getByText('No mods enabled')).toBeInTheDocument()
+    expect(mods()).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: /^Play$/ }))
+    expect(onPlay).toHaveBeenLastCalledWith('vanilla')
+    unmount()
+
+    vi.spyOn(modsApi, 'state').mockRejectedValue('The mod profiles file is newer than this launcher.')
+    render(playPage({ setup: setup(), runtime: available }))
+    await waitFor(() => expect(modsApi.state).toHaveBeenCalled())
+    expect(screen.getByText('No mods enabled')).toBeInTheDocument()
+    expect(mods()).toHaveValue('off')
+  })
+
+  it('plays with the enabled mods by default and switches them off on request', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    vi.spyOn(modsApi, 'state').mockResolvedValue(view(2))
     const onPlay = vi.fn()
     const onDiagnosticPlay = vi.fn()
-    render(playPage({ setup: setup(), runtime: available, onPlay, onDiagnosticPlay }))
-
-    const modded = await screen.findByRole('option', { name: 'Modded · Night' })
-    await waitFor(() => expect(modded).toBeEnabled())
-    const session = screen.getByRole('combobox', { name: 'Session' })
-    expect(session).toHaveValue('vanilla')
-    await userEvent.click(await screen.findByRole('button', { name: /^Play$/ }))
-    expect(onPlay).toHaveBeenLastCalledWith('vanilla')
-
-    await userEvent.selectOptions(session, 'modded')
-    expect(screen.getByText('Night uses its own saves')).toBeInTheDocument()
+    const onPlayWithMods = vi.fn()
+    render(playPage({ setup: setup(), runtime: available, onPlay, onDiagnosticPlay, onPlayWithMods }))
+    expect(await screen.findByText('Night · its own saves')).toBeInTheDocument()
+    expect(mods()).toHaveValue('on')
+    expect(screen.getByRole('option', { name: 'On · 2 mods' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^Play$/ }))
     expect(onPlay).toHaveBeenLastCalledWith('modded')
     await userEvent.click(screen.getByRole('button', { name: /Diagnostic Play/ }))
     expect(onDiagnosticPlay).toHaveBeenLastCalledWith('modded')
+    await userEvent.selectOptions(mods(), 'off')
+    expect(onPlayWithMods).toHaveBeenCalledWith(false)
   })
 
-  it('marks a modded session on an acceptance candidate as unverified', async () => {
+  it('never turns a Play with mods that need attention into a vanilla one', async () => {
     vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
-    vi.spyOn(modsApi, 'state').mockResolvedValue(profile(true))
-    const candidate = { ...available, contract: { ...available.contract, capabilities: { ...available.contract.capabilities, mods: { state: 'available' as const, contract: {}, verification: 'candidate' as const } } } }
-    render(playPage({ setup: setup(), runtime: candidate }))
-    const modded = await screen.findByRole('option', { name: 'Modded · Night' })
-    await waitFor(() => expect(modded).toBeEnabled())
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Session' }), 'modded')
-    expect(screen.getByText('Night uses its own saves · unverified candidate')).toHaveAttribute('title', CANDIDATE_DETAIL)
-  })
-
-  it.each([
-    ['an undeployed profile', profile(false), 'Deploy Night on the Mods page'],
-    ['a profile with blocking issues', profile(true, false), 'Deploy Night on the Mods page'],
-    ['no selected profile', view(null), 'Choose a mod profile on the Mods page'],
-  ])('keeps Modded disabled for %s', async (_, state, hint) => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
-    vi.spyOn(modsApi, 'state').mockResolvedValue(state)
+    vi.spyOn(modsApi, 'state').mockResolvedValue(view(1, false))
     const onPlay = vi.fn()
     render(playPage({ setup: setup(), runtime: available, onPlay }))
-    expect(await screen.findByText(hint)).toBeInTheDocument()
-    expect(screen.getByRole('option', { name: /^Modded/ })).toBeDisabled()
-    await userEvent.click(await screen.findByRole('button', { name: /^Play$/ }))
+    expect(await screen.findByText('Mods need attention on the Mods page')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Play$/ }))
+    expect(onPlay).toHaveBeenLastCalledWith('modded')
+  })
+
+  it('plays without mods while they are switched off', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    vi.spyOn(modsApi, 'state').mockResolvedValue(view(2))
+    const onPlay = vi.fn()
+    const onPlayWithMods = vi.fn()
+    render(playPage({ setup: { ...setup(), playWithMods: false }, runtime: available, onPlay, onPlayWithMods }))
+    expect(await screen.findByText('Play starts without mods')).toBeInTheDocument()
+    expect(mods()).toHaveValue('off')
+    await userEvent.click(screen.getByRole('button', { name: /^Play$/ }))
     expect(onPlay).toHaveBeenLastCalledWith('vanilla')
+    await userEvent.selectOptions(mods(), 'on')
+    expect(onPlayWithMods).toHaveBeenCalledWith(true)
   })
 })

@@ -147,6 +147,7 @@ pub struct Unresolved {
 
 impl Unresolved {
     /// Whether this transaction may have touched `installation`.
+    #[cfg(test)]
     pub fn affects(&self, installation: &InstallationId) -> bool {
         self.installation
             .as_ref()
@@ -170,6 +171,7 @@ impl TransactionStore {
         })
     }
 
+    #[cfg(test)]
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -381,6 +383,7 @@ impl Transaction {
         &self.dir
     }
 
+    #[cfg(test)]
     pub fn journal(&self) -> &Journal {
         &self.journal
     }
@@ -441,7 +444,9 @@ impl Transaction {
         self.cleanup()
     }
 
-    /// Restores the state before the transaction.
+    /// Restores the state before the transaction. Production code rolls
+    /// back by dropping the transaction.
+    #[cfg(test)]
     pub fn rollback(mut self) -> io::Result<()> {
         self.finished = true;
         self.undo()

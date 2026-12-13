@@ -59,13 +59,13 @@ pub fn fix_hint(id: &str) -> &'static str {
         X11 => "Log in to an X11 session, or enable XWayland in your desktop settings.",
         AUDIO => "Install and start PipeWire (with its PulseAudio bridge) or PulseAudio.",
         SYSTEMD => {
-            "Only needed for Managed scope. Use Standard execution, or run a systemd user session."
+            "Only needed when host.json sets \"execution\": \"managed\". Run a systemd user session, or remove that setting."
         }
         CGROUP => {
-            "Only needed for Managed scope memory limits. Use Standard execution, or enable the cgroup v2 memory controller."
+            "Only needed for memory limits when host.json sets \"execution\": \"managed\". Enable the cgroup v2 memory controller, or remove that setting."
         }
         BUBBLEWRAP => {
-            "Only needed for Sandboxed mode. Install the \"bubblewrap\" package, or set tools.bwrap in host.json."
+            "Only needed when host.json sets \"execution\": \"sandboxed\". Install the \"bubblewrap\" package, or set tools.bwrap in host.json."
         }
         NTSYNC => "Optional. Load the ntsync kernel module (Linux 6.14 or newer).",
         PROTON => {

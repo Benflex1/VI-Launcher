@@ -104,11 +104,11 @@ Real-runtime acceptance with a harmless test plugin, on disposable state with
 production data byte-identical throughout:
 
 - M07 cases 0–11 on `0.8.0-dev.4`:
-  [record](v0.8.0-dev.4-m07-acceptance.md);
+  [record](archive/v0.8.0-dev.4-m07-acceptance.md);
 - the protected-inputs regression on `0.8.0-dev.5`:
-  [record](v0.8.0-dev.5-m07-regression.md);
+  [record](archive/v0.8.0-dev.5-m07-regression.md);
 - production-mode acceptance P1–P5 on `0.8.0-dev.6`:
-  [record](v0.8.0-dev.6-production-acceptance.md).
+  [record](archive/v0.8.0-dev.6-production-acceptance.md).
 
 The released tree differs from `0.8.0-dev.6` only in documentation and the
 version.

@@ -91,18 +91,26 @@ tooling and timestamps; compare the published SHA-256 instead.
 
 ## First run
 
-1. The setup screen detects available hardware, runtimes and dependencies. It
-   can be skipped and revisited in Settings.
-2. Add or confirm your runtime folder. Existing installations can be imported in
-   place; nothing is moved or executed during import. Supported reviewed layouts
-   are recognised from the selected folder or its installation root. For any
-   other build, place a `vi-runtime.json` descriptor in the folder and select it.
-   Its wrapper should start the installation in `$VI_INSTALLATION_ROOT` and the
-   descriptor should declare `"launchRoot": "environment"`. Reviewed CNF and
-   Victory layouts play only from `~/Games`, the folder their wrappers start.
-3. Select a runtime, review its graphics settings and choose Save.
-4. Play starts a supervised session. Saves are backed up before launch when the
-   runtime's save profile is configured.
+1. Choose the folder with your game files. VI Launcher looks for a supported
+   runtime in and around it, imports it and selects it. Nothing there is moved,
+   run or changed.
+2. If no supported runtime is found, install one in one click (VODKA,
+   LarpCity, larp-amd, MiniXS or VIctory-xmem, newest release), or choose the
+   folder of a runtime you installed. Supported reviewed layouts are recognised from the selected
+   folder or its installation root. For any other build, place a
+   `vi-runtime.json` descriptor in the folder and select it. Its wrapper should
+   start the installation in `$VI_INSTALLATION_ROOT` and the descriptor should
+   declare `"launchRoot": "environment"`. Reviewed CNF and Victory layouts play
+   only from `~/Games`, the folder their wrappers start.
+3. Continue to Play. Graphics start from a recommendation for your hardware;
+   changes on the Graphics page are saved at once.
+4. Play starts a supervised session and backs up the runtime's saves first.
+   A build that differs from the reviewed one asks once before it runs.
+   Runtimes you install or import are trusted when you confirm their safety
+   warning, and Play does not ask again.
+
+Data from an earlier launcher installation is offered for import on the same
+screen; the original is never changed.
 
 The launcher stores configuration in
 `${XDG_CONFIG_HOME:-~/.config}/vi-launcher` and data (settings, sessions,
@@ -113,8 +121,8 @@ backing up anything you want to keep.
 ## Updating from an earlier release
 
 On first start, the launcher validates its existing preferences, session
-history, runtime registry, archived-recording IDs, managed-version pointers and
-`host.json`, then upgrades them to the current schema. Original bytes are copied
+history, runtime and installation records, archived-recording IDs, mod profiles
+and `host.json`, then upgrades them to the current schema. Original bytes are copied
 to `vi-launcher/migrations/from-<old>-to-<new>-<timestamp>/` first, and an
 interrupted upgrade is recovered from `migrations/pending.json` on the next
 start. Malformed data or data written by a newer launcher stops startup with a

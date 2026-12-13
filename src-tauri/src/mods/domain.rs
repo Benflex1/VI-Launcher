@@ -2,7 +2,7 @@
 //! inspection and package scanning.
 //!
 //! The only supported mechanism is CNF's native plugin loader (`.dll`/`.asi`
-//! from a `mods` folder, see `docs/MOD-SUPPORT-RESEARCH.md`). The reviewed
+//! from a `mods` folder, see `docs/archive/MOD-SUPPORT-RESEARCH.md`). The reviewed
 //! wrappers disable it with `LARP_NO_MODS=1`, so [`assess`] reports every
 //! current runtime as unavailable; it never infers support and takes
 //! availability only from the shared [`crate::mod_contract::ModSupport`].
@@ -34,7 +34,8 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 // Runtime availability
 
 /// Why a runtime installation can or cannot use mods. `Available` is only
-/// ever derived from the shared reviewed capability
+/// ever derived from the shared capability (a reviewed contract or a
+/// trusted runtime's declaration)
 /// ([`crate::mod_contract::ModSupport`]); the research findings below only
 /// explain why a runtime without one cannot use mods.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -42,18 +43,24 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 pub enum Availability {
     Available {
         contract: Box<ModContract>,
-        /// Verified by acceptance, or only an internal acceptance candidate.
-        verification: crate::mod_contract::Verification,
     },
     /// A reviewed contract exists but is not usable (not reviewed, wrapper
     /// mismatch, not verified end to end, or invalid).
-    Unavailable { reason: String },
+    Unavailable {
+        reason: String,
+    },
     /// The build contains a loader but no reviewed wrapper enables it.
-    LoaderDisabled { reason: String },
+    LoaderDisabled {
+        reason: String,
+    },
     /// No loader exists in this build or runtime family.
-    NoLoader { reason: String },
+    NoLoader {
+        reason: String,
+    },
     /// The launcher has no research for this build (user descriptors).
-    Unknown { reason: String },
+    Unknown {
+        reason: String,
+    },
 }
 
 impl Availability {
@@ -69,20 +76,16 @@ impl Availability {
 /// the v1.1.8-stream, v1.2.3-linux.1 and v1.2.4-linux bases).
 const CNF_WITH_LOADER: &[&str] = &["cnf-v118-stream", "cnf-v123-amd", "cnf-v124-amd"];
 /// CNF adapters built from source without the loader.
-const CNF_WITHOUT_LOADER: &[&str] = &["cnf-v116", "cnf-v117-amd"];
+const CNF_WITHOUT_LOADER: &[&str] = &["cnf-v117-amd"];
 
 /// Assesses mod availability for one installation from the shared
 /// [`ModSupport`]. Support is never inferred from research: without a
 /// reviewed, verified contract no runtime is `Available`.
 pub fn assess(adapter: &Adapter, support: &ModSupport) -> Availability {
     match support {
-        ModSupport::Available {
-            contract,
-            verification,
-        } => {
+        ModSupport::Available { contract } => {
             return Availability::Available {
                 contract: contract.clone(),
-                verification: *verification,
             };
         }
         ModSupport::Unavailable { reason, .. } => {
@@ -602,6 +605,7 @@ impl PackageScan {
         self.problems.is_empty()
     }
 
+    #[cfg(test)]
     pub fn plugins(&self) -> impl Iterator<Item = &ScannedFile> {
         self.files
             .iter()
@@ -656,7 +660,7 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
             ));
         };
         let child = relative.join(name);
-        crate::lifecycle::validate_entry_path(&child).map_err(ScanError::UnsafeEntry)?;
+        crate::archive::validate_entry_path(&child).map_err(ScanError::UnsafeEntry)?;
         if child
             .components()
             .any(|c| !matches!(c, Component::Normal(_)))

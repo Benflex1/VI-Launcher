@@ -34,11 +34,11 @@ describe('Application shell', () => {
     expect(complete).toHaveBeenCalledOnce()
   })
 
-  it('imports and selects a runtime from the Runtimes page', async () => {
+  it('imports and selects a runtime from the Runtimes tab, then shows it on Play', async () => {
     prepare()
     const setup = makeSetup({
       runtimes: [runtime, alternateRuntime],
-      prefs: { selected: runtime.id, previous: null, settings: {} },
+      prefs: { selected: runtime.id, settings: {} },
     })
     const importRuntime = vi.spyOn(api, 'importRuntime').mockResolvedValue(runtime.id)
     const select = vi.spyOn(api, 'select').mockResolvedValue(undefined)
@@ -46,13 +46,20 @@ describe('Application shell', () => {
     render(<App />)
 
     await screen.findByText('Ready to play')
-    await userEvent.click(screen.getByRole('button', { name: 'Runtimes' }))
+    const nav = within(screen.getByRole('navigation', { name: 'Launcher pages' }))
+    expect(nav.getAllByRole('button').map(button => button.textContent)).toEqual(['Play', 'Graphics', 'Runtimes', 'Mods', 'Saves', 'Diagnostics', 'Settings'])
+    await userEvent.click(nav.getByRole('button', { name: 'Runtimes' }))
+    expect(nav.getByRole('button', { name: 'Runtimes' })).toHaveAttribute('aria-current', 'page')
     await userEvent.type(screen.getByLabelText('Runtime folder'), '/srv/New Runtime')
     await userEvent.click(screen.getByRole('button', { name: 'Import runtime' }))
-    expect(importRuntime).toHaveBeenCalledWith('/srv/New Runtime', undefined)
+    expect(importRuntime).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'I trust it, import' }))
+    await waitFor(() => expect(importRuntime).toHaveBeenCalledWith('/srv/New Runtime', undefined, true))
+    await waitFor(() => expect(select).toHaveBeenCalledWith(runtime.id))
 
-    await userEvent.click(screen.getByRole('button', { name: 'Select build' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use this runtime' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
+    await waitFor(() => expect(nav.getByRole('button', { name: 'Play' })).toHaveAttribute('aria-current', 'page'))
   })
 
   it('opens the Mods page from navigation without affecting play', async () => {
@@ -70,7 +77,7 @@ describe('Application shell', () => {
     expect(state).toHaveBeenCalled()
   })
 
-  it('saves changed graphics settings', async () => {
+  it('saves a graphics change right away', async () => {
     prepare()
     const setup = makeSetup()
     const save = vi.spyOn(api, 'settings').mockResolvedValue(undefined)
@@ -80,7 +87,6 @@ describe('Application shell', () => {
     await screen.findByText('Ready to play')
     await userEvent.click(screen.getByRole('button', { name: 'Graphics' }))
     await userEvent.selectOptions(screen.getByLabelText('Display mode'), 'windowed')
-    await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
     await waitFor(() => expect(save).toHaveBeenCalledWith(runtime.id, {
       preset: 'Custom',
       mode: '1440p',
@@ -108,20 +114,51 @@ describe('Application shell', () => {
     expect(stop).toHaveBeenCalledOnce()
   })
 
-  it('adds the session only for a modded launch', async () => {
+  it('trusts a changed runtime\'s executable and wrapper with Accept & Play, then plays', async () => {
+    prepare()
+    const changed = { ...runtime, trust: 'user' as const, hash: 'f'.repeat(64), hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'The executable hash differs from the reviewed build.' }
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup({ runtimes: [changed] }))
+    const accept = vi.spyOn(api, 'accept').mockResolvedValue(undefined)
+    const launch = vi.spyOn(api, 'launch').mockResolvedValue(undefined)
+    render(<App />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept & Play' }))
+    await waitFor(() => expect(launch).toHaveBeenCalledWith('Play'))
+    expect(accept).toHaveBeenCalledWith(runtime.id, 'f'.repeat(64), true)
+  })
+
+  it('offers to open the page that fixes a failed launch', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    vi.spyOn(api, 'launch').mockRejectedValue('No mods are enabled. Enable one on the Mods page, or switch mods off on Play.')
+    vi.spyOn(modsApi, 'state').mockResolvedValue({
+      problem: null, installations: [], detached: [], installation: null, library: [], profiles: null,
+    })
+    render(<App />)
+
+    await screen.findByText('Ready to play')
+    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Play' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Mods' }))
+    expect(await screen.findByRole('heading', { name: 'Mods' })).toBeInTheDocument()
+    expect(screen.queryByText(/No mods are enabled/)).not.toBeInTheDocument()
+  })
+
+  it('plays with enabled mods and sends exactly { kind } once they are switched off', async () => {
     prepare()
     const installationId = 'cnf-v117-amd.0123456789abcdef'
-    const supported = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {}, verification: 'verified' as const } } } }
-    vi.spyOn(api, 'setup').mockResolvedValue({
-      ...makeSetup(), runtimes: [supported],
-      installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', origin: 'external', source: 'reviewed', active: true }],
-    })
+    const supported = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {} } } } }
+    let playWithMods = true
+    vi.spyOn(api, 'setup').mockImplementation(async () => ({
+      ...makeSetup(), runtimes: [supported], playWithMods,
+      installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', source: 'reviewed', active: true }],
+    }))
+    const toggle = vi.spyOn(api, 'setPlayWithMods').mockImplementation(async enabled => { playWithMods = enabled })
     vi.spyOn(modsApi, 'state').mockResolvedValue({
       problem: null, installations: [], detached: [], installation: installationId, library: [],
       profiles: { installationId, supported: true, selected: 'night', profiles: [{
-        id: 'night', name: 'Night', created: 1, updated: 1, mods: [], deploymentProblem: null,
+        id: 'night', name: 'Night', created: 1, updated: 1, deploymentProblem: null, deployment: null,
+        mods: [{ id: 'overlay', digest: 'a'.repeat(64), enabled: true, name: 'Overlay', version: null, consent: 'granted', declaration: 'silent', plugins: ['overlay.asi'], missing: false, newer: null }],
         plan: { issues: [], loadOrder: [], staged: 1, deployable: true },
-        deployment: { version: 1, installation: installationId, profile: 'night', current: { name: 'g000001', digest: 'a'.repeat(64), mods: [], files: 1, created: 1 }, previous: null },
       }] },
     })
     const launch = vi.spyOn(api, 'launch').mockResolvedValue(undefined)
@@ -129,26 +166,14 @@ describe('Application shell', () => {
 
     await screen.findByText('Ready to play')
     const main = within(screen.getByRole('main'))
-    await userEvent.click(main.getByRole('button', { name: 'Play' }))
-    expect(launch).toHaveBeenLastCalledWith('Play')
-    await waitFor(() => expect(main.getByRole('option', { name: 'Modded · Night' })).toBeEnabled())
-    await userEvent.selectOptions(main.getByRole('combobox', { name: 'Session' }), 'modded')
+    await waitFor(() => expect(main.getByRole('combobox', { name: 'Mods' })).toHaveValue('on'))
     await userEvent.click(main.getByRole('button', { name: 'Play' }))
     expect(launch).toHaveBeenLastCalledWith('Play', 'modded')
-  })
-
-  it('keeps development-only update controls out of release mode', async () => {
-    prepare()
-    vi.spyOn(api, 'managedVersions').mockResolvedValue([])
-    const staged = vi.spyOn(api, 'staged').mockResolvedValue([])
-    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup({ devTools: false }))
-    render(<App />)
-
-    await screen.findByText('Ready to play')
-    await userEvent.click(screen.getByRole('button', { name: 'Updates' }))
-    expect(await screen.findByText('Upstream commits')).toBeInTheDocument()
-    expect(screen.queryByText('Runtime update')).not.toBeInTheDocument()
-    expect(staged).not.toHaveBeenCalled()
+    await userEvent.selectOptions(main.getByRole('combobox', { name: 'Mods' }), 'off')
+    expect(toggle).toHaveBeenCalledWith(false)
+    await waitFor(() => expect(main.getByRole('combobox', { name: 'Mods' })).toHaveValue('off'))
+    await userEvent.click(main.getByRole('button', { name: 'Play' }))
+    expect(launch).toHaveBeenLastCalledWith('Play')
   })
 
   describe('launcher update notifications', () => {

@@ -1,0 +1,1382 @@
+//! The launcher engine: runtime selection, installations, sessions and saves.
+//! Commands in [`crate::commands`] lock it and call into these methods.
+
+use crate::*;
+
+/// What first-run setup found for the game folder the user chose.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FirstRun {
+    pub(crate) game_directory: String,
+    /// The game files a runtime requires were found.
+    pub(crate) game_files_found: bool,
+    /// The selected runtime, if any.
+    pub(crate) runtime: Option<String>,
+    /// The runtime was found near the game and imported now.
+    pub(crate) imported: bool,
+}
+
+/// A backup with the installation it belongs to, when that is known.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BackupView {
+    #[serde(flatten)]
+    pub(crate) backup: storage::Backup,
+    pub(crate) installation_id: Option<String>,
+}
+
+impl Engine {
+    pub(crate) fn new(home: PathBuf, paths: AppPaths, mock: bool) -> Result<Self> {
+        let dev = development_mode(mock);
+        // The synthetic root overlap check must happen before any migration
+        // writes, so a misconfigured mock data directory cannot create files in
+        // a runtime root.
+        if mock {
+            let host = HostConfig::load(&paths.host_config())?;
+            let roots = host.runtime_roots(&home);
+            storage::check_mock_root(&paths.data, &roots[0]).map_err(err)?;
+        }
+        storage::private_dir(&paths.data).map_err(err)?;
+        // Hold the instance lock before migration so a second launcher cannot
+        // rewrite the documents while this process owns them in memory.
+        let instance = storage::lock(&paths.data.join("instance.lock"))
+            .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
+        let migration = data_migration::run(&paths)?;
+        let host = HostConfig::load(&paths.host_config())?;
+        let config = paths.config;
+        let data = paths.data;
+        let tools = Tools::new(host.tools.clone());
+        let gpus = gpu::enumerate();
+        let gpu = gpu::select(&gpus, host.gpu.as_deref()).cloned();
+        let gpu_notice = host.gpu.as_ref().filter(|_| gpu.is_none()).map(|wanted| {
+            format!(
+                "The configured GPU '{wanted}' was not found. GPU memory readings are unavailable."
+            )
+        });
+        let startup_notice = match (migration.notice, gpu_notice) {
+            (Some(migration), Some(gpu)) => Some(format!("{migration} {gpu}")),
+            (Some(notice), None) | (None, Some(notice)) => Some(notice),
+            (None, None) => None,
+        };
+        let capabilities = HostCapabilities::detect(&tools, &gpus, &home, host.proton.as_deref());
+        let execution = host.execution;
+        let mut runtime_roots = host.runtime_roots(&home);
+        let mut game_directory = host.game_directory(&home);
+        storage::sweep_trash(&data.join("backups"));
+        storage::sweep_backup_staging(&data);
+        // Interrupted mod deployments and abandoned mod imports. Never fails
+        // startup.
+        mods::service::ModService::new(&data).startup();
+        storage::sweep_session_temp(&data);
+        if mock {
+            let fixture = data.join("fixture");
+            let save = fixture.join("mock-saves");
+            storage::private_dir(&fixture).map_err(err)?;
+            if !save.exists() {
+                storage::private_dir(&save).map_err(err)?;
+                fs::write(
+                    save.join("synthetic-slot.txt"),
+                    "VI Launcher save fixture\n",
+                )
+                .map_err(err)?;
+            }
+            let recording = fixture.join("cnf-eval/recordings/controller-demo");
+            if !recording.exists() {
+                storage::private_dir(&recording).map_err(err)?;
+                fs::write(recording.join("input.jsonl"), "{\"synthetic\":true}\n").map_err(err)?;
+            }
+            fs::create_dir_all(fixture.join("cnf-eval/src/larp-amd")).map_err(err)?;
+            write_mock_benchmarks(&fixture)?;
+            runtime_roots = vec![fixture.clone()];
+            game_directory = fixture;
+        }
+        let mut prefs = registry::State::load(&data.join(registry::STATE))?.preferences;
+        let stored_history = session::read_sessions(&data.join("sessions.json"))?;
+        let can_prune = stored_history.is_some();
+        let mut history = stored_history
+            .map(|document| document.sessions)
+            .unwrap_or_default();
+        history.truncate(50);
+        if can_prune {
+            prune_session_traces(&data, &history);
+        }
+        let (adapters, registry) =
+            Self::detect(&runtime_roots, &config, &data, mock, &mut prefs, None)?;
+        if !mock {
+            for adapter in &adapters {
+                let profile = adapter.root.join(&adapter.save_path);
+                if let Some(parent) = profile.parent()
+                    && parent.starts_with(&adapter.root)
+                {
+                    storage::sweep_restore_staging(parent);
+                }
+            }
+        }
+        let mut state = Self {
+            home,
+            game_directory,
+            runtime_roots,
+            data,
+            config,
+            mock,
+            dev,
+            tools,
+            gpu,
+            capabilities,
+            execution,
+            registry,
+            adapters,
+            prefs,
+            active: None,
+            external_at: Instant::now(),
+            operation: Arc::new(AtomicBool::new(false)),
+            cache_details: BTreeMap::new(),
+            notifications: vec![],
+            holds: None,
+            #[cfg(test)]
+            event_recorder: None,
+            #[cfg(test)]
+            contribution: None,
+            #[cfg(test)]
+            mod_support: None,
+            _instance: instance,
+            status: Status {
+                game_pid: None,
+                active: None,
+                history,
+                logs: vec![],
+                external: None,
+                notice: startup_notice,
+            },
+        };
+        let rules = state.process_rules();
+        state.status.external = session::external_conflict(state.mock, &rules).map(str::to_owned);
+        Ok(state)
+    }
+
+    /// Descriptor-provided process names plus the roots they may belong to.
+    /// A process only counts as a runtime when it is rooted inside an
+    /// installation, so common names such as `main` cannot block a launch.
+    fn process_rules(&self) -> session::ProcessRules {
+        let home = fs::canonicalize(&self.home).unwrap_or_else(|_| self.home.clone());
+        let mut roots: Vec<PathBuf> = self
+            .runtime_roots
+            .iter()
+            .chain(self.adapters.iter().map(|adapter| &adapter.root))
+            .chain(std::iter::once(&self.game_directory))
+            .filter_map(|root| fs::canonicalize(root).ok())
+            // A root that covers the whole filesystem or the user's home would
+            // make every process look like a runtime; discovery may still use
+            // it, but process ownership must stay specific.
+            .filter(|root| root != Path::new("/") && root != &home)
+            .collect();
+        roots.sort();
+        roots.dedup();
+        let mut conflict: Vec<String> = self
+            .adapters
+            .iter()
+            .flat_map(|adapter| adapter.conflict_processes.iter().cloned())
+            .collect();
+        conflict.sort();
+        conflict.dedup();
+        session::ProcessRules {
+            conflict,
+            game: self
+                .adapters
+                .iter()
+                .find(|adapter| adapter.id == self.prefs.selected)
+                .and_then(|adapter| adapter.game_process.clone()),
+            roots,
+        }
+    }
+
+    pub(crate) fn detect(
+        runtime_roots: &[PathBuf],
+        config: &Path,
+        data: &Path,
+        mock: bool,
+        prefs: &mut Preferences,
+        importing: Option<(&str, &Path)>,
+    ) -> Result<(Vec<Runtime>, Registry)> {
+        let path = data.join(registry::STATE);
+        let state = registry::State::load(&path)?;
+        let found = if mock {
+            let root = data.join("fixture");
+            adapters::roster(true)
+                .into_iter()
+                .map(|adapter| Runtime::new(adapter, root.clone(), Trust::Official))
+                .collect()
+        } else {
+            let mut descriptors: Vec<registry::Descriptor> = adapters::roster(false)
+                .into_iter()
+                .map(|adapter| registry::Descriptor {
+                    adapter,
+                    trust: Trust::Official,
+                })
+                .collect();
+            descriptors.extend(registry::user_descriptors(config));
+            registry::find(&descriptors, runtime_roots, &state.installations, importing)
+        };
+        let backups = storage::backups(data);
+        let mod_state = storage::canonical_or_given(&data.join(mods::deploy::MOD_STATE));
+        let sources: Vec<installations::BackupSource> = backups
+            .iter()
+            .map(|backup| installations::BackupSource {
+                id: &backup.id,
+                profile: &backup.profile,
+                root: backup.root.as_deref().map(Path::new),
+                mod_state: Some(&mod_state),
+            })
+            .collect();
+        let mut registry = Registry::new(found, state, &sources, path);
+        let adapters = registry.active();
+        // Settings belong to the active installation. An installation without
+        // its own settings starts from the runtime's current ones.
+        for adapter in &adapters {
+            let current = prefs
+                .settings
+                .entry(adapter.id.clone())
+                .or_insert_with(|| adapter.defaults());
+            match registry.settings(adapter).cloned() {
+                Some(mut saved) => {
+                    adapter.reconcile_settings(&mut saved, false);
+                    if adapter.validate(&saved).is_ok() {
+                        *current = saved;
+                    }
+                }
+                None => registry.seed_settings(adapter, current.clone()),
+            }
+        }
+        // An import writes its records together with its selection.
+        if importing.is_none() {
+            registry.persist()?;
+        }
+        if !adapters.iter().any(|adapter| adapter.id == prefs.selected) {
+            prefs.selected = adapters
+                .iter()
+                .find(|adapter| !adapter.opt_in)
+                .map_or_else(String::new, |adapter| adapter.id.clone());
+        }
+        Ok((adapters, registry))
+    }
+
+    /// First run: the user points at their game. The game directory is the
+    /// chosen folder or the nearest parent with a runtime's game files. A
+    /// runtime is taken from the configured folders when one is already
+    /// known, otherwise looked for near the game and imported; it is selected
+    /// and starts from the hardware recommendation. Nothing in either folder
+    /// is executed or changed.
+    pub(crate) fn first_run(&mut self, folder: &Path) -> Result<FirstRun> {
+        if self.active.is_some() {
+            return Err("Stop the session before changing the game folder".into());
+        }
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err("Choose the folder that contains your game.".into());
+        }
+        let templates = adapters::roster(false);
+        let found_game = layout::game_directory(folder, &templates);
+        let game = match &found_game {
+            Some(game) => game.clone(),
+            None => fs::canonicalize(folder).map_err(err)?,
+        };
+        let config =
+            HostConfig::set_game_directory(&self.config.join(crate::paths::HOST_CONFIG), &game)?;
+        self.game_directory = config.game_directory(&self.home);
+
+        let mut imported = None;
+        if self.adapters.is_empty()
+            && let Some(found) = layout::find_near(&game, &templates, Some(&self.home))
+        {
+            // Only the bundled reviewed layout that matched: a descriptor
+            // lying near the game is never imported without being chosen.
+            imported = Some(self.importing(|engine| {
+                engine.register_import(&found.adapter_id, &found.root, None)
+            })?);
+        }
+        let runtime = imported.clone().or_else(|| {
+            self.adapters
+                .iter()
+                .find(|adapter| adapter.id == self.prefs.selected)
+                .map(|adapter| adapter.id.clone())
+        });
+        if let Some(id) = &runtime {
+            self.select(id.clone())?;
+            if imported.is_some() {
+                self.apply_recommendation(id)?;
+            }
+        }
+        Ok(FirstRun {
+            game_directory: self.game_directory.display().to_string(),
+            game_files_found: found_game.is_some(),
+            runtime,
+            imported: imported.is_some(),
+        })
+    }
+
+    /// Starts a runtime's settings from the hardware recommendation.
+    fn apply_recommendation(&mut self, id: &str) -> Result<()> {
+        let runtime = self.adapter(id)?.clone();
+        let recommendation = recommend::recommend(&runtime.adapter, self.gpu.as_ref());
+        use adapters::Preset;
+        let settings = [
+            Preset::Recommended,
+            Preset::Quality,
+            Preset::Balanced,
+            Preset::Performance,
+        ]
+        .into_iter()
+        .filter_map(|preset| runtime.named_settings(preset))
+        .find(|settings| settings.mode == recommendation.mode_id)
+        .unwrap_or_else(|| Settings {
+            preset: Preset::Custom,
+            mode: recommendation.mode_id.clone(),
+            ..runtime.defaults()
+        });
+        if runtime.validate(&settings).is_err() {
+            return Ok(());
+        }
+        self.save_settings(id, settings)
+    }
+
+    /// Imports a folder that has no descriptor of its own by registering the
+    /// nearest installation root of a bundled reviewed layout. The applied
+    /// adapter and its integrity pins stay unchanged: importing never accepts a
+    /// build, so a different executable remains visible as a launch issue until
+    /// the user explicitly accepts it.
+    fn import_supported_layout(&mut self, folder: &Path) -> Result<String> {
+        let templates = adapters::roster(false);
+        let found = layout::detect(folder, &templates, Some(&self.home)).ok_or_else(|| {
+            format!(
+                "No supported runtime layout was found in {} or up to {} parent folders. \
+                 Supported layouts expect their reviewed files at these relative paths: {}. \
+                 For other builds, place a vi-runtime.json descriptor in the selected folder. \
+                 Nothing was changed.",
+                folder.display(),
+                layout::ANCESTOR_LIMIT,
+                layout::supported(&templates)
+            )
+        })?;
+        self.register_import(&found.adapter_id, &found.root, None)
+    }
+
+    /// Discovers the imported installation and makes it active. Its record
+    /// and the selection are one write of the state document, so an import
+    /// either happened completely or not at all. The folder is not added to
+    /// the configured runtime roots: its record keeps it known.
+    ///
+    /// `created` is a descriptor copy this import wrote, as its path and
+    /// bytes. It is removed again when the import fails.
+    fn register_import(
+        &mut self,
+        id: &str,
+        folder: &Path,
+        created: Option<(&Path, &[u8])>,
+    ) -> Result<String> {
+        let canonical = fs::canonicalize(folder)
+            .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
+        // A folder that is already known keeps the spelling it is known by.
+        let root = self
+            .runtime_roots
+            .iter()
+            .chain(
+                self.registry
+                    .installations()
+                    .iter()
+                    .map(|runtime| &runtime.root),
+            )
+            .find(|root| fs::canonicalize(root).is_ok_and(|root| root == canonical))
+            .cloned()
+            .unwrap_or_else(|| folder.to_path_buf());
+        let result = self.refresh_importing(Some((id, &root))).and_then(|()| {
+            #[cfg(test)]
+            if IMPORT_FAULT.with(|fault| fault.get()) {
+                return Err("injected failure before the state was saved".into());
+            }
+            self.registry.select(id, &root)
+        });
+        if let Err(error) = result {
+            if let Some((path, bytes)) = created
+                && fs::read(path).is_ok_and(|existing| existing == bytes)
+            {
+                let _ = fs::remove_file(path);
+            }
+            // Memory returns to what is on disk.
+            return Err(match self.refresh() {
+                Ok(()) => error,
+                Err(refresh) => {
+                    format!("{error}. Reloading the launcher state also failed: {refresh}")
+                }
+            });
+        }
+        self.refresh()?;
+        Ok(id.to_owned())
+    }
+
+    /// Imports an existing runtime folder in place and makes it active.
+    ///
+    /// A folder with a `vi-runtime.json` descriptor has the descriptor copied
+    /// to the configuration; any other folder must match a bundled reviewed
+    /// layout. The installation record and selection are saved in one write
+    /// (see [`Engine::register_import`]); a descriptor copy this import made
+    /// is removed again if that fails. Importing a second installation for an
+    /// already-known runtime is supported when its descriptor bytes match; a
+    /// different descriptor with the same id is rejected before any change.
+    ///
+    /// The import holds the operation lease. Its selection is reported to
+    /// installation-change subscribers with `after_change(Activate)` only: the
+    /// new installation has no identity to ask about before discovery.
+    pub(crate) fn import_runtime(
+        &mut self,
+        folder: &Path,
+        descriptor: Option<&Path>,
+    ) -> Result<String> {
+        self.importing(|engine| engine.import_runtime_locked(folder, descriptor))
+    }
+
+    /// Puts a downloaded runtime release in place (unless `staged` is `None`,
+    /// when the newest release is already installed) and imports it as a
+    /// user-supplied runtime. A descriptor with the same ID is replaced only
+    /// when an earlier install wrote it.
+    pub(crate) fn install_runtime(
+        &mut self,
+        entry: &runtime_install::Entry,
+        release: &runtime_install::Release,
+        staged: Option<runtime_install::Staged>,
+    ) -> Result<String> {
+        let existing = self
+            .config
+            .join("runtimes")
+            .join(format!("{}.json", entry.id));
+        let data = self.data.clone();
+        self.importing(|engine| {
+            let previous = fs::read(&existing).ok();
+            if let Some(bytes) = &previous {
+                let ours = serde_json::from_slice::<serde_json::Value>(bytes)
+                    .ok()
+                    .and_then(|value| {
+                        value["provenance"]
+                            .as_str()
+                            .map(|text| text.starts_with(runtime_install::PROVENANCE))
+                    })
+                    .unwrap_or(false);
+                if !ours {
+                    return Err(format!(
+                        "A runtime named {} that VI Launcher did not install was imported earlier. Remove {} first. Nothing was installed.",
+                        entry.id,
+                        existing.display()
+                    ));
+                }
+            }
+            let replaced = staged.is_some();
+            let root = match staged {
+                Some(staged) => runtime_install::place(&data, entry, release, staged)?,
+                None => {
+                    let root = runtime_install::root(&data, entry.id);
+                    runtime_install::write_launch_files(&root, entry, release)?;
+                    root
+                }
+            };
+            let fresh = fs::read(root.join(runtime_install::DESCRIPTOR)).map_err(err)?;
+            if previous.is_some_and(|bytes| bytes != fresh) {
+                fs::remove_file(&existing).map_err(err)?;
+            }
+            let id = engine.import_runtime_locked(&root, None)?;
+            // The user confirmed they trust the project before its first
+            // install and chose to update it since, so the package that is
+            // now in place is trusted as it is: Play does not ask again.
+            // A new package always replaces the earlier trust.
+            if replaced {
+                let runtime = engine.adapter(&id)?.clone();
+                engine.registry.revoke(&runtime)?;
+            }
+            engine.trust_runtime(&id)?;
+            Ok(id)
+        })
+    }
+
+    /// Runs one import under the operation lease and reports the selection.
+    pub(crate) fn importing(
+        &mut self,
+        import: impl FnOnce(&mut Self) -> Result<String>,
+    ) -> Result<String> {
+        if self.active.is_some() {
+            return Err("Stop the session before importing a runtime".into());
+        }
+        let _lease = self.exclusive()?;
+        let before: BTreeMap<String, contract::InstallationId> = self
+            .registry
+            .active()
+            .iter()
+            .map(|runtime| (runtime.id.clone(), runtime.installation_id()))
+            .collect();
+        let id = import(self)?;
+        if let Some(new) = self.active_installation(&id) {
+            let old = before.get(&id);
+            if old != Some(&new) {
+                self.after_installation_change(
+                    old.unwrap_or(&new),
+                    &new,
+                    mod_contract::InstallationChange::Activate,
+                );
+            }
+        }
+        Ok(id)
+    }
+
+    fn import_runtime_locked(
+        &mut self,
+        folder: &Path,
+        descriptor: Option<&Path>,
+    ) -> Result<String> {
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err("Choose an absolute path to an existing runtime folder".into());
+        }
+        let descriptor_path = descriptor
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| folder.join("vi-runtime.json"));
+        if !descriptor_path.is_file() {
+            if descriptor.is_some() {
+                return Err(format!(
+                    "Cannot read {}: the descriptor does not exist",
+                    descriptor_path.display()
+                ));
+            }
+            return self.import_supported_layout(folder);
+        }
+        let mut adapter: Adapter = storage::json(&descriptor_path)
+            .map_err(|error| format!("Cannot read {}: {error}", descriptor_path.display()))?;
+        if adapter.version == 0 || adapter.version > adapters::MANIFEST_VERSION {
+            return Err(format!(
+                "The runtime descriptor uses manifest schema {}; this launcher supports up to {}. Update VI Launcher. Nothing was changed.",
+                adapter.version,
+                adapters::MANIFEST_VERSION
+            ));
+        }
+        adapter.normalize();
+        if !storage::id(&adapter.id) {
+            return Err("The runtime descriptor has an invalid ID".into());
+        }
+        adapters::validate_user_descriptor(&adapter)?;
+        if !folder.join(&adapter.wrapper).is_file() && !folder.join(&adapter.binary).is_file() {
+            return Err(
+                "The folder does not contain the descriptor's wrapper or executable".into(),
+            );
+        }
+
+        let descriptors = self.config.join("runtimes");
+        storage::private_dir(&descriptors).map_err(err)?;
+        let destination = descriptors.join(format!("{}.json", adapter.id));
+
+        // Bounded read of the descriptor bytes, used both for the copy and to
+        // recognise an identical descriptor from an earlier installation.
+        let file = storage::regular_file(&descriptor_path).map_err(err)?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(
+            &mut std::io::Read::take(file, 2 * 1024 * 1024 + 1),
+            &mut bytes,
+        )
+        .map_err(err)?;
+        if bytes.len() > 2 * 1024 * 1024 {
+            return Err("The runtime descriptor is too large".into());
+        }
+        let shared = match fs::symlink_metadata(&destination) {
+            Ok(_) => {
+                let existing = fs::read(&destination).map_err(err)?;
+                if existing != bytes {
+                    return Err(format!(
+                        "A different descriptor named {} already exists. Remove it from {} before importing a conflicting runtime.",
+                        adapter.id,
+                        descriptors.display()
+                    ));
+                }
+                true
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(err(error)),
+        };
+
+        if !shared {
+            let mut target = tempfile::NamedTempFile::new_in(&descriptors).map_err(err)?;
+            use std::io::Write;
+            target.write_all(&bytes).map_err(err)?;
+            target.as_file().sync_all().map_err(err)?;
+            match target.persist_noclobber(&destination) {
+                Ok(_) => {}
+                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // A concurrent import wrote the same or a different file.
+                    let existing = fs::read(&destination).map_err(err)?;
+                    if existing != bytes {
+                        return Err(format!(
+                            "A different descriptor named {} was created during import",
+                            adapter.id
+                        ));
+                    }
+                }
+                Err(error) => return Err(err(error.error)),
+            }
+        }
+        let created = (!shared).then_some((destination.as_path(), bytes.as_slice()));
+        self.register_import(&adapter.id, folder, created)
+    }
+
+    pub(crate) fn refresh(&mut self) -> Result<()> {
+        self.refresh_importing(None)
+    }
+
+    /// Re-runs discovery. `importing` names a runtime and the folder it is
+    /// being imported from, which its descriptor may register.
+    fn refresh_importing(&mut self, importing: Option<(&str, &Path)>) -> Result<()> {
+        let (adapters, registry) = Self::detect(
+            &self.runtime_roots,
+            &self.config,
+            &self.data,
+            self.mock,
+            &mut self.prefs,
+            importing,
+        )?;
+        self.adapters = adapters;
+        self.registry = registry;
+        Ok(())
+    }
+
+    pub(crate) fn adapter(&self, id: &str) -> Result<&Runtime> {
+        self.adapters
+            .iter()
+            .find(|adapter| adapter.id == id)
+            .ok_or("Unknown runtime".into())
+    }
+
+    /// Builds the integrity acceptance for a runtime. Official reviewed
+    /// runtimes never allow a changed wrapper; legacy/user runtimes may use a
+    /// wrapper digest the user explicitly accepted.
+    pub(crate) fn acceptance(&self, runtime: &Runtime) -> registry::Acceptance<'_> {
+        let accepted = self.registry.accepted(runtime);
+        registry::Acceptance {
+            exe_digest: accepted.map(|item| item.sha256.as_str()),
+            wrapper_digest: accepted.and_then(|item| item.wrapper_sha256.as_deref()),
+            allow_wrapper_change: !matches!(runtime.trust, Trust::Official),
+        }
+    }
+
+    pub(crate) fn profile(&self, id: &str) -> Result<PathBuf> {
+        let adapter = self.profile_owner(id)?;
+        storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).map_err(err)
+    }
+
+    /// The folder a backup or restore of save profile `id` works on: a
+    /// vanilla save profile, or the modded saves of one mod profile.
+    pub(crate) fn save_dir(&self, id: &str) -> Result<PathBuf> {
+        self.profile(id).or_else(|error| {
+            self.modded_saves()
+                .into_iter()
+                .find(|saves| saves.id == id)
+                .map(|saves| saves.path)
+                .ok_or(error)
+        })
+    }
+
+    /// The modded save folders that exist for active installations with
+    /// verified mod support. Each is the save profile its backups use,
+    /// `<contract profile>-<mod profile>`
+    /// (see `ModdedState::backup_profile`).
+    pub(crate) fn modded_saves(&self) -> Vec<ModdedSaves<'_>> {
+        let mut found = vec![];
+        for runtime in &self.adapters {
+            let support = self.mod_support(runtime);
+            let Some(contract) = support.contract() else {
+                continue;
+            };
+            let state = &contract.modded.state;
+            let base = self
+                .data
+                .join(mods::deploy::MOD_STATE)
+                .join(runtime.installation_id().as_str());
+            let Ok(entries) = fs::read_dir(&base) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Some(mod_profile) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let Ok(id) = state.backup_profile(&mod_profile) else {
+                    continue;
+                };
+                let saves = state
+                    .bindings(&entry.path())
+                    .into_iter()
+                    .find(|binding| binding.slot.kind == mod_contract::StateKind::Saves);
+                let Some(relative) = saves
+                    .as_ref()
+                    .and_then(|binding| binding.source.strip_prefix(&base).ok())
+                else {
+                    continue;
+                };
+                // Real directories only: a link never redirects a restore.
+                if let Ok(path) = storage::checked_dir(&base, relative) {
+                    found.push(ModdedSaves {
+                        id,
+                        path,
+                        runtime,
+                        mod_profile,
+                    });
+                }
+            }
+        }
+        found
+    }
+
+    /// Every backup, with the installation it belongs to. Several
+    /// installations can share one save profile name.
+    pub(crate) fn backup_views(&self) -> Vec<BackupView> {
+        storage::backups(&self.data)
+            .into_iter()
+            .map(|backup| BackupView {
+                installation_id: self
+                    .registry
+                    .backup_owner(&backup, &self.data)
+                    .map(|id| id.as_str().to_owned()),
+                backup,
+            })
+            .collect()
+    }
+
+    /// The installation whose save profile `id` names. Several installations
+    /// can share a profile name. Save operations must target the installation
+    /// that is actually selected, not the first one discovery happened to
+    /// return.
+    fn profile_owner(&self, id: &str) -> Result<&Runtime> {
+        self.adapters
+            .iter()
+            .find(|adapter| adapter.id == self.prefs.selected && adapter.profile == id)
+            .or_else(|| self.adapters.iter().find(|adapter| adapter.profile == id))
+            .ok_or_else(|| "Unknown save profile".into())
+    }
+
+    /// The relocations a restore of `backup` into profile `id` may map the
+    /// backup's recorded folder through. A backup that belongs to another
+    /// installation is refused: after a relocation, a new installation can
+    /// occupy the old folder, so paths alone cannot tell the two apart. Only
+    /// the target installation's own backups follow its verified relocation
+    /// history, oldest first. Backups without an owner get no mapping, so the
+    /// recorded folder must match the selected profile exactly.
+    pub(crate) fn restore_moves(&self, id: &str, backup: &str) -> Result<Vec<(PathBuf, PathBuf)>> {
+        let modded = self.modded_saves();
+        let target = match self.profile_owner(id) {
+            Ok(owner) => owner.installation.as_ref(),
+            Err(error) => modded
+                .iter()
+                .find(|saves| saves.id == id)
+                .ok_or(error)?
+                .runtime
+                .installation
+                .as_ref(),
+        };
+        let Some(backup) = storage::backups(&self.data)
+            .into_iter()
+            .find(|item| item.id == backup)
+        else {
+            // The restore itself reports the missing or unreadable backup.
+            return Ok(Vec::new());
+        };
+        let owner = self.registry.backup_owner(&backup, &self.data);
+        match (owner, target) {
+            (Some(owner), Some(target)) if owner == *target => Ok(self
+                .registry
+                .record(target)
+                .map(|record| {
+                    record
+                        .relocations
+                        .iter()
+                        .map(|moved| (moved.from.clone(), moved.to.clone()))
+                        .collect()
+                })
+                .unwrap_or_default()),
+            (Some(owner), _) => {
+                let folder = self
+                    .registry
+                    .record(&owner)
+                    .map(|record| record.root.display().to_string())
+                    .unwrap_or_else(|| owner.as_str().to_owned());
+                Err(format!(
+                    "This backup belongs to another installation of this runtime ({folder}). Select that installation to restore it. Nothing was changed."
+                ))
+            }
+            (None, _) => Ok(Vec::new()),
+        }
+    }
+
+    pub(crate) fn tick(&mut self) {
+        if let Some(active) = &mut self.active {
+            let finished = match active.poll() {
+                Ok(finished) => finished,
+                Err(error) => {
+                    self.status.notice = Some(format!("Session supervision error: {error}"));
+                    false
+                }
+            };
+            self.status.active = Some(active.summary.clone());
+            self.status.game_pid = active.game_pid();
+            self.status.logs = active.logs();
+            if finished {
+                self.holds = None;
+                self.cache_details.clear();
+                let active = self.active.take().unwrap();
+                self.status.active = None;
+                self.status.game_pid = None;
+                if active.summary.synthetic
+                    && active.summary.kind == LaunchKind::Benchmark
+                    && active.summary.outcome == "Completed"
+                {
+                    let result = self
+                        .game_directory
+                        .join("victory-bench/runs")
+                        .join(format!("{}-mock-measured", active.summary.id));
+                    if let Err(error) = record_mock_benchmark(&result, &active.summary) {
+                        self.status.notice = Some(format!(
+                            "Could not save synthetic benchmark result: {error}"
+                        ));
+                    }
+                }
+                let trace = active.take_trace();
+                let logs = active.events();
+                self.notifications
+                    .extend(session_notification(&active.summary));
+                if let Err(error) = self.remember_session_with_log(active.summary, trace, &logs) {
+                    self.status.notice = Some(error);
+                }
+            }
+        } else if self.external_at.elapsed() >= Duration::from_secs(5) {
+            let rules = self.process_rules();
+            self.status.external = session::external_conflict(self.mock, &rules).map(str::to_owned);
+            self.external_at = Instant::now();
+        }
+    }
+
+    pub(crate) fn remember_session_with_log(
+        &mut self,
+        mut summary: Summary,
+        trace: telemetry::Trace,
+        logs: &[String],
+    ) -> Result<()> {
+        if !logs.is_empty() {
+            let mut text = logs.join("\n");
+            text.push('\n');
+            // A missing log never hides the session, so a write failure only drops the log.
+            summary.has_log =
+                storage::write_text(&self.data.join(format!("log-{}.txt", summary.id)), &text)
+                    .is_ok();
+        }
+        self.remember_session(summary, trace)
+    }
+
+    pub(crate) fn remember_session(
+        &mut self,
+        mut summary: Summary,
+        trace: telemetry::Trace,
+    ) -> Result<()> {
+        let trace_error = if trace.is_empty() {
+            None
+        } else {
+            let path = self.data.join(format!("trace-{}.json", summary.id));
+            match storage::write_json(&path, &trace) {
+                Ok(()) => {
+                    summary.has_trace = true;
+                    None
+                }
+                Err(error) => Some(format!("Cannot persist session telemetry: {error}")),
+            }
+        };
+        self.status.history.insert(0, summary);
+        self.status.history.truncate(50);
+        session::save_sessions(&self.data.join("sessions.json"), &self.status.history)
+            .map_err(|error| format!("Cannot persist session history: {error}"))?;
+        prune_session_traces(&self.data, &self.status.history);
+        trace_error.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn launch(&mut self, kind: LaunchKind) -> Result<()> {
+        self.launch_session(kind, SessionKind::Vanilla)
+    }
+
+    /// The registered modded launch contribution: mod management's live
+    /// deployment of the selected profile. It is asked only after the
+    /// runtime contract reports verified mod support, so every modded launch
+    /// is still refused while no runtime has one.
+    fn launch_contribution(&self) -> Option<Box<dyn mod_contract::LaunchContribution + '_>> {
+        #[cfg(test)]
+        if let Some(contribution) = &self.contribution {
+            return Some(Box::new(contribution.clone()));
+        }
+        Some(Box::new(mods::service::ModService::new(&self.data)))
+    }
+
+    /// Authorizes a modded session for `runtime` or explains why not. The
+    /// runtime's reviewed mod support is checked first, so a runtime without
+    /// a verified contract is refused whatever mod management reports. The
+    /// active profile is then prepared under the operation lease; a failure
+    /// stops the launch rather than starting vanilla.
+    fn authorize_modded(&self, runtime: &Runtime) -> Result<mod_contract::AuthorizedModLaunch> {
+        let support = self.mod_support(runtime);
+        let Some(contract) = support.contract() else {
+            return Err(mod_contract::MODDED_LAUNCH_UNAVAILABLE.into());
+        };
+        let installation = runtime.installation_id();
+        let contribution = self
+            .launch_contribution()
+            .ok_or(mod_contract::MODDED_LAUNCH_UNAVAILABLE)?;
+        {
+            let _lease = self.exclusive()?;
+            contribution.prepare(&installation, contract, storage::now())?;
+        }
+        contribution
+            .for_launch(&installation)?
+            .authorize(
+                &installation,
+                &support,
+                &self.data.join("mods").join("deploy"),
+                &self.data.join("mod-state"),
+            )?
+            .ok_or_else(|| mods::service::NO_MODS_ENABLED.into())
+    }
+
+    /// The runtime's reviewed mod support, as its runtime contract reports it.
+    pub(crate) fn mod_support(&self, runtime: &Runtime) -> mod_contract::ModSupport {
+        #[cfg(test)]
+        if let Some(support) = &self.mod_support {
+            return support.clone();
+        }
+        contract::RuntimeContract::of(runtime).capabilities.mods
+    }
+
+    pub(crate) fn launch_session(&mut self, kind: LaunchKind, session: SessionKind) -> Result<()> {
+        self.tick();
+        if kind == LaunchKind::Benchmark {
+            // Research benchmarks are developer tooling; saved benchmark
+            // results are already hidden from release builds.
+            require_dev(self)?;
+        }
+        if self.active.is_some() {
+            return Err("A launcher session is already running".into());
+        }
+        let adapter = self.adapter(&self.prefs.selected)?;
+        let settings = self
+            .prefs
+            .settings
+            .get(&adapter.id)
+            .ok_or("Runtime settings are unavailable")?;
+        let modded = match session {
+            SessionKind::Vanilla => None,
+            SessionKind::Modded => {
+                if !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
+                    return Err("Only Play and Diagnostic Play can start a modded session".into());
+                }
+                Some(self.authorize_modded(adapter)?)
+            }
+        };
+        let profile = modded
+            .as_ref()
+            .map_or_else(|| adapter.profile.clone(), |m| m.backup_profile.clone());
+        let processes = self.process_rules();
+        let context = LaunchContext {
+            runtime_root: &adapter.root,
+            game_directory: &self.game_directory,
+            home: &self.home,
+            app: &self.data,
+            tools: &self.tools,
+            gpu: self.gpu.as_ref(),
+            capabilities: &self.capabilities,
+            execution: self.execution,
+            acceptance: self.acceptance(adapter),
+            watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
+            processes: &processes,
+            modded: modded.as_ref(),
+        };
+        let mut active = Active::spawn(adapter, settings, kind, context)?;
+        let gameplay = matches!(
+            kind,
+            LaunchKind::Play
+                | LaunchKind::DiagnosticPlay
+                | LaunchKind::Record
+                | LaunchKind::Capture
+        );
+        let mut problems = vec![];
+        if gameplay && !self.mock {
+            let (holds, failed) = host::Holds::start(
+                &self.tools,
+                self.prefs.keep_awake.unwrap_or(true),
+                self.prefs.performance_profile,
+            );
+            active.summary.performance_profile = holds.performance;
+            self.holds = Some(holds);
+            problems = failed;
+        }
+        self.status.active = Some(active.summary.clone());
+        self.status.logs.clear();
+        self.status.external = None;
+        self.status.notice = (!problems.is_empty()).then(|| problems.join(" "));
+        if active.summary.pre_session_backup {
+            let limit = self.prefs.snapshot_limit() as usize;
+            if let Err(error) = storage::prune_automatic(&self.data, &profile, limit) {
+                self.status.notice = Some(format!("Could not remove old save snapshots: {error}"));
+            }
+        }
+        self.active = Some(active);
+        Ok(())
+    }
+
+    pub(crate) fn exclusive(&self) -> Result<OperationLease> {
+        if self.active.is_some() {
+            return Err("Stop the active session before a runtime operation".into());
+        }
+        let rules = self.process_rules();
+        let locks = session::idle_locks(&self.data, self.mock, &rules)?;
+        self.operation.store(true, Ordering::Release);
+        Ok(OperationLease {
+            flag: self.operation.clone(),
+            _locks: locks,
+        })
+    }
+
+    /// Subscribers to installation changes: mod management, which never
+    /// transfers enabled mods or consent and disarms an installation whose
+    /// relocated executable is not known to be identical. Every caller holds
+    /// the operation lease.
+    pub(crate) fn installation_events(
+        &self,
+    ) -> Vec<Box<dyn mod_contract::InstallationEvents + '_>> {
+        #[cfg(test)]
+        if let Some(recorder) = &self.event_recorder {
+            return vec![Box::new(recorder.clone())];
+        }
+        vec![Box::new(mods::service::ModEvents {
+            service: mods::service::ModService::new(&self.data),
+        })]
+    }
+
+    /// Asks every subscriber before an installation changes. A refusal stops
+    /// the operation before anything is written.
+    fn before_installation_change(
+        &self,
+        id: &contract::InstallationId,
+        change: mod_contract::InstallationChange,
+    ) -> Result<()> {
+        for events in self.installation_events() {
+            events.before_change(id, change)?;
+        }
+        Ok(())
+    }
+
+    /// Tells every subscriber about a change that has been saved.
+    fn after_installation_change(
+        &self,
+        old: &contract::InstallationId,
+        new: &contract::InstallationId,
+        change: mod_contract::InstallationChange,
+    ) {
+        for events in self.installation_events() {
+            events.after_change(old, new, change);
+        }
+    }
+
+    /// The installation the registry currently resolves as active.
+    pub(crate) fn active_installation(&self, runtime_id: &str) -> Option<contract::InstallationId> {
+        self.registry
+            .active()
+            .iter()
+            .find(|runtime| runtime.id == runtime_id)
+            .map(Runtime::installation_id)
+    }
+
+    /// Makes `target` the active installation of `runtime_id`, with the
+    /// `Activate` events around the registry write. The caller holds the
+    /// operation lease.
+    fn activate_installation(
+        &mut self,
+        runtime_id: &str,
+        target: &Runtime,
+        select: impl FnOnce(&mut Registry) -> Result<()>,
+    ) -> Result<()> {
+        let new = target.installation_id();
+        let old = self.active_installation(runtime_id);
+        let changes = old.as_ref() != Some(&new);
+        if changes {
+            self.before_installation_change(&new, mod_contract::InstallationChange::Activate)?;
+        }
+        select(&mut self.registry)?;
+        self.refresh()?;
+        if changes {
+            self.after_installation_change(
+                old.as_ref().unwrap_or(&new),
+                &new,
+                mod_contract::InstallationChange::Activate,
+            );
+        }
+        Ok(())
+    }
+
+    /// Selects an installation of a runtime.
+    pub(crate) fn select_installation(&mut self, runtime_id: &str, root: &Path) -> Result<()> {
+        if self.active.is_some() {
+            return Err("Stop the session before changing an installation".into());
+        }
+        let _lease = self.exclusive()?;
+        let target = self
+            .registry
+            .installations()
+            .iter()
+            .find(|runtime| runtime.id == runtime_id && runtime.root == root)
+            .cloned()
+            .ok_or("That runtime installation is not registered")?;
+        self.activate_installation(runtime_id, &target, |registry| {
+            registry.select(runtime_id, root)
+        })
+    }
+
+    /// Re-attaches a detached installation record to the installation now
+    /// found in another folder. Returns whether acceptance was kept.
+    pub(crate) fn relocate_installation(
+        &mut self,
+        detached: &contract::InstallationId,
+        current: &contract::InstallationId,
+    ) -> Result<bool> {
+        if self.active.is_some() {
+            return Err("Stop the session before moving an installation".into());
+        }
+        let _lease = self.exclusive()?;
+        let relocation = self.registry.relocate(detached, current)?;
+        self.refresh()?;
+        self.after_installation_change(
+            detached,
+            detached,
+            mod_contract::InstallationChange::Relocate {
+                executable_identical: relocation.executable_identical,
+            },
+        );
+        Ok(relocation.acceptance_kept)
+    }
+
+    /// Removes the record of a missing installation at the user's request.
+    /// Subscribers may refuse. Backups are kept; no file changes.
+    pub(crate) fn forget_installation(&mut self, id: &contract::InstallationId) -> Result<()> {
+        if self.active.is_some() {
+            return Err("Stop the session before forgetting an installation".into());
+        }
+        let _lease = self.exclusive()?;
+        if !self
+            .registry
+            .detached()
+            .iter()
+            .any(|item| &item.installation_id == id)
+        {
+            return Err("Only a missing installation can be forgotten".into());
+        }
+        self.before_installation_change(id, mod_contract::InstallationChange::Forget)?;
+        self.registry.forget_installation(id)?;
+        self.refresh()?;
+        self.after_installation_change(id, id, mod_contract::InstallationChange::Forget);
+        Ok(())
+    }
+
+    pub(crate) fn select(&mut self, id: String) -> Result<()> {
+        self.adapter(&id)?;
+        if self.active.is_some() {
+            return Err("Stop the session before changing runtime".into());
+        }
+        if self.prefs.selected == id {
+            return Ok(());
+        }
+        let previous = self.prefs.clone();
+        self.prefs.selected = id;
+        self.save_preferences(previous)
+    }
+
+    /// Saves the preferences. If the write fails, memory returns to
+    /// `previous`, which matches the file.
+    pub(crate) fn save_preferences(&mut self, previous: Preferences) -> Result<()> {
+        if let Err(error) = self.registry.save_preferences(&self.prefs) {
+            self.prefs = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Accepts the current executable of a runtime's active installation if it
+    /// is still the file with `digest`. Official runtimes never accept a
+    /// changed wrapper; for other runtimes, `wrapper` accepts the current one
+    /// and otherwise an earlier wrapper acceptance is kept.
+    pub(crate) fn accept_runtime(&mut self, id: &str, digest: &str, wrapper: bool) -> Result<()> {
+        let runtime = self.adapter(id)?.clone();
+        let exe = adapters::hash_file(&runtime.path(&runtime.binary))
+            .map_err(|error| format!("Cannot read the runtime executable: {error}"))?;
+        if !exe.eq_ignore_ascii_case(digest.trim()) {
+            return Err(
+                "The executable changed since it was shown. Review it again before accepting."
+                    .into(),
+            );
+        }
+        let wrapper_digest = if runtime.trust == Trust::Official {
+            None
+        } else if wrapper {
+            adapters::hash_file(&runtime.path(&runtime.wrapper)).ok()
+        } else {
+            self.registry
+                .accepted(&runtime)
+                .and_then(|accepted| accepted.wrapper_sha256.clone())
+        };
+        self.registry.accept(&runtime, &exe, wrapper_digest)
+    }
+
+    /// Records that the user trusts the active installation of a user or
+    /// imported runtime as it is now: its executable and wrapper digests.
+    /// Called only after the user confirmed the safety warning of an install
+    /// or import. Reviewed runtimes keep their pins and are left alone.
+    pub(crate) fn trust_runtime(&mut self, id: &str) -> Result<()> {
+        let runtime = self.adapter(id)?.clone();
+        if runtime.trust == Trust::Official {
+            return Ok(());
+        }
+        let exe = adapters::hash_file(&runtime.path(&runtime.binary))
+            .map_err(|error| format!("Cannot read the runtime executable: {error}"))?;
+        self.accept_runtime(id, &exe, true)
+    }
+
+    /// Validates and persists graphics settings for a runtime.
+    pub(crate) fn save_settings(&mut self, id: &str, settings: Settings) -> Result<()> {
+        let runtime = self.adapter(id)?.clone();
+        runtime.validate(&settings)?;
+        self.registry.set_settings(&runtime, settings.clone())?;
+        self.prefs.settings.insert(id.to_owned(), settings);
+        Ok(())
+    }
+}
+
+/// Removes per-session trace and log files whose session left the history.
+fn prune_session_traces(data: &Path, history: &[Summary]) {
+    let traces: BTreeSet<_> = history
+        .iter()
+        .filter(|session| session.has_trace)
+        .map(|session| session.id.as_str())
+        .collect();
+    let logs: BTreeSet<_> = history
+        .iter()
+        .filter(|session| session.has_log)
+        .map(|session| session.id.as_str())
+        .collect();
+    if let Ok(entries) = fs::read_dir(data) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let stale = [("trace-", ".json", &traces), ("log-", ".txt", &logs)]
+                .into_iter()
+                .any(|(prefix, suffix, keep)| {
+                    name.strip_prefix(prefix)
+                        .and_then(|name| name.strip_suffix(suffix))
+                        .is_some_and(|id| storage::id(id) && !keep.contains(id))
+                });
+            if stale && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+/// Which finished sessions deserve a desktop notification. A Stop the player chose and a
+/// game the player quit normally need none.
+pub(crate) fn session_notification(summary: &Summary) -> Option<(String, String)> {
+    match (summary.outcome.as_str(), summary.kind) {
+        ("Failed", _) => Some((
+            format!("{} session ended unexpectedly", summary.runtime),
+            summary.explanation.clone().unwrap_or_else(|| {
+                format!(
+                    "Exit code {}",
+                    summary
+                        .exit_code
+                        .map_or_else(|| "unknown".into(), |code| code.to_string())
+                )
+            }),
+        )),
+        ("Completed", LaunchKind::PrepareShaders) => Some((
+            "Shaders prepared".into(),
+            format!("{} is ready to play.", summary.runtime),
+        )),
+        ("Completed", LaunchKind::Benchmark) => Some((
+            "Benchmark finished".into(),
+            summary.metrics.real_fps.map_or_else(
+                || summary.runtime.clone(),
+                |fps| format!("{} · {fps:.1} FPS", summary.runtime),
+            ),
+        )),
+        _ => None,
+    }
+}
+
+impl Engine {
+    /// The setup payload the frontend renders.
+    pub(crate) fn setup_json(&self) -> Result<serde_json::Value> {
+        let state = self;
+        serde_json::to_value(Setup {
+            version: adapters::CONTRACT_VERSION,
+            mock: state.mock,
+            dev_tools: state.dev,
+            prefs: &state.prefs,
+            runtimes: state
+                .adapters
+                .iter()
+                .map(|a| registry::RuntimeSummary {
+                    view: a.view(&a.root, &state.acceptance(a)),
+                    trust: a.trust,
+                    version: &a.version,
+                    root: a.root.display().to_string(),
+                    contract: contract::RuntimeContract::of(a),
+                })
+                .collect(),
+            installations: state.registry.installation_views(&state.adapters),
+            detached: state.registry.detached(),
+            missing_active: state.registry.missing_active(),
+            health: state.capabilities.items().to_vec(),
+            gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
+            recommendation: {
+                let selected = state
+                    .adapters
+                    .iter()
+                    .find(|runtime| runtime.id == state.prefs.selected);
+                match selected {
+                    Some(runtime) => recommend::recommend(&runtime.adapter, state.gpu.as_ref()),
+                    None => recommend::Recommendation {
+                        mode_id: String::new(),
+                        preset: String::new(),
+                        hardware_aware: false,
+                        reason: "No runtime is selected.".into(),
+                    },
+                }
+            },
+            runtime_root: state
+                .runtime_roots
+                .first()
+                .map(|root| root.display().to_string())
+                .unwrap_or_default(),
+            runtime_roots: state
+                .runtime_roots
+                .iter()
+                .map(|root| root.display().to_string())
+                .collect(),
+            game_directory: state.game_directory.display().to_string(),
+            execution: state.execution,
+            needs_setup: !state.prefs.onboarded,
+            legacy_data: importer::detect_legacy_data(&state.home, &state.data)
+                .map(|path| path.display().to_string()),
+            snapshot_limit: state.prefs.snapshot_limit(),
+            snapshot_limits: SNAPSHOT_LIMITS,
+            keep_awake: state.prefs.keep_awake.unwrap_or(true),
+            keep_awake_available: host::keep_awake_available(&state.tools),
+            performance_profile: state.prefs.performance_profile,
+            performance_available: host::performance_available(&state.tools),
+            watchdog_enabled: state.prefs.watchdog_enabled.unwrap_or(true),
+            play_with_mods: state.prefs.play_with_mods.unwrap_or(true),
+            unsupported_host: platform::unsupported_reason(),
+        })
+        .map_err(err)
+    }
+}

@@ -1,12 +1,13 @@
-import { Activity, ArrowUpCircle, Boxes, Download, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
+import { Activity, ArrowUpCircle, Boxes, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Kind, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { PlayPage } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
-import { RuntimesPage, SavesPage, UpdatesPage } from '@/components/library'
+import { SavesPage, UpdatesPage } from '@/components/library'
+import { RuntimesPage } from '@/components/runtimes'
 import { DiagnosticsPage } from '@/components/diagnostics'
-import { SettingsPage } from '@/components/settings'
+import { SettingsPage, type SettingsTarget } from '@/components/settings'
 import { ModsPage } from '@/components/mods'
 import { OnboardingView } from '@/components/onboarding'
 import { duration, Empty, Header, Notice, resolvePreset } from '@/components/shared'
@@ -16,12 +17,20 @@ const pages = [
   { title: 'Graphics', icon: SlidersHorizontal },
   { title: 'Runtimes', icon: Boxes },
   { title: 'Mods', icon: Puzzle },
-  { title: 'Updates', icon: Download },
   { title: 'Saves', icon: HardDrive },
   { title: 'Diagnostics', icon: Activity },
   { title: 'Settings', icon: Settings2 },
 ] as const
-type Page = typeof pages[number]['title']
+/** Updates opens from Settings (and the topbar chip). */
+type Page = typeof pages[number]['title'] | SettingsTarget
+const section = (page: Page) => (page === 'Updates' ? 'Settings' : page)
+/** Backend errors name the place where they are fixed; the toast opens it. */
+const fixes: [RegExp, Page, string][] = [
+  [/on the Mods page/, 'Mods', 'Open Mods'],
+  [/on the Saves page/, 'Saves', 'Open Saves'],
+  [/on the Runtimes page/, 'Runtimes', 'Open Runtimes'],
+  [/in Settings/, 'Settings', 'Open Settings'],
+]
 
 const isControl = (target: EventTarget) => target instanceof Element && Boolean(target.closest('button, a, input, select, summary'))
 const windowAction = (action: Parameters<typeof api.window>[0]) => void api.window(action).catch(() => undefined)
@@ -157,9 +166,26 @@ export function App() {
     await (session === 'modded' ? api.launch(kind, session) : api.launch(kind))
     setStatus(await api.status(page === 'Diagnostics'))
   })
+  // The one-time confirmation of a build that differs from the reviewed one,
+  // or of an imported runtime whose files changed since it was trusted.
+  const acceptAndPlay = (session: SessionKind) => void run(async () => {
+    if (!runtime?.hash) return
+    await api.accept(runtime.id, runtime.hash, runtime.wrapperChanged)
+    await refreshSetup()
+    await (session === 'modded' ? api.launch('Play', session) : api.launch('Play'))
+    setStatus(await api.status(page === 'Diagnostics'))
+  })
   const stop = () => void run(async () => { await api.stop(); setStatus(await api.status(page === 'Diagnostics')) })
-  const dirty = Boolean(draft && settings && (draft.preset !== settings.preset || draft.mode !== settings.mode ||
-    runtime?.options.some(option => draft.options[option.id] !== settings.options[option.id])))
+  // Graphics changes are shown at once and saved in the background; a
+  // refused change returns to the saved settings with the reason.
+  const saveGraphics = (next: Settings) => {
+    if (!runtime) return
+    setDraft(next)
+    void api.settings(runtime.id, next).then(refreshSetup).catch(error => {
+      setDraft(settings)
+      setMessage({ text: String(error), error: true })
+    })
+  }
 
   return <div className="shell" data-page={page.toLowerCase()} data-maximized={maximized || undefined}>
     <div className="backdrop" aria-hidden><div className="backdrop-art" /></div>
@@ -177,7 +203,7 @@ export function App() {
             onClick={() => setPage(title)}
             title={`${title} · Alt+${index + 1}`}
             aria-keyshortcuts={`Alt+${index + 1}`}
-            aria-current={page === title ? 'page' : undefined}
+            aria-current={section(page) === title ? 'page' : undefined}
           >
             <Icon size={17} strokeWidth={1.9} /><span>{title}</span>
           </button>
@@ -213,42 +239,52 @@ export function App() {
           onClose={() => setPage('Play')} />
       ) : (
       <div className="content" key={page}>
+      {section(page) !== page && <button type="button" className="back-link" onClick={() => setPage('Settings')}><ChevronLeft size={15} /> Settings</button>}
       {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
       {setup && <>
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
-          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
+          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
           onStop={stop} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')}
           onSessionOptions={(keepAwake, performanceProfile) => void run(async () => {
             await api.sessionOptions(keepAwake, performanceProfile)
             await refreshSetup()
-          }, status.active ? 'Saved. Applies from the next session.' : undefined)} />}
-        {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={setDraft} dirty={dirty} pending={pending}
-          save={() => void run(async () => {
-            if (!runtime || !draft) return
-            await api.settings(runtime.id, draft)
+          }, status.active ? 'Saved. Applies from the next session.' : undefined)}
+          onPlayWithMods={enabled => void run(async () => {
+            await api.setPlayWithMods(enabled)
             await refreshSetup()
-          }, 'Graphics settings saved')} />}
-        {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)} select={chooseRuntime}
-          rollback={() => void run(async () => { await api.rollback(); await refreshSetup() }, 'Runtime selection restored')}
+          })} />}
+        {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={saveGraphics} pending={pending} />}
+        {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)}
+          select={id => void run(async () => { await api.select(id); await refreshSetup(); setPage('Play') })}
           refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
-          accept={id => void run(async () => { await api.accept(id); await refreshSetup() }, 'Build accepted')}
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
-          importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')} />}
+          importRuntime={(folder, descriptor, trusted) => void run(async () => {
+            const id = await api.importRuntime(folder, descriptor, trusted)
+            await api.select(id)
+            await refreshSetup()
+          }, 'Runtime imported and selected')}
+          onInstalled={async (outcome, fresh) => {
+            if (fresh) await api.select(outcome.id)
+            await refreshSetup()
+          }}
+          open={setPage} />}
         {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
-        {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} devTools={setup.devTools} pending={pending} run={run} onActivate={refreshSetup}
+        {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run}
           launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} />}
         {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
           devTools={setup.devTools}
           onImported={history => setStatus(current => ({ ...current, history }))}
           launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(cap => !cap.available && runtime?.requires.includes(cap.id)))} onLaunch={launch} onStop={stop} run={run} />}
-        {page === 'Settings' && <SettingsPage setup={setup} pending={pending} run={run} refresh={refreshSetup} />}
+        {page === 'Settings' && <SettingsPage setup={setup} pending={pending} run={run} refresh={refreshSetup} open={setPage} />}
       </>}
       </div>
       )}
     </main>
     {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>
+      {message.error && fixes.filter(([pattern, target]) => pattern.test(message.text) && target !== page).slice(0, 1).map(([, target, label]) =>
+        <Button key={target} size="sm" variant="outline" onClick={() => { setPage(target); setMessage(undefined) }}>{label}</Button>)}
       <Button aria-label="Dismiss message" variant="ghost" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
     </div>}
   </div>

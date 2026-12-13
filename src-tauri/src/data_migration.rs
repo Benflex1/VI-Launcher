@@ -13,14 +13,18 @@
 //!
 //! Unsupported newer schemas are rejected without changing files. Malformed
 //! documents are rejected without resetting them to defaults.
+//!
+//! Dataset 5 folds `preferences.json`, `registry.json` and
+//! `installations.json` into one `state.json`. Earlier datasets are read
+//! directly into that document; the intermediate documents are no longer
+//! written. The original files stay in the migration backup.
 
 use crate::adapters::{Adapter, Settings};
 use crate::contract::InstallationId;
 use crate::host_config::{HOST_CONFIG, HOST_VERSION, HostConfig};
-use crate::installations::{INSTALLATIONS, InstallationRecord, Installations};
-use crate::lifecycle::{ACTIVE_VERSIONS_VERSION, ActivePointers};
+use crate::installations::{InstallationRecord, Installations, Unassigned};
 use crate::paths::AppPaths;
-use crate::registry::{LegacyRegistryState, Origin, REGISTRY_VERSION, RegistryState};
+use crate::registry::{Accepted, STATE, State};
 use crate::session::{SESSIONS_VERSION, SessionsDocument};
 use crate::storage;
 use serde::{Deserialize, Serialize};
@@ -32,15 +36,24 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Current dataset schema. Individual documents also carry their own version.
-pub const DATA_VERSION: u32 = 4;
-/// Current preferences schema. Version 0 is the oldest unversioned format.
-pub const PREFERENCES_VERSION: u32 = crate::PREFERENCES_VERSION;
+pub const DATA_VERSION: u32 = 5;
+/// Last `preferences.json` schema. Version 0 is the oldest unversioned format.
+const PREFERENCES_VERSION: u32 = 2;
+/// Last `registry.json` schema.
+const REGISTRY_VERSION: u32 = 3;
+/// Last `installations.json` schema.
+const INSTALLATIONS_VERSION: u32 = 1;
 
 const PREFERENCES: &str = "preferences.json";
 const SESSIONS: &str = "sessions.json";
 const REGISTRY: &str = "registry.json";
+const INSTALLATIONS: &str = "installations.json";
 const RECORDINGS: &str = "recordings.json";
+/// Managed-version pointers of dataset 2. Managed installation was removed;
+/// the file is only backed up and then removed.
 const ACTIVE_VERSIONS: &str = "active-versions.json";
+/// Journal of a runtime import that an earlier release did not finish.
+const IMPORT_JOURNAL: &str = "import-journal.json";
 const MARKER: &str = "data-version.json";
 /// Dataset 4 (M03): mod profiles, owned by `mods::profiles`.
 const MOD_PROFILES: &str = crate::mods::profiles::DOCUMENT;
@@ -61,6 +74,8 @@ pub struct Report {
     pub recovered: bool,
     pub backup: Option<PathBuf>,
     pub files: Vec<&'static str>,
+    /// Something the user should know about, shown once after startup.
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -88,18 +103,15 @@ struct Journal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fault {
     AfterBackup,
-    AfterPreferences,
-    AfterRegistry,
     AfterSessions,
     AfterHost,
-    AfterActiveVersions,
-    AfterInstallations,
+    AfterState,
     AfterMarker,
 }
 
 /// Document inventory, backed up and journaled together. The marker is
 /// written last.
-const DOCUMENTS: [(&str, &str); 9] = [
+const DOCUMENTS: [(&str, &str); 10] = [
     ("preferences", PREFERENCES),
     ("sessions", SESSIONS),
     ("registry", REGISTRY),
@@ -108,29 +120,67 @@ const DOCUMENTS: [(&str, &str); 9] = [
     ("activeVersions", ACTIVE_VERSIONS),
     ("installations", INSTALLATIONS),
     ("modProfiles", MOD_PROFILES),
+    ("state", STATE),
     ("marker", MARKER),
 ];
 
 /// Documents added after the journal format was introduced. A journal from an
 /// older launcher does not list them.
-const ADDED_DOCUMENTS: [&str; 2] = ["installations", "modProfiles"];
+const ADDED_DOCUMENTS: [&str; 3] = ["installations", "modProfiles", "state"];
+
+/// The documents dataset 5 replaces with `state.json`.
+const FOLDED: [&str; 4] = [PREFERENCES, REGISTRY, INSTALLATIONS, ACTIVE_VERSIONS];
+
+/// `registry.json` schemas 1 and 2: roots and acceptance per runtime ID.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct LegacyRegistry {
+    version: u32,
+    active: BTreeMap<String, PathBuf>,
+    accepted: BTreeMap<String, Accepted>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
+
+/// `registry.json` schema 3: the active installation per runtime. The
+/// rollback history it also kept is not carried over.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct Registry3 {
+    #[serde(rename = "version")]
+    _version: Value,
+    active: BTreeMap<String, InstallationId>,
+    #[serde(rename = "history")]
+    _history: Value,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
+}
 
 /// `registry.json` as found on disk.
 #[derive(Clone, Debug)]
 enum RegistryDocument {
-    /// Schemas 1 and 2: roots and acceptance per runtime ID.
-    Legacy(LegacyRegistryState),
-    /// Schema 3: installation identifiers.
-    Current(RegistryState),
+    Legacy(LegacyRegistry),
+    Current(Registry3),
 }
 
 impl RegistryDocument {
     fn version(&self) -> u32 {
         match self {
             Self::Legacy(state) => state.version,
-            Self::Current(state) => state.version,
+            Self::Current(_) => REGISTRY_VERSION,
         }
     }
+}
+
+/// `installations.json` schema 1.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct InstallationsDocument {
+    version: u32,
+    records: BTreeMap<InstallationId, InstallationRecord>,
+    unassigned: Unassigned,
+    #[serde(flatten)]
+    extra: BTreeMap<String, Value>,
 }
 
 fn document_path(paths: &AppPaths, key: &str) -> Option<PathBuf> {
@@ -151,8 +201,10 @@ struct Inspected {
     registry: Option<RegistryDocument>,
     recordings: Option<BTreeSet<String>>,
     host: Option<HostConfig>,
-    active: Option<ActivePointers>,
-    installations: Option<Installations>,
+    /// Dataset 2 managed-version pointers exist. Only backed up and removed.
+    active_versions: bool,
+    installations: Option<InstallationsDocument>,
+    state: Option<State>,
     /// Dataset 4 adds the document and nothing older wrote it, so there is
     /// nothing to transform. It is backed up and journaled with every other
     /// document but never validated here: mod state must not be able to stop
@@ -164,14 +216,21 @@ struct Inspected {
 
 impl Inspected {
     fn has_documents(&self) -> bool {
-        self.preferences.is_some()
+        self.folds()
             || self.sessions.is_some()
-            || self.registry.is_some()
             || self.recordings.is_some()
             || self.host.is_some()
-            || self.active.is_some()
-            || self.installations.is_some()
+            || self.state.is_some()
             || self.mod_profiles
+    }
+
+    /// Documents that dataset 5 folds into `state.json` are present. They
+    /// can also appear later, copied by the legacy data import.
+    fn folds(&self) -> bool {
+        self.preferences.is_some()
+            || self.registry.is_some()
+            || self.installations.is_some()
+            || self.active_versions
     }
 
     fn lowest_version(&self, marker: u32) -> u32 {
@@ -188,40 +247,23 @@ impl Inspected {
         if let Some(host) = &self.host {
             version = version.min(host.version.max(1));
         }
-        if let Some(active) = &self.active {
-            version = version.min(active.version.max(1));
+        if self.active_versions {
+            version = version.min(2);
         }
         version
     }
 
     fn needs_migration(&self, marker: Option<&Marker>) -> bool {
         let marker_current = marker.is_some_and(|marker| marker.version >= DATA_VERSION);
-        let preferences_current = self
-            .preferences
-            .as_ref()
-            .is_none_or(|_| self.preference_version >= PREFERENCES_VERSION);
         let sessions_current = self
             .sessions
             .as_ref()
             .is_none_or(|document| document.version >= SESSIONS_VERSION);
-        let registry_current = self
-            .registry
-            .as_ref()
-            .is_none_or(|state| state.version() >= REGISTRY_VERSION);
         let host_current = self
             .host
             .as_ref()
             .is_none_or(|host| host.version >= HOST_VERSION);
-        let active_current = self
-            .active
-            .as_ref()
-            .is_none_or(|pointers| pointers.version >= ACTIVE_VERSIONS_VERSION);
-        !(marker_current
-            && preferences_current
-            && sessions_current
-            && registry_current
-            && host_current
-            && active_current)
+        !(marker_current && sessions_current && host_current && !self.folds())
     }
 }
 
@@ -308,7 +350,7 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
                 return Err(newer_document(&registry_path, version, REGISTRY_VERSION));
             }
             Some(if version < 3 {
-                let mut state: LegacyRegistryState = serde_json::from_value(value)
+                let mut state: LegacyRegistry = serde_json::from_value(value)
                     .map_err(|error| unsafe_document(&registry_path, error))?;
                 state.version = version;
                 RegistryDocument::Legacy(state)
@@ -344,28 +386,31 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
     };
 
     let active_path = paths.data.join(ACTIVE_VERSIONS);
-    let active = match fs::symlink_metadata(&active_path) {
-        Ok(_) => {
-            let mut pointers = ActivePointers::load(&active_path)?;
-            if pointers.version > ACTIVE_VERSIONS_VERSION {
-                return Err(newer_document(
-                    &active_path,
-                    pointers.version,
-                    ACTIVE_VERSIONS_VERSION,
-                ));
-            }
-            pointers.version = pointers.version.max(1);
-            Some(pointers)
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+    let active_versions = match fs::symlink_metadata(&active_path) {
+        Ok(_) => true,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
         Err(error) => return Err(unsafe_document(&active_path, error)),
     };
 
     let installations_path = paths.data.join(INSTALLATIONS);
-    let installations = match fs::symlink_metadata(&installations_path) {
-        Ok(_) => Some(Installations::load(&installations_path)?),
+    let installations = match storage::json::<InstallationsDocument>(&installations_path) {
+        Ok(document) if document.version > INSTALLATIONS_VERSION => {
+            return Err(newer_document(
+                &installations_path,
+                document.version,
+                INSTALLATIONS_VERSION,
+            ));
+        }
+        Ok(document) => Some(document),
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(unsafe_document(&installations_path, error)),
+    };
+
+    let state_path = paths.data.join(STATE);
+    let state = match fs::symlink_metadata(&state_path) {
+        Ok(_) => Some(State::load(&state_path)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(unsafe_document(&state_path, error)),
     };
 
     let mod_profiles_path = paths.data.join(MOD_PROFILES);
@@ -382,8 +427,9 @@ fn inspect(paths: &AppPaths) -> Result<Inspected, String> {
         registry,
         recordings,
         host,
-        active,
+        active_versions,
         installations,
+        state,
         mod_profiles,
         marker: read_marker(&paths.data)?,
     })
@@ -428,21 +474,6 @@ fn apply(
     fault: Option<Fault>,
 ) -> Result<Vec<&'static str>, String> {
     let mut changed = vec![];
-    if let Some(mut value) = inspected.preferences.clone()
-        && inspected.preference_version < PREFERENCES_VERSION
-    {
-        if inspected.preference_version == 0 {
-            reconcile_cnf_defaults(&mut value)?;
-        }
-        value["version"] = json!(PREFERENCES_VERSION);
-        storage::write_json(&paths.data.join(PREFERENCES), &value)
-            .map_err(|error| format!("Cannot write preferences: {error}"))?;
-        changed.push("preferences");
-        if fault == Some(Fault::AfterPreferences) {
-            return Err("injected failure after preferences".into());
-        }
-    }
-
     if let Some(document) = &inspected.sessions
         && document.version < SESSIONS_VERSION
     {
@@ -451,39 +482,6 @@ fn apply(
         changed.push("sessions");
         if fault == Some(Fault::AfterSessions) {
             return Err("injected failure after sessions".into());
-        }
-    }
-
-    let legacy = match &inspected.registry {
-        Some(RegistryDocument::Legacy(state)) => Some(state.clone()),
-        Some(RegistryDocument::Current(_)) => None,
-        // Managed pointers without a registry still need a registry.
-        None => inspected
-            .active
-            .as_ref()
-            .map(|_| LegacyRegistryState::default()),
-    };
-    if let Some(legacy) = legacy {
-        let (registry, installations) = fold_registry(
-            paths,
-            &legacy,
-            inspected.active.as_ref(),
-            inspected.preferences.as_ref(),
-            inspected.installations.clone(),
-        );
-        let mut installations = installations;
-        installations
-            .save(&paths.data.join(INSTALLATIONS))
-            .map_err(|error| format!("Cannot write installation records: {error}"))?;
-        changed.push("installations");
-        if fault == Some(Fault::AfterInstallations) {
-            return Err("injected failure after installation records".into());
-        }
-        storage::write_json(&paths.data.join(REGISTRY), &registry)
-            .map_err(|error| format!("Cannot write registry: {error}"))?;
-        changed.push("registry");
-        if fault == Some(Fault::AfterRegistry) {
-            return Err("injected failure after registry".into());
         }
     }
 
@@ -500,131 +498,186 @@ fn apply(
         }
     }
 
-    if let Some(active) = &inspected.active
-        && active.version < ACTIVE_VERSIONS_VERSION
-    {
-        let mut active = active.clone();
-        active.version = ACTIVE_VERSIONS_VERSION;
-        storage::write_json(&paths.data.join(ACTIVE_VERSIONS), &active)
-            .map_err(|error| format!("Cannot write active versions: {error}"))?;
-        changed.push("activeVersions");
-        if fault == Some(Fault::AfterActiveVersions) {
-            return Err("injected failure after active versions".into());
+    if inspected.folds() {
+        fold_state(paths, inspected)?
+            .save(&paths.data.join(STATE))
+            .map_err(|error| format!("Cannot write the launcher state: {error}"))?;
+        changed.push("state");
+        if fault == Some(Fault::AfterState) {
+            return Err("injected failure after the launcher state".into());
+        }
+        for name in FOLDED {
+            match fs::remove_file(paths.data.join(name)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(format!("Cannot remove {name}: {error}"));
+                }
+                _ => {}
+            }
         }
     }
     Ok(changed)
 }
 
-/// Dataset 3: turns per-runtime roots, acceptance and managed pointers into
-/// installation records and identifier-based registry selections.
+/// Dataset 5: one `state.json` from preferences, registry and installation
+/// records.
+///
+/// An existing `state.json` wins over the folded documents, which can only
+/// appear next to it through the legacy data import; they fill gaps only.
+/// Launcher-managed installations were removed, so their records are
+/// dropped like a forgotten installation: their backups stay, without an
+/// owner. Settings move into the record of the installation they belong to.
+fn fold_state(paths: &AppPaths, inspected: &Inspected) -> Result<State, String> {
+    let existing = inspected.state.is_some();
+    let mut state = inspected.state.clone().unwrap_or_default();
+
+    let mut preferences = inspected.preferences.clone();
+    if let Some(value) = &mut preferences
+        && inspected.preference_version == 0
+    {
+        reconcile_cnf_defaults(value)?;
+    }
+    let settings: BTreeMap<String, Settings> = preferences
+        .as_ref()
+        .and_then(|value| value.get("settings"))
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    if !existing && let Some(mut value) = preferences {
+        if let Some(object) = value.as_object_mut() {
+            // `previous` was the selection history behind "Roll back
+            // selection", removed in v0.9.
+            for retired in ["version", "approved", "settings", "previous"] {
+                object.remove(retired);
+            }
+        }
+        state.preferences = serde_json::from_value(value)
+            .map_err(|error| unsafe_document(&paths.data.join(PREFERENCES), error))?;
+    }
+
+    let mut records = Installations::default();
+    let mut extra = BTreeMap::new();
+    if let Some(document) = inspected.installations.clone() {
+        records.records = document.records;
+        records.unassigned = document.unassigned;
+        extra.extend(document.extra);
+    }
+    let mut active = BTreeMap::new();
+    match inspected.registry.clone() {
+        Some(RegistryDocument::Current(registry)) => {
+            active = registry.active;
+            extra.extend(registry.extra);
+        }
+        Some(RegistryDocument::Legacy(legacy)) => {
+            active = fold_legacy_registry(&legacy, &mut records, &mut extra);
+        }
+        None => {}
+    }
+
+    // Launcher-managed installations no longer exist.
+    let managed: Vec<InstallationId> = records
+        .records
+        .iter()
+        .filter(|(_, record)| record.extra.get("origin") == Some(&json!("managed")))
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in managed {
+        let record = records.records.remove(&id).expect("listed above");
+        records.unassigned.backups.extend(record.backups);
+        active.retain(|_, selected| *selected != id);
+    }
+    for record in records.records.values_mut() {
+        record.extra.remove("origin");
+        if record.settings.is_none() {
+            record.settings = settings.get(&record.runtime_id).cloned();
+        }
+    }
+    // Settings of a runtime without a record wait for its first installation.
+    for (runtime, settings) in settings {
+        if !records
+            .records
+            .values()
+            .any(|record| record.runtime_id == runtime)
+        {
+            records
+                .unassigned
+                .settings
+                .entry(runtime)
+                .or_insert(settings);
+        }
+    }
+
+    // Fill gaps in an existing state; the folded documents never override it.
+    for (runtime, id) in active {
+        state.active.entry(runtime).or_insert(id);
+    }
+    for (id, record) in records.records {
+        state.installations.records.entry(id).or_insert(record);
+    }
+    for (runtime, accepted) in records.unassigned.accepted {
+        state
+            .installations
+            .unassigned
+            .accepted
+            .entry(runtime)
+            .or_insert(accepted);
+    }
+    state
+        .installations
+        .unassigned
+        .backups
+        .extend(records.unassigned.backups);
+    for (runtime, settings) in records.unassigned.settings {
+        state
+            .installations
+            .unassigned
+            .settings
+            .entry(runtime)
+            .or_insert(settings);
+    }
+    for (key, value) in extra {
+        state.extra.entry(key).or_insert(value);
+    }
+    Ok(state)
+}
+
+/// Registry schemas 1 and 2 kept one root and acceptance per runtime ID.
 ///
 /// - An active root becomes that installation's record, seeded with the
-///   derived identifier, the runtime's settings and its acceptance.
-/// - An `active-versions.json` pointer selects the managed installation only
-///   when the registry has no selection for that runtime; previous pointers
-///   become rollback history. The file itself is left untouched as a backup.
+///   derived identifier and its acceptance.
 /// - Acceptance for a runtime without an active root cannot be tied to one
 ///   installation and stays unassigned (never copied).
-fn fold_registry(
-    paths: &AppPaths,
-    legacy: &LegacyRegistryState,
-    pointers: Option<&ActivePointers>,
-    preferences: Option<&Value>,
-    existing: Option<Installations>,
-) -> (RegistryState, Installations) {
-    let managed = paths.data.join("runtimes");
-    let mut records = existing.unwrap_or_default();
-    let mut state = RegistryState {
-        extra: legacy.extra.clone(),
-        ..RegistryState::default()
-    };
+fn fold_legacy_registry(
+    legacy: &LegacyRegistry,
+    records: &mut Installations,
+    extra: &mut BTreeMap<String, Value>,
+) -> BTreeMap<String, InstallationId> {
+    let mut active = BTreeMap::new();
     let mut skipped = Map::new();
-    let seed = |records: &mut Installations, runtime: &str, root: &Path| {
-        if let Some(id) = records.find(runtime, root) {
-            return Some(id.clone());
-        }
-        let origin = if root.starts_with(&managed) {
-            Origin::Managed
-        } else {
-            Origin::External
-        };
-        let id = InstallationId::derive(runtime, origin, root);
-        // A runtime ID this launcher cannot use produces no identifier.
-        InstallationId::parse(id.as_str()).ok()?;
-        records
-            .records
-            .entry(id.clone())
-            .or_insert_with(|| InstallationRecord::new(runtime, origin, root));
-        Some(id)
-    };
-    let settings = |runtime: &str| {
-        preferences
-            .and_then(|value| value.get("settings"))
-            .and_then(|settings| settings.get(runtime))
-            .and_then(|value| serde_json::from_value::<Settings>(value.clone()).ok())
-    };
-
     let mut accepted = legacy.accepted.clone();
     for (runtime, root) in &legacy.active {
-        let Some(id) = seed(&mut records, runtime, root) else {
-            skipped.insert(runtime.clone(), json!(root));
-            continue;
+        let id = match records.find(runtime, root) {
+            Some(id) => id.clone(),
+            None => {
+                let id = InstallationId::derive(runtime, root);
+                // A runtime ID this launcher cannot use produces no identifier.
+                if InstallationId::parse(id.as_str()).is_err() {
+                    skipped.insert(runtime.clone(), json!(root));
+                    continue;
+                }
+                records
+                    .records
+                    .entry(id.clone())
+                    .or_insert_with(|| InstallationRecord::new(runtime, root));
+                id
+            }
         };
         let record = records.records.get_mut(&id).expect("seeded");
-        if record.settings.is_none() {
-            record.settings = settings(runtime);
-        }
         if let Some(acceptance) = accepted.remove(runtime)
             && record.accepted.is_none()
         {
             record.accepted = Some(acceptance);
         }
-        state.active.insert(runtime.clone(), id);
+        active.insert(runtime.clone(), id);
     }
-
-    if let Some(pointers) = pointers {
-        let root = |runtime: &str, version: &str| {
-            crate::managed::safe_version(version)
-                .ok()
-                .filter(|_| storage::id(runtime))
-                .map(|version| managed.join(runtime).join(version))
-        };
-        for (runtime, version) in &pointers.active {
-            let Some(path) = root(runtime, version) else {
-                continue;
-            };
-            let Some(id) = seed(&mut records, runtime, &path) else {
-                continue;
-            };
-            match state.active.get(runtime) {
-                None => {
-                    if let Some(record) = records.records.get_mut(&id)
-                        && record.settings.is_none()
-                    {
-                        record.settings = settings(runtime);
-                    }
-                    state.active.insert(runtime.clone(), id);
-                }
-                Some(current) if *current != id => {
-                    state.history.entry(runtime.clone()).or_default().push(id);
-                }
-                Some(_) => {}
-            }
-        }
-        for (runtime, version) in &pointers.previous {
-            let Some(path) = root(runtime, version) else {
-                continue;
-            };
-            let Some(id) = seed(&mut records, runtime, &path) else {
-                continue;
-            };
-            let history = state.history.entry(runtime.clone()).or_default();
-            if state.active.get(runtime) != Some(&id) && !history.contains(&id) {
-                history.push(id);
-            }
-        }
-    }
-
     for (runtime, acceptance) in accepted {
         records
             .unassigned
@@ -632,12 +685,11 @@ fn fold_registry(
             .entry(runtime)
             .or_insert(acceptance);
     }
+    extra.extend(legacy.extra.clone());
     if !skipped.is_empty() {
-        state
-            .extra
-            .insert("unmigratedActive".into(), Value::Object(skipped));
+        extra.insert("unmigratedActive".into(), Value::Object(skipped));
     }
-    (state, records)
+    active
 }
 
 fn write_marker(data: &Path, extra: Map<String, Value>) -> Result<(), String> {
@@ -812,6 +864,29 @@ fn recover_pending(paths: &AppPaths) -> Result<(), String> {
     Ok(())
 }
 
+/// Earlier releases changed several documents to import a runtime and kept
+/// a journal to undo an unfinished import. An import is now one write of
+/// `state.json`. A journal left by an interrupted import is moved to the
+/// migration folder; whatever that import completed stays and is visible in
+/// the runtime list.
+fn retire_import_journal(data: &Path) -> Result<Option<String>, String> {
+    let journal = data.join(IMPORT_JOURNAL);
+    match fs::symlink_metadata(&journal) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(unsafe_document(&journal, error)),
+    }
+    let root = data.join(MIGRATIONS);
+    storage::private_dir(&root).map_err(|error| error.to_string())?;
+    let target = root.join(format!("import-journal-{}.json", storage::now()));
+    fs::rename(&journal, &target)
+        .map_err(|error| format!("Cannot move {}: {error}", journal.display()))?;
+    Ok(Some(
+        "A runtime import from an earlier VI Launcher was interrupted. Check that the runtime list shows what you expect, and import the folder again if it is missing."
+            .into(),
+    ))
+}
+
 /// Migrates the launcher's persistent documents before the engine reads them.
 pub fn run(paths: &AppPaths) -> Result<Report, String> {
     run_with(paths, None)
@@ -840,6 +915,7 @@ fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
         }
     }
 
+    let notice = retire_import_journal(&paths.data)?;
     let inspected = inspect(paths)?;
     let marker = inspected.marker.as_ref();
     let marker_version = marker.map_or(0, |marker| marker.version);
@@ -866,6 +942,7 @@ fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
             recovered,
             backup: None,
             files: vec![],
+            notice,
         });
     }
 
@@ -887,6 +964,7 @@ fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
             recovered,
             backup: None,
             files: vec!["marker"],
+            notice,
         });
     }
 
@@ -930,6 +1008,7 @@ fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
                 recovered,
                 backup: Some(backup),
                 files,
+                notice,
             })
         }
         Err(error) => {
@@ -1006,14 +1085,13 @@ mod tests {
         paths
     }
 
+    fn state(paths: &AppPaths) -> State {
+        State::load(&paths.data.join(STATE)).unwrap()
+    }
+
     fn digest_tree(paths: &AppPaths) -> Vec<(String, String)> {
         let mut entries = vec![];
-        for name in [
-            "preferences.json",
-            "sessions.json",
-            "registry.json",
-            "data-version.json",
-        ] {
+        for name in [STATE, SESSIONS, MARKER] {
             let path = paths.data.join(name);
             let text = fs::read_to_string(&path).unwrap_or_else(|_| "<missing>".into());
             entries.push((format!("{}/{}", paths.data.display(), name), text));
@@ -1036,14 +1114,25 @@ mod tests {
         assert_eq!(report.from, 1);
         assert_eq!(report.to, DATA_VERSION);
         assert!(report.backup.is_some());
-        assert!(report.files.contains(&"preferences"));
+        assert!(report.files.contains(&"state"));
 
         let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
         assert_eq!(marker.version, DATA_VERSION);
-        let preferences: Value = storage::json(&paths.data.join(PREFERENCES)).unwrap();
-        assert_eq!(preferences["version"], json!(PREFERENCES_VERSION));
-        assert_eq!(preferences["futureField"], json!({"keep": true}));
-        assert_eq!(preferences["selected"], json!("cnf-v117-amd"));
+        let state = state(&paths);
+        assert_eq!(
+            state.preferences.extra["futureField"],
+            json!({"keep": true})
+        );
+        assert_eq!(state.preferences.selected, "cnf-v117-amd");
+        // The folded documents are gone; their bytes are in the backup.
+        for name in FOLDED {
+            assert!(!paths.data.join(name).exists(), "{name}");
+        }
+        let backup = report.backup.as_ref().unwrap();
+        assert_eq!(
+            fs::read_to_string(backup.join("preferences")).unwrap(),
+            fixture("preferences.json")
+        );
 
         let sessions = crate::session::read_sessions(&paths.data.join(SESSIONS))
             .unwrap()
@@ -1057,16 +1146,13 @@ mod tests {
         );
         assert_eq!(sessions.sessions[0].metrics.extra["futureMetric"], json!(5));
 
-        let registry: RegistryState = storage::json(&paths.data.join(REGISTRY)).unwrap();
-        assert_eq!(registry.version, REGISTRY_VERSION);
-        assert_eq!(registry.extra["futureRegistryField"], json!(true));
+        assert_eq!(state.extra["futureRegistryField"], json!(true));
         assert_eq!(
-            registry.active["cnf-v117-amd"],
-            InstallationId::derive("cnf-v117-amd", Origin::External, Path::new("/srv/Games"))
+            state.active["cnf-v117-amd"],
+            InstallationId::derive("cnf-v117-amd", Path::new("/srv/Games"))
         );
-        let records = Installations::load(&paths.data.join(INSTALLATIONS)).unwrap();
         assert_eq!(
-            records.records[&registry.active["cnf-v117-amd"]].root,
+            state.installations.records[&state.active["cnf-v117-amd"]].root,
             PathBuf::from("/srv/Games")
         );
 
@@ -1074,8 +1160,6 @@ mod tests {
         assert_eq!(host.version, HOST_VERSION);
         assert_eq!(host.runtime_roots, vec![PathBuf::from("/srv/Games")]);
 
-        let active = ActivePointers::load(&paths.data.join(ACTIVE_VERSIONS)).unwrap();
-        assert_eq!(active.version, ACTIVE_VERSIONS_VERSION);
         assert_eq!(
             fs::read(paths.data.join("backups/100-fixture/data/slot/save")).unwrap(),
             backup_before
@@ -1133,19 +1217,21 @@ mod tests {
             fs::read(paths.data.join(SESSIONS)).unwrap(),
         );
 
-        let error = run_with(&paths, Some(Fault::AfterPreferences)).unwrap_err();
+        let error = run_with(&paths, Some(Fault::AfterState)).unwrap_err();
         assert!(error.contains("injected"));
         assert!(paths.data.join(MIGRATIONS).join(JOURNAL).is_file());
         // The interrupted run left a partial write behind; recovery must use the
         // backup rather than assuming the files are clean.
-        assert_ne!(fs::read(paths.data.join(PREFERENCES)).unwrap(), original.0);
+        assert!(paths.data.join(STATE).is_file());
 
         let report = run(&paths).unwrap();
         assert!(report.recovered);
         assert!(report.migrated);
         // The retried migration preserved the fixture's user data.
-        let preferences: Value = storage::json(&paths.data.join(PREFERENCES)).unwrap();
-        assert_eq!(preferences["futureField"], json!({"keep": true}));
+        assert_eq!(
+            state(&paths).preferences.extra["futureField"],
+            json!({"keep": true})
+        );
         let sessions = crate::session::read_sessions(&paths.data.join(SESSIONS))
             .unwrap()
             .unwrap();
@@ -1177,7 +1263,14 @@ mod tests {
 
     #[test]
     fn malformed_documents_are_rejected_without_changes() {
-        for name in [PREFERENCES, SESSIONS, REGISTRY, RECORDINGS, ACTIVE_VERSIONS] {
+        for name in [
+            PREFERENCES,
+            SESSIONS,
+            REGISTRY,
+            RECORDINGS,
+            INSTALLATIONS,
+            STATE,
+        ] {
             let temp = tempfile::tempdir().unwrap();
             let paths = paths(&temp);
             fs::create_dir_all(&paths.data).unwrap();
@@ -1203,6 +1296,7 @@ mod tests {
             (MARKER, DATA_VERSION + 1),
             (PREFERENCES, PREFERENCES_VERSION + 1),
             (REGISTRY, REGISTRY_VERSION + 1),
+            (STATE, crate::registry::STATE_VERSION + 1),
         ] {
             let temp = tempfile::tempdir().unwrap();
             let paths = paths(&temp);
@@ -1212,6 +1306,7 @@ mod tests {
                 MARKER => format!(r#"{{"version":{version},"updated":0}}"#),
                 PREFERENCES => format!(r#"{{"version":{version}}}"#),
                 REGISTRY => format!(r#"{{"version":{version},"active":{{}},"accepted":{{}}}}"#),
+                STATE => format!(r#"{{"version":{version}}}"#),
                 _ => unreachable!(),
             };
             fs::write(paths.data.join(name), &body).unwrap();
@@ -1243,7 +1338,7 @@ mod tests {
         assert!(report.migrated);
         let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
         assert_eq!(marker.version, DATA_VERSION);
-        for name in [PREFERENCES, SESSIONS, REGISTRY, RECORDINGS, ACTIVE_VERSIONS] {
+        for name in [PREFERENCES, SESSIONS, REGISTRY, RECORDINGS, STATE] {
             assert!(!paths.data.join(name).exists(), "{name}");
         }
         assert!(!paths.data.join(MIGRATIONS).exists());
@@ -1289,12 +1384,13 @@ mod tests {
         });
         fs::write(paths.data.join(PREFERENCES), value.to_string()).unwrap();
         run(&paths).unwrap();
-        let value: Value = storage::json(&paths.data.join(PREFERENCES)).unwrap();
-        assert_eq!(value["version"], json!(PREFERENCES_VERSION));
-        assert_eq!(value["keeper"], json!("keep"));
+        let state = state(&paths);
+        assert_eq!(state.preferences.extra["keeper"], json!("keep"));
+        assert!(!state.preferences.extra.contains_key("version"));
+        // No installation of the runtime is known yet: its first one takes them.
         assert_eq!(
-            value["settings"]["cnf-v117-amd"]["preset"],
-            json!("Recommended")
+            state.installations.unassigned.settings["cnf-v117-amd"].preset,
+            crate::adapters::Preset::Recommended
         );
     }
 
@@ -1385,69 +1481,58 @@ mod tests {
     }
 
     #[test]
-    fn alpha3_registry_and_pointers_fold_into_installation_records() {
+    fn alpha3_documents_fold_into_one_state() {
         let temp = tempfile::tempdir().unwrap();
         let (paths, settings) = stage_alpha3(&temp);
-        let pointers_before = fs::read(paths.data.join(ACTIVE_VERSIONS)).unwrap();
 
         let report = run(&paths).unwrap();
         assert!(report.migrated);
-        assert_eq!((report.from, report.to), (2, 4));
-        assert!(report.files.contains(&"installations"));
-        assert!(report.files.contains(&"registry"));
+        assert_eq!((report.from, report.to), (2, DATA_VERSION));
+        assert!(report.files.contains(&"state"));
 
-        let registry = RegistryState::load(&paths.data.join(REGISTRY)).unwrap();
-        let records = Installations::load(&paths.data.join(INSTALLATIONS)).unwrap();
-        assert_eq!(registry.extra["futureRegistryField"], json!(true));
+        let state = state(&paths);
+        assert_eq!(state.extra["futureRegistryField"], json!(true));
 
         // An active external root becomes that installation's record, with
         // the runtime's settings and acceptance.
         let external = Path::new("/srv/games/example-cnf");
-        let cnf = InstallationId::derive("cnf-v117-amd", Origin::External, external);
-        assert_eq!(registry.active["cnf-v117-amd"], cnf);
-        let record = &records.records[&cnf];
+        let cnf = InstallationId::derive("cnf-v117-amd", external);
+        assert_eq!(state.active["cnf-v117-amd"], cnf);
+        let record = &state.installations.records[&cnf];
         assert_eq!(record.root, external);
-        assert_eq!(record.origin, Origin::External);
+        assert!(!record.extra.contains_key("origin"));
         assert_eq!(record.settings.as_ref(), Some(&settings));
         assert_eq!(record.accepted.as_ref().unwrap().sha256, "1".repeat(64));
 
-        // Managed pointers become a managed record and rollback history.
-        let managed = |version: &str| {
-            InstallationId::derive(
-                "cnf-v124-amd",
-                Origin::Managed,
-                &paths.data.join("runtimes/cnf-v124-amd").join(version),
-            )
-        };
-        assert_eq!(registry.active["cnf-v124-amd"], managed("v1.2.4"));
-        assert_eq!(registry.history["cnf-v124-amd"], vec![managed("v1.2.3")]);
-        assert_eq!(records.records[&managed("v1.2.4")].origin, Origin::Managed);
+        // Managed installations were removed: their pointers select nothing.
+        assert!(!state.active.contains_key("cnf-v124-amd"));
+        assert!(
+            state
+                .installations
+                .records
+                .values()
+                .all(|record| record.runtime_id != "cnf-v124-amd")
+        );
 
         // Acceptance without an active root is not guessed onto anything.
-        let custom = &records.unassigned.accepted["custom-runtime"];
+        let custom = &state.installations.unassigned.accepted["custom-runtime"];
         assert_eq!(custom.sha256, "2".repeat(64));
         assert_eq!(
             custom.wrapper_sha256.as_deref(),
             Some("3".repeat(64).as_str())
         );
-        assert!(
-            records
+        assert_eq!(
+            state
+                .installations
                 .records
                 .values()
-                .all(|record| record.runtime_id != "custom-runtime")
+                .filter(|record| record.accepted.is_some())
+                .count(),
+            1
         );
-        let acceptances = records
-            .records
-            .values()
-            .filter(|record| record.accepted.is_some())
-            .count();
-        assert_eq!(acceptances, 1);
-
-        // active-versions.json stays as it was, as a read-only backup.
-        assert_eq!(
-            fs::read(paths.data.join(ACTIVE_VERSIONS)).unwrap(),
-            pointers_before
-        );
+        for name in FOLDED {
+            assert!(!paths.data.join(name).exists(), "{name}");
+        }
 
         // A second start changes nothing.
         let before = snapshot(&paths);
@@ -1457,24 +1542,66 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_dataset_3_migration_restores_every_document() {
-        for fault in [
-            Fault::AfterBackup,
-            Fault::AfterInstallations,
-            Fault::AfterRegistry,
-            Fault::AfterMarker,
-        ] {
+    fn an_interrupted_dataset_5_migration_restores_every_document() {
+        for fault in [Fault::AfterBackup, Fault::AfterState, Fault::AfterMarker] {
             let temp = tempfile::tempdir().unwrap();
             let (paths, _) = stage_alpha3(&temp);
             let original = snapshot(&paths);
             assert!(run_with(&paths, Some(fault)).is_err(), "{fault:?}");
             recover_pending(&paths).unwrap();
-            // installations.json did not exist before, so recovery removed it.
+            // state.json did not exist before, so recovery removed it.
             assert_eq!(snapshot(&paths), original, "{fault:?}");
             let report = run(&paths).unwrap();
             assert!(report.migrated, "{fault:?}");
-            assert!(paths.data.join(INSTALLATIONS).is_file());
+            assert!(paths.data.join(STATE).is_file());
+            assert!(!paths.data.join(PREFERENCES).exists());
         }
+    }
+
+    #[test]
+    fn copied_legacy_documents_only_fill_gaps_in_an_existing_state() {
+        let temp = tempfile::tempdir().unwrap();
+        let (paths, _) = stage_alpha3(&temp);
+        run(&paths).unwrap();
+        let mut current = state(&paths);
+        current.preferences.selected = "mine".into();
+        let mine = InstallationId::derive("cnf-v117-amd", Path::new("/srv/mine"));
+        current.active.insert("cnf-v117-amd".into(), mine.clone());
+        current.save(&paths.data.join(STATE)).unwrap();
+        // The legacy data import copies documents of another setup.
+        fs::write(
+            paths.data.join(PREFERENCES),
+            r#"{"version":2,"selected":"theirs"}"#,
+        )
+        .unwrap();
+        fs::write(
+            paths.data.join(REGISTRY),
+            r#"{"version":2,"active":{"cnf-v117-amd":"/srv/theirs","other-runtime":"/srv/other"},"accepted":{}}"#,
+        )
+        .unwrap();
+        let report = run(&paths).unwrap();
+        assert!(report.migrated);
+        let merged = state(&paths);
+        assert_eq!(merged.preferences.selected, "mine");
+        assert_eq!(merged.active["cnf-v117-amd"], mine);
+        assert_eq!(
+            merged.active["other-runtime"],
+            InstallationId::derive("other-runtime", Path::new("/srv/other"))
+        );
+        assert!(!paths.data.join(PREFERENCES).exists());
+        assert!(!paths.data.join(REGISTRY).exists());
+    }
+
+    #[test]
+    fn an_unfinished_import_journal_is_retired_with_a_notice() {
+        let temp = tempfile::tempdir().unwrap();
+        let paths = paths(&temp);
+        fs::create_dir_all(&paths.data).unwrap();
+        fs::write(paths.data.join(IMPORT_JOURNAL), b"{}").unwrap();
+        let report = run(&paths).unwrap();
+        assert!(report.notice.unwrap().contains("interrupted"));
+        assert!(!paths.data.join(IMPORT_JOURNAL).exists());
+        assert!(run(&paths).unwrap().notice.is_none());
     }
 
     #[test]
@@ -1518,18 +1645,13 @@ mod tests {
     /// A dataset-3 data directory as the lifecycle release leaves it, with a
     /// valid mod-profiles document present.
     fn stage_dataset3_with_mod_profiles(temp: &tempfile::TempDir) -> (AppPaths, Vec<u8>) {
-        let (paths, _) = stage_alpha3(temp);
-        run(&paths).unwrap();
-        let mut marker: Value = storage::json(&paths.data.join(MARKER)).unwrap();
-        marker["version"] = json!(3);
-        storage::write_json(&paths.data.join(MARKER), &marker).unwrap();
-        let installation =
-            crate::installations::Installations::load(&paths.data.join(INSTALLATIONS))
-                .unwrap()
-                .records
-                .into_keys()
-                .next()
-                .unwrap();
+        let paths = stage_dataset3(temp);
+        let installation = storage::json::<InstallationsDocument>(&paths.data.join(INSTALLATIONS))
+            .unwrap()
+            .records
+            .into_keys()
+            .next()
+            .unwrap();
         let mut profiles = crate::mods::profiles::ModProfiles::default();
         profiles
             .create_profile(installation.as_str(), "default", "Default", 1)
@@ -1540,23 +1662,23 @@ mod tests {
     }
 
     #[test]
-    fn dataset_3_moves_to_4_and_keeps_mod_profiles_byte_for_byte() {
+    fn dataset_3_moves_to_5_and_keeps_mod_profiles_byte_for_byte() {
         let temp = tempfile::tempdir().unwrap();
         let (paths, profiles) = stage_dataset3_with_mod_profiles(&temp);
         let report = run(&paths).unwrap();
         assert!(report.migrated);
-        assert_eq!((report.from, report.to), (3, 4));
+        assert_eq!((report.from, report.to), (3, DATA_VERSION));
         assert_eq!(fs::read(paths.data.join(MOD_PROFILES)).unwrap(), profiles);
         let backup = report.backup.unwrap();
         assert_eq!(fs::read(backup.join("modProfiles")).unwrap(), profiles);
         let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
-        assert_eq!(marker.version, 4);
+        assert_eq!(marker.version, DATA_VERSION);
         // Already current: nothing more happens.
         assert!(!run(&paths).unwrap().migrated);
     }
 
     #[test]
-    fn an_interrupted_dataset_4_migration_restores_mod_profiles() {
+    fn an_interrupted_migration_restores_mod_profiles() {
         let temp = tempfile::tempdir().unwrap();
         let (paths, profiles) = stage_dataset3_with_mod_profiles(&temp);
         let original = snapshot(&paths);
@@ -1583,29 +1705,6 @@ mod tests {
         "data-version.json",
     ];
 
-    /// Regenerates `fixtures/dataset-3/` from the alpha.3 fixture with the
-    /// dataset-3 migration (the PR #3 release shape), with the temporary data
-    /// directory replaced by a placeholder. Run explicitly:
-    /// `cargo test generate_dataset_3_fixture -- --ignored`.
-    #[test]
-    #[ignore = "regenerates a checked-in fixture"]
-    fn generate_dataset_3_fixture() {
-        let temp = tempfile::tempdir().unwrap();
-        let (paths, _) = stage_alpha3(&temp);
-        run(&paths).unwrap();
-        let mut marker: Value = storage::json(&paths.data.join(MARKER)).unwrap();
-        marker["version"] = json!(3);
-        storage::write_json(&paths.data.join(MARKER), &marker).unwrap();
-        let out = Path::new(DATASET3);
-        fs::create_dir_all(out).unwrap();
-        let data = paths.data.display().to_string();
-        for name in DATASET3_FILES {
-            let text = fs::read_to_string(paths.data.join(name)).unwrap();
-            fs::write(out.join(name), text.replace(&data, DATASET3_DATA)).unwrap();
-        }
-        fs::copy(paths.config.join(HOST_CONFIG), out.join("host.json")).unwrap();
-    }
-
     fn stage_dataset3(temp: &tempfile::TempDir) -> AppPaths {
         let paths = paths(temp);
         fs::create_dir_all(&paths.data).unwrap();
@@ -1621,95 +1720,83 @@ mod tests {
         paths
     }
 
-    /// Document JSON without timestamps written at migration time, with the
-    /// data directory replaced by the fixture placeholder and installation
-    /// identifiers (derived from the data directory for managed installs)
-    /// replaced by `runtime@root`.
-    fn normalized(path: &Path, data: &Path) -> Value {
+    /// The state document without timestamps written at migration time, with
+    /// the data directory replaced by the fixture placeholder.
+    fn normalized(paths: &AppPaths) -> Value {
         fn strip(value: &mut Value) {
             match value {
                 Value::Object(map) => {
                     map.remove("created");
-                    map.remove("updated");
                     map.values_mut().for_each(strip);
                 }
                 Value::Array(items) => items.iter_mut().for_each(strip),
                 _ => {}
             }
         }
-        let placeholder = |text: String| text.replace(&data.display().to_string(), DATASET3_DATA);
-        let records: Value = serde_json::from_str(&placeholder(
-            fs::read_to_string(path.with_file_name("installations.json")).unwrap(),
-        ))
-        .unwrap();
-        let mut text = placeholder(fs::read_to_string(path).unwrap());
-        for (id, record) in records["records"].as_object().unwrap() {
-            let stable = format!(
-                "{}@{}",
-                record["runtimeId"].as_str().unwrap(),
-                record["root"].as_str().unwrap()
-            );
-            text = text.replace(id.as_str(), &stable);
-        }
+        let text = fs::read_to_string(paths.data.join(STATE))
+            .unwrap()
+            .replace(&paths.data.display().to_string(), DATASET3_DATA);
         let mut value: Value = serde_json::from_str(&text).unwrap();
         strip(&mut value);
         value
     }
 
     #[test]
-    fn the_dataset_3_release_upgrades_directly_to_4() {
+    fn the_dataset_3_release_upgrades_to_one_state() {
         let temp = tempfile::tempdir().unwrap();
         let paths = stage_dataset3(&temp);
-        let before = snapshot(&paths);
         let report = run(&paths).unwrap();
         assert!(report.migrated);
-        assert_eq!((report.from, report.to), (3, 4));
-        // Only the marker changes; every dataset-3 document is kept byte for
-        // byte, and no mod document is created.
-        for ((key, old), (_, new)) in before.iter().zip(snapshot(&paths)) {
-            if *key != "marker" {
-                assert_eq!(old, &new, "{key}");
-            }
-        }
+        assert_eq!((report.from, report.to), (3, DATA_VERSION));
         assert!(!paths.data.join(MOD_PROFILES).exists());
-        let marker: Marker = storage::json(&paths.data.join(MARKER)).unwrap();
-        assert_eq!(marker.version, 4);
-        RegistryState::load(&paths.data.join(REGISTRY)).unwrap();
-        Installations::load(&paths.data.join(INSTALLATIONS)).unwrap();
+        for name in FOLDED {
+            assert!(!paths.data.join(name).exists(), "{name}");
+        }
+        let state = state(&paths);
+        // The managed installation and the rollback history are gone; the
+        // external selection, its record and the unassigned acceptance stay.
+        assert!(!state.active.contains_key("cnf-v124-amd"));
+        let cnf = &state.active["cnf-v117-amd"];
+        assert!(state.installations.records[cnf].accepted.is_some());
+        assert!(
+            state
+                .installations
+                .unassigned
+                .accepted
+                .contains_key("custom-runtime")
+        );
+        assert!(!state.extra.contains_key("history"));
+        // So is the old runtime selection history.
+        assert!(!state.preferences.extra.contains_key("previous"));
         assert!(!run(&paths).unwrap().migrated);
     }
 
     #[test]
-    fn dataset_2_to_3_to_4_matches_the_direct_upgrade() {
-        // 2 -> 4 in one run produces the dataset-3 release documents.
-        let temp = tempfile::tempdir().unwrap();
-        let (paths, _) = stage_alpha3(&temp);
-        let report = run(&paths).unwrap();
-        assert_eq!((report.from, report.to), (2, 4));
-        for name in DATASET3_FILES
-            .iter()
-            .filter(|name| **name != "data-version.json")
-        {
-            assert_eq!(
-                normalized(&paths.data.join(name), &paths.data),
-                normalized(&Path::new(DATASET3).join(name), Path::new(DATASET3_DATA)),
-                "{name}"
-            );
-        }
-        // 2 -> 3 (the release) and then 3 -> 4 ends in the same documents.
+    fn dataset_2_and_the_dataset_3_release_end_in_the_same_state() {
+        let direct = tempfile::tempdir().unwrap();
+        let (direct, _) = stage_alpha3(&direct);
+        assert_eq!(run(&direct).unwrap().from, 2);
         let stepwise = tempfile::tempdir().unwrap();
         let stepwise = stage_dataset3(&stepwise);
-        assert_eq!(run(&stepwise).unwrap().to, 4);
-        for name in DATASET3_FILES
-            .iter()
-            .filter(|name| **name != "data-version.json")
-        {
-            assert_eq!(
-                normalized(&paths.data.join(name), &paths.data),
-                normalized(&stepwise.data.join(name), Path::new(DATASET3_DATA)),
-                "{name}"
-            );
+        assert_eq!(run(&stepwise).unwrap().from, 3);
+        let mut a = normalized(&direct);
+        let mut b = normalized(&stepwise);
+        // The dataset-3 fixture's settings were written from an older copy of
+        // the bundled descriptor; compare everything else.
+        for value in [&mut a, &mut b] {
+            for record in value["installations"]["records"]
+                .as_object_mut()
+                .unwrap()
+                .values_mut()
+            {
+                record.as_object_mut().unwrap().remove("settings");
+            }
+            value["installations"]["unassigned"]
+                .as_object_mut()
+                .unwrap()
+                .remove("settings");
         }
+        assert_eq!(a, b);
     }
 
     #[test]
@@ -1723,7 +1810,7 @@ mod tests {
             let (paths, _) = stage_dataset3_with_mod_profiles(&temp);
             fs::write(paths.data.join(MOD_PROFILES), document).unwrap();
             let report = run(&paths).unwrap();
-            assert_eq!(report.to, 4);
+            assert_eq!(report.to, DATA_VERSION);
             // Kept byte for byte and in the backup; only the Mods page reports it.
             assert_eq!(fs::read(paths.data.join(MOD_PROFILES)).unwrap(), document);
             let backup = report.backup.unwrap();
@@ -1760,24 +1847,18 @@ mod tests {
 
     #[test]
     fn version_constants_match_the_document_owners() {
-        assert_eq!(PREFERENCES_VERSION, crate::PREFERENCES_VERSION);
-        assert_eq!(REGISTRY_VERSION, crate::registry::REGISTRY_VERSION);
         assert_eq!(SESSIONS_VERSION, crate::session::SESSIONS_VERSION);
         assert_eq!(HOST_VERSION, crate::host_config::HOST_VERSION);
-        assert_eq!(
-            ACTIVE_VERSIONS_VERSION,
-            crate::lifecycle::ACTIVE_VERSIONS_VERSION
-        );
-        assert_eq!(DATA_VERSION, 4);
+        assert_eq!(DATA_VERSION, 5);
         assert_eq!(
             crate::mods::profiles::MOD_PROFILES_VERSION,
             1,
             "mod-profiles.json schema changes need a dataset migration"
         );
         assert_eq!(
-            crate::installations::INSTALLATIONS_VERSION,
+            crate::registry::STATE_VERSION,
             1,
-            "installations.json schema changes need a dataset migration"
+            "state.json schema changes need a dataset migration"
         );
     }
 }

@@ -127,12 +127,9 @@ describe('Launcher update notifications', () => {
   })
 
   it('is part of the Updates page', async () => {
-    vi.spyOn(api, 'managedVersions').mockResolvedValue([])
-    vi.spyOn(api, 'staged').mockResolvedValue([])
-    render(<UpdatesPage runtime={runtime} mock={false} devTools={false} pending={false} run={run} onActivate={vi.fn()}
+    render(<UpdatesPage mock={false} pending={false} run={run}
       launcherUpdate={available()} onLauncherUpdate={vi.fn()} />)
     const panel = await screen.findByRole('region', { name: /VI Launcher/ })
     expect(within(panel).getByText('0.6.0-beta.1 · pre-release')).toBeInTheDocument()
-    expect(screen.getByText('Upstream commits')).toBeInTheDocument()
   })
 })

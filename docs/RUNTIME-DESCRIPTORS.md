@@ -45,14 +45,13 @@ earlier setup is **imported**. Neither can:
 
 - become **reviewed**. Only descriptors bundled with the launcher are reviewed.
   Copying a reviewed descriptor's ID gives a warning and no trust.
-- qualify for **managed installation**. Only bundled reviewed descriptors can
-  pin release archives (`nativeInstall.archives`). Managed installation is
-  disabled in this release in any case.
-- declare **mod support**. Mod capability comes only from compiled-in,
-  reviewed contracts (see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)).
-  No descriptor field enables it.
+- declare **reviewed** mod support. Reviewed mod contracts are compiled in
+  (see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)). A descriptor may
+  instead say that its own wrapper loads mods (`"mods"`, below); you trust
+  that together with the runtime.
 - skip **integrity checks**. Without a pinned `wrapperHash` or `binaryHash`,
-  you are asked to accept the executable digest before the first launch.
+  the executable and wrapper digests are trusted when you confirm the safety
+  warning of the import; otherwise Play asks before the first launch.
   Acceptance belongs to that one installation. It is not shared with other
   installations of the same runtime, and it does not survive a changed
   executable.
@@ -95,6 +94,12 @@ include:
   - `SSL_CERT_*`;
   - anything starting with `LD_`, `DYLD_`, `BASH_FUNC_`, `PYTHON`, `NODE_`,
     `GIO_` or `VI_` (the launcher's own namespace).
+- **Your own variables.** The Graphics page sets environment variables for
+  the selected runtime (at most 32, names of letters, digits and `_`, values
+  without control characters). The same reserved names are refused, and so
+  are the descriptor's `fixedEnv` names and option variables. They are
+  applied before the launcher's and the descriptor's values, which always
+  win.
 - **Launch root.** The launcher runs the wrapper as a copy in its own data
   folder, with that folder as the working directory, and sets
   `VI_INSTALLATION_ROOT` to the installation it verified. `launchRoot` states
@@ -111,7 +116,7 @@ include:
   `wrapperHash`, so the declaration describes those exact bytes, and a
   reviewed descriptor without `launchRoot` never launches, and its card says
   so before Play. Each bundled declaration was checked against the pinned
-  wrapper bytes; see `docs/LAUNCH-ROOT-REVIEW.md`.
+  wrapper bytes; see `docs/archive/LAUNCH-ROOT-REVIEW.md`.
 
   A user or legacy descriptor without `launchRoot` gets a configuration check
   instead: the launch is refused unless the wrapper's text mentions
@@ -121,25 +126,8 @@ include:
   script does, and you accepted that wrapper's digest yourself. Declare
   `launchRoot` instead of relying on it.
 - **Size.** At most 2 MiB.
-- **Archive pins.** `nativeInstall.archives` maps an exact release asset file
-  name to a 64-character SHA-256. This archive pin is separate from the
-  executable pin (`binaryHash`), which is checked after extraction. Both are
-  ignored outside bundled reviewed descriptors.
-- **Upstream authorization.** `nativeInstall.authorization` records why the
-  launcher may download and install the upstream archives:
-  - `repository`: an `owner/name` GitHub repository;
-  - `license`: an SPDX identifier;
-  - `review`: where the review is recorded.
-
-  It must be well formed. It counts only in a bundled reviewed descriptor, and
-  only for that descriptor's own upstream repository.
-- **Managed installation, per contract.** When managed installation is
-  enabled, each runtime is still judged on its own reviewed contract. It needs
-  reviewed metadata, a native install contract, an upstream authorization for
-  its own repository, at least one reviewed archive pin and the executable pin.
-  A checksum published next to a download is checked when present. It only
-  proves that the download matches that checksum, not who published it, so it
-  never replaces the reviewed pin.
+- **`nativeInstall`** is ignored with a note: a descriptor cannot make the
+  launcher install anything. Only the compiled-in catalogue below can.
 
 ## Where descriptors live
 
@@ -154,3 +142,85 @@ include:
   relocated. Reviewed descriptors are found in every runtime folder.
 - Invalid files in these folders are skipped at startup. One bad file never
   blocks the launcher.
+
+## Mods the runtime loads itself
+
+A descriptor may declare that its wrapper loads native mods:
+
+```json
+"mods": { "formats": ["dll", "asi"], "asiHosts": ["vicehook.dll"] }
+```
+
+`formats` lists `dll` and/or `asi`; `asiHosts` names plugin hosts (lower-case
+`.dll` file names) that load the `.asi` files beside them. The Mods page then
+treats the runtime like one with mod support: it prepares the active profile's
+mods, asks before code runs, and Play with mods starts a modded session. That
+session runs the same wrapper you trusted, with:
+
+- `VI_SESSION=modded`;
+- `VI_MOD_DEPLOYMENT`: the prepared mods, verified right before the start;
+- `VI_MOD_STATE_COUNT=3` and, for each `i`, `VI_MOD_STATE_<i>_KIND`
+  (`saves`, `wine-prefix`, `config`) and `VI_MOD_STATE_<i>_SOURCE`, the
+  launcher-owned folder below `mod-state/<installation>/<mod profile>/`.
+
+The wrapper must keep this mod profile's saves, Wine prefix and settings in
+those folders and load the mods from `VI_MOD_DEPLOYMENT`. The launcher backs
+up the `saves` folder before every modded session under the save profile
+`<profile>-modded-<mod profile>`, and the vanilla saves are not part of it.
+Unlike a reviewed contract, nothing is sandboxed or pinned beyond the trust
+the runtime already has: the launcher relies on the wrapper to keep vanilla
+and modded state apart. A reviewed runtime never gets mod support this way.
+
+## Installed runtimes
+
+The Runtimes page installs the newest release of five projects (VODKA,
+LarpCity, larp-amd, MiniXS and VIctory-xmem) into
+`~/.local/share/vi-launcher/runtimes/<id>`:
+
+| Path | Content |
+| --- | --- |
+| `app/` | The release package. Replaced on every update. |
+| `state/` | Wine prefix, `data/` (saves and settings, backed up by the Saves page) and `cache/`. Kept across updates. |
+| `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script, or `umu-run` for Windows-only packages. |
+| `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins and a Console profile option. |
+| `vi-install.json` | The installed tag, file name and SHA-256. |
+
+The descriptor is imported like any other. Confirming the safety warning
+before the first install, and choosing Update later, records the installed
+executable and wrapper as trusted, so Play starts it without asking. The
+trusted digest covers the executable and wrapper; the package's scripts are
+covered by the download check. Every install replaces the earlier trust with
+the package now in place. A later install replaces only a
+descriptor whose `provenance` says an earlier install wrote it. Update
+rewrites `vi-launch.sh` and `vi-runtime.json` even when the newest release
+is already installed, so wrapper fixes in a newer launcher reach the install
+without a download.
+
+LarpCity's `run.sh` sets the upscaler, its mode and the frame rate through
+the environment, which locks them in the game's settings menu (F10). Its
+descriptor offers them on the Graphics page (Upscaler, Upscaler mode, Frame
+rate), and the wrapper passes the choice as `LARP_UPSCALER`,
+`LARP_UPSCALER_SCALE` and `LARP_FRAME_RATE`. Automatic leaves the upscaler to
+`run.sh`.
+
+LarpCity and VODKA load mods themselves, so their descriptors declare
+`"mods"`. With mods on Play, the wrapper uses the launcher's folders: the
+modded Wine prefix (with its own one-time setup), `LARP_DATA_DIR` or
+`LARP_LINUX_DATA` for the modded saves, and the settings folder. LarpCity
+loads the mods copied into the modded prefix's
+`AppData\Local\larp\mods`; VODKA gets them through `LARP_MODS_DIR`. The
+shader cache and the downloaded upscaler files are shared. With mods off the
+wrapper sets `LARP_NO_MODS=1`, so vanilla Play loads no mods at all.
+
+LarpCity's `setup.sh` installs Microsoft's shader compiler with winetricks.
+The wrapper puts a `winetricks` shim from `state/bin` first on `PATH` for
+that step; it runs `umu-run winetricks`, so Proton's Wine sets up the Proton
+prefix. The system Wine would update the prefix to its own version and ask to
+install Wine Mono. A Proton without its own winetricks falls back to the
+system one.
+
+The wrappers use the Proton path in `state/proton-path` when that file
+exists. Otherwise LarpCity's and VODKA's own scripts choose a Proton, and
+skip builds known to crash the game, and `umu-run` uses UMU-Proton for
+larp-amd and MiniXS, downloading it on first use.
+

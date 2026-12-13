@@ -1,11 +1,11 @@
 // Typed IPC for the Mods page (v0.8, M06). Shapes mirror the Rust
 // `mods::service` views; see docs/MOD-MANAGEMENT-DESIGN.md. Nothing here can
-// launch a session: modded play needs a separately reviewed runtime contract.
+// launch a session: modded play needs a reviewed runtime contract or a
+// trusted runtime that declares its own mod loading ('runtime-declared').
 import { invoke } from '@tauri-apps/api/core'
-import type { ModVerification } from './api'
 
 export type Availability =
-  | { state: 'available'; contract: { adapterId: string; release: string; asiHosts: string[]; requiresConsent: boolean }; verification: ModVerification }
+  | { state: 'available'; contract: { adapterId: string; release: string; asiHosts: string[]; requiresConsent: boolean; mechanism?: 'cnf-native-plugins' | 'runtime-declared' } }
   | { state: 'unavailable'; reason: string }
   | { state: 'loaderDisabled'; reason: string }
   | { state: 'noLoader'; reason: string }
@@ -64,7 +64,7 @@ export type ProfileModView = {
 }
 export type LoadEntry = { file: string; modId: string; loadedBy?: string }
 export type PlanView = { issues: IssueView[]; loadOrder: LoadEntry[]; staged: number; deployable: boolean }
-export type Generation = { name: string; digest: string; mods: { id: string; digest: string }[]; files: number; created: number }
+export type Generation = { name: string; digest: string; mods: { id: string; digest: string }[]; files: number; created: number; plan?: string }
 export type Pointer = { version: number; installation: string; profile: string; current: Generation; previous: Generation | null }
 export type ProfileView = {
   id: string; name: string; created: number; updated: number; mods: ProfileModView[]; plan: PlanView
@@ -90,6 +90,11 @@ export type ConsentSubject = {
   declared: { id: string; name: string; version: string | null; authors: string[]; homepage: string | null; requires: string[]; conflicts: string[]; runtimes: [string, string[]][] } | null
 }
 export type ConsentRequest = { subject: ConsentSubject; identity: string; state: ConsentState }
+export type InstallRequest = {
+  path: string; kind: SourceKind; digest: string; id: string | null; installation: string | null; allowCode: boolean
+}
+/** `issues` are the blocking issues enabling it would add; it then stays disabled. */
+export type Installed = { name: string; profile: string | null; enabled: boolean; issues: IssueView[] }
 export type IntegrityProblem = { digest: string; id: string; problem: string }
 
 export type Edit =
@@ -102,12 +107,14 @@ export type Edit =
   | { action: 'setEnabled'; profile: string; modId: string; enabled: boolean }
   | { action: 'removeMod'; profile: string; modId: string }
   | { action: 'resolve'; profile: string; path: string; winner: string | null }
+  | { action: 'transferProfile'; profile: string; to: string }
 
 export const modsApi = {
   state: (installation?: string | null) => invoke<ModsView>('mods_state', { installation: installation ?? null }),
   preview: (path: string, kind: SourceKind) => invoke<PreviewView>('mods_preview', { path, kind }),
-  import: (path: string, kind: SourceKind, digest: string, id: string | null) =>
-    invoke<{ id: string; digest: string; name: string }>('mods_import', { path, kind, digest, id }),
+  /** Imports a previewed package and enables it in the installation's active
+   * profile. Its code is allowed only when `allowCode` was ticked in the preview. */
+  install: (request: InstallRequest) => invoke<Installed>('mods_import', { request }),
   removeVersion: (digest: string) => invoke<void>('mods_remove_version', { digest }),
   verifyLibrary: () => invoke<IntegrityProblem[]>('mods_verify_library'),
   edit: (installation: string, edit: Edit) => invoke<void>('mods_edit', { installation, edit }),
@@ -115,10 +122,6 @@ export const modsApi = {
   grantConsent: (installation: string, digest: string, identity: string) =>
     invoke<void>('mods_grant_consent', { installation, digest, identity }),
   revokeConsent: (installation: string, modId: string) => invoke<number>('mods_revoke_consent', { installation, modId }),
-  deploy: (installation: string, profile: string) => invoke<Pointer>('mods_deploy', { installation, profile }),
-  verifyDeployment: (installation: string, profile: string) => invoke<Pointer>('mods_verify_deployment', { installation, profile }),
-  rollback: (installation: string, profile: string) => invoke<Pointer>('mods_rollback', { installation, profile }),
-  undeploy: (installation: string, profile: string) => invoke<void>('mods_undeploy', { installation, profile }),
   adopt: (from: string, to: string) => invoke<number>('mods_adopt_profiles', { from, to }),
   forgetDetached: (installation: string) => invoke<void>('mods_forget_detached', { installation }),
 }

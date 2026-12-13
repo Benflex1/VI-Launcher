@@ -1,4 +1,5 @@
-import { ChevronDown, RotateCcw, Save, SlidersHorizontal, Star } from 'lucide-react'
+import { ChevronDown, Plus, RotateCcw, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
+import { useState } from 'react'
 import type { Mode, Option, Runtime, Settings } from '@/lib/api'
 import { Button } from './ui/button'
 import { availablePresets, Empty, Header, resolvePreset, Row, Select } from './shared'
@@ -10,13 +11,12 @@ const modeFields = [
   ['frameGeneration', 'Frame generation', 'Inserts intermediate frames. Diagnostics reports these separately.'],
 ] as const
 
-export function GraphicsPage({ runtime, running, draft, change, save, dirty, pending }: {
+/** Every change is saved right away by `change`. */
+export function GraphicsPage({ runtime, running, draft, change, pending }: {
   runtime?: Runtime
   running: boolean
   draft?: Settings
   change: (settings: Settings) => void
-  save: () => void
-  dirty: boolean
   pending: boolean
 }) {
   if (!runtime || !draft) return <><Header title="Graphics" /><Empty title="No runtime selected" /></>
@@ -36,6 +36,9 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
           modeFields.every(([other]) => other === key || candidate[other] === mode[other]))
         const choices = [...new Set(compatible.map(candidate => candidate[key]))]
         const display = (value: string) => key === 'output' ? value.replace('x', ' × ') : value
+        // An installed runtime's single mode leaves these to the runtime; its
+        // own options, if any, are listed below instead.
+        if (choices.length === 1 && choices[0] === 'Runtime default') return null
         return <Row key={key} title={title} description={description}>
           {choices.length > 1 ? <Select aria-label={title} value={mode[key]} disabled={pending} onChange={event => {
             const next = compatible.find(candidate => candidate[key] === event.target.value)
@@ -56,12 +59,10 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
       : 'Xbox Series S console defaults'
     : runtime.rayTracing
   return <>
-    <Header title="Graphics" description={runtime.name} actions={
-      <Button onClick={save} disabled={!dirty || pending}><Save /> Save settings</Button>
-    } />
+    <Header title="Graphics" description={`${runtime.name} · changes are saved automatically`} />
     <section className="panel padded">
       <div className="section-title"><h2><SlidersHorizontal size={18} /> Graphics preset</h2>
-        <div className="actions">{dirty && <span className="attention">Unsaved changes</span>}
+        <div className="actions">
           {runtime.presets.Recommended && <Button variant="ghost" size="sm" disabled={pending || draft.preset === 'Recommended'}
             onClick={() => change(resolvePreset(runtime, draft, 'Recommended'))}><RotateCcw /> Reset to recommended</Button>}
         </div>
@@ -71,7 +72,7 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
           className={preset === 'Recommended' ? 'recommended-preset' : undefined} aria-pressed={draft.preset === preset}
           onClick={() => change(resolvePreset(runtime, draft, preset))}>{preset === 'Recommended' && <Star size={14} />}{preset}</button>)}
       </div>
-      <p className="panel-note">{running ? 'Restart the game session to apply saved changes.' : draft.preset === 'Recommended' ? (runtime.optIn ? 'Experimental configuration with detailed frame timing.' : 'Frozen CNF configuration for the RX 7900 XTX. Saved changes apply on the next launch.') : 'Save to apply these settings on the next launch. Available choices depend on the current combination.'}</p>
+      <p className="panel-note">{running ? 'Changes apply when the game is started again.' : draft.preset === 'Recommended' ? (runtime.optIn ? 'Experimental configuration with detailed frame timing.' : 'The recommended configuration for this runtime. Changes apply on the next launch.') : 'Changes apply on the next launch. Available choices depend on the current combination.'}</p>
     </section>
     <section className="panel setting-list" aria-label="Display">
       <h2 className="setting-heading">Display and timing</h2>
@@ -95,5 +96,43 @@ export function GraphicsPage({ runtime, running, draft, change, save, dirty, pen
         <span className="row-value">{runtime.retainedMipsMib.toLocaleString()} MiB</span>
       </Row>}{compatibilityOptions.map(renderOption)}</div>
     </details>}
+    <EnvironmentPanel env={draft.env ?? {}} pending={pending} change={env => change({ ...draft, env })} />
   </>
+}
+
+const envName = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** The user's own environment variables for this runtime. The launcher
+ * refuses reserved names and names an option already sets. */
+function EnvironmentPanel({ env, pending, change }: {
+  env: Record<string, string>
+  pending: boolean
+  change: (env: Record<string, string>) => void
+}) {
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const entries = Object.entries(env)
+  const trimmed = name.trim()
+  const add = () => {
+    change({ ...env, [trimmed]: value })
+    setName('')
+    setValue('')
+  }
+  return <details className="panel advanced" open={entries.length > 0}>
+    <summary>Environment variables{entries.length > 0 ? ` (${entries.length})` : ''} <ChevronDown size={16} /></summary>
+    <p className="panel-note flow">Passed to this runtime on every Play. Use them for runtime settings the launcher does not offer. Variables the launcher or an option above sets cannot be overridden here.</p>
+    <div className="setting-list">
+      {entries.map(([key, current]) => <Row key={key} title={key} description={current || 'Empty value'}>
+        <Button size="sm" variant="ghost" disabled={pending} aria-label={`Remove ${key}`}
+          onClick={() => change(Object.fromEntries(entries.filter(([other]) => other !== key)))}><Trash2 /></Button>
+      </Row>)}
+      <Row title="Add a variable" description="A name of letters, digits and '_', and its value. An existing name is replaced.">
+        <span className="actions">
+          <input className="text-input mono" aria-label="Variable name" placeholder="NAME" value={name} onChange={event => setName(event.target.value)} />
+          <input className="text-input mono" aria-label="Variable value" placeholder="value" value={value} onChange={event => setValue(event.target.value)} />
+          <Button size="sm" disabled={pending || !envName.test(trimmed)} onClick={add}><Plus /> Add</Button>
+        </span>
+      </Row>
+    </div>
+  </details>
 }

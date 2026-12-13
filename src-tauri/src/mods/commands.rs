@@ -5,12 +5,13 @@
 //! None of these commands launches anything or changes how a session starts.
 
 use super::domain::{self, ManifestFamily};
-use super::library::{ModRecord, SourceKind};
+use super::library::SourceKind;
 use super::service::{
-    ConsentRequest, Edit, IntegrityProblem, ModService, ModsView, PreviewView, Target,
+    ConsentRequest, Edit, InstallRequest, Installed, IntegrityProblem, ModService, ModsView,
+    PreviewView, Target,
 };
 use crate::cancel::CancelToken;
-use crate::contract::{LifecyclePolicy, RuntimeContract};
+use crate::contract::RuntimeContract;
 use crate::{App, Engine, OperationLease, Result, engine, err};
 use std::path::PathBuf;
 use tauri::State;
@@ -25,9 +26,7 @@ pub(crate) fn targets(state: &Engine) -> Vec<Target> {
         .installations()
         .iter()
         .map(|runtime| {
-            let support = RuntimeContract::of(runtime, LifecyclePolicy::CURRENT)
-                .capabilities
-                .mods;
+            let support = RuntimeContract::of(runtime).capabilities.mods;
             Target {
                 installation: runtime.installation_id(),
                 runtime_id: runtime.id.clone(),
@@ -44,6 +43,15 @@ pub(crate) fn targets(state: &Engine) -> Vec<Target> {
             }
         })
         .collect()
+}
+
+/// The installation the Mods page opens on: the active installation of the
+/// runtime selected for Play, whose mod profile Play uses.
+fn default_installation(targets: &[Target], selected: &str) -> Option<String> {
+    targets
+        .iter()
+        .find(|target| target.active && target.runtime_id == selected)
+        .map(|target| target.installation.as_str().to_owned())
 }
 
 /// Targets, the service and the operation lease for one mutation.
@@ -80,14 +88,16 @@ async fn blocking<T: Send + 'static>(
 
 #[tauri::command]
 pub(crate) fn mods_state(app: State<'_, App>, installation: Option<String>) -> Result<ModsView> {
-    let (targets, service, missing) = {
+    let (targets, service, missing, selected) = {
         let state = engine(app.inner())?;
         (
             targets(&state),
             ModService::new(&state.data),
             state.registry.detached(),
+            state.prefs.selected.clone(),
         )
     };
+    let installation = installation.or_else(|| default_installation(&targets, &selected));
     let mut view = service.view(&targets, installation.as_deref());
     // Name the folder of each detached installation the launcher still has
     // a record of, as Runtimes → Missing installations does.
@@ -111,23 +121,17 @@ pub(crate) async fn mods_preview(
     blocking(move || service.preview(&path, kind, &CancelToken::new())).await
 }
 
+/// Imports a previewed package and enables it for modded Play
+/// ([`ModService::install`]).
 #[tauri::command]
-pub(crate) async fn mods_import(
-    app: State<'_, App>,
-    path: String,
-    kind: SourceKind,
-    digest: String,
-    id: Option<String>,
-) -> Result<ModRecord> {
-    let path = absolute(path)?;
-    let (_, service, lease) = mutation(app.inner())?;
+pub(crate) async fn mods_import(app: State<'_, App>, request: InstallRequest) -> Result<Installed> {
+    absolute(request.path.display().to_string())?;
+    let (targets, service, lease) = mutation(app.inner())?;
     blocking(move || {
         let _lease = lease;
-        service.import(
-            &path,
-            kind,
-            &digest,
-            id.as_deref(),
+        service.install(
+            &targets,
+            &request,
             crate::storage::now(),
             &CancelToken::new(),
         )
@@ -194,53 +198,6 @@ pub(crate) fn mods_revoke_consent(
 }
 
 #[tauri::command]
-pub(crate) async fn mods_deploy(
-    app: State<'_, App>,
-    installation: String,
-    profile: String,
-) -> Result<super::deploy::Pointer> {
-    let (targets, service, lease) = mutation(app.inner())?;
-    blocking(move || {
-        let _lease = lease;
-        service.deploy(&targets, &installation, &profile, crate::storage::now())
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn mods_verify_deployment(
-    app: State<'_, App>,
-    installation: String,
-    profile: String,
-) -> Result<super::deploy::Pointer> {
-    let (targets, service) = {
-        let state = engine(app.inner())?;
-        (targets(&state), ModService::new(&state.data))
-    };
-    blocking(move || service.verify_deployment(&targets, &installation, &profile)).await
-}
-
-#[tauri::command]
-pub(crate) fn mods_rollback(
-    app: State<'_, App>,
-    installation: String,
-    profile: String,
-) -> Result<super::deploy::Pointer> {
-    let (targets, service, _lease) = mutation(app.inner())?;
-    service.rollback(&targets, &installation, &profile)
-}
-
-#[tauri::command]
-pub(crate) fn mods_undeploy(
-    app: State<'_, App>,
-    installation: String,
-    profile: String,
-) -> Result<()> {
-    let (targets, service, _lease) = mutation(app.inner())?;
-    service.undeploy(&targets, &installation, &profile)
-}
-
-#[tauri::command]
 pub(crate) fn mods_adopt_profiles(app: State<'_, App>, from: String, to: String) -> Result<usize> {
     let (targets, service, _lease) = mutation(app.inner())?;
     service.adopt(&targets, &from, &to)
@@ -254,7 +211,42 @@ pub(crate) fn mods_forget_detached(app: State<'_, App>, installation: String) ->
 
 #[cfg(test)]
 mod tests {
-    use super::absolute;
+    use super::{Target, absolute, default_installation};
+    use crate::contract::InstallationId;
+    use crate::mods::domain::Availability;
+
+    /// The Mods page opens on the runtime Play uses, not on the first
+    /// runtime with an active installation.
+    #[test]
+    fn the_mods_page_opens_on_the_runtime_selected_for_play() {
+        let target = |id: &str, runtime: &str, active: bool| Target {
+            installation: InstallationId::parse(id).unwrap(),
+            runtime_id: runtime.into(),
+            name: runtime.into(),
+            version: "1".into(),
+            root: "/srv/synthetic".into(),
+            active,
+            family: None,
+            release: None,
+            availability: Availability::Unknown {
+                reason: "test".into(),
+            },
+        };
+        let targets = [
+            target("cnf-v124-amd.00000000000000a1", "cnf-v124-amd", true),
+            target("larpcity.00000000000000b1", "larpcity", false),
+            target("larpcity.00000000000000b2", "larpcity", true),
+        ];
+        assert_eq!(
+            default_installation(&targets, "larpcity").as_deref(),
+            Some("larpcity.00000000000000b2")
+        );
+        assert_eq!(
+            default_installation(&targets, "cnf-v124-amd").as_deref(),
+            Some("cnf-v124-amd.00000000000000a1")
+        );
+        assert_eq!(default_installation(&targets, "vodka"), None);
+    }
 
     #[test]
     fn import_paths_must_be_absolute_and_exist() {

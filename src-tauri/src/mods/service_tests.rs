@@ -31,11 +31,47 @@ fn target(id: &str, supported: bool) -> Target {
         availability: if supported {
             Availability::Available {
                 contract: Box::new(crate::mod_contract::tests::synthetic(&adapter())),
-                verification: crate::mod_contract::Verification::Verified,
             }
         } else {
             crate::mods::domain::assess(&adapter(), &crate::mod_contract::ModSupport::Undeclared)
         },
+    }
+}
+
+/// Deploys one profile directly, as `prepare` does before a modded Play.
+impl ModService {
+    pub(crate) fn deploy(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        profile: &str,
+        now: u64,
+    ) -> Result<Pointer, String> {
+        let target = Self::target(targets, installation)?;
+        let Some(contract) = target.availability.contract() else {
+            return Err(format!("{UNSUPPORTED} Nothing was deployed."));
+        };
+        let document = self.profiles()?;
+        let plan = document.analyse(
+            installation,
+            profile,
+            &self.library.records(),
+            Some(contract),
+        )?;
+        self.deployments
+            .deploy(&target.installation, profile, &plan, &self.library, now)
+    }
+
+    fn verify_deployment(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        profile: &str,
+    ) -> Result<Pointer, String> {
+        let target = Self::target(targets, installation)?;
+        self.deployments
+            .verify(&target.installation, profile)
+            .map(|(pointer, _)| pointer)
     }
 }
 
@@ -243,7 +279,7 @@ fn unsupported_installations_can_be_organized_but_never_activated() {
 }
 
 #[test]
-fn a_supported_profile_deploys_verifies_and_rolls_back() {
+fn a_supported_profile_deploys_and_verifies() {
     let f = fixture();
     let targets = [target(A, true)];
     let (overlay, hud) = setup_profile(&f, &targets);
@@ -300,9 +336,8 @@ fn a_supported_profile_deploys_verifies_and_rolls_back() {
     )
     .unwrap();
     let second = f.service.deploy(&targets, A, "default", 11).unwrap();
-    assert_eq!(second.previous.as_ref(), Some(&first.current));
-    let back = f.service.rollback(&targets, A, "default").unwrap();
-    assert_eq!(back.current, first.current);
+    assert_ne!(second.current.plan, first.current.plan);
+    assert!(second.previous.is_none());
 
     // Versions in use cannot be removed from the library.
     let error = f.service.remove_version(&hud.digest).unwrap_err();
@@ -314,7 +349,8 @@ fn a_supported_profile_deploys_verifies_and_rolls_back() {
         .find(|m| m.id == hud.id)
         .unwrap()
         .versions;
-    assert!(hud_versions[0].deployed);
+    // The disabled hud is no longer deployed, but the profile still uses it.
+    assert!(!hud_versions[0].deployed);
     assert_eq!(hud_versions[0].used_by[0].profile, "Default");
 
     // Deleting the profile removes its deployments; the version can go.
@@ -636,7 +672,6 @@ fn installation_changes_never_transfer_enabled_mods_or_consent() {
     let a = InstallationId::parse(A).unwrap();
     let b = InstallationId::parse(B).unwrap();
     events.after_change(&a, &b, InstallationChange::Activate);
-    events.after_change(&a, &a, InstallationChange::Remove);
     events.after_change(
         &a,
         &a,
@@ -787,14 +822,10 @@ fn forget_is_refused_while_profiles_remain_and_reimport_starts_clean() {
         service: ModService::new(&f.data),
     };
     let a = InstallationId::parse(A).unwrap();
-    // Only Forget can be refused; the other changes leave profiles detached.
-    for change in [
-        InstallationChange::Activate,
-        InstallationChange::Repair,
-        InstallationChange::Remove,
-    ] {
-        events.before_change(&a, change).unwrap();
-    }
+    // Only Forget can be refused; activation leaves profiles detached.
+    events
+        .before_change(&a, InstallationChange::Activate)
+        .unwrap();
     assert_eq!(
         events.before_change(&a, InstallationChange::Forget),
         Err(FORGET_HAS_PROFILES.to_string())
@@ -908,10 +939,6 @@ fn malformed_or_newer_documents_are_kept_byte_for_byte_and_operations_fail_close
                 "deploy",
                 f.service.deploy(&targets, A, "default", 20).map(drop),
             ),
-            (
-                "rollback",
-                f.service.rollback(&targets, A, "default").map(drop),
-            ),
             ("remove version", f.service.remove_version(&overlay.digest)),
             ("adopt", f.service.adopt(&targets, B, A).map(drop)),
             ("forget detached", f.service.forget_detached(&targets, B)),
@@ -932,8 +959,8 @@ fn malformed_or_newer_documents_are_kept_byte_for_byte_and_operations_fail_close
 
     // Once the document is readable again everything is as before.
     fs::write(&path, &good).unwrap();
-    let pointer = f.service.rollback(&targets, A, "default").unwrap();
-    assert_eq!(pointer.current.name, "g000001");
+    let pointer = f.service.deploy(&targets, A, "default", 30).unwrap();
+    assert_eq!(pointer.current.name, "g000003");
     assert!(
         Deployments::new(&f.data)
             .pointer(installation, "default")
@@ -988,14 +1015,6 @@ fn a_changed_executable_disarms_even_while_the_document_is_unreadable() {
     let saved = fs::read(&path).unwrap();
     f.service.profiles().unwrap();
     assert_eq!(fs::read(&path).unwrap(), saved);
-}
-
-#[test]
-fn rollback_needs_a_supported_installation() {
-    let (f, _, _, _) = deployed_fixture();
-    let unsupported = [target(A, false)];
-    let error = f.service.rollback(&unsupported, A, "default").unwrap_err();
-    assert!(error.contains("Nothing was changed"), "{error}");
 }
 
 #[test]
@@ -1392,29 +1411,16 @@ fn synthetic_plugin_runs_only_in_the_isolated_modded_session() {
 }
 
 #[test]
-fn the_launch_contribution_is_the_selected_live_deployment() {
+fn the_launch_contribution_is_the_active_profiles_live_deployment() {
     use crate::mod_contract::{LaunchContribution, ModLaunch};
     let installation = InstallationId::parse(A).unwrap();
-    // Nothing recorded and nothing selected are both vanilla.
+    // Without profiles there is nothing to contribute.
     assert_eq!(
         fixture().service.for_launch(&installation).unwrap(),
         ModLaunch::Vanilla
     );
+    // Without a selection the Default profile is used.
     let (f, targets, ..) = deployed_fixture();
-    assert_eq!(
-        f.service.for_launch(&installation).unwrap(),
-        ModLaunch::Vanilla
-    );
-    let select = |profile: Option<&str>| {
-        f.edit(
-            &targets,
-            A,
-            Edit::Select {
-                profile: profile.map(str::to_owned),
-            },
-        )
-    };
-    select(Some("default")).unwrap();
     match f.service.for_launch(&installation).unwrap() {
         ModLaunch::Modded {
             profile, consented, ..
@@ -1422,9 +1428,265 @@ fn the_launch_contribution_is_the_selected_live_deployment() {
         other => panic!("expected a modded launch, got {other:?}"),
     }
     // Undeployed: an error, never a silent vanilla session.
-    f.service.undeploy(&targets, A, "default").unwrap();
+    Deployments::new(&f.data)
+        .undeploy(&targets[0].installation, "default")
+        .unwrap();
     assert!(f.service.for_launch(&installation).is_err());
     // An unreadable document is an error, never vanilla.
     fs::write(f.data.join(profiles::DOCUMENT), b"{ not json").unwrap();
     assert!(f.service.for_launch(&installation).is_err());
+}
+
+impl Fixture {
+    /// Previews and installs a package as the Mods page does.
+    fn install(
+        &self,
+        targets: &[Target],
+        installation: Option<&str>,
+        name: &str,
+        files: &[(&str, &[u8])],
+        allow_code: bool,
+    ) -> Result<Installed, String> {
+        let folder = self.folder(name, files);
+        let cancel = CancelToken::new();
+        let preview = self
+            .service
+            .preview(&folder, SourceKind::Folder, &cancel)
+            .unwrap();
+        self.service.install(
+            targets,
+            &InstallRequest {
+                path: folder,
+                kind: SourceKind::Folder,
+                digest: preview.digest,
+                id: preview.proposed_id.or_else(|| Some(name.into())),
+                installation: installation.map(str::to_owned),
+                allow_code,
+            },
+            7,
+            &cancel,
+        )
+    }
+}
+
+#[test]
+fn installing_enables_a_reviewed_mod_in_a_new_default_profile() {
+    let f = fixture();
+    let targets = [target(A, true)];
+    let dll = x64_dll();
+
+    // Without an installation the package is only imported.
+    let only = f
+        .install(&targets, None, "loose", &[("loose.asi", &dll)], true)
+        .unwrap();
+    assert!(only.profile.is_none() && !only.enabled);
+    assert!(!f.data.join(profiles::DOCUMENT).exists());
+
+    let overlay = f
+        .install(
+            &targets,
+            Some(A),
+            "overlay",
+            &[("overlay.asi", &dll), ("shared/config.ini", b"a")],
+            true,
+        )
+        .unwrap();
+    assert!(overlay.enabled, "{:?}", overlay.issues);
+    assert_eq!(overlay.profile.as_deref(), Some("Default"));
+    let document = f.service.profiles().unwrap();
+    let entry = &document.installations[A];
+    assert_eq!(entry.active(), Some("default"));
+    assert_eq!(
+        entry.consent.0.len(),
+        1,
+        "the code was allowed in the preview"
+    );
+
+    // Code that was not allowed stays disabled and says why.
+    let unallowed = f
+        .install(&targets, Some(A), "hud", &[("hud.dll", &dll)], false)
+        .unwrap();
+    assert!(!unallowed.enabled);
+    assert!(matches!(
+        unallowed.issues[..],
+        [IssueView {
+            issue: Issue::ConsentRequired { .. },
+            ..
+        }]
+    ));
+    // So does a mod that would collide with an enabled one.
+    let clash = f
+        .install(
+            &targets,
+            Some(A),
+            "textures",
+            &[("textures.asi", &dll), ("shared/config.ini", b"b")],
+            true,
+        )
+        .unwrap();
+    assert!(!clash.enabled);
+    assert!(matches!(
+        clash.issues[..],
+        [IssueView {
+            issue: Issue::FileCollision { .. },
+            ..
+        }]
+    ));
+    let document = f.service.profiles().unwrap();
+    let mods = &document.installations[A].profiles["default"].mods;
+    assert_eq!(
+        mods.iter()
+            .map(|item| (item.id.as_str(), item.enabled))
+            .collect::<Vec<_>>(),
+        [("overlay", true), ("hud", false), ("textures", false)]
+    );
+}
+
+#[test]
+fn prepare_deploys_only_when_the_active_profile_changed() {
+    let f = fixture();
+    let targets = [target(A, true)];
+    let installation = &targets[0].installation;
+    let contract = targets[0].availability.contract().unwrap().clone();
+    let prepare = |now| f.service.prepare(installation, &contract, now);
+    let live = || {
+        Deployments::new(&f.data)
+            .verify(installation, "default")
+            .unwrap()
+            .0
+            .current
+    };
+    assert_eq!(prepare(1).unwrap_err(), NO_MODS_ENABLED);
+
+    f.install(
+        &targets,
+        Some(A),
+        "overlay",
+        &[("overlay.asi", &x64_dll())],
+        true,
+    )
+    .unwrap();
+    prepare(2).unwrap();
+    let first = live();
+    assert_eq!(first.name, "g000001");
+    prepare(3).unwrap();
+    assert_eq!(live(), first, "an unchanged profile is not deployed again");
+
+    f.install(
+        &targets,
+        Some(A),
+        "textures",
+        &[("textures.asi", &x64_dll())],
+        true,
+    )
+    .unwrap();
+    prepare(4).unwrap();
+    assert_eq!(live().name, "g000002");
+
+    // A blocking issue stops the modded Play instead of starting without it.
+    f.service.revoke(&targets, A, "overlay").unwrap();
+    let error = prepare(5).unwrap_err();
+    assert!(
+        error.contains("1 problem on the Mods page needs attention"),
+        "{error}"
+    );
+    assert_eq!(live().name, "g000002");
+
+    for id in ["overlay", "textures"] {
+        f.edit(
+            &targets,
+            A,
+            Edit::SetEnabled {
+                profile: "default".into(),
+                mod_id: id.into(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(prepare(6).unwrap_err(), NO_MODS_ENABLED);
+}
+
+/// A profile's mods can be copied to another installation. Only the mod list
+/// moves: the copy needs its own consent before code loads, the source keeps
+/// everything, and a second copy gets a free id.
+#[test]
+fn a_profile_transfer_copies_only_the_mods() {
+    let f = fixture();
+    let targets = [target(A, true), target(B, true)];
+    let (overlay, hud) = setup_profile(&f, &targets);
+    grant(&f, &targets, A, &overlay);
+    grant(&f, &targets, A, &hud);
+    f.edit(
+        &targets,
+        A,
+        Edit::Resolve {
+            profile: "default".into(),
+            path: "shared/config.ini".into(),
+            winner: Some(overlay.id.clone()),
+        },
+    )
+    .unwrap();
+    let transfer = || Edit::TransferProfile {
+        profile: "default".into(),
+        to: B.into(),
+    };
+    f.edit(&targets, A, transfer()).unwrap();
+    f.edit(&targets, A, transfer()).unwrap();
+
+    let source = f.service.view(&targets, Some(A));
+    let copied = f.service.view(&targets, Some(B));
+    let ids = |view: &ModsView| -> Vec<String> {
+        let mut ids: Vec<String> = view
+            .profiles
+            .as_ref()
+            .unwrap()
+            .profiles
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(ids(&source), ["default"]);
+    assert_eq!(ids(&copied), ["default", "default-2"]);
+    let (from, to) = (f.profile(&source, "default"), f.profile(&copied, "default"));
+    assert_eq!(to.name, from.name);
+    let mods = |profile: &ProfileView| -> Vec<(String, String, bool)> {
+        profile
+            .mods
+            .iter()
+            .map(|m| (m.id.clone(), m.digest.clone(), m.enabled))
+            .collect()
+    };
+    assert_eq!(mods(to), mods(from));
+    assert!(from.plan.deployable, "{:?}", from.plan.issues);
+    // Consent stays with installation A: the copy asks before code loads.
+    assert!(
+        to.mods
+            .iter()
+            .all(|m| m.consent == Some(ConsentState::Required))
+    );
+    assert!(!to.plan.deployable);
+    // The conflict choice came along, so only consent blocks the copy.
+    assert!(
+        !to.plan
+            .issues
+            .iter()
+            .any(|i| matches!(i.issue, Issue::FileCollision { winner: None, .. }))
+    );
+
+    let error = f.edit(&[target(A, true)], A, transfer()).unwrap_err();
+    assert!(error.contains("not available"), "{error}");
+    let error = f
+        .edit(
+            &targets,
+            A,
+            Edit::TransferProfile {
+                profile: "default".into(),
+                to: A.into(),
+            },
+        )
+        .unwrap_err();
+    assert!(error.contains("another installation"), "{error}");
 }

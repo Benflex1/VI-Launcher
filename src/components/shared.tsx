@@ -38,6 +38,8 @@ export function resolvePreset(runtime: Runtime, current: Settings, preset: Prese
     preset,
     mode,
     options: Object.fromEntries(runtime.options.map(option => [option.id, option.default])),
+    // Environment variables are the user's own and not part of a preset.
+    ...(current.env && { env: current.env }),
   }
 }
 
@@ -85,7 +87,7 @@ export function PathField({ value, onChange, kind = 'directory', placeholder, ar
   </span>
 }
 
-export function Row({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function Row({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
   return <div className="setting-row"><div><strong>{title}</strong>{description && <p>{description}</p>}</div>{children}</div>
 }
 
@@ -128,4 +130,17 @@ export function SessionLogDialog({ session, onClose }: { session: Session; onClo
       <pre tabIndex={0}>{lines === null ? 'Reading log…' : shown.length ? shown.join('\n') : filter ? 'No matching log lines.' : 'The log is empty.'}</pre>
     </>}
   </dialog>
+}
+
+/**
+ * A link to a web page. The webview cannot open new windows, so the launcher
+ * hands the link to the desktop browser; a failure is reported to `onError`.
+ */
+export function WebLink({ href, className, children, onError }: {
+  href: string; className?: string; children: ReactNode; onError?: (message: string) => void
+}) {
+  return <a href={href} className={className} rel="noreferrer" onClick={event => {
+    event.preventDefault()
+    api.openWebLink(href).catch(error => onError?.(String(error)))
+  }}>{children}</a>
 }

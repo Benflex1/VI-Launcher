@@ -1,0 +1,217 @@
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { describe, expect, it, vi } from 'vitest'
+import { api, type CatalogRuntime } from '@/lib/api'
+import { pickPath } from '@/lib/picker'
+import { RuntimesPage } from './runtimes'
+import { alternateRuntime, makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
+
+
+vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
+
+function runtimesPage(overrides: {
+  setup?: ReturnType<typeof makeSetup>
+  select?: (id: string) => void
+  importRuntime?: (folder: string, descriptor?: string) => void
+  open?: (page: 'Graphics' | 'Saves') => void
+  onInstalled?: (outcome: import('@/lib/api').InstallOutcome, fresh: boolean) => Promise<void>
+  catalog?: CatalogRuntime[]
+} = {}) {
+  vi.spyOn(api, 'runtimeCatalog').mockResolvedValue(overrides.catalog ?? [])
+  return <RuntimesPage
+    setup={overrides.setup ?? makeSetup()}
+    pending={false}
+    active={false}
+    select={overrides.select ?? vi.fn()}
+    refresh={vi.fn()}
+    installation={vi.fn()}
+    importRuntime={overrides.importRuntime ?? vi.fn()}
+    onInstalled={overrides.onInstalled ?? vi.fn().mockResolvedValue(undefined)}
+    open={overrides.open ?? vi.fn()}
+  />
+}
+
+describe('Runtime import and selection', () => {
+  it('passes the selected folder and optional descriptor to the backend', async () => {
+    const importRuntime = vi.fn()
+    render(runtimesPage({ importRuntime }))
+    await userEvent.type(screen.getByLabelText('Runtime folder'), '/srv/New Runtime')
+    await userEvent.click(screen.getByRole('button', { name: 'Import runtime' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/Make sure the runtime in \/srv\/New Runtime is safe/)
+    expect(importRuntime).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'I trust it, import' }))
+    expect(importRuntime).toHaveBeenCalledWith('/srv/New Runtime', undefined, true)
+  })
+
+  it('imports a chosen folder in one step', async () => {
+    vi.mocked(pickPath).mockResolvedValue('/srv/Runtime')
+    const importRuntime = vi.fn()
+    render(runtimesPage({ importRuntime }))
+    await userEvent.click(screen.getByRole('button', { name: /Choose folder/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'I trust it, import' }))
+    expect(importRuntime).toHaveBeenCalledWith('/srv/Runtime', undefined, true)
+  })
+
+  it('selects a runtime installation', async () => {
+    const select = vi.fn()
+    render(runtimesPage({
+      setup: makeSetup({ runtimes: [runtime, alternateRuntime], prefs: { selected: runtime.id, settings: {} } }),
+      select,
+    }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use this runtime' }))
+    expect(select).toHaveBeenCalledWith(alternateRuntime.id)
+  })
+})
+
+describe('Runtime installs', () => {
+  const vodka: CatalogRuntime = {
+    id: 'vodka', name: 'VODKA', url: 'https://github.com/skuza-oss/vodka', summary: 'Portable runtime.', note: null, installed: null,
+  }
+  const minixs: CatalogRuntime = {
+    id: 'minixs', name: 'MiniXS', url: 'https://github.com/Androtim/MiniXS', summary: 'Low memory.', note: null,
+    installed: { tag: 'v2.1.1', asset: 'MiniXS.exe', sha256: 'a'.repeat(64), installedAt: 1 },
+  }
+
+  it('asks the user to make sure a runtime is safe before installing it', async () => {
+    const onInstalled = vi.fn().mockResolvedValue(undefined)
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.0', unchanged: false })
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ onInstalled, catalog: [vodka, minixs] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
+    const warning = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
+    expect(warning).toHaveTextContent('Make sure VODKA is safe before you use it')
+    expect(install).not.toHaveBeenCalled()
+    await userEvent.click(within(warning).getByRole('button', { name: 'I trust it, install' }))
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledWith({ id: 'vodka', tag: 'v0.7.0', unchanged: false }, true))
+    expect(install).toHaveBeenCalledWith('vodka')
+    expect(await screen.findByText(/VODKA v0.7.0 is installed and selected/)).toBeInTheDocument()
+  })
+
+  it('updates an installed runtime without asking again', async () => {
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'minixs', tag: 'v2.1.1', unchanged: true })
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ catalog: [minixs] }))
+    expect(await screen.findByText('v2.1.1')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Update MiniXS' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(install).toHaveBeenCalledWith('minixs')
+    expect(await screen.findByText(/already installed/)).toBeInTheDocument()
+  })
+})
+
+describe('Runtime cards', () => {
+  it('asks nothing for a trusted build and has no trust to manage', () => {
+    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, accepted: true }] }) }))
+    expect(screen.getByText(/Ready · you trusted this build/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Accept|trust/i })).toBeNull()
+  })
+
+  it('leaves a changed executable to Play instead of offering an accept button', () => {
+    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'Changed' }] }) }))
+    expect(screen.getByText(/Its files changed since you trusted it/)).toBeInTheDocument()
+    expect(screen.queryByText('Changed')).toBeNull()
+    expect(screen.getByText(/Play asks once before it runs/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Accept/ })).toBeNull()
+  })
+
+  it('says where an installed runtime came from and links to what matters', async () => {
+    const open = vi.fn()
+    const folder = vi.spyOn(api, 'openRuntimeFolder').mockResolvedValue(undefined)
+    const installed = {
+      ...runtime, id: 'larpcity', name: 'LarpCity', trust: 'user' as const, accepted: true, version: 'v1.3.1',
+      provenance: 'Installed by VI Launcher from https://github.com/larpcity/larp/releases/tag/v1.3.1 · larp.zip · SHA-256 abc',
+      upstream: 'https://github.com/larpcity/larp',
+    }
+    render(runtimesPage({ setup: makeSetup({ runtimes: [installed], prefs: { selected: 'larpcity', settings: {} } }), open }))
+    const card = screen.getByRole('article', { name: 'LarpCity' })
+    expect(within(card).getByText('Installed from github.com/larpcity/larp')).toBeInTheDocument()
+    expect(within(card).getByText('In use')).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: /Release notes/ })).toHaveAttribute('href', 'https://github.com/larpcity/larp/releases/tag/v1.3.1')
+    expect(within(card).getByRole('link', { name: /Project page/ })).toHaveAttribute('href', 'https://github.com/larpcity/larp')
+    await userEvent.click(within(card).getByRole('button', { name: /Graphics/ }))
+    expect(open).toHaveBeenCalledWith('Graphics')
+    await userEvent.click(within(card).getByRole('button', { name: /Open folder/ }))
+    expect(folder).toHaveBeenCalledWith('larpcity')
+    const web = vi.spyOn(api, 'openWebLink').mockResolvedValue(undefined)
+    await userEvent.click(within(card).getByRole('link', { name: /Project page/ }))
+    expect(web).toHaveBeenCalledWith('https://github.com/larpcity/larp')
+  })
+
+  it('shows why a runtime cannot launch', () => {
+    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, launchIssue: 'Executable missing' }] }) }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Executable missing')
+  })
+})
+
+describe('Missing selected installation on the runtime card', () => {
+  it('explains the fallback on the card', () => {
+    render(runtimesPage({ setup: makeSetup({ missingActive: [{ runtimeId: runtime.id, root: '/srv/games/b', using: '/srv/Games' }] }) }))
+    expect(screen.getByText(/The selected installation at \/srv\/games\/b was not found/)).toBeInTheDocument()
+  })
+})
+
+describe('Missing installations', () => {
+  it('forgets a missing installation only after confirmation', async () => {
+    const forget = vi.spyOn(api, 'forgetMissingInstallation').mockResolvedValue(undefined)
+    const refresh = vi.fn()
+    const setup = makeSetup({
+      detached: [{ installationId: 'cnf-v130-import.00000000000000dd', runtimeId: 'cnf-v130-import', root: '/srv/games/alt', backups: 0, accepted: false }],
+    })
+    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
+      refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Forget' }))
+    expect(screen.getByText(/Backups and files are kept/)).toBeInTheDocument()
+    expect(forget).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm forget' }))
+    expect(forget).toHaveBeenCalledWith('cnf-v130-import.00000000000000dd')
+    expect(await screen.findByText(/Installation forgotten/)).toBeInTheDocument()
+    expect(refresh).toHaveBeenCalled()
+  })
+
+  it('relocates a missing installation only to one of the same runtime', async () => {
+    const relocate = vi.spyOn(api, 'relocateInstallation').mockResolvedValue(false)
+    const refresh = vi.fn()
+    const setup = makeSetup({
+      installations: [
+        { installationId: `${runtime.id}.00000000000000aa`, runtimeId: runtime.id, version: '1', root: '/srv/games/moved', source: 'reviewed', active: true },
+        { installationId: 'other.00000000000000bb', runtimeId: 'other', version: '1', root: '/srv/games/other', source: 'reviewed', active: true },
+      ],
+      detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 2, accepted: true }],
+    })
+    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
+      refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
+
+    expect(screen.getByText('Missing installations')).toBeInTheDocument()
+    expect(screen.getByText(/2 backups · trusted/)).toBeInTheDocument()
+    const target = screen.getByLabelText('New location of /srv/games/old')
+    expect(screen.queryByRole('option', { name: '/srv/games/other' })).not.toBeInTheDocument()
+    await userEvent.selectOptions(target, '/srv/games/moved')
+    await userEvent.click(screen.getByRole('button', { name: 'Relocate' }))
+    expect(relocate).toHaveBeenCalledWith(`${runtime.id}.00000000000000cc`, `${runtime.id}.00000000000000aa`)
+    expect(await screen.findByText(/Play asks before it runs it/)).toBeInTheDocument()
+    expect(refresh).toHaveBeenCalled()
+  })
+
+  it('keeps the relocation result once the last missing installation is resolved', async () => {
+    vi.spyOn(api, 'relocateInstallation').mockResolvedValue(true)
+    const installations = [
+      { installationId: `${runtime.id}.00000000000000aa`, runtimeId: runtime.id, version: '1', root: '/srv/games/moved', source: 'reviewed' as const, active: true },
+    ]
+    const before = makeSetup({
+      installations,
+      detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 0, accepted: true }],
+    })
+    const after = makeSetup({ installations, detached: [] })
+    const page = (setup: typeof before, refresh: () => void) => <RuntimesPage setup={setup} pending={false} active={false}
+      select={vi.fn()} refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />
+    const view = render(page(before, () => view.rerender(page(after, vi.fn()))))
+
+    await userEvent.selectOptions(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')
+    await userEvent.click(screen.getByRole('button', { name: 'Relocate' }))
+
+    await waitFor(() => expect(screen.queryByText('Missing installations')).not.toBeInTheDocument())
+    expect(screen.getByText(/trust were kept/)).toBeInTheDocument()
+  })
+})
+
