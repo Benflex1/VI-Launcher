@@ -442,7 +442,9 @@ proposes the `ContractVerification` for revision 3. The owner approved that
 record exactly as proposed, and it is applied from `0.8.0-dev.6`:
 `cnf-v124-amd@3` is the only verified and reviewed contract, and no candidate
 remains. A focused production-mode acceptance (P1–P5 in
-`qa/mod-acceptance/README.md`) checks it without any developer variable.
+`qa/mod-acceptance/README.md`) checked it without any developer variable
+and passed
+([v0.8.0-dev.6-production-acceptance.md](v0.8.0-dev.6-production-acceptance.md)).
 
 Runs jointly with the runtime lifecycle session, with the owner at the
 machine for Play, once PR #3's final candidate is verified and the runtime

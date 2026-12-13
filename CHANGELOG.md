@@ -81,7 +81,8 @@ Semantic Versioning once it reaches a public release.
   revision. A contract is verified only with an exact, owner-approved
   acceptance record. For `cnf-v124-amd@3`, these are
   `docs/v0.8.0-dev.4-m07-acceptance.md` and
-  `docs/v0.8.0-dev.5-m07-regression.md`.
+  `docs/v0.8.0-dev.5-m07-regression.md`. The production-mode acceptance is
+  `docs/v0.8.0-dev.6-production-acceptance.md`.
 - The contract pins every runtime-local file its modded wrapper binds into
   the sandbox: the replacement shaders, the VIctory DLLs, DXC, the Mesa build
   and the FidelityFX DLLs. A modded session is refused before it starts if
