@@ -1,10 +1,12 @@
 # VI Launcher alpha testing guide
 
-**Pinned to:** `v0.5.0-alpha.5` (pre-release). Test the exact artifacts named
+**Pinned to:** `v0.8.0`. Test the exact artifacts named
 below; results from other builds belong in a separate report.
 
-**Status of this milestone:** alpha. The launcher is import-first. It does not
-download, install or update runtimes for you, and it does not manage mods.
+**Status:** regular release. The launcher is import-first. It does not
+download, install or update runtimes for you. Mods load only on CNF
+v1.2.4-amd with the verified contract `cnf-v124-amd@3`; every other runtime
+is organize-only.
 
 Thank you for testing. Every report is read; a report that says "this failed"
 with an environment description is more useful than a report that says "works
@@ -31,21 +33,21 @@ prove or disprove four things:
 
 | Artifact | File |
 | --- | --- |
-| Portable AppImage | `vi-launcher-0.5.0-alpha.5-x86_64.AppImage` |
-| Arch package | `vi-launcher-0.5.0_alpha.5-1-x86_64.pkg.tar.zst` |
-| Source tarball | `vi-launcher-0.5.0_alpha.5.tar.gz` |
+| Portable AppImage | `vi-launcher-0.8.0-x86_64.AppImage` |
+| Arch package | `vi-launcher-0.8.0-1-x86_64.pkg.tar.zst` |
+| Source tarball | `vi-launcher-0.8.0.tar.gz` |
 | Checksums | `SHA256SUMS` |
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.5.0-alpha.5-x86_64.AppImage
+chmod +x vi-launcher-0.8.0-x86_64.AppImage
 ```
 
-`v0.5.0-alpha.5` artifacts are built by the release workflow and carry GitHub
+`v0.8.0` artifacts are built by the release workflow and carry GitHub
 build-provenance attestations. If `gh` is available:
 
 ```bash
-gh attestation verify vi-launcher-0.5.0-alpha.5-x86_64.AppImage --repo Benflex1/VI-Launcher
+gh attestation verify vi-launcher-0.8.0-x86_64.AppImage --repo Benflex1/VI-Launcher
 ```
 
 If a checksum or attestation does not match, stop and report it. Do not run the
@@ -109,7 +111,7 @@ answer; say why.
 If you have `v0.5.0-alpha.1` data, this is the single most valuable report:
 
 1. Copy `~/.config/vi-launcher` and `~/.local/share/vi-launcher` aside.
-2. Install `v0.5.0-alpha.5` over the old version.
+2. Install `v0.8.0` over the old version.
 3. Start once. Confirm a `migrations/` backup directory and a dataset marker
    appear in `~/.local/share/vi-launcher`.
 4. Start a second time. It must start normally with no further migration.

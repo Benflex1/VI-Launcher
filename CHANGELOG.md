@@ -6,44 +6,33 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-13
+
+Tagged at `8c8ce7b`; the published artifacts are the attested bytes of
+release workflow run `49055806914`.
+
+First release with mod management, completing the v0.8 milestone. The Mods
+page keeps a local mod library with per-installation profiles, conflict and
+dependency checks, consent and transactional deployment. Mods are loaded only
+on CNF v1.2.4-amd with the verified contract `cnf-v124-amd@3`, and only while
+the installation has the exact reviewed executable, wrappers and protected
+runtime files. Every other runtime is organize-only. Launcher data from
+`v0.7.0` (dataset 3) is upgraded to dataset 4, which adds
+`mod-profiles.json`. Managed runtime installation remains unavailable.
+
 ### Added
 
-- Declarative runtime contract foundation (v0.7 C01): stable installation
-  identifiers, launcher-assigned contract sources, declared capabilities and
-  protected/state path classification, exposed to the frontend as
-  `runtimes[].contract` and `installations[].installationId`/`source`. Design
-  in `docs/RUNTIME-LIFECYCLE-DESIGN.md` and `docs/RUNTIME-MOD-CONTRACT.md`.
-- Persisted installation records (`installations.json`, dataset 3). Each
-  installation keeps its own settings, executable acceptance and save-backup
-  ownership.
-- Moved installations are re-attached by an explicit, verified relocation from
-  the new "Missing installations" panel. Acceptance carries over only for an
-  identical executable.
-- **Forget** in Missing installations removes the launcher's record of an
-  installation that is no longer used: its settings, acceptance and selection.
-  Its backups are kept without an owner, and no file changes. Mod management
-  can refuse through the new `InstallationChange::Forget` event.
-- The registry is now the only record of the active installation. It keeps a
-  rollback history, and `active-versions.json` is kept as a read-only backup.
-- Compatibility catalogue on the Runtimes page: Supported / Unsupported here,
-  Reviewed / Imported / User-supplied / Managed, Managed install, Import-only
-  or Managed install unavailable, and mod availability.
-- `vi-launcher --validate-descriptor <file> [--json]` checks a runtime
-  descriptor offline. Reference: `docs/RUNTIME-DESCRIPTORS.md`.
-- Shared foundation for runtime lifecycle and mod management: archive
-  extraction, unique staging, no-replace commits, free-space checks,
-  cancellation and a recoverable filesystem transaction journal.
 - Mods page (Alt+4): a mod library with folder and archive import, a preview
   before anything is copied, several versions per mod, per-installation
   profiles, enable and disable, update and uninstall, conflict resolution,
   compatibility and dependency checks, the effective load order, and code
-  consent bound to each exact version. Deployment verification, rollback and
-  recovery controls are in place for a future reviewed runtime.
-- Mods are organize-only on every current runtime: the page explains why and
-  never deploys or loads mods, and vanilla play does not depend on mod state.
-  Installation switching, relocation and removal never transfer enabled mods
-  or consent; a relocated installation with a different executable has its
-  mods disabled and consent cleared. Profiles of missing installations are
+  consent bound to each exact version, with deployment verification, rollback
+  and recovery controls.
+- Mods are organize-only on every runtime without a verified mod contract:
+  the page explains why and never deploys or loads mods there, and vanilla
+  play does not depend on mod state. Installation switching, relocation and
+  removal never transfer enabled mods or consent; a relocated installation
+  with a different executable has its mods disabled and consent cleared. Profiles of missing installations are
   kept until moved or deleted on request.
 - Forget of a missing installation is refused while it still has mod
   profiles or code consent: installation IDs come from the folder, so a
@@ -54,8 +43,8 @@ Semantic Versioning once it reaches a public release.
 - Dataset 4 adds `mod-profiles.json`; it never blocks migration or startup.
 - The Play page shows a Session field. Modded can be chosen only on a runtime
   whose contract supports mods and with a deployed mod profile, and the
-  launch then uses that profile's live deployment. No runtime supports mods
-  yet, so Play still always starts Vanilla.
+  launch then uses that profile's live deployment. Every other runtime
+  always starts Vanilla.
 - A synthetic end-to-end test (`qa/mod-e2e`, ignored by default) runs a
   self-built harmless plugin in an independent test host under Wine and
   bubblewrap, and checks load order and that vanilla and modded saves, caches
@@ -96,6 +85,51 @@ Semantic Versioning once it reaches a public release.
   mod operation that needs it fails with an error instead of starting over. A
   changed executable reported meanwhile still removes that installation's
   deployments and clears its consent once the file is readable again.
+
+## [0.7.0] - 2026-12-13
+
+Tagged at `2a61466` on `release/0.7`; the published artifacts are the
+attested bytes of release workflow run `49055471677`.
+
+First regular release, completing the v0.7 runtime lifecycle milestone. It
+records each runtime installation separately, so several installations of one
+runtime keep their own settings, executable acceptance and save backups, and a
+moved installation can be relocated or forgotten safely. Launcher data from
+`v0.5.0-alpha.1` to `v0.5.0-alpha.5` is upgraded to dataset 3 with a
+byte-for-byte migration backup.
+
+Managed runtime installation remains unavailable. No evaluated upstream
+distribution has an authorized install contract, so the launcher stays
+import-first: install a runtime as its upstream project instructs, then import
+the folder.
+
+### Added
+
+- Declarative runtime contract foundation (v0.7 C01): stable installation
+  identifiers, launcher-assigned contract sources, declared capabilities and
+  protected/state path classification, exposed to the frontend as
+  `runtimes[].contract` and `installations[].installationId`/`source`. Design
+  in `docs/RUNTIME-LIFECYCLE-DESIGN.md` and `docs/RUNTIME-MOD-CONTRACT.md`.
+- Persisted installation records (`installations.json`, dataset 3). Each
+  installation keeps its own settings, executable acceptance and save-backup
+  ownership.
+- Moved installations are re-attached by an explicit, verified relocation from
+  the new "Missing installations" panel. Acceptance carries over only for an
+  identical executable.
+- **Forget** in Missing installations removes the launcher's record of an
+  installation that is no longer used: its settings, acceptance and selection.
+  Its backups are kept without an owner, and no file changes. Mod management
+  can refuse through the new `InstallationChange::Forget` event.
+- The registry is now the only record of the active installation. It keeps a
+  rollback history, and `active-versions.json` is kept as a read-only backup.
+- Compatibility catalogue on the Runtimes page: Supported / Unsupported here,
+  Reviewed / Imported / User-supplied / Managed, Managed install, Import-only
+  or Managed install unavailable, and mod availability.
+- `vi-launcher --validate-descriptor <file> [--json]` checks a runtime
+  descriptor offline. Reference: `docs/RUNTIME-DESCRIPTORS.md`.
+- Shared foundation for runtime lifecycle and mod management: archive
+  extraction, unique staging, no-replace commits, free-space checks,
+  cancellation and a recoverable filesystem transaction journal.
 
 ### Changed
 

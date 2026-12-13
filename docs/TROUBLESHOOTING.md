@@ -243,10 +243,13 @@ visible. Set `VI_LAUNCHER_DEV=1` before starting the launcher only if you are
 working on descriptor development; imported runtimes are still launched with
 their reviewed pins.
 
-## The tray icon is missing
+## The tray icon is missing, or the launcher exits at start
 
-Install `libayatana-appindicator`. Tray support is optional; the launcher also
-has window controls and can be reopened from the application menu.
+Install `libayatana-appindicator`. On the Arch package the launcher currently
+exits at start without it, with "Failed to load ayatana-appindicator3" in the
+terminal ([#16](https://github.com/Benflex1/VI-Launcher/issues/16)). The tray
+itself is optional; the launcher also has window controls and can be reopened
+from the application menu.
 
 ## Where to find logs
 

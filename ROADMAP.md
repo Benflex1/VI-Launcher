@@ -1,6 +1,7 @@
 # VI Launcher — Roadmap to v1.0
 
-Updated 13 December 2026.
+Updated 13 December 2026. Baseline: `v0.8.0`, published 13 December 2026
+together with `v0.7.0`.
 
 ## Product goal
 
@@ -31,14 +32,18 @@ recommended settings, press Play. Mods are import → enable → Play.
 
 - **0.5 — Portability and alpha hardening.** Published as `v0.5.0-alpha.1`
   to `alpha.5`.
-- **0.6 — Import-first beta work.** Folded into 0.7; no separate 0.6 release
-  is required.
-- **0.7 — Runtime contracts and installations.** Released as `v0.7.0`:
-  reviewed runtime descriptors, installation identities, coexisting versions,
+- **0.6 — Import-first beta work.** Skipped as a release; its outstanding
+  requirements (independent first-run, crash-recovery, disk-full and
+  compatibility-matrix evidence) are part of the 1.0 acceptance.
+- **0.7 — Runtime contracts and installations.** Released as `v0.7.0`
+  ([release notes](docs/RELEASE-NOTES-v0.7.0.md)), import-first: reviewed
+  runtime descriptors, installation identities, coexisting versions,
   relocation, descriptor authoring (`--validate-descriptor`).
-- **0.8 — Mod management.** Mod library, profiles, conflicts and load order,
-  code consent, transactional deployment and modded Play on the verified
-  contract `cnf-v124-amd@3`.
+- **0.8 — Mod management.** Released as `v0.8.0`
+  ([release notes](docs/RELEASE-NOTES-v0.8.0.md)): mod library, profiles,
+  conflicts and load order, code consent, transactional deployment and modded
+  Play on the verified contract `cnf-v124-amd@3`. Independent tester evidence
+  for mod management is collected with the 1.0 testing.
 
 Managed runtime installation and the source build pipeline were prototyped in
 0.7 and removed in 0.9; their design remains in Git history (tag `v0.7.0`).
@@ -83,7 +88,8 @@ import-first.
 
 ## 1.0 — Stable Linux release
 
-Feature freeze, community testing on the supported configurations, a security
+Feature freeze, community testing on the supported configurations (including
+the requirements carried from the skipped 0.6 beta), a security
 and recovery review of executable trust, archive extraction, mod deployment
 and update authentication, and complete user documentation. Stable refers to
 VI Launcher's workflows, not to external runtimes.

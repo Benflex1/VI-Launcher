@@ -5,7 +5,7 @@
 # not circular.
 pkgname=vi-launcher
 url='https://github.com/Benflex1/VI-Launcher'
-pkgver=0.8.0_dev.6
+pkgver=0.8.0
 pkgrel=1
 pkgdesc='Independent desktop launcher and runtime manager for compatibility runtimes'
 arch=('x86_64')
@@ -26,7 +26,7 @@ optdepends=(
 makedepends=('base-devel' 'nodejs' 'npm' 'rustup' 'pkgconf')
 options=('!debug' '!lto')
 source=("$pkgname-$pkgver.tar.gz")
-sha256sums=('acd8aab4a6c48fdacf83ae1ae0f2af75b479c8fc639028ab9eb3d1a252561fb5')
+sha256sums=('5e6a0001e736af2872ac3c87b8b2fb8193aac8210fabd19e5414f6f75d60a75b')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
