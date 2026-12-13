@@ -6,6 +6,20 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
+First regular release, completing the v0.7 runtime lifecycle milestone. It
+records each runtime installation separately, so several installations of one
+runtime keep their own settings, executable acceptance and save backups, and a
+moved installation can be relocated or forgotten safely. Launcher data from
+`v0.5.0-alpha.1` to `v0.5.0-alpha.5` is upgraded to dataset 3 with a
+byte-for-byte migration backup.
+
+Managed runtime installation remains unavailable. No evaluated upstream
+distribution has an authorized install contract, so the launcher stays
+import-first: install a runtime as its upstream project instructs, then import
+the folder.
+
 ### Added
 
 - Declarative runtime contract foundation (v0.7 C01): stable installation

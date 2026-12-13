@@ -1,8 +1,8 @@
 # Installation
 
-VI Launcher v0.5.0-alpha.5 is a pre-release Linux desktop application. The
-release artifacts are built from the tagged commit and published on the
-[GitHub pre-release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.5.0-alpha.5).
+VI Launcher v0.7.0 is a Linux desktop application. The release artifacts are
+built from the tagged commit and published on the
+[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.7.0).
 They never contain game runtimes, game files or shaders.
 
 Source: <https://github.com/Benflex1/VI-Launcher>.
@@ -10,11 +10,11 @@ Source: <https://github.com/Benflex1/VI-Launcher>.
 ## AppImage (recommended for testing)
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.5/vi-launcher-0.5.0-alpha.5-x86_64.AppImage
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.5/SHA256SUMS
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.7.0/vi-launcher-0.7.0-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.7.0/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.5.0-alpha.5-x86_64.AppImage
-./vi-launcher-0.5.0-alpha.5-x86_64.AppImage
+chmod +x vi-launcher-0.7.0-x86_64.AppImage
+./vi-launcher-0.7.0-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
@@ -47,9 +47,9 @@ makepkg -si
 Or install the published package directly:
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.5.0-alpha.5/vi-launcher-0.5.0_alpha.5-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.7.0/vi-launcher-0.7.0-1-x86_64.pkg.tar.zst
 sha256sum -c SHA256SUMS --ignore-missing
-sudo pacman -U vi-launcher-0.5.0_alpha.5-1-x86_64.pkg.tar.zst
+sudo pacman -U vi-launcher-0.7.0-1-x86_64.pkg.tar.zst
 ```
 
 Hard dependencies: `webkit2gtk-4.1`, `gtk3`, `openssl`,
@@ -105,7 +105,7 @@ backups, reports) in `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`. Removing th
 application does not delete these directories; remove them manually only after
 backing up anything you want to keep.
 
-## Updating from an earlier alpha
+## Updating from an earlier release
 
 On first start, the launcher validates its existing preferences, session
 history, runtime registry, archived-recording IDs, managed-version pointers and
@@ -142,7 +142,7 @@ attestations. After downloading an attested release, verify it with:
 gh attestation verify <artifact> --repo Benflex1/VI-Launcher
 ```
 
-The v0.5.0-alpha.5 artifacts are attested by the release workflow. Older
+The v0.7.0 artifacts are attested by the release workflow. Older
 v0.5.0-alpha.1 and v0.5.0-alpha.2 artifacts may predate the current run; use
 their published SHA-256 checksums and attestations where present. See [RELEASE-SECURITY.md](RELEASE-SECURITY.md) for the release
 workflow, dependency audits and remaining limitations.
