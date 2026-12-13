@@ -1241,6 +1241,12 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(inputs.len(), 10);
+        // The digest the proposed verification record for revision 3 names
+        // (docs/v0.8.0-dev.5-m07-regression.md).
+        assert_eq!(
+            protected_inputs_digest(inputs),
+            "fcbb6f41183f3eeba88d8de39a729933406f9bb8d56e6240f40f54b71b7c4f42"
+        );
     }
 
     #[test]

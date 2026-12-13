@@ -435,9 +435,10 @@ the installation at a fixed sandbox path and does not cover this.
 production manifests match; see
 [v0.8.0-dev.4-m07-acceptance.md](v0.8.0-dev.4-m07-acceptance.md). The owner
 approved that functional acceptance, including its deviations. Revision 3 adds
-only the protected runtime inputs (note f). It gets a focused regression
-acceptance on `0.8.0-dev.5` (R1–R6 in `qa/mod-acceptance/README.md`), and
-the `ContractVerification` is proposed for revision 3. The contract stays a
+only the protected runtime inputs (note f). Its focused regression
+(R0–R4 in `qa/mod-acceptance/README.md`) passed on `0.8.0-dev.5`
+([v0.8.0-dev.5-m07-regression.md](v0.8.0-dev.5-m07-regression.md)), which
+proposes the `ContractVerification` for revision 3. The contract stays a
 candidate until that record is approved.
 
 Runs jointly with the runtime lifecycle session, with the owner at the
