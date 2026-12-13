@@ -106,6 +106,7 @@ export type Edit =
   | { action: 'setEnabled'; profile: string; modId: string; enabled: boolean }
   | { action: 'removeMod'; profile: string; modId: string }
   | { action: 'resolve'; profile: string; path: string; winner: string | null }
+  | { action: 'transferProfile'; profile: string; to: string }
 
 export const modsApi = {
   state: (installation?: string | null) => invoke<ModsView>('mods_state', { installation: installation ?? null }),

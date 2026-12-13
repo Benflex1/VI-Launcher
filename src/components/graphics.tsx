@@ -1,4 +1,5 @@
-import { ChevronDown, RotateCcw, SlidersHorizontal, Star } from 'lucide-react'
+import { ChevronDown, Plus, RotateCcw, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
+import { useState } from 'react'
 import type { Mode, Option, Runtime, Settings } from '@/lib/api'
 import { Button } from './ui/button'
 import { availablePresets, Empty, Header, resolvePreset, Row, Select } from './shared'
@@ -95,5 +96,43 @@ export function GraphicsPage({ runtime, running, draft, change, pending }: {
         <span className="row-value">{runtime.retainedMipsMib.toLocaleString()} MiB</span>
       </Row>}{compatibilityOptions.map(renderOption)}</div>
     </details>}
+    <EnvironmentPanel env={draft.env ?? {}} pending={pending} change={env => change({ ...draft, env })} />
   </>
+}
+
+const envName = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/** The user's own environment variables for this runtime. The launcher
+ * refuses reserved names and names an option already sets. */
+function EnvironmentPanel({ env, pending, change }: {
+  env: Record<string, string>
+  pending: boolean
+  change: (env: Record<string, string>) => void
+}) {
+  const [name, setName] = useState('')
+  const [value, setValue] = useState('')
+  const entries = Object.entries(env)
+  const trimmed = name.trim()
+  const add = () => {
+    change({ ...env, [trimmed]: value })
+    setName('')
+    setValue('')
+  }
+  return <details className="panel advanced" open={entries.length > 0}>
+    <summary>Environment variables{entries.length > 0 ? ` (${entries.length})` : ''} <ChevronDown size={16} /></summary>
+    <p className="panel-note flow">Passed to this runtime on every Play. Use them for runtime settings the launcher does not offer. Variables the launcher or an option above sets cannot be overridden here.</p>
+    <div className="setting-list">
+      {entries.map(([key, current]) => <Row key={key} title={key} description={current || 'Empty value'}>
+        <Button size="sm" variant="ghost" disabled={pending} aria-label={`Remove ${key}`}
+          onClick={() => change(Object.fromEntries(entries.filter(([other]) => other !== key)))}><Trash2 /></Button>
+      </Row>)}
+      <Row title="Add a variable" description="A name of letters, digits and '_', and its value. An existing name is replaced.">
+        <span className="actions">
+          <input className="text-input mono" aria-label="Variable name" placeholder="NAME" value={name} onChange={event => setName(event.target.value)} />
+          <input className="text-input mono" aria-label="Variable value" placeholder="value" value={value} onChange={event => setValue(event.target.value)} />
+          <Button size="sm" disabled={pending || !envName.test(trimmed)} onClick={add}><Plus /> Add</Button>
+        </span>
+      </Row>
+    </div>
+  </details>
 }

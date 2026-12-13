@@ -38,6 +38,8 @@ export function resolvePreset(runtime: Runtime, current: Settings, preset: Prese
     preset,
     mode,
     options: Object.fromEntries(runtime.options.map(option => [option.id, option.default])),
+    // Environment variables are the user's own and not part of a preset.
+    ...(current.env && { env: current.env }),
   }
 }
 

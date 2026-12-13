@@ -1087,6 +1087,9 @@ fn apply_launch_settings(
         .as_ref()
         .filter(|_| kind == LaunchKind::Record);
     let profile = crate::runtime_profile::LaunchProfile::from_id(&adapter.launch_profile)?;
+    // The user's variables come first: what the launcher and the descriptor
+    // set below always wins.
+    command.envs(&settings.env);
     command.envs(&adapter.fixed_env);
     profile.session_env(&mut *command, adapter);
     if let Some(task) = adapter.task(kind) {
@@ -2115,6 +2118,49 @@ mod tests {
         // A runtime without the contract rejects external directories.
         adapter.game_dir_arg = None;
         assert!(game_directory_argument(&adapter, LaunchKind::Play, &root, &game).is_err());
+    }
+
+    /// The user's own variables reach the wrapper, keep the named preset,
+    /// and never override what the launcher or the descriptor sets.
+    #[test]
+    fn user_environment_variables_reach_the_wrapper_below_the_launchers() {
+        let adapter = crate::adapters::roster(false).remove(0);
+        let mut settings = adapter.defaults();
+        settings
+            .env
+            .insert("MY_TOOL_LOG".into(), "debug level".into());
+        settings.env.insert("CNF_WATCHDOG".into(), "1".into());
+        let mode = adapter.validate(&settings).unwrap();
+        let mut command = Command::new("bash");
+        apply_launch_settings(&mut command, &adapter, &settings, mode, LaunchKind::Play).unwrap();
+        let env: std::collections::BTreeMap<_, _> = command
+            .get_envs()
+            .map(|(key, value)| (key.to_str().unwrap(), value.unwrap().to_str().unwrap()))
+            .collect();
+        assert_eq!(env["MY_TOOL_LOG"], "debug level");
+        assert_eq!(env["CNF_WATCHDOG"], "0", "the launcher's value wins");
+
+        let fixed = adapter.fixed_env.keys().next().unwrap().clone();
+        let refused = [
+            ("LD_PRELOAD", "/tmp/x.so", "reserved"),
+            ("VI_INSTALLATION_ROOT", "/", "reserved"),
+            ("PATH", "/tmp", "reserved"),
+            ("CNF_FRAME_RATE", "60", "option"),
+            (fixed.as_str(), "1", "descriptor"),
+            ("1BAD", "1", "not a variable name"),
+            ("GOOD", "line\nbreak", "control characters"),
+        ];
+        for (name, value, reason) in refused {
+            let mut bad = adapter.defaults();
+            bad.env.insert(name.into(), value.into());
+            let error = adapter.validate(&bad).err().unwrap();
+            assert!(error.contains(reason), "{name}: {error}");
+        }
+        let mut many = adapter.defaults();
+        many.env = (0..=crate::adapters::MAX_USER_ENV)
+            .map(|n| (format!("V{n}"), String::new()))
+            .collect();
+        assert!(adapter.validate(&many).is_err());
     }
 
     #[test]

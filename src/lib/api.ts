@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 
 export type Preset = 'Recommended' | 'Quality' | 'Balanced' | 'Performance' | 'Custom'
 export type Kind = 'Play' | 'DiagnosticPlay' | 'Record' | 'Capture' | 'Benchmark' | 'PrepareShaders'
-export type Settings = { preset: Preset; mode: string; options: Record<string, string> }
+export type Settings = { preset: Preset; mode: string; options: Record<string, string>; env?: Record<string, string> }
 export type Mode = {
   id: string
   output: string

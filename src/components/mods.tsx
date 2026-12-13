@@ -1,8 +1,9 @@
 // Mods page. Install → enable → Play: an installed mod is enabled in the
 // installation's active profile (Default) and prepared automatically before a
-// Play with mods. Profiles, the library and the load order are under Advanced.
+// Play with mods. Profiles have their own panel; the library, the load order
+// and transferring a profile to another runtime are under Advanced.
 // The backend enforces every rule shown here. See docs/MOD-MANAGEMENT-DESIGN.md.
-import { Archive, ChevronDown, FileArchive, FolderOpen, ListOrdered, Package, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Unlink } from 'lucide-react'
+import { Archive, ArrowRightLeft, ChevronDown, FileArchive, FolderOpen, Layers, ListOrdered, Package, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Unlink } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './ui/button'
 import { Empty, formatBytes, formatDate, Header, Notice, Row, Select, type Run } from './shared'
@@ -152,6 +153,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
   const [integrity, setIntegrity] = useState<IntegrityProblem[] | null>(null)
   const [newProfile, setNewProfile] = useState('')
   const [rename, setRename] = useState('')
+  const [transferTo, setTransferTo] = useState('')
   const consentDialog = useRef<HTMLDialogElement>(null)
   const confirmDialog = useRef<HTMLDialogElement>(null)
 
@@ -218,6 +220,8 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     .filter(({ mod }) => !inProfile.has(mod.id))
   const attention = profile?.plan.issues.filter(issue => issue.kind !== 'capabilityUnavailable') ?? []
   const enabled = profile?.mods.filter(mod => mod.enabled).length ?? 0
+  const others = view.installations.filter(item => item.installationId !== installationId)
+  const transferTarget = others.find(item => item.installationId === transferTo) ?? others[0]
   const state = !supported ? 'Organize only' : !enabled ? 'No mods enabled' : profile?.plan.deployable ? 'Ready for Play' : 'Needs attention'
 
   return <>
@@ -249,6 +253,42 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     {preview && <ImportPreviewPanel key={preview.data.digest} preview={preview.data} disabled={locked || Boolean(view.problem)}
       target={installation ? `${installation.name}` : null} onCancel={() => setPreview(null)}
       onInstall={(id, allowCode) => void install(id, allowCode)} />}
+
+    {installation && profiles && <section className="panel padded" aria-label="Mod profiles">
+      <div className="section-title"><h2><Layers size={18} /> Mod profiles</h2>
+        <span>{profiles.profiles.length} profile{profiles.profiles.length === 1 ? '' : 's'}</span>
+      </div>
+      <p className="panel-note">Each profile is its own set of mods with its own saves. Play with mods uses the profile chosen here; vanilla saves are never touched.</p>
+      <div className="setting-list">
+        {installation && profiles && profiles.profiles.length > 0 && profile && <>
+          <Row title="Play uses" description={supported ? 'The profile Play loads when mods are on.' : 'This runtime cannot load mods; profiles only organize them.'}>
+            <Select aria-label="Mod profile" value={profile.id} disabled={locked || !supported}
+              onChange={event => void edit({ action: 'select', profile: event.target.value }, 'Play uses this profile')}>
+              {profiles.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </Select>
+          </Row>
+          <Row title={`Rename or delete ${profile.name}`} description={`Created ${formatDate(profile.created)} · ${enabled} of ${profile.mods.length} enabled`}>
+            <span className="actions">
+              <input className="text-input" aria-label="Profile name" placeholder={profile.name} value={rename} onChange={event => setRename(event.target.value)} />
+              <Button size="sm" variant="outline" disabled={locked || !rename.trim()} onClick={() => void edit({ action: 'renameProfile', profile: profile.id, name: rename.trim() }, 'Profile renamed').then(() => setRename(''))}>Rename</Button>
+              <Button size="sm" variant="outline" disabled={locked} aria-label={`Delete profile ${profile.name}`} onClick={() => ask({
+                title: `Delete ${profile.name}?`,
+                body: <>The profile and its prepared copy are deleted. Library mods, code consent and saves stay.</>,
+                label: 'Delete profile', danger: true, action: () => modsApi.edit(installation.installationId, { action: 'deleteProfile', profile: profile.id }), done: 'Profile deleted',
+              })}><Trash2 /></Button>
+            </span>
+          </Row>
+        </>}
+        {installation && profiles && <Row title="New profile" description="Starts empty. Choose it above to play with it.">
+          <span className="actions">
+            <input className="text-input" aria-label="New profile name" placeholder="Profile name" value={newProfile} onChange={event => setNewProfile(event.target.value)} />
+            <Button size="sm" disabled={locked || !slug(newProfile) || slug(newProfile) === 'vanilla'} onClick={() => void edit(
+              { action: 'createProfile', profile: slug(newProfile), name: newProfile.trim() }, 'Profile created',
+            ).then(() => setNewProfile(''))}><Plus /> Create</Button>
+          </span>
+        </Row>}
+      </div>
+    </section>}
 
     {installation && profiles && <section className="panel padded" aria-label="Your mods">
       <div className="section-title"><h2><Package size={18} /> {profiles.profiles.length > 1 && profile ? profile.name : 'Your mods'}</h2>
@@ -309,31 +349,18 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
             </option>)}
           </Select>
         </Row>}
-        {installation && profiles && profiles.profiles.length > 0 && profile && <>
-          <Row title="Profile" description={supported ? 'Profiles are separate sets of mods with their own saves. Play uses the one chosen here.' : 'Profiles are separate sets of mods.'}>
-            <Select aria-label="Mod profile" value={profile.id} disabled={locked || !supported}
-              onChange={event => void edit({ action: 'select', profile: event.target.value }, 'Play uses this profile')}>
-              {profiles.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </Select>
-          </Row>
-          <Row title={`Rename or delete ${profile.name}`} description={`Created ${formatDate(profile.created)} · ${enabled} of ${profile.mods.length} enabled`}>
-            <span className="actions">
-              <input className="text-input" aria-label="Profile name" placeholder={profile.name} value={rename} onChange={event => setRename(event.target.value)} />
-              <Button size="sm" variant="outline" disabled={locked || !rename.trim()} onClick={() => void edit({ action: 'renameProfile', profile: profile.id, name: rename.trim() }, 'Profile renamed').then(() => setRename(''))}>Rename</Button>
-              <Button size="sm" variant="outline" disabled={locked} aria-label={`Delete profile ${profile.name}`} onClick={() => ask({
-                title: `Delete ${profile.name}?`,
-                body: <>The profile and its prepared copy are deleted. Library mods, code consent and saves stay.</>,
-                label: 'Delete profile', danger: true, action: () => modsApi.edit(installation.installationId, { action: 'deleteProfile', profile: profile.id }), done: 'Profile deleted',
-              })}><Trash2 /></Button>
-            </span>
-          </Row>
-        </>}
-        {installation && profiles && <Row title="New profile" description="Starts empty. Select it above to play with it.">
+        {installation && profile && others.length > 0 && <Row title={`Transfer ${profile.name} to another runtime`}
+          description="Copies only its mods, with their enabled state, into a new profile there. Saves, code consent and the prepared copy stay here: code mods ask again before they load there.">
           <span className="actions">
-            <input className="text-input" aria-label="New profile name" placeholder="Profile name" value={newProfile} onChange={event => setNewProfile(event.target.value)} />
-            <Button size="sm" disabled={locked || !slug(newProfile) || slug(newProfile) === 'vanilla'} onClick={() => void edit(
-              { action: 'createProfile', profile: slug(newProfile), name: newProfile.trim() }, 'Profile created',
-            ).then(() => setNewProfile(''))}><Plus /> Create</Button>
+            <Select aria-label="Transfer to" value={transferTarget?.installationId ?? ''} disabled={locked} onChange={event => setTransferTo(event.target.value)}>
+              {others.map(item => <option key={item.installationId} value={item.installationId}>
+                {item.name} {item.version}{item.supported ? '' : ' · organize only'}
+              </option>)}
+            </Select>
+            <Button size="sm" variant="outline" disabled={locked || !transferTarget} onClick={() => transferTarget && void edit(
+              { action: 'transferProfile', profile: profile.id, to: transferTarget.installationId },
+              `${profile.name} copied to ${transferTarget.name}. Choose that runtime to use it; code mods ask again there.`,
+            )}><ArrowRightLeft /> Transfer</Button>
           </span>
         </Row>}
         {profile && addable.length > 0 && <Row title="Add from the library" description="Mods already in the library, added disabled.">

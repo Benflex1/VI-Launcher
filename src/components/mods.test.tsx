@@ -248,6 +248,28 @@ describe('A supported installation', () => {
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'night' })
   })
 
+  it('keeps profiles outside Advanced and transfers one to another runtime', async () => {
+    const other = { ...makeView().installations[0], installationId: 'larpcity.00000000000000c0', runtimeId: 'larpcity', name: 'LarpCity', version: '0.3', active: false, supported: true, profiles: 0 }
+    renderPage(makeView({ installations: [makeView({}, true).installations[0], other], profiles: { installationId: INSTALLATION, supported: true, selected: 'default', profiles: [profile()] } }, true))
+    const panel = await screen.findByRole('region', { name: 'Mod profiles' })
+    expect(panel.closest('details')).toBeNull()
+    expect(within(panel).getByLabelText('Mod profile')).toBeInTheDocument()
+    expect(within(panel).getByLabelText('New profile name')).toBeInTheDocument()
+    const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
+    const target = screen.getByLabelText('Transfer to')
+    expect(target.closest('details')).not.toBeNull()
+    expect(within(target).getAllByRole('option').map(option => option.textContent)).toEqual(['LarpCity 0.3'])
+    expect(screen.getByText(/Copies only its mods/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /Transfer/ }))
+    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'transferProfile', profile: 'default', to: 'larpcity.00000000000000c0' })
+  })
+
+  it('offers no transfer when only one runtime is installed', async () => {
+    renderPage(makeView({}, true))
+    await screen.findByRole('region', { name: 'Mod profiles' })
+    expect(screen.queryByLabelText('Transfer to')).not.toBeInTheDocument()
+  })
+
   it('shows a damaged prepared copy, which the next Play rebuilds', async () => {
     renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [profile({ deploymentProblem: 'The mod deployment record is inconsistent' })] } }, true))
     expect(await screen.findByText('The mod deployment record is inconsistent')).toBeInTheDocument()

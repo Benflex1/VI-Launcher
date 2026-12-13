@@ -93,6 +93,12 @@ include:
   - `SSL_CERT_*`;
   - anything starting with `LD_`, `DYLD_`, `BASH_FUNC_`, `PYTHON`, `NODE_`,
     `GIO_` or `VI_` (the launcher's own namespace).
+- **Your own variables.** The Graphics page sets environment variables for
+  the selected runtime (at most 32, names of letters, digits and `_`, values
+  without control characters). The same reserved names are refused, and so
+  are the descriptor's `fixedEnv` names and option variables. They are
+  applied before the launcher's and the descriptor's values, which always
+  win.
 - **Launch root.** The launcher runs the wrapper as a copy in its own data
   folder, with that folder as the working directory, and sets
   `VI_INSTALLATION_ROOT` to the installation it verified. `launchRoot` states

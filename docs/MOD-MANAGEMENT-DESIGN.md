@@ -335,12 +335,15 @@ existing page anatomy (`Header`, `panel` sections, `setting-row`, `Notice`,
 2. Install a mod: folder or archive, then a preview with the files and their
    class, problems that block import, the mod ID (editable without
    `vi-mod.json`) and the *Allow its code to run* checkbox.
-3. Your mods: the active profile's mods with update, code consent, enable
+3. Mod profiles: which profile Play uses, rename, delete and create.
+4. Your mods: the active profile's mods with update, code consent, enable
    and remove, and whether they are ready for Play.
-4. Needs attention, shown only when the plan has issues, with an explicit
+5. Needs attention, shown only when the plan has issues, with an explicit
    winner per collision.
-5. Advanced (collapsed): installation picker, which profile Play uses,
-   rename, delete and create profiles, add from the library, the effective
+6. Advanced (collapsed): installation picker, transfer of the profile to
+   another installation (a new profile there with the same mods, enabled
+   state and conflict choices; consent is not copied, so code mods ask
+   again), add from the library, the effective
    load order, the prepared copy, library verification, the library with its
    versions and uninstall, and profiles of missing installations (kept
    unchanged, moved here only on request with mods disabled and consent

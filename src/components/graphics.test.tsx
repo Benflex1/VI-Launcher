@@ -50,6 +50,22 @@ describe('Graphics settings', () => {
     expect(change).toHaveBeenCalledWith(expect.objectContaining({ preset: 'Custom', options: { upscaler: 'fsr' } }))
   })
 
+  it('adds and removes the user\'s own environment variables without leaving the preset', async () => {
+    render(<Harness />)
+    expect(screen.getByRole('button', { name: /Add/ })).toBeDisabled()
+    await userEvent.type(screen.getByLabelText('Variable name'), '1BAD')
+    expect(screen.getByRole('button', { name: /Add/ })).toBeDisabled()
+    await userEvent.clear(screen.getByLabelText('Variable name'))
+    await userEvent.type(screen.getByLabelText('Variable name'), 'DXVK_HUD')
+    await userEvent.type(screen.getByLabelText('Variable value'), 'fps')
+    await userEvent.click(screen.getByRole('button', { name: /Add/ }))
+    expect(screen.getByTestId('draft')).toHaveTextContent('"env":{"DXVK_HUD":"fps"}')
+    expect(screen.getByTestId('draft')).not.toHaveTextContent('"preset":"Custom"')
+    expect(screen.getByText('Environment variables (1)')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Remove DXVK_HUD' }))
+    expect(screen.getByTestId('draft')).toHaveTextContent('"env":{}')
+  })
+
   it('shows an empty state without a runtime', () => {
     render(<GraphicsPage runtime={undefined} running={false} draft={undefined} change={vi.fn()} pending={false} />)
     expect(screen.getByText('No runtime selected')).toBeInTheDocument()

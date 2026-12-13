@@ -255,7 +255,8 @@ export function App() {
             await refreshSetup()
           })} />}
         {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={saveGraphics} pending={pending} />}
-        {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)} select={chooseRuntime}
+        {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)}
+          select={id => void run(async () => { await api.select(id); await refreshSetup(); setPage('Play') })}
           refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
           importRuntime={(folder, descriptor, trusted) => void run(async () => {

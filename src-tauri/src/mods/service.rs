@@ -308,6 +308,11 @@ pub enum Edit {
         path: String,
         winner: Option<String>,
     },
+    /// Copies the profile's mods to another installation as a new profile.
+    TransferProfile {
+        profile: String,
+        to: String,
+    },
 }
 
 /// What the Mods page installs: a previewed package and, when a runtime is
@@ -788,6 +793,10 @@ impl ModService {
                 path,
                 winner,
             } => document.resolve(installation, &profile, &path, winner.as_deref(), now)?,
+            Edit::TransferProfile { profile, to } => {
+                Self::target(targets, &to)?;
+                document.transfer_profile(installation, &profile, &to, now)?;
+            }
         }
         self.save(&document)
     }

@@ -34,7 +34,7 @@ describe('Application shell', () => {
     expect(complete).toHaveBeenCalledOnce()
   })
 
-  it('imports and selects a runtime from the Runtimes tab', async () => {
+  it('imports and selects a runtime from the Runtimes tab, then shows it on Play', async () => {
     prepare()
     const setup = makeSetup({
       runtimes: [runtime, alternateRuntime],
@@ -59,6 +59,7 @@ describe('Application shell', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Use this runtime' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
+    await waitFor(() => expect(nav.getByRole('button', { name: 'Play' })).toHaveAttribute('aria-current', 'page'))
   })
 
   it('opens the Mods page from navigation without affecting play', async () => {

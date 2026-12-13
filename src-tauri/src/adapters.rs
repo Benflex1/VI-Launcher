@@ -128,6 +128,50 @@ pub struct Settings {
     pub preset: Preset,
     pub mode: String,
     pub options: BTreeMap<String, String>,
+    /// Extra environment variables the user set for this runtime. They do
+    /// not belong to a preset. See [`env_problem`].
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+/// At most this many user environment variables per runtime.
+pub const MAX_USER_ENV: usize = 32;
+
+/// Why a user environment variable cannot be set for `adapter`, if it cannot.
+/// Reserved names (see [`dangerous_env`]) and names the runtime's descriptor
+/// or options set are refused, so nothing is silently overridden.
+pub fn env_problem(adapter: &Adapter, name: &str, value: &str) -> Option<String> {
+    let valid = name.len() <= 128
+        && name
+            .bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !valid {
+        return Some(format!(
+            "{name:?} is not a variable name. Use letters, digits and '_', starting with a letter."
+        ));
+    }
+    if dangerous_env(name) {
+        return Some(format!(
+            "{name} is reserved and cannot be set for a runtime."
+        ));
+    }
+    if adapter.fixed_env.contains_key(name) {
+        return Some(format!("{name} is set by this runtime's descriptor."));
+    }
+    if let Some(option) = adapter.options.iter().find(|option| option.env == name) {
+        return Some(format!(
+            "{name} is set by the {} option. Change it there.",
+            option.label
+        ));
+    }
+    if value.len() > 4096 || value.chars().any(char::is_control) {
+        return Some(format!(
+            "The value of {name} is longer than 4096 bytes or contains control characters."
+        ));
+    }
+    None
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -661,6 +705,7 @@ impl Adapter {
                     .iter()
                     .map(|option| (option.id.clone(), option.default.clone()))
                     .collect(),
+                env: BTreeMap::new(),
             })
     }
 
@@ -673,6 +718,7 @@ impl Adapter {
                 .iter()
                 .map(|o| (o.id.clone(), o.default.clone()))
                 .collect(),
+            env: BTreeMap::new(),
         })
     }
 
@@ -722,6 +768,18 @@ impl Adapter {
             {
                 return Err(format!("Unsupported value for {id}"));
             }
+        }
+        if settings.env.len() > MAX_USER_ENV {
+            return Err(format!(
+                "At most {MAX_USER_ENV} environment variables can be set"
+            ));
+        }
+        if let Some(problem) = settings
+            .env
+            .iter()
+            .find_map(|(name, value)| env_problem(self, name, value))
+        {
+            return Err(problem);
         }
         if settings.preset != Preset::Custom
             && self.named_settings(settings.preset).is_none_or(|named| {

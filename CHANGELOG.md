@@ -34,6 +34,13 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
 - Runtime cards say where a runtime came from and whether Play can start it,
   and link to Graphics, Saves, the runtime folder, the project page and the
   release notes. Hashes and paths are under Details.
+- Environment variables on the Graphics page: your own variables for the
+  selected runtime, passed on every Play. Reserved names (`PATH`, `LD_*`,
+  `VI_*` and the like) and variables the descriptor or an option sets are
+  refused, and the launcher's own values always win.
+- Transfer a mod profile to another runtime (Mods → Advanced). The copy gets
+  the same mods, enabled state and conflict choices in a new profile there.
+  Code consent is not copied: code mods ask again.
 
 ### Changed
 
@@ -52,6 +59,9 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
   **Accept & Play** on Play. There is no separate trust to manage: the
   card's *Accept this build* and *Stop trusting* buttons are gone.
 - Graphics changes are saved immediately.
+- **Use this runtime** opens Play with the chosen runtime.
+- Mod profiles have their own panel on the Mods page instead of sitting
+  under Advanced.
 - Preferences, the active installation per runtime and the installation
   records live in one `state.json`, replaced atomically on every change.
   Importing a runtime no longer edits `host.json`.
