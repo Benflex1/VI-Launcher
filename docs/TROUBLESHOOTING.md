@@ -154,6 +154,10 @@ folder field.
 - Read the session log (Diagnostics). The launcher-written wrapper says what is
   missing: `umu-run` (install umu-launcher), Flatpak (VIctory-xmem) or the game
   executable in the game folder chosen in Settings.
+- The runtime chooses its Proton. LarpCity on an AMD card skips GE-Proton
+  before 11-16 and proton-cachyos 11.0 builds before 20261120, which end the
+  game before its first frame, and asks for GE-Proton 11-16 or newer, or
+  Proton Experimental, when nothing else is installed.
 - To use a specific Proton, write its folder to
   `~/.local/share/vi-launcher/runtimes/<id>/state/proton-path`.
 - The first Play runs the runtime's one-time setup (for VODKA and LarpCity the

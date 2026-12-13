@@ -807,25 +807,12 @@ wine_path() {
     printf 'Z:%s\n' "${1//\//\\}"
 }
 
-# Proton: the path in state/proton-path when it exists, otherwise the newest
-# installed Proton. Without either, umu-run downloads UMU-Proton itself.
+# Proton: the path in state/proton-path when it exists. Otherwise the
+# runtime's own script chooses (LarpCity and VODKA know which builds break the
+# game), or umu-run uses UMU-Proton, which it downloads and keeps current.
 use_proton() {
     if [[ -f "$state/proton-path" ]]; then
         PROTONPATH="$(head -n 1 "$state/proton-path")"
-        export PROTONPATH
-        return
-    fi
-    local dir candidates=()
-    for dir in "$HOME"/.local/share/Steam/compatibilitytools.d/* \
-        "$HOME"/.steam/root/compatibilitytools.d/* \
-        /usr/share/steam/compatibilitytools.d/* \
-        "$HOME"/.local/share/Steam/steamapps/common/Proton*; do
-        if [[ -x "$dir/proton" ]]; then
-            candidates+=("$(basename "$dir")"$'\t'"$dir")
-        fi
-    done
-    if ((${#candidates[@]})); then
-        PROTONPATH="$(printf '%s\n' "${candidates[@]}" | sort -V | tail -n 1 | cut -f2-)"
         export PROTONPATH
     fi
 }
@@ -871,7 +858,9 @@ if [[ -x "${PROTONPATH:-}/protonfixes/winetricks" ]]; then
     export WINEPREFIX
     exec umu-run winetricks "$@"
 fi
-# A Proton without its own winetricks: fall back to the system one.
+# A Proton without its own winetricks, such as Proton Experimental: use the
+# system one, as LarpCity does, without Wine asking to install Mono or Gecko.
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}mscoree,mshtml="
 here="$(dirname "$(realpath "$0")")"
 path=":$PATH:"
 PATH="${path//:$here:/:}"
@@ -1216,6 +1205,70 @@ mod tests {
         }
     }
 
+    /// The wrappers never pick a Proton themselves: LarpCity and VODKA skip
+    /// builds known to crash the game, and umu-run otherwise uses UMU-Proton.
+    /// Only `state/proton-path` names one.
+    #[test]
+    fn only_state_proton_path_chooses_proton() {
+        use std::os::unix::fs::PermissionsExt;
+        let tool = |path: &Path, body: &str| {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        for id in ["larpcity", "vodka", "larp-amd", "minixs"] {
+            let entry = entry(id).unwrap();
+            let asset = match entry.asset {
+                Asset::Exact(name) => name.to_owned(),
+                Asset::Pattern { prefix, suffix } => format!("{prefix}1.0.0{suffix}"),
+            };
+            let release = sample(&asset, b"x");
+            for chosen in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path().join(id);
+                let log = dir.path().join("proton");
+                let record = format!("echo \"${{PROTONPATH-unset}}\" >{}", log.display());
+                for script in ["app/linux/setup.sh", "app/linux/run.sh"] {
+                    tool(&root.join(script), &record);
+                }
+                fs::create_dir_all(root.join("state/pfx")).unwrap();
+                fs::create_dir_all(root.join("app/D3D12")).unwrap();
+                fs::write(root.join("app/D3D12/D3D12Core.dll"), b"").unwrap();
+                fs::write(root.join(WRAPPER), wrapper_script(entry, &release)).unwrap();
+                let game = dir.path().join("game");
+                fs::create_dir_all(&game).unwrap();
+                fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
+                let home = dir.path().join("home");
+                tool(
+                    &home.join(".local/share/Steam/compatibilitytools.d/proton-z/proton"),
+                    "true",
+                );
+                let bin = dir.path().join("bin");
+                tool(&bin.join("umu-run"), &record);
+                if chosen {
+                    fs::write(root.join("state/proton-path"), "/opt/my-proton\n").unwrap();
+                }
+                let output = std::process::Command::new("bash")
+                    .arg(root.join(WRAPPER))
+                    .arg("play")
+                    .arg(&game)
+                    .env_clear()
+                    .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                    .env("HOME", &home)
+                    .env("VI_INSTALLATION_ROOT", &root)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{id}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let expected = if chosen { "/opt/my-proton" } else { "unset" };
+                assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected, "{id}");
+            }
+        }
+    }
+
     /// LarpCity's setup.sh runs `WINEPREFIX=<prefix>/pfx winetricks -q
     /// d3dcompiler_47`. The wrapper routes that through umu, so Proton's Wine
     /// runs it, and falls back to the system winetricks only for a Proton
@@ -1254,7 +1307,7 @@ mod tests {
             fs::create_dir_all(&bin).unwrap();
             let log = dir.path().join("calls");
             let record = format!(
-                "echo \"$(basename \"$0\") $* in $WINEPREFIX\" >>{}",
+                "echo \"$(basename \"$0\") $* in $WINEPREFIX${{WINEDLLOVERRIDES:+ with $WINEDLLOVERRIDES}}\" >>{}",
                 log.display()
             );
             tool(&bin.join("umu-run"), &record);
@@ -1283,7 +1336,10 @@ mod tests {
                     prefix.display()
                 )
             } else {
-                format!("winetricks -q d3dcompiler_47 in {}/pfx\n", prefix.display())
+                format!(
+                    "winetricks -q d3dcompiler_47 in {}/pfx with mscoree,mshtml=\n",
+                    prefix.display()
+                )
             };
             assert_eq!(calls, expected);
             assert!(root.join("state/.setup-done").exists());

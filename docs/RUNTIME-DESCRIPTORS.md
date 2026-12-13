@@ -169,6 +169,7 @@ install Wine Mono. A Proton without its own winetricks falls back to the
 system one.
 
 The wrappers use the Proton path in `state/proton-path` when that file
-exists, and otherwise the newest Proton under the Steam compatibility tool
-folders. Without either, `umu-run` downloads UMU-Proton.
+exists. Otherwise LarpCity's and VODKA's own scripts choose a Proton, and
+skip builds known to crash the game, and `umu-run` uses UMU-Proton for
+larp-amd and MiniXS, downloading it on first use.
 
