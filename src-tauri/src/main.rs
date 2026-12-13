@@ -478,7 +478,11 @@ impl Engine {
         if self.adapters.is_empty()
             && let Some(found) = layout::find_near(&game, &templates, Some(&self.home))
         {
-            imported = Some(self.import_runtime(&found.root, None)?);
+            // Only the bundled reviewed layout that matched: a descriptor
+            // lying near the game is never imported without being chosen.
+            imported = Some(self.importing(|engine| {
+                engine.register_import(&found.adapter_id, &found.root, None)
+            })?);
         }
         let runtime = imported.clone().or_else(|| {
             self.adapters
@@ -613,6 +617,11 @@ impl Engine {
     /// installation-change subscribers with `after_change(Activate)` only: the
     /// new installation has no identity to ask about before discovery.
     fn import_runtime(&mut self, folder: &Path, descriptor: Option<&Path>) -> Result<String> {
+        self.importing(|engine| engine.import_runtime_locked(folder, descriptor))
+    }
+
+    /// Runs one import under the operation lease and reports the selection.
+    fn importing(&mut self, import: impl FnOnce(&mut Self) -> Result<String>) -> Result<String> {
         if self.active.is_some() {
             return Err("Stop the session before importing a runtime".into());
         }
@@ -623,7 +632,7 @@ impl Engine {
             .iter()
             .map(|runtime| (runtime.id.clone(), runtime.installation_id()))
             .collect();
-        let id = self.import_runtime_locked(folder, descriptor)?;
+        let id = import(self)?;
         if let Some(new) = self.active_installation(&id) {
             let old = before.get(&id);
             if old != Some(&new) {
@@ -4333,6 +4342,33 @@ mod tests {
         let again = state.first_run(&game).unwrap();
         assert!(!again.imported);
         assert_eq!(again.runtime.as_deref(), Some(adapter.id.as_str()));
+    }
+
+    #[test]
+    fn first_run_ignores_a_descriptor_found_beside_the_game() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        let game = root.path().join("Library/Game");
+        for file in &adapter.required_files {
+            let path = game.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"game").unwrap();
+        }
+        let runtime = root.path().join("Library/Runtime");
+        install_layout(&runtime, &adapter);
+        // A descriptor nobody chose lies in the found folder.
+        write_import_fixture(&runtime, "planted", "Planted");
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+
+        let result = state.first_run(&game).unwrap();
+        assert_eq!(result.runtime.as_deref(), Some(adapter.id.as_str()));
+        assert!(state.adapter("planted").is_err());
+        assert!(!home.join("config/runtimes/planted.json").exists());
     }
 
     #[test]
