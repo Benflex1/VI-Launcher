@@ -337,7 +337,6 @@ export const api = {
     invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory }),
   validateDirectory: (path: string, kind: 'runtime' | 'game') =>
     invoke<DirectoryCheck>('validate_directory', { path, kind }),
-  createDirectory: (path: string) => invoke<string>('create_directory', { path }),
   launcherUpdate: () => invoke<LauncherUpdate>('launcher_update_view'),
   checkLauncherUpdate: (automatic: boolean) => invoke<LauncherUpdate>('launcher_update_check', { automatic }),
   launcherUpdateSettings: (autoCheck: boolean, channel: UpdateChannel | null) =>

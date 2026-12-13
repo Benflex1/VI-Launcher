@@ -2,7 +2,7 @@
 
 ## The launcher starts but no runtimes are found
 
-- Open **Settings → Runtime folders** and confirm the folder that contains your
+- Open **Settings → Folders** and confirm the folder that contains your
   runtime is listed. Existing installations can be imported in place from
   **Settings → Manage runtimes → Import a runtime folder**.
 - A built-in runtime is only offered when its expected layout and integrity pins
@@ -33,10 +33,8 @@
 
 ## First-run folders
 
-- **"That folder does not exist yet."** Use **Create folder**, or the single
-  **Create folders and save** button on the Save step. The launcher creates only
-  what you confirm, never overwrites an existing folder and refuses paths that
-  are several levels away from an existing folder (usually a typo).
+Folders are chosen with the file picker, so they always exist.
+
 - **"Not allowed to read that folder."** The folder or a parent is not readable by
   your user. Choose a folder you own, or fix the permissions in your file
   manager. Nothing is changed for you.
@@ -44,9 +42,9 @@
   but game data and saves cannot be written there.
 - **"supports 64-bit Intel/AMD (x86_64) Linux only."** The launcher runs on other
   systems for inspection but supported runtimes are not expected to launch.
-- **No runtime was detected.** In the setup wizard use **Add an installed
-  runtime**, or **Rescan** after you installed one. Import never executes the
-  folder.
+- **No runtime was detected.** On the first-run screen choose the folder of
+  an installed runtime, or use **Settings → Manage runtimes** later. Import
+  never executes the folder.
 
 ## A host configuration (`host.json`) error at startup
 
@@ -257,7 +255,7 @@ from the application menu.
 
 ## Where to find logs
 
-Use **Settings → Diagnostics → Sessions → Log** for a completed session's runtime log, and
+Use **Diagnostics → Sessions → Log** for a completed session's runtime log, and
 **Export report** for the redacted report preview. Saved reports are written to
 `${XDG_DATA_HOME:-~/.local/share}/vi-launcher/reports/session-<id>.json`. The
 launcher does not send telemetry. Application data lives under

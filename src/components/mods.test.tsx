@@ -136,7 +136,7 @@ describe('Install', () => {
     const panel = await previewFolder()
     expect(within(panel).getByText('overlay.asi')).toBeInTheDocument()
     expect(within(panel).getByText(/Plugin \(runs code\)/)).toBeInTheDocument()
-    expect(within(panel).getByText(/enabled for CNF v1.2.4 once you allow its code/)).toBeInTheDocument()
+    expect(within(panel).getByRole('button', { name: 'Install' })).toBeDisabled()
     const id = within(panel).getByLabelText('Mod id')
     await userEvent.clear(id)
     await userEvent.type(id, 'my-overlay')
@@ -154,12 +154,13 @@ describe('Install', () => {
   it('explains why an installed mod stays disabled', async () => {
     renderPage(makeView({}, true))
     const install = vi.spyOn(modsApi, 'install').mockResolvedValue(installed({
-      enabled: false, issues: [{ kind: 'consentRequired', id: 'example-overlay', digest: preview.digest, blocking: true }],
+      enabled: false, issues: [{ kind: 'missingDependency', id: 'example-overlay', requires: 'loader', installedButDisabled: false, blocking: true }],
     }))
     const panel = await previewFolder()
+    await userEvent.click(within(panel).getByRole('checkbox', { name: /run code/ }))
     await userEvent.click(within(panel).getByRole('button', { name: 'Install' }))
-    expect(install).toHaveBeenCalledWith(expect.objectContaining({ allowCode: false }))
-    expect(await screen.findByText(/my-overlay is installed but stays disabled: example-overlay contains native code you have not allowed to run/)).toBeInTheDocument()
+    expect(install).toHaveBeenCalledWith(expect.objectContaining({ allowCode: true }))
+    expect(await screen.findByText(/my-overlay is installed but stays disabled: example-overlay requires loader/)).toBeInTheDocument()
   })
 
   it('only imports into the library while no runtime is found', async () => {
@@ -186,7 +187,7 @@ describe('Install', () => {
     expect(await screen.findByText(/setup.exe is an installer or script/)).toBeInTheDocument()
     expect(screen.getByText(/old.asi: A 32-bit DLL/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Install' })).toBeDisabled()
-    expect(screen.queryByRole('checkbox', { name: /Allow its code/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /run code/ })).not.toBeInTheDocument()
   })
 })
 

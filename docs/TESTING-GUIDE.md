@@ -44,7 +44,7 @@ skipped (with the reason) for each line.
 | 5 | Mods: install a mod archive, allowing its code | It appears enabled in the Default profile |
 | 6 | Play with Mods on | The mod loads; vanilla saves are untouched. With Mods off, Play starts without it |
 | 7 | Saves: restore the backup taken before the modded session | The modded saves are restored, and a "Before restore" backup appears |
-| 8 | Settings → Diagnostics: preview a report | Paths and user names are redacted |
+| 8 | Diagnostics: preview a report | Paths and user names are redacted |
 | 9 | Restart the launcher | Runtime, graphics, mods switch and history are kept |
 | 10 | Upgrade: start the new build on a copy of older launcher data | A `migrations/` backup appears; the second start is clean; nothing is lost |
 

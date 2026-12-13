@@ -85,7 +85,7 @@ export function PathField({ value, onChange, kind = 'directory', placeholder, ar
   </span>
 }
 
-export function Row({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+export function Row({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
   return <div className="setting-row"><div><strong>{title}</strong>{description && <p>{description}</p>}</div>{children}</div>
 }
 

@@ -1017,10 +1017,19 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 .mods-library-item { border-top: 1px solid var(--line); margin-top: 6px; }
 .mods-allow { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; color: var(--soft-text); font-size: 13px; line-height: 1.5; }
 .mods-allow input { margin-top: 3px; }
+.mods-allow > span { display: grid; gap: 3px; }
+.mods-allow strong { color: white; font-weight: 600; }
+.mods-allow small { color: var(--color-muted); font-size: 12px; }
 .mods-files { margin-top: 12px; color: var(--color-muted); font-size: 12.5px; }
 .mods-files > summary { width: fit-content; cursor: pointer; }
 .advanced .advanced-title { padding: 18px 24px 0; border-top: 1px solid var(--line); }
 .advanced .panel-note, .advanced > .notice { margin-inline: 24px; }
+.advanced > .setting-list, .advanced > .empty { padding-inline: 24px; }
+.advanced > :last-child { margin-bottom: 18px; }
+.advanced .advanced-title { margin-bottom: 4px; }
+.status-chip { flex-shrink: 0; padding: 3px 10px; border-radius: 99px; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.status-chip.good { background: #4ad8c71a; border: 1px solid #4ad8c740; }
+.status-chip.attention { background: #ffb4581a; border: 1px solid #ffb45840; }
 .mods-library-item > summary { display: flex; align-items: baseline; gap: 10px; padding: 14px 24px 6px; color: white; list-style: none; }
 .mods-library-item > summary::-webkit-details-marker { display: none; }
 .mods-library-item > summary span { color: var(--color-muted); font-size: 12.5px; }

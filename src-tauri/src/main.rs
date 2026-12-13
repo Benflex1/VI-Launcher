@@ -606,7 +606,6 @@ fn main() -> Result<()> {
             commands::setup::complete_setup,
             commands::setup::save_host_settings,
             commands::setup::validate_directory,
-            commands::setup::create_directory,
             commands::updates::launcher_update_view,
             commands::updates::launcher_update_check,
             commands::updates::launcher_update_settings,

@@ -27,8 +27,9 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
 
 ### Changed
 
-- Five pages: Play, Graphics, Mods, Saves and Settings. Manage runtimes,
-  Updates and Diagnostics open from Settings.
+- Six pages: Play, Graphics, Mods, Saves, Diagnostics and Settings. Manage
+  runtimes and Updates open from Settings. Folder settings are saved as soon
+  as a folder is chosen or removed.
 - Installing a mod is one step: the preview asks for code consent, a Default
   profile is created if needed, and the mod is enabled. Deployment, its
   verification and rollback are no longer user operations; Play rebuilds the

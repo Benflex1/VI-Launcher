@@ -119,12 +119,6 @@ pub(crate) fn validate_directory(
     Ok(serde_json::json!({ "valid": true, "writable": writable, "detail": detail }))
 }
 
-/// Creates a missing folder the user chose in the first-run or settings pages.
-#[tauri::command]
-pub(crate) fn create_directory(path: String) -> Result<String> {
-    folders::create(Path::new(&path)).map(|created| created.display().to_string())
-}
-
 #[tauri::command]
 pub(crate) async fn import_legacy_gui(
     app: State<'_, App>,

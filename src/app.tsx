@@ -1,4 +1,4 @@
-import { ArrowUpCircle, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
+import { Activity, ArrowUpCircle, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type Kind, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
@@ -16,11 +16,12 @@ const pages = [
   { title: 'Graphics', icon: SlidersHorizontal },
   { title: 'Mods', icon: Puzzle },
   { title: 'Saves', icon: HardDrive },
+  { title: 'Diagnostics', icon: Activity },
   { title: 'Settings', icon: Settings2 },
 ] as const
-/** Runtimes, Updates and Diagnostics open from Settings (and the topbar chips). */
+/** Runtimes and Updates open from Settings (and the topbar chips). */
 type Page = typeof pages[number]['title'] | SettingsTarget
-const section = (page: Page) => (page === 'Runtimes' || page === 'Updates' || page === 'Diagnostics' ? 'Settings' : page)
+const section = (page: Page) => (page === 'Runtimes' || page === 'Updates' ? 'Settings' : page)
 /** Backend errors name the place where they are fixed; the toast opens it. */
 const fixes: [RegExp, Page, string][] = [
   [/on the Mods page/, 'Mods', 'Open Mods'],

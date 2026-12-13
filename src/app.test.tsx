@@ -47,7 +47,7 @@ describe('Application shell', () => {
 
     await screen.findByText('Ready to play')
     const nav = within(screen.getByRole('navigation', { name: 'Launcher pages' }))
-    expect(nav.getAllByRole('button').map(button => button.textContent)).toEqual(['Play', 'Graphics', 'Mods', 'Saves', 'Settings'])
+    expect(nav.getAllByRole('button').map(button => button.textContent)).toEqual(['Play', 'Graphics', 'Mods', 'Saves', 'Diagnostics', 'Settings'])
     await userEvent.click(nav.getByRole('button', { name: 'Settings' }))
     await userEvent.click(screen.getByRole('button', { name: /Manage runtimes/ }))
     expect(nav.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page')

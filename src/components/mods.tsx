@@ -97,43 +97,41 @@ export function ImportPreviewPanel({ preview, target, disabled, onInstall, onCan
   const importable = !blocked && validId(id)
   const panel = useRef<HTMLElement>(null)
   useEffect(() => { panel.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }) }, [])
+  const needsConsent = Boolean(target) && code.length > 0 && !blocked
+  const title = `${preview.manifest?.name ?? preview.source.name}${preview.manifest?.version ? ` ${preview.manifest.version}` : ''}`
   return <section ref={panel} className="panel padded mods-preview" aria-label="Import preview">
-    <div className="section-title"><h2><FolderOpen size={18} /> {preview.manifest?.name ?? preview.source.name}</h2>
-      <span className={blocked ? 'attention' : 'good'}>{blocked ? 'Cannot install' : preview.existing ? 'Already in library' : 'Ready to install'}</span>
+    <div className="section-title"><h2><FolderOpen size={18} /> {title}</h2>
+      {(blocked || preview.existing) && <span className={blocked ? 'attention' : 'good'}>{blocked ? 'Cannot install' : 'Already in library'}</span>}
     </div>
-    <div className="setting-list">
-      <Row title={preview.source.kind === 'archive' ? 'Archive' : 'Folder'} description={`${preview.source.name}${preview.packageRoot ? ` · uses the folder ${preview.packageRoot}` : ''} · ${preview.files.length} file${preview.files.length === 1 ? '' : 's'}, ${formatBytes(preview.totalBytes)}`}>
-        <span className="row-value mono" title={preview.digest}>{short(preview.digest)}</span>
-      </Row>
-      {preview.idEditable && <Row title="Mod id" description="No vi-mod.json was found. Choose the id this mod is stored under.">
-        <input className="text-input" aria-label="Mod id" value={id} onChange={event => setId(event.target.value)} />
-      </Row>}
-      {preview.manifest && <Row title={`${preview.manifest.name}${preview.manifest.version ? ` ${preview.manifest.version}` : ''}`}
-        description={`Declared by the mod, not verified${preview.manifest.authors.length ? ` · by ${preview.manifest.authors.join(', ')}` : ''}${preview.manifest.description ? ` · ${preview.manifest.description}` : ''}`}>
-        <span className="row-value">vi-mod.json</span>
-      </Row>}
-    </div>
+    <p className="panel-note">{preview.files.length} file{preview.files.length === 1 ? '' : 's'} · {formatBytes(preview.totalBytes)}{preview.manifest?.authors.length ? ` · by ${preview.manifest.authors.join(', ')}` : ''}</p>
     {preview.otherVersions.length > 0 && <Notice>This replaces the version of {id} your mods use.</Notice>}
-    {!blocked && !validId(id) && <Notice error>A mod id may only contain letters, digits, - and _.</Notice>}
     {blocked && <ul className="setting-list mods-problems" aria-label="Import problems">
       {preview.problems.map((problem, index) => <li key={index} className="flat-row compact"><ShieldAlert size={15} /> <span>{problemText(problem)}</span></li>)}
     </ul>}
-    <details className="mods-files">
-      <summary>{preview.files.length} file{preview.files.length === 1 ? '' : 's'}</summary>
+    {needsConsent && <label className="check mods-allow">
+      <input type="checkbox" checked={allowCode} disabled={disabled} onChange={event => setAllowCode(event.target.checked)} />
+      <span><strong>Let this mod run code in the game</strong>
+        <small>{code.map(file => file.path).join(', ')} runs inside the game's sandbox. VI Launcher does not check what mods do.</small></span>
+    </label>}
+    <details className="mods-files" open={!blocked && !validId(id)}>
+      <summary>Details</summary>
+      <div className="setting-list">
+        <Row title={preview.source.kind === 'archive' ? 'Archive' : 'Folder'} description={`${preview.source.name}${preview.packageRoot ? ` · uses the folder ${preview.packageRoot}` : ''}`}>
+          <span className="row-value mono" title={preview.digest}>{short(preview.digest)}</span>
+        </Row>
+        {preview.idEditable && <Row title="Mod id" description="The name the mod is stored under.">
+          <input className="text-input" aria-label="Mod id" value={id} onChange={event => setId(event.target.value)} />
+        </Row>}
+        {preview.manifest?.description && <Row title="Description" description={`${preview.manifest.description} (declared by the mod)`} />}
+      </div>
+      {!blocked && !validId(id) && <Notice error>A mod id may only contain letters, digits, - and _.</Notice>}
       <ul className="setting-list mod-files" aria-label="Files">
         {preview.files.map(file => <li key={file.path} className="flat-row compact"><span className="mono">{file.path}</span><span>{fileClass(file.class)} · {formatBytes(file.size)}</span></li>)}
       </ul>
     </details>
-    {target && code.length > 0 && !blocked && <label className="check mods-allow">
-      <input type="checkbox" checked={allowCode} disabled={disabled} onChange={event => setAllowCode(event.target.checked)} />
-      <span>Allow its code to run in the game: {code.map(file => file.path).join(', ')}. It runs inside the runtime sandbox with its own saves. VI Launcher does not review mods.</span>
-    </label>}
-    <p className="panel-note">{target
-      ? `The files are copied into the launcher's library and enabled for ${target}${code.length && !allowCode ? ' once you allow its code' : ''}. Nothing is run now, and the original ${preview.source.kind} is not changed.`
-      : `The files are copied into the launcher's library. Nothing is run, and the original ${preview.source.kind} is not changed.`}</p>
     <div className="actions">
       <Button variant="outline" onClick={onCancel}>Cancel</Button>
-      <Button disabled={!importable || disabled} onClick={() => onInstall(preview.idEditable ? id : null, allowCode)}>{target ? 'Install' : 'Import to library'}</Button>
+      <Button disabled={!importable || disabled || (needsConsent && !allowCode)} onClick={() => onInstall(preview.idEditable ? id : null, allowCode)}>{target ? 'Install' : 'Import to library'}</Button>
     </div>
   </section>
 }

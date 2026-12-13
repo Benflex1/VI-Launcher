@@ -46,14 +46,12 @@ describe('Tauri IPC contract', () => {
     await api.launcherUpdateSettings(true, 'stable')
     await api.dismissLauncherUpdate('0.6.0', true)
     await api.openReleaseLink('https://github.com/Benflex1/VI-Launcher/releases/tag/v0.6.0')
-    await api.createDirectory('/home/p/Games')
     expect(invoke.mock.calls).toEqual([
       ['launcher_update_view'],
       ['launcher_update_check', { automatic: true }],
       ['launcher_update_settings', { autoCheck: true, channel: 'stable' }],
       ['launcher_update_dismiss', { version: '0.6.0', remindLater: true }],
       ['open_release_link', { url: 'https://github.com/Benflex1/VI-Launcher/releases/tag/v0.6.0' }],
-      ['create_directory', { path: '/home/p/Games' }],
     ])
   })
 
