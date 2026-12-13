@@ -166,6 +166,22 @@ pub const CATALOG: [Entry; 5] = [
     },
 ];
 
+/// True for a link the launcher may hand to the browser: an `https` URL with
+/// a host, no credentials and only printable ASCII. Runtime project and
+/// release pages are opened this way.
+pub fn is_web_link(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    url.len() <= 2048
+        && !host.is_empty()
+        && !host.contains('@')
+        && url.bytes().all(|byte| {
+            byte.is_ascii_graphic() && !matches!(byte, b'"' | b'\\' | b'`' | b'<' | b'>')
+        })
+}
+
 pub fn entry(id: &str) -> Result<&'static Entry, String> {
     CATALOG
         .iter()
@@ -1168,6 +1184,26 @@ mod tests {
                 "{} must not shadow a reviewed runtime",
                 entry.id
             );
+        }
+    }
+
+    #[test]
+    fn only_plain_https_links_reach_the_browser() {
+        assert!(is_web_link("https://github.com/larpcity/larp"));
+        assert!(is_web_link(
+            "https://github.com/larpcity/larp/releases/tag/v1.3.1"
+        ));
+        for bad in [
+            "http://github.com/x",
+            "file:///etc/passwd",
+            "https://",
+            "https://user@evil.example/",
+            "https://github.com/a b",
+            "https://github.com/\"x",
+            "javascript:alert(1)",
+            "--help",
+        ] {
+            assert!(!is_web_link(bad), "{bad}");
         }
     }
 

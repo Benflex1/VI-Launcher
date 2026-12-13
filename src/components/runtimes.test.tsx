@@ -135,6 +135,9 @@ describe('Runtime cards', () => {
     expect(open).toHaveBeenCalledWith('Graphics')
     await userEvent.click(within(card).getByRole('button', { name: /Open folder/ }))
     expect(folder).toHaveBeenCalledWith('larpcity')
+    const web = vi.spyOn(api, 'openWebLink').mockResolvedValue(undefined)
+    await userEvent.click(within(card).getByRole('link', { name: /Project page/ }))
+    expect(web).toHaveBeenCalledWith('https://github.com/larpcity/larp')
   })
 
   it('shows why a runtime cannot launch', () => {

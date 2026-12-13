@@ -367,6 +367,8 @@ export const api = {
   importRuntime: (folder: string, descriptor?: string, trusted?: boolean) =>
     invoke<string>('import_runtime', { folder, descriptor, trusted }),
   openRuntimeFolder: (id: string) => invoke<void>('open_runtime_folder', { id }),
+  /** Opens an https link in the desktop browser. */
+  openWebLink: (url: string) => invoke<void>('open_web_link', { url }),
   runtimeCatalog: () => invoke<CatalogRuntime[]>('runtime_catalog'),
   installProgress: () => invoke<InstallProgress | null>('runtime_install_progress'),
   /** Installs or updates a catalogue runtime to its project's newest release. */

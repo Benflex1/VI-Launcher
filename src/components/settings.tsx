@@ -66,19 +66,22 @@ export function SettingsPage({ setup, pending, run, refresh, open }: {
       <div className="section-title"><h2><FolderOpen size={18} /> Folders</h2></div>
       {problem && <Notice error>{problem}</Notice>}
       <div className="setting-list">
-        <Row title="Game" description={game || 'Not chosen yet'}>
+        <Row title="Game folder" description={game || 'Not chosen yet'}>
           <Button size="sm" variant="outline" disabled={pending} onClick={() => void changeGame()}><HardDrive size={14} /> Change…</Button>
         </Row>
-        {roots.length === 0 && <Row title="Runtime folders" description="None. Runtimes you installed or imported are still found." />}
-        {roots.map(root => <Row key={root} title="Runtime folder" description={root}>
-          <Button size="sm" variant="ghost" aria-label={`Remove ${root}`} disabled={pending}
-            onClick={() => void removeRoot(root)}><X size={14} /> Remove</Button>
-        </Row>)}
+        <Row title="Runtime folders" description="Extra places to look for runtimes. Runtimes next to your game, installed or imported are always found.">
+          <Button size="sm" variant="outline" aria-label="Add runtime folder" disabled={pending} onClick={() => void addRoot()}><FolderPlus size={14} /> Add…</Button>
+        </Row>
       </div>
-      <p className="panel-note">VI Launcher looks for runtimes in these folders and next to your game. Removing a folder here never deletes files.</p>
-      <div className="actions">
-        <Button size="sm" variant="outline" disabled={pending} onClick={() => void addRoot()}><FolderPlus size={14} /> Add runtime folder…</Button>
-      </div>
+      {roots.length > 0
+        ? <ul className="folder-list" aria-label="Runtime folders">
+          {roots.map(root => <li key={root}>
+            <FolderOpen size={15} aria-hidden /><span className="mono">{root}</span>
+            <Button size="sm" variant="ghost" aria-label={`Remove ${root}`} title="Stops looking here. No files are deleted." disabled={pending}
+              onClick={() => void removeRoot(root)}><X size={14} /> Remove</Button>
+          </li>)}
+        </ul>
+        : <p className="folder-empty">No extra runtime folders.</p>}
     </section>
 
     <details className="panel advanced">

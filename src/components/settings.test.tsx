@@ -43,6 +43,14 @@ describe('Settings folders', () => {
   })
 })
 
+describe('Runtime folders', () => {
+  it('says when there are none instead of bringing back a default', () => {
+    render(<SettingsPage setup={makeSetup({ runtimeRoots: [], gameDirectory: '/g' })} pending={false} run={run} refresh={vi.fn()} open={vi.fn()} />)
+    expect(screen.getByText('No extra runtime folders.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Remove/ })).not.toBeInTheDocument()
+  })
+})
+
 describe('Settings as the place for updates', () => {
   it('opens Updates and leaves the execution mode to host.json', async () => {
     const open = vi.fn()

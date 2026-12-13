@@ -59,6 +59,27 @@ pub(crate) fn import_runtime(
     Ok(id)
 }
 
+/// Opens a runtime's project or release page in the browser. Only plain
+/// `https` links are accepted; the browser, not the launcher, loads them.
+#[tauri::command]
+pub(crate) fn open_web_link(app: State<'_, App>, url: String) -> Result<()> {
+    if !runtime_install::is_web_link(&url) {
+        return Err("Only https links can be opened.".into());
+    }
+    let opener = engine(&app)?
+        .tools
+        .find("xdg-open")
+        .ok_or("No browser opener (xdg-open) was found. Open the link in your browser yourself.")?;
+    std::process::Command::new(opener)
+        .arg(&url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Could not open the browser: {error}"))
+}
+
 /// Opens a runtime's folder in the file manager.
 #[tauri::command]
 pub(crate) fn open_runtime_folder(app: State<'_, App>, id: String) -> Result<()> {

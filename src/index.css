@@ -1087,3 +1087,11 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 .runtime-details > summary::-webkit-details-marker { display: none; }
 .runtime-details[open] > summary svg { transform: rotate(180deg); }
 .runtime-details .facts { margin-bottom: 4px; }
+
+/* Inside a padded panel, rows line up with the panel title. */
+.padded .setting-list { padding-inline: 0; }
+.folder-list { display: grid; gap: 6px; margin: 0 0 4px; padding: 0; list-style: none; }
+.folder-list li { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: #ffffff06; }
+.folder-list li > svg { flex-shrink: 0; color: var(--color-muted); }
+.folder-list li > span { flex: 1; min-width: 0; color: #dccbe6; font-size: 12.5px; }
+.folder-empty { margin: 0 0 4px; color: var(--soft-text); font-size: 12.5px; }

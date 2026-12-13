@@ -2,7 +2,7 @@ import { Download, ExternalLink, RefreshCw, ShieldAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type CatalogRuntime, type InstallOutcome, type InstallProgress } from '@/lib/api'
 import { Button } from './ui/button'
-import { BusyButton, formatBytes, Notice } from './shared'
+import { BusyButton, formatBytes, Notice, WebLink } from './shared'
 
 /**
  * One-click installs of community runtimes. Each install takes the project's
@@ -65,9 +65,9 @@ export function InstallRuntimes({ disabled, onInstalled }: {
         <div>
           <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}</span>}</strong>
           <p>{runtime.summary}{runtime.note ? ` ${runtime.note}` : ''}</p>
-          <a className="catalog-link" href={runtime.url} target="_blank" rel="noreferrer">
+          <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
             {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
-          </a>
+          </WebLink>
           {installing === runtime.id && <InstallState progress={progress} />}
         </div>
         <span className="actions">
@@ -97,7 +97,7 @@ export function TrustWarning({ name, url, confirm, onConfirm, onCancel }: {
       <strong>Make sure {name} is safe before you use it</strong>
       <p>
         Nobody reviewed this runtime for you. It runs with your user's permissions and can read and change your files.
-        {url ? <> Look at <a href={url} target="_blank" rel="noreferrer">{url.replace('https://', '')}</a> and continue</> : ' Continue'} only
+        {url ? <> Look at <WebLink href={url}>{url.replace('https://', '')}</WebLink> and continue</> : ' Continue'} only
         if you trust where it comes from. Play will not ask again.
       </p>
       <div className="actions">

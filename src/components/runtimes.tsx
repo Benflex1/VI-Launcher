@@ -6,7 +6,7 @@ import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
 import { DetachedPanel } from './library'
 import { InstallRuntimes, TrustWarning } from './runtime-install'
-import { BusyButton, Header, Notice, PathField, Row, Select } from './shared'
+import { BusyButton, Header, Notice, PathField, Row, Select, WebLink } from './shared'
 
 /** The prefix of every descriptor a one-click install wrote. */
 const INSTALLED = 'Installed by VI Launcher from '
@@ -134,8 +134,8 @@ function RuntimeCard({ runtime, setup, selected, locked, select, revoke, install
       {selected && <button type="button" onClick={() => open('Graphics')}><SlidersHorizontal size={14} /> Graphics</button>}
       {selected && <button type="button" onClick={() => open('Saves')}><HardDrive size={14} /> Saves</button>}
       {runtime.family !== 'Mock' && <button type="button" onClick={() => void openFolder()}><FolderOpen size={14} /> Open folder</button>}
-      {runtime.upstream && <a href={runtime.upstream} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Project page</a>}
-      {origin.link && <a href={origin.link.href} target="_blank" rel="noreferrer"><ExternalLink size={14} /> {origin.link.label}</a>}
+      {runtime.upstream && <WebLink href={runtime.upstream} onError={setProblem}><ExternalLink size={14} /> Project page</WebLink>}
+      {origin.link && <WebLink href={origin.link.href} onError={setProblem}><ExternalLink size={14} /> {origin.link.label}</WebLink>}
     </nav>
 
     {installations.length > 1 && <Row title="Installation" description="Several copies of this runtime were found. Play uses the one chosen here.">
