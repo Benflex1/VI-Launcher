@@ -14,7 +14,6 @@ function runtimesPage(overrides: {
   select?: (id: string) => void
   importRuntime?: (folder: string, descriptor?: string) => void
   open?: (page: 'Graphics' | 'Saves') => void
-  revoke?: (id: string) => void
   onInstalled?: (outcome: import('@/lib/api').InstallOutcome, fresh: boolean) => Promise<void>
   catalog?: CatalogRuntime[]
 } = {}) {
@@ -25,7 +24,6 @@ function runtimesPage(overrides: {
     active={false}
     select={overrides.select ?? vi.fn()}
     refresh={vi.fn()}
-    revoke={overrides.revoke ?? vi.fn()}
     installation={vi.fn()}
     importRuntime={overrides.importRuntime ?? vi.fn()}
     onInstalled={overrides.onInstalled ?? vi.fn().mockResolvedValue(undefined)}
@@ -102,17 +100,16 @@ describe('Runtime installs', () => {
 })
 
 describe('Runtime cards', () => {
-  it('asks nothing for a trusted build and lets the trust be withdrawn from its details', async () => {
-    const revoke = vi.fn()
-    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, accepted: true }] }), revoke }))
+  it('asks nothing for a trusted build and has no trust to manage', () => {
+    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, accepted: true }] }) }))
     expect(screen.getByText(/Ready · you trusted this build/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Accept/ })).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: /Stop trusting this build/ }))
-    expect(revoke).toHaveBeenCalledWith(runtime.id)
+    expect(screen.queryByRole('button', { name: /Accept|trust/i })).toBeNull()
   })
 
   it('leaves a changed executable to Play instead of offering an accept button', () => {
-    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, needsAcceptance: true, launchIssue: 'Changed' }] }) }))
+    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'Changed' }] }) }))
+    expect(screen.getByText(/Its files changed since you trusted it/)).toBeInTheDocument()
+    expect(screen.queryByText('Changed')).toBeNull()
     expect(screen.getByText(/Play asks once before it runs/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Accept/ })).toBeNull()
   })
@@ -161,7 +158,7 @@ describe('Missing installations', () => {
       detached: [{ installationId: 'cnf-v130-import.00000000000000dd', runtimeId: 'cnf-v130-import', root: '/srv/games/alt', backups: 0, accepted: false }],
     })
     render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
-      refresh={refresh} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
+      refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
 
     await userEvent.click(screen.getByRole('button', { name: 'Forget' }))
     expect(screen.getByText(/Backups and files are kept/)).toBeInTheDocument()
@@ -183,7 +180,7 @@ describe('Missing installations', () => {
       detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 2, accepted: true }],
     })
     render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
-      refresh={refresh} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
+      refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
 
     expect(screen.getByText('Missing installations')).toBeInTheDocument()
     expect(screen.getByText(/2 backups · trusted/)).toBeInTheDocument()
@@ -207,7 +204,7 @@ describe('Missing installations', () => {
     })
     const after = makeSetup({ installations, detached: [] })
     const page = (setup: typeof before, refresh: () => void) => <RuntimesPage setup={setup} pending={false} active={false}
-      select={vi.fn()} refresh={refresh} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />
+      select={vi.fn()} refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />
     const view = render(page(before, () => view.rerender(page(after, vi.fn()))))
 
     await userEvent.selectOptions(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')

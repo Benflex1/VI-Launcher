@@ -166,10 +166,11 @@ export function App() {
     await (session === 'modded' ? api.launch(kind, session) : api.launch(kind))
     setStatus(await api.status(page === 'Diagnostics'))
   })
-  // The one-time confirmation of a build that differs from the reviewed one.
+  // The one-time confirmation of a build that differs from the reviewed one,
+  // or of an imported runtime whose files changed since it was trusted.
   const acceptAndPlay = (session: SessionKind) => void run(async () => {
     if (!runtime?.hash) return
-    await api.accept(runtime.id, runtime.hash)
+    await api.accept(runtime.id, runtime.hash, runtime.wrapperChanged)
     await refreshSetup()
     await (session === 'modded' ? api.launch('Play', session) : api.launch('Play'))
     setStatus(await api.status(page === 'Diagnostics'))
@@ -256,7 +257,6 @@ export function App() {
         {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={saveGraphics} pending={pending} />}
         {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)} select={chooseRuntime}
           refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
-          revoke={id => void run(async () => { await api.revokeAcceptance(id); await refreshSetup() }, 'No longer trusted. Play asks before it runs this build.')}
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
           importRuntime={(folder, descriptor, trusted) => void run(async () => {
             const id = await api.importRuntime(folder, descriptor, trusted)

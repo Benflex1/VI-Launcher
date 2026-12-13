@@ -113,6 +113,19 @@ describe('Application shell', () => {
     expect(stop).toHaveBeenCalledOnce()
   })
 
+  it('trusts a changed runtime\'s executable and wrapper with Accept & Play, then plays', async () => {
+    prepare()
+    const changed = { ...runtime, trust: 'user' as const, hash: 'f'.repeat(64), hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'The executable hash differs from the reviewed build.' }
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup({ runtimes: [changed] }))
+    const accept = vi.spyOn(api, 'accept').mockResolvedValue(undefined)
+    const launch = vi.spyOn(api, 'launch').mockResolvedValue(undefined)
+    render(<App />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept & Play' }))
+    await waitFor(() => expect(launch).toHaveBeenCalledWith('Play'))
+    expect(accept).toHaveBeenCalledWith(runtime.id, 'f'.repeat(64), true)
+  })
+
   it('offers to open the page that fixes a failed launch', async () => {
     prepare()
     vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())

@@ -31,15 +31,6 @@ pub(crate) fn accept_runtime(
     engine(&app)?.accept_runtime(&id, &digest, wrapper.unwrap_or(false))
 }
 
-/// Withdraws the executable and wrapper acceptance of a runtime's active
-/// installation. Its next launch asks again.
-#[tauri::command]
-pub(crate) fn revoke_runtime_acceptance(app: State<'_, App>, id: String) -> Result<()> {
-    let mut state = engine(&app)?;
-    let runtime = state.adapter(&id)?.clone();
-    state.registry.revoke(&runtime)
-}
-
 /// Imports a runtime folder. `trusted` says the user confirmed the safety
 /// warning for it, so Play starts it without asking again.
 #[tauri::command]

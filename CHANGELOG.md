@@ -23,7 +23,6 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
   restored into their mod profile (#11).
 - A failed action offers a button to the page that fixes it (Mods, Manage
   runtimes or Settings).
-- An accepted executable can be withdrawn in the runtime details (#12).
 - One-click runtime installs on the Runtimes page and in first run: VODKA,
   LarpCity, larp-amd, MiniXS and VIctory-xmem (through its Xmemlauncher), always
   the newest release. The launcher asks you to make sure a project is safe
@@ -48,9 +47,10 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
   verification and rollback are no longer user operations; Play rebuilds the
   deployment when the profile changed or verification fails.
 - Trust is given once: the safety warning of an install or import, or, for
-  a build whose executable differs from the reviewed one or changed after it
-  was trusted, **Accept & Play** on Play. The card's *Accept this build*
-  button is gone.
+  a build whose executable differs from the reviewed one, or an imported
+  runtime whose executable or wrapper changed after it was trusted,
+  **Accept & Play** on Play. There is no separate trust to manage: the
+  card's *Accept this build* and *Stop trusting* buttons are gone.
 - Graphics changes are saved immediately.
 - Preferences, the active installation per runtime and the installation
   records live in one `state.json`, replaced atomically on every change.

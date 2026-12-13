@@ -91,14 +91,17 @@ describe('Play page session states', () => {
     expect(onAcceptAndPlay).toHaveBeenCalledWith('vanilla')
   })
 
-  it('does not confirm a changed wrapper from Play', async () => {
+  it('asks again on Play when a trusted runtime\'s files changed', async () => {
     vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const onAcceptAndPlay = vi.fn()
     render(playPage({
       runtime: { ...runtime, trust: 'user', hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'The executable hash differs from the reviewed build.' },
+      onAcceptAndPlay,
     }))
 
-    expect(screen.queryByRole('button', { name: 'Accept & Play' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
+    expect(screen.getByText(/changed since you trusted it/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Accept & Play' }))
+    expect(onAcceptAndPlay).toHaveBeenCalledWith('vanilla')
   })
 
   it('disables Play when a required capability is missing', async () => {

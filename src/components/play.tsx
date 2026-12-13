@@ -46,9 +46,9 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
   const preflight = usePreflight(runtime?.id, Boolean(active))
   const [logOpen, setLogOpen] = useState(false)
   const blocking = preflight?.checks.find(check => check.state === 'Fail')
-  // A build that differs from the reviewed one is confirmed once, on Play. A
-  // changed wrapper is reviewed in the runtime details instead.
-  const confirm = Boolean(runtime?.needsAcceptance && !runtime.wrapperChanged)
+  // A build that differs from the reviewed one, or a user runtime whose files
+  // changed since it was trusted, is confirmed once, on Play.
+  const confirm = Boolean(runtime?.needsAcceptance || runtime?.wrapperChanged)
   const issue = (confirm ? null : runtime?.launchIssue) || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
   const mods = useMods(setup, runtime)
@@ -98,8 +98,11 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     </section>
     {issue && <Notice error>{issue}</Notice>}
     {confirm && !issue && runtime?.hash && <Notice>
-      This {runtime.name} executable is not the reviewed build. Accept &amp; Play trusts this exact file
-      (SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) for this installation and remembers it. You can withdraw it in the runtime details.
+      {runtime.trust === 'official'
+        ? <>This {runtime.name} executable is not the reviewed build. Accept &amp; Play trusts this exact file
+          (SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) for this installation and remembers it.</>
+        : <>{runtime.name} changed since you trusted it. Make sure it is safe: Accept &amp; Play trusts its files as
+          they are now (executable SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) and remembers it.</>}
     </Notice>}
     {fallbackNotice(setup, runtime?.id) && <Notice>{fallbackNotice(setup, runtime?.id)}</Notice>}
     {active?.explanation && <Notice error>{active.explanation}</Notice>}

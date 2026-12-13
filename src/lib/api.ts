@@ -341,7 +341,6 @@ export const api = {
   select: (id: string) => invoke<void>('select_runtime', { id }),
   /** Accepts the executable with `digest` as shown; `wrapper` also accepts a changed wrapper of a user runtime. */
   accept: (id: string, digest: string, wrapper = false) => invoke<void>('accept_runtime', { id, digest, wrapper }),
-  revokeAcceptance: (id: string) => invoke<void>('revoke_runtime_acceptance', { id }),
   completeSetup: () => invoke<void>('complete_setup'),
   firstRun: (folder: string) => invoke<FirstRun>('first_run', { folder }),
   saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null) =>

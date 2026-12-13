@@ -7,7 +7,7 @@
   **Runtimes → Use a runtime you already have**.
 - A built-in runtime is only offered when its expected layout and integrity pins
   match. A modified or newer build can still be imported as a user runtime, but
-  the launcher treats it as unverified until you accept its wrapper digest.
+  Play asks once (**Accept & Play**) before it runs a build it has not trusted.
 - Check that the folder is readable by your user. Do not move or edit a runtime
   while the launcher is scanning.
 

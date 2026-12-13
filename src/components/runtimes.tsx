@@ -1,4 +1,4 @@
-import { Box, Check, ChevronDown, ExternalLink, FolderOpen, HardDrive, RefreshCw, ShieldAlert, ShieldCheck, SlidersHorizontal, TriangleAlert } from 'lucide-react'
+import { Box, Check, ChevronDown, ExternalLink, FolderOpen, HardDrive, RefreshCw, ShieldCheck, SlidersHorizontal, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { api, type InstallOutcome, type Runtime, type Setup } from '@/lib/api'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
@@ -11,10 +11,10 @@ import { BusyButton, Header, Notice, PathField, Row, Select, WebLink } from './s
 /** The prefix of every descriptor a one-click install wrote. */
 const INSTALLED = 'Installed by VI Launcher from '
 
-export function RuntimesPage({ setup, pending, active, select, refresh, revoke, installation, importRuntime, onInstalled, open }: {
+export function RuntimesPage({ setup, pending, active, select, refresh, installation, importRuntime, onInstalled, open }: {
   setup: Setup; pending: boolean; active: boolean
   select: (id: string) => void; refresh: () => void
-  revoke: (id: string) => void; installation: (id: string, root: string) => void
+  installation: (id: string, root: string) => void
   importRuntime: (folder: string, descriptor?: string, trusted?: boolean) => void
   onInstalled: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
   open: (page: 'Graphics' | 'Saves') => void
@@ -38,7 +38,7 @@ export function RuntimesPage({ setup, pending, active, select, refresh, revoke, 
     {setup.runtimes.length > 0 && <div className="runtime-list">
       {setup.runtimes.map(runtime => <RuntimeCard key={`${runtime.id}:${runtime.root}`} runtime={runtime} setup={setup}
         selected={setup.prefs.selected === runtime.id} locked={locked}
-        select={select} revoke={revoke} installation={installation} open={open} />)}
+        select={select} installation={installation} open={open} />)}
     </div>}
 
     {!setup.mock && <InstallRuntimes disabled={locked} onInstalled={onInstalled} />}
@@ -90,16 +90,18 @@ function source(runtime: Runtime): { text: string; link?: { href: string; label:
 
 /** One line that says whether Play can start the runtime. */
 function readiness(runtime: Runtime): { tone: 'good' | 'warn'; text: string } | null {
-  if (runtime.launchIssue && !runtime.needsAcceptance) return null
-  if (runtime.needsAcceptance) return { tone: 'warn', text: 'Its executable changed since you trusted it. Play asks once before it runs.' }
+  if (runtime.needsAcceptance || runtime.wrapperChanged) return { tone: 'warn', text: runtime.trust === 'official'
+    ? 'Its executable is not the reviewed build. Play asks once before it runs.'
+    : 'Its files changed since you trusted it. Play asks once before it runs.' }
+  if (runtime.launchIssue) return null
   if (runtime.trust === 'official') return { tone: 'good', text: 'Ready · matches the reviewed build' }
   if (runtime.family === 'Mock') return { tone: 'good', text: 'Ready · synthetic runtime' }
   return { tone: 'good', text: 'Ready · you trusted this build' }
 }
 
-function RuntimeCard({ runtime, setup, selected, locked, select, revoke, installation, open }: {
+function RuntimeCard({ runtime, setup, selected, locked, select, installation, open }: {
   runtime: Runtime; setup: Setup; selected: boolean; locked: boolean
-  select: (id: string) => void; revoke: (id: string) => void; installation: (id: string, root: string) => void
+  select: (id: string) => void; installation: (id: string, root: string) => void
   open: (page: 'Graphics' | 'Saves') => void
 }) {
   const [problem, setProblem] = useState('')
@@ -122,7 +124,7 @@ function RuntimeCard({ runtime, setup, selected, locked, select, revoke, install
         : <Button size="sm" variant="outline" disabled={locked} onClick={() => select(runtime.id)}>Use this runtime</Button>}
     </header>
 
-    {runtime.launchIssue && !runtime.needsAcceptance && <Notice error>{runtime.launchIssue}</Notice>}
+    {runtime.launchIssue && !runtime.needsAcceptance && !runtime.wrapperChanged && <Notice error>{runtime.launchIssue}</Notice>}
     {ready && <p className={`runtime-ready ${ready.tone}`}>
       {ready.tone === 'good' ? <ShieldCheck size={15} /> : <TriangleAlert size={15} />} {ready.text}
       {mods && <span className={`runtime-mods ${mods.tone}`} title={mods.detail}>{mods.id === 'mods' ? 'Mods supported' : 'No mods'}</span>}
@@ -157,9 +159,6 @@ function RuntimeCard({ runtime, setup, selected, locked, select, revoke, install
         {runtime.trust === 'official' && runtime.expectedHash && runtime.expectedHash !== runtime.hash &&
           <div className="fact-full"><dt>Reviewed SHA-256</dt><dd className="mono">{runtime.expectedHash}</dd></div>}
       </dl>
-      {runtime.accepted && <div className="actions">
-        <Button size="sm" variant="ghost" disabled={locked} onClick={() => revoke(runtime.id)}><ShieldAlert /> Stop trusting this build</Button>
-      </div>}
     </details>
   </article>
 }

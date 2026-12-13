@@ -775,11 +775,13 @@ impl Adapter {
         if acceptance.allow_wrapper_change && acceptance.wrapper_digest == Some(actual.as_str()) {
             return Ok(bytes);
         }
-        Err(
-            "The launch wrapper changed since it was reviewed. Restore the reviewed file, \
-             or open Runtime details and accept the current wrapper for this installation."
-                .to_owned(),
-        )
+        Err(if acceptance.allow_wrapper_change {
+            "The launch wrapper changed since you trusted this runtime. Press Accept & Play \
+             if you trust it as it is now."
+        } else {
+            "The launch wrapper changed since it was reviewed. Restore the reviewed file."
+        }
+        .to_owned())
     }
 
     /// The launch wrapper's bytes, as they would run, and their digest.
