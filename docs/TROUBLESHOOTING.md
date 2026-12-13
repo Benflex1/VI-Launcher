@@ -163,6 +163,10 @@ folder field.
 - The first Play runs the runtime's one-time setup (for VODKA and LarpCity the
   Microsoft shader compiler, for MiniXS the D3D12 Agility SDK). It needs the
   network; a failed step is retried on the next Play.
+- LarpCity starts in a window: choose borderless in its settings menu (F10)
+  or press Alt+Enter; the game remembers the choice. Settings the menu marks
+  as fixed by the environment (upscaler, upscaler mode, frame rate) are on the
+  Graphics page.
 - **Shader cache: Not built yet** means the runtime has not compiled shaders
   in its cache folder yet. The first start of a new or updated runtime is slow
   while it builds them.

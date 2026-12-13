@@ -733,6 +733,53 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
         "advanced": false
     });
     let xmem = entry.launch == Launch::Xmemlauncher;
+    // LarpCity's run.sh sets these through the environment, which locks them
+    // in the game's own settings menu (F10): the launcher offers them instead.
+    let larpcity = entry.launch == Launch::LarpLinux;
+    let mut options = if xmem { vec![] } else { vec![console] };
+    let mut groups = json!([]);
+    if larpcity {
+        options.extend([
+            json!({
+                "id": "upscaler",
+                "label": "Upscaler",
+                "description": "What upscales the picture. Automatic uses FSR on AMD cards and DLSS on NVIDIA cards that have it.",
+                "env": "RUNTIME_UPSCALER",
+                "default": "auto",
+                "values": { "auto": "Automatic", "fsr": "AMD FSR", "dlss": "NVIDIA DLSS", "off": "The game's own" },
+                "advanced": false
+            }),
+            json!({
+                "id": "upscaler-mode",
+                "label": "Upscaler mode",
+                "description": "Render size while FSR or DLSS upscales. Lower sizes are faster and less sharp.",
+                "env": "RUNTIME_UPSCALER_MODE",
+                "default": "balanced",
+                "values": {
+                    "native": "Native (anti-aliasing only)",
+                    "ultra-quality": "Ultra quality",
+                    "quality": "Quality",
+                    "balanced": "Balanced",
+                    "performance": "Performance",
+                    "ultra-performance": "Ultra performance"
+                },
+                "advanced": false
+            }),
+            json!({
+                "id": "fps",
+                "label": "Frame rate",
+                "description": "Frames a second the game aims for. The game's own is 30.",
+                "env": "RUNTIME_FRAME_RATE",
+                "default": "60",
+                "values": { "30": "30 FPS", "40": "40 FPS", "60": "60 FPS", "120": "120 FPS", "240": "240 FPS" },
+                "advanced": false
+            }),
+        ]);
+        groups = json!([
+            { "id": "display", "label": "Display", "options": ["fps"] },
+            { "id": "rendering", "label": "Rendering", "options": ["upscaler", "upscaler-mode", "console"] }
+        ]);
+    }
     json!({
         "version": 2,
         "id": entry.id,
@@ -763,7 +810,8 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
             "frameGeneration": "Runtime default"
         }],
         "presets": { "Recommended": "default" },
-        "options": if xmem { json!([]) } else { json!([console]) },
+        "options": options,
+        "optionGroups": groups,
         "marker": null,
         "rayTracing": null,
         "shaderSet": null,
@@ -843,6 +891,17 @@ exe="$(game_exe "${2:-}")"
 export LARP_LINUX_CONFIG="$state/linux.env"
 export LARP_LINUX_DATA="$state"
 export LARP_LINUX_CACHE="$state/cache"
+# The choices on the Graphics page. run.sh fills in the rest.
+case "${RUNTIME_UPSCALER:-auto}" in
+    fsr | dlss | off) export LARP_UPSCALER="$RUNTIME_UPSCALER" ;;
+esac
+case "${RUNTIME_UPSCALER_MODE:-}" in
+    native | ultra-quality | quality | balanced | performance | ultra-performance)
+        export LARP_UPSCALER_SCALE="${RUNTIME_UPSCALER_MODE//-/ }" ;;
+esac
+case "${RUNTIME_FRAME_RATE:-}" in
+    30 | 40 | 60 | 120 | 240) export LARP_FRAME_RATE="$RUNTIME_FRAME_RATE" ;;
+esac
 use_proton
 need_umu
 # setup.sh installs Microsoft's shader compiler with winetricks. Run winetricks
@@ -1202,6 +1261,94 @@ mod tests {
                 "{} must not shadow a reviewed runtime",
                 entry.id
             );
+        }
+    }
+
+    /// LarpCity's run.sh puts its own upscaler and frame rate in the
+    /// environment, which locks them in the game's menu; the Graphics page
+    /// choices reach it as LarpCity's variables, and unknown values do not.
+    #[test]
+    fn larpcity_graphics_options_become_its_variables() {
+        use std::os::unix::fs::PermissionsExt;
+        let larpcity = entry("larpcity").unwrap();
+        let release = sample("larp-v1.0.0-linux-linux-FULL.zip", b"zip");
+        let options = descriptor(larpcity, &release)["options"].clone();
+        let ids: Vec<&str> = options
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["console", "upscaler", "upscaler-mode", "fps"]);
+        let cases = [
+            (
+                [
+                    ("RUNTIME_UPSCALER", "off"),
+                    ("RUNTIME_UPSCALER_MODE", "ultra-performance"),
+                    ("RUNTIME_FRAME_RATE", "120"),
+                ],
+                "off|ultra performance|120",
+            ),
+            (
+                [
+                    ("RUNTIME_UPSCALER", "auto"),
+                    ("RUNTIME_UPSCALER_MODE", "balanced"),
+                    ("RUNTIME_FRAME_RATE", "60"),
+                ],
+                "unset|balanced|60",
+            ),
+            (
+                [
+                    ("RUNTIME_UPSCALER", "x;y"),
+                    ("RUNTIME_UPSCALER_MODE", "huge"),
+                    ("RUNTIME_FRAME_RATE", "999"),
+                ],
+                "unset|unset|unset",
+            ),
+        ];
+        for (env, expected) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("larpcity");
+            let log = dir.path().join("env");
+            for script in ["app/linux/setup.sh", "app/linux/run.sh"] {
+                let path = root.join(script);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(
+                    &path,
+                    format!(
+                        "echo \"${{LARP_UPSCALER-unset}}|${{LARP_UPSCALER_SCALE-unset}}|${{LARP_FRAME_RATE-unset}}\" >{}\n",
+                        log.display()
+                    ),
+                )
+                .unwrap();
+            }
+            fs::write(root.join(WRAPPER), wrapper_script(larpcity, &release)).unwrap();
+            fs::create_dir_all(root.join("state")).unwrap();
+            fs::write(root.join("state/.setup-done"), b"").unwrap();
+            let game = dir.path().join("game");
+            fs::create_dir_all(&game).unwrap();
+            fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
+            let bin = dir.path().join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
+            fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755)).unwrap();
+            let output = std::process::Command::new("bash")
+                .arg(root.join(WRAPPER))
+                .arg("play")
+                .arg(&game)
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("HOME", dir.path())
+                .env("VI_INSTALLATION_ROOT", &root)
+                .envs(env)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
         }
     }
 

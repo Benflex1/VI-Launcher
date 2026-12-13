@@ -35,6 +35,9 @@ export function GraphicsPage({ runtime, running, draft, change, pending }: {
           modeFields.every(([other]) => other === key || candidate[other] === mode[other]))
         const choices = [...new Set(compatible.map(candidate => candidate[key]))]
         const display = (value: string) => key === 'output' ? value.replace('x', ' × ') : value
+        // An installed runtime's single mode leaves these to the runtime; its
+        // own options, if any, are listed below instead.
+        if (choices.length === 1 && choices[0] === 'Runtime default') return null
         return <Row key={key} title={title} description={description}>
           {choices.length > 1 ? <Select aria-label={title} value={mode[key]} disabled={pending} onChange={event => {
             const next = compatible.find(candidate => candidate[key] === event.target.value)

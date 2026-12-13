@@ -161,6 +161,13 @@ rewrites `vi-launch.sh` and `vi-runtime.json` even when the newest release
 is already installed, so wrapper fixes in a newer launcher reach the install
 without a download.
 
+LarpCity's `run.sh` sets the upscaler, its mode and the frame rate through
+the environment, which locks them in the game's settings menu (F10). Its
+descriptor offers them on the Graphics page (Upscaler, Upscaler mode, Frame
+rate), and the wrapper passes the choice as `LARP_UPSCALER`,
+`LARP_UPSCALER_SCALE` and `LARP_FRAME_RATE`. Automatic leaves the upscaler to
+`run.sh`.
+
 LarpCity's `setup.sh` installs Microsoft's shader compiler with winetricks.
 The wrapper puts a `winetricks` shim from `state/bin` first on `PATH` for
 that step; it runs `umu-run winetricks`, so Proton's Wine sets up the Proton
