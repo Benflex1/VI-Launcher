@@ -42,12 +42,6 @@ pub struct GameDirArg {
 /// against its pinned wrapper bytes. Such a runtime never launches.
 pub const UNVERIFIED_LAUNCH_ROOT: &str = "VI Launcher could not verify which installation this runtime's reviewed launch wrapper starts, so it will not launch it. Use another reviewed runtime.";
 
-/// Retired descriptor files whose pinned launch wrappers were not available
-/// for the launch-root review (docs/LAUNCH-ROOT-REVIEW.md). They declare no
-/// launch root, so they would fail closed if they were ever registered.
-#[cfg(test)]
-const UNVERIFIED_LAUNCH_WRAPPERS: [&str; 2] = ["cnf-481", "cnf-v116"];
-
 /// Which installation a runtime's launch wrapper starts. It is part of the
 /// descriptor, so for a reviewed runtime it is reviewed together with the
 /// pinned wrapper digest: the declaration states what those exact bytes do.
@@ -281,61 +275,6 @@ pub struct TaskSpec {
     pub hash: String,
     pub args: Vec<String>,
     pub review: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Discovered {
-    pub name: String,
-    pub kind: &'static str,
-    pub path: String,
-}
-
-/// Developer-only inventory of historical CNF evaluation checkouts. The paths
-/// describe the original research machine and are never required for a user
-/// installation; the GUI exposes this list only in development mode.
-pub fn dev_discover_forks(games: &Path) -> Vec<Discovered> {
-    let folders = [
-        ("cnf-eval/src", "larp-", "Source checkout"),
-        ("cnf-eval/runtime", "app-cnf-v", "Staged runtime"),
-    ];
-    let mut result = vec![];
-    for (relative, prefix, kind) in folders {
-        let Ok(dir) = crate::storage::checked_dir(games, Path::new(relative)) else {
-            continue;
-        };
-        let Ok(entries) = fs::read_dir(dir) else {
-            continue;
-        };
-        for entry in entries.flatten().take(100) {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.starts_with(prefix)
-                || !crate::storage::id(&name)
-                || !entry.file_type().is_ok_and(|kind| kind.is_dir())
-                || matches!(
-                    name.as_str(),
-                    "larp-v116-fix"
-                        | "app-cnf-v116"
-                        | "app-cnf-v117-amd"
-                        | "larp-v118-stream"
-                        | "app-cnf-v118-stream"
-                        | "larp-v123"
-                        | "app-cnf-v123"
-                        | "larp-v124"
-                        | "app-cnf-v124"
-                )
-            {
-                continue;
-            }
-            result.push(Discovered {
-                path: format!("{relative}/{name}"),
-                name,
-                kind,
-            });
-        }
-    }
-    result.sort_by(|a, b| a.path.cmp(&b.path));
-    result
 }
 
 #[derive(Clone, Deserialize)]
@@ -1051,12 +990,15 @@ mod tests {
         for entry in fs::read_dir(dir).unwrap() {
             let adapter: Adapter =
                 serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
-            let expected = (!UNVERIFIED_LAUNCH_WRAPPERS.contains(&adapter.id.as_str()))
-                .then(|| LaunchRoot::Home("Games".into()));
-            assert_eq!(adapter.launch_root, expected, "{}", adapter.id);
+            assert_eq!(
+                adapter.launch_root,
+                Some(LaunchRoot::Home("Games".into())),
+                "{}",
+                adapter.id
+            );
             seen += 1;
         }
-        assert_eq!(seen, 10);
+        assert_eq!(seen, roster(false).len());
     }
 
     /// The launcher checks `requiredFiles` below the configured game

@@ -44,16 +44,6 @@ describe('Runtime import and selection', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Select build' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
   })
-
-  it('hides discovered developer forks unless development tools are enabled', () => {
-    const discovered = [{ name: 'larp-amd', kind: 'Source checkout', path: 'cnf-eval/src/larp-amd' }]
-    const { rerender } = render(runtimesPage({ setup: makeSetup({ discovered }) }))
-    expect(screen.queryByText('Discovered forks')).not.toBeInTheDocument()
-
-    rerender(runtimesPage({ setup: makeSetup({ discovered, devTools: true }) }))
-    expect(screen.getByText('Discovered forks')).toBeInTheDocument()
-    expect(screen.getByText('larp-amd')).toBeInTheDocument()
-  })
 })
 
 describe('Integrity acceptance', () => {

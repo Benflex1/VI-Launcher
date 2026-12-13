@@ -1,9 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
 
-/** `candidate`: an unverified contract enabled only for internal acceptance
- * testing. Never presented as verified or trusted. */
-export type ModVerification = 'verified' | 'candidate'
-
 export type Preset = 'Recommended' | 'Quality' | 'Balanced' | 'Performance' | 'Custom'
 export type Kind = 'Play' | 'DiagnosticPlay' | 'Record' | 'Capture' | 'Benchmark' | 'PrepareShaders'
 export type Settings = { preset: Preset; mode: string; options: Record<string, string> }
@@ -57,7 +53,7 @@ export type RuntimeContract = {
     launch: { play: boolean; diagnosticTiming: boolean; record: boolean; capture: boolean; benchmark: boolean; shaderPreparation: boolean }
     telemetry: boolean
     saves: { profile: string; savePath: string; sharedRisk: boolean }
-    mods: { state: 'undeclared' } | { state: 'unavailable'; why: string; reason: string } | { state: 'available'; contract: unknown; verification: ModVerification }
+    mods: { state: 'undeclared' } | { state: 'unavailable'; why: string; reason: string } | { state: 'available'; contract: unknown }
   }
   paths: { protected: string[]; state: string[]; conflicts: [string, string][] }
 }
@@ -117,7 +113,6 @@ export type Setup = {
   detached: DetachedInstallation[]
   /** Runtimes whose selected installation was not found, and the one used instead. */
   missingActive: MissingActive[]
-  discovered: { name: string; kind: string; path: string }[]
   health: Capability[]
   gpuName: string | null
   runtimeRoot: string

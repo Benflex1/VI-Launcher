@@ -22,14 +22,6 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
       <Button variant="outline" disabled={pending || active || !setup.prefs.previous} onClick={rollback}><RotateCcw /> Roll back selection</Button>
       <BusyButton variant="outline" busy={pending} onClick={refresh}><RefreshCw /> Rescan</BusyButton>
     </>} />
-    {setup.devTools && setup.discovered.length > 0 && <details className="panel advanced">
-      <summary>Discovered forks <span>{setup.discovered.length}</span></summary>
-      <div className="setting-list">
-        {setup.discovered.map(fork => <Row key={fork.path} title={fork.name} description={fork.path}>
-          <span className="row-value">{fork.kind} · Review required</span>
-        </Row>)}
-      </div>
-    </details>}
     <details className="panel advanced">
       <summary>Import a runtime folder</summary>
       <div className="setting-list">

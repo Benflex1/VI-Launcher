@@ -125,7 +125,6 @@ struct Setup<'a> {
     /// Installation records whose folder was not found. Kept, never deleted.
     detached: Vec<registry::DetachedView>,
     missing_active: Vec<registry::MissingActive>,
-    discovered: Vec<adapters::Discovered>,
     health: Vec<Capability>,
     gpu_name: Option<String>,
     recommendation: recommend::Recommendation,
@@ -1805,17 +1804,6 @@ impl Engine {
             installations: state.registry.installation_views(&state.adapters),
             detached: state.registry.detached(),
             missing_active: state.registry.missing_active(),
-            discovered: if state.dev {
-                let mut seen = std::collections::BTreeSet::new();
-                state
-                    .runtime_roots
-                    .iter()
-                    .flat_map(|root| adapters::dev_discover_forks(root))
-                    .filter(|item| seen.insert(item.path.clone()))
-                    .collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            },
             health: state.capabilities.items().to_vec(),
             gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
             recommendation: {
@@ -2186,9 +2174,6 @@ fn diagnostic_context(state: &Engine) -> serde_json::Value {
             "version": launcher_update::INSTALLED,
             "dataVersion": data_migration::DATA_VERSION,
             "execution": state.execution,
-            // An internal acceptance candidate is never verified; name it so a
-            // report from such a session cannot be mistaken for production.
-            "modCandidate": mod_contract::ModPolicy::current().candidate,
         },
         "host": {
             "os": os_field("PRETTY_NAME").or_else(|| os_field("NAME")),
@@ -3282,12 +3267,6 @@ fn main() -> Result<()> {
         _ => {}
     }
     let mock = std::env::var("VI_LAUNCHER_MOCK").as_deref() == Ok("1");
-    // Read once, from this process's own environment.
-    if let Some(candidate) = &mod_contract::ModPolicy::current().candidate {
-        eprintln!(
-            "VI Launcher: mod contract candidate {candidate} is enabled for internal acceptance testing; it is not verified"
-        );
-    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -3731,7 +3710,6 @@ mod tests {
         };
         state.mod_support = Some(ModSupport::Available {
             contract: Box::new(contract),
-            verification: Verification::Verified,
         });
 
         // Without a deployed profile there is nothing to authorize.
@@ -4305,7 +4283,6 @@ mod tests {
         for target in &mut targets {
             target.availability = mods::domain::Availability::Available {
                 contract: Box::new(contract.clone()),
-                verification: mod_contract::Verification::Verified,
             };
         }
         let folder = home.join("mod-source");
@@ -4360,7 +4337,6 @@ mod tests {
         );
         state.mod_support = Some(ModSupport::Available {
             contract: Box::new(contract),
-            verification: Verification::Verified,
         });
         // Deployed but not selected: still vanilla, so nothing to authorize.
         assert!(
@@ -5187,7 +5163,6 @@ mod tests {
         for target in &mut targets {
             target.availability = mods::domain::Availability::Available {
                 contract: Box::new(mod_contract::tests::synthetic(&reviewed)),
-                verification: mod_contract::Verification::Verified,
             };
         }
         let b_id = b.installation_id();

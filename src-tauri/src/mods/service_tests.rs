@@ -31,7 +31,6 @@ fn target(id: &str, supported: bool) -> Target {
         availability: if supported {
             Availability::Available {
                 contract: Box::new(crate::mod_contract::tests::synthetic(&adapter())),
-                verification: crate::mod_contract::Verification::Verified,
             }
         } else {
             crate::mods::domain::assess(&adapter(), &crate::mod_contract::ModSupport::Undeclared)

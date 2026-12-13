@@ -111,7 +111,7 @@ describe('Application shell', () => {
   it('adds the session only for a modded launch', async () => {
     prepare()
     const installationId = 'cnf-v117-amd.0123456789abcdef'
-    const supported = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {}, verification: 'verified' as const } } } }
+    const supported = { ...runtime, contract: { ...runtime.contract, capabilities: { ...runtime.contract.capabilities, mods: { state: 'available' as const, contract: {} } } } }
     vi.spyOn(api, 'setup').mockResolvedValue({
       ...makeSetup(), runtimes: [supported],
       installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', origin: 'external', source: 'reviewed', active: true }],

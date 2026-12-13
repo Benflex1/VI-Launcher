@@ -337,8 +337,8 @@ impl RuntimeContract {
                 mods: ModSupport::derive(
                     source,
                     runtime,
-                    crate::mod_contract::ModPolicy::current(),
-                    &crate::mod_contract::registered_contracts(),
+                    &crate::mod_contract::ModPolicy::production(),
+                    &crate::mod_contract::reviewed_contracts(),
                 ),
                 ..RuntimeCapabilities::of(runtime)
             },

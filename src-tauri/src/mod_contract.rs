@@ -1,20 +1,12 @@
 //! Typed, reviewed mod capability and the restricted launch contribution
-//! shared by runtime lifecycle and mod management (RUNTIME-MOD-CONTRACT §2,
-//! §8).
+//! (RUNTIME-MOD-CONTRACT §2, §8).
 //!
 //! A mod contract is compiled-in reviewed compatibility metadata, never a
-//! descriptor field: a user, imported or managed descriptor cannot declare
-//! one, and the managed-store location grants nothing. A contract is bound
-//! to one runtime release, its executable digest, its vanilla and modded
-//! wrapper digests and a contract revision. Mod support is available in
-//! production only when [`verified_contracts`] holds an exact record of a
-//! successful real-runtime acceptance for all of them; that list is empty.
-//!
-//! A reviewed *candidate* ([`candidate_contracts`]) is available only for
-//! controlled internal testing: a development version of the launcher, run
-//! with developer mode and an opt-in that names the exact contract revision
-//! (see [`ModPolicy::current`]). It is reported as a candidate, never as
-//! verified. Attestation of a build does not make a candidate verified.
+//! descriptor field: a user or imported descriptor cannot declare one. A
+//! contract is bound to one runtime release, its executable digest, its
+//! vanilla and modded wrapper digests and a contract revision. Mod support is
+//! available only when [`verified_contracts`] holds an exact record of a
+//! successful real-runtime acceptance for all of them.
 //!
 //! Launch never receives free-form environment, arguments or executables
 //! from mod management. It receives a [`ModLaunch`], which
@@ -420,20 +412,13 @@ pub fn verified_contracts() -> Vec<ContractVerification> {
     }]
 }
 
-/// What may enable mod support. Nothing a user configures can verify a
-/// contract; the only switch is the internal candidate opt-in described at
-/// [`ModPolicy::current`].
+/// What may enable mod support: exact acceptance records. Nothing a user
+/// configures can verify a contract.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ModPolicy {
     /// Exact acceptance records ([`verified_contracts`] in production).
     pub verified: Vec<ContractVerification>,
-    /// The one candidate contract (`<adapter>@<revision>`) this run opted
-    /// into for internal acceptance testing, if any.
-    pub candidate: Option<String>,
 }
-
-/// Names the candidate contract revision to test, e.g. `cnf-v124-amd@3`.
-pub const CANDIDATE_ENV: &str = "VI_LAUNCHER_MOD_CANDIDATE";
 
 impl ModPolicy {
     /// Test only: a policy holding acceptance records for `contracts`.
@@ -444,7 +429,6 @@ impl ModPolicy {
                 .iter()
                 .map(|c| ContractVerification::of(c, "test"))
                 .collect(),
-            candidate: None,
         }
     }
 
@@ -452,31 +436,6 @@ impl ModPolicy {
     pub fn production() -> Self {
         Self {
             verified: verified_contracts(),
-            candidate: None,
-        }
-    }
-
-    /// The policy of this process, read once. A candidate contract is
-    /// considered only when all of these hold: the launcher is a development
-    /// version (`-dev` in its version, so no release build can enable one),
-    /// developer mode is on (`VI_LAUNCHER_DEV=1`) and [`CANDIDATE_ENV`] names
-    /// the exact `<adapter>@<revision>` of a candidate contract.
-    pub fn current() -> &'static Self {
-        static POLICY: std::sync::OnceLock<ModPolicy> = std::sync::OnceLock::new();
-        POLICY.get_or_init(|| {
-            Self::from_environment(env!("CARGO_PKG_VERSION"), |name| std::env::var(name).ok())
-        })
-    }
-
-    pub(crate) fn from_environment(version: &str, read: impl Fn(&str) -> Option<String>) -> Self {
-        let development = version.contains("-dev");
-        let developer_mode = read("VI_LAUNCHER_DEV").is_some_and(|v| v == "1" || v == "true");
-        let candidate = read(CANDIDATE_ENV).filter(|value| {
-            development && developer_mode && candidate_contracts().iter().any(|c| c.key() == *value)
-        });
-        Self {
-            candidate,
-            ..Self::production()
         }
     }
 }
@@ -492,13 +451,6 @@ pub fn reviewed_contracts() -> Vec<ModContract> {
 /// S3 modded wrapper for CNF v1.2.4-amd. A test keeps the two in step.
 pub const CNF_V124_MODDED_WRAPPER_HASH: &str =
     "8fa6296ce2410b11a4e75f8026d533614da0e64e92db424393414322f7d6aa29";
-
-/// Reviewed candidate contracts, for internal acceptance testing only. They
-/// are never available in production (see [`ModPolicy::current`]). None:
-/// the last candidate, `cnf-v124-amd@3`, is now reviewed and verified.
-pub fn candidate_contracts() -> Vec<ModContract> {
-    Vec::new()
-}
 
 /// The reviewed contract for CNF v1.2.4-amd, revision 3.
 fn cnf_v124_contract() -> ModContract {
@@ -551,7 +503,7 @@ fn cnf_v124_contract() -> ModContract {
 
 /// Every runtime-local input `launch-cnf-v124-modded.sh` binds into the
 /// sandbox, except the executable (`binary_hash`). Taken from the reviewed
-/// installation with `qa/mod-acceptance/protected-inputs.py`. The shader
+/// reviewed installation. The shader
 /// tree equals the descriptor's `shaderSet` and the FidelityFX files equal
 /// the wrapper's own pins. Proton and the host's `/usr` are system trust
 /// dependencies, documented in docs/RUNTIME-MOD-CONTRACT.md.
@@ -605,25 +557,6 @@ fn cnf_v124_protected_inputs() -> Vec<ProtectedInput> {
     ]
 }
 
-/// Every contract the launcher knows: reviewed ones and candidates. Which of
-/// them is available is decided by [`ModSupport::derive`] under the policy.
-pub fn registered_contracts() -> Vec<ModContract> {
-    let mut contracts = reviewed_contracts();
-    contracts.extend(candidate_contracts());
-    contracts
-}
-
-/// Whether mod support rests on an acceptance record or is only an internal
-/// acceptance candidate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Verification {
-    /// An exact acceptance record exists for this contract revision.
-    Verified,
-    /// A reviewed candidate, enabled for internal acceptance testing only.
-    Candidate,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ModUnavailable {
@@ -666,10 +599,8 @@ pub enum ModSupport {
         why: ModUnavailable,
         reason: &'static str,
     },
-    Available {
-        contract: Box<ModContract>,
-        verification: Verification,
-    },
+    /// A reviewed contract with an exact acceptance record.
+    Available { contract: Box<ModContract> },
 }
 
 impl ModSupport {
@@ -708,16 +639,11 @@ impl ModSupport {
         if contract.validate(adapter).is_err() {
             return Self::unavailable(ModUnavailable::Invalid);
         }
-        let verification = if policy.verified.iter().any(|v| v.verifies(contract)) {
-            Verification::Verified
-        } else if policy.candidate.as_deref() == Some(contract.key().as_str()) {
-            Verification::Candidate
-        } else {
+        if !policy.verified.iter().any(|v| v.verifies(contract)) {
             return Self::unavailable(ModUnavailable::NotVerified);
-        };
+        }
         Self::Available {
             contract: Box::new(contract.clone()),
-            verification,
         }
     }
 }
@@ -1113,12 +1039,10 @@ pub(crate) mod tests {
     #[test]
     fn only_the_approved_contract_is_verified() {
         assert_eq!(verified_contracts(), vec![approved_record()]);
-        assert!(candidate_contracts().is_empty());
         let reviewed = reviewed_contracts();
         assert_eq!(reviewed.len(), 1);
         assert_eq!(reviewed[0].key(), "cnf-v124-amd@3");
         assert!(approved_record().verifies(&reviewed[0]));
-        assert_eq!(registered_contracts(), reviewed);
         // In production exactly cnf-v124-amd has mod support; every other
         // bundled runtime declares none.
         for adapter in roster(true) {
@@ -1126,14 +1050,13 @@ pub(crate) mod tests {
                 ContractSource::Reviewed,
                 &adapter,
                 &ModPolicy::production(),
-                &registered_contracts(),
+                &reviewed_contracts(),
             );
             if adapter.id == "cnf-v124-amd" {
                 assert_eq!(
                     support,
                     ModSupport::Available {
                         contract: Box::new(reviewed[0].clone()),
-                        verification: Verification::Verified,
                     }
                 );
             } else {
@@ -1243,7 +1166,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_candidate_wrapper_file_is_the_pinned_one() {
+    fn the_modded_wrapper_file_is_the_pinned_one() {
         use sha2::Digest;
         let bytes = include_bytes!("../wrappers/launch-cnf-v124-modded.sh");
         assert_eq!(
@@ -1253,7 +1176,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_candidate_wrapper_starts_no_host_helper() {
+    fn the_modded_wrapper_starts_no_host_helper() {
         let text = include_str!("../wrappers/launch-cnf-v124-modded.sh");
         let code: Vec<&str> = text
             .lines()
@@ -1291,8 +1214,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn candidate_contracts_match_their_reviewed_runtime() {
-        let contracts = registered_contracts();
+    fn reviewed_contracts_match_their_runtime() {
+        let contracts = reviewed_contracts();
         assert!(!contracts.is_empty());
         for contract in contracts {
             let adapter = roster(false)
@@ -1312,7 +1235,7 @@ pub(crate) mod tests {
     /// The pinned list agrees with the two pins the launcher already had: the
     /// descriptor's reviewed shader set and the wrapper's FidelityFX checks.
     #[test]
-    fn the_candidate_protects_every_runtime_input_its_wrapper_binds() {
+    fn the_contract_protects_every_runtime_input_its_wrapper_binds() {
         let adapter = adapter();
         let contract = reviewed_contracts().remove(0);
         let inputs = &contract.protected_inputs;
@@ -1427,44 +1350,6 @@ pub(crate) mod tests {
         std::os::unix::fs::symlink(base.join("real"), base.join("app")).unwrap();
         assert!(file.verify(base).is_err());
         assert!(tree.verify(base).is_err());
-    }
-
-    fn environment<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
-        move |name| {
-            vars.iter()
-                .find(|(key, _)| *key == name)
-                .map(|(_, value)| (*value).to_owned())
-        }
-    }
-
-    #[test]
-    fn the_environment_cannot_change_mod_support() {
-        let adapter = adapter();
-        let contracts = registered_contracts();
-        let verified = ModSupport::Available {
-            contract: Box::new(reviewed_contracts().remove(0)),
-            verification: Verification::Verified,
-        };
-        // No candidate is registered any more, so no opt-in names one: the
-        // policy is production's in every build and environment, and the
-        // verified contract is available without developer mode.
-        let opt_ins: [&[(&str, &str)]; 5] = [
-            &[],
-            &[("VI_LAUNCHER_DEV", "1")],
-            &[("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@3")],
-            &[("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@2")],
-            &[("VI_LAUNCHER_DEV", "true"), (CANDIDATE_ENV, "*")],
-        ];
-        for version in ["0.8.0-dev.6", "0.8.0", "0.8.0-rc.1"] {
-            for vars in opt_ins {
-                let policy = ModPolicy::from_environment(version, environment(vars));
-                assert_eq!(policy, ModPolicy::production(), "{version} {vars:?}");
-                assert_eq!(
-                    ModSupport::derive(ContractSource::Reviewed, &adapter, &policy, &contracts),
-                    verified
-                );
-            }
-        }
     }
 
     #[test]
@@ -1666,7 +1551,6 @@ pub(crate) mod tests {
             InstallationId::derive(&adapter.id, Origin::External, Path::new("/srv/runtime"));
         let support = ModSupport::Available {
             contract: Box::new(synthetic(&adapter)),
-            verification: Verification::Verified,
         };
         let state_base = temp.path().join("mod-state");
         let launch = |deployment: PathBuf, digest: &str, consented| ModLaunch::Modded {

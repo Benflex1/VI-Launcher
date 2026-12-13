@@ -23,9 +23,7 @@ export function catalogue(runtime: Runtime): CatalogueTag[] {
     : { id: 'supported', label: 'Supported', tone: 'good', detail: 'Required files are present and integrity checks pass on this installation.' })
   tags.push({ id: contract.source, ...SOURCE[contract.source] })
   const mods = contract.capabilities.mods
-  if (mods.state === 'available' && mods.verification === 'candidate') {
-    tags.push({ id: 'mods-candidate', label: 'Mods: unverified candidate', tone: 'warn', detail: 'An unverified mod contract is enabled for internal acceptance testing only.' })
-  } else if (mods.state === 'available') {
+  if (mods.state === 'available') {
     tags.push({ id: 'mods', label: 'Mods reviewed', tone: 'good', detail: 'A reviewed mod contract applies to this exact build.' })
   } else if (mods.state === 'unavailable') {
     tags.push({ id: 'mods-unavailable', label: 'Mods unavailable', tone: 'warn', detail: mods.reason })
