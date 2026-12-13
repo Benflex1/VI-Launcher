@@ -470,7 +470,11 @@ impl Engine {
             let replaced = staged.is_some();
             let root = match staged {
                 Some(staged) => runtime_install::place(&data, entry, release, staged)?,
-                None => runtime_install::root(&data, entry.id),
+                None => {
+                    let root = runtime_install::root(&data, entry.id);
+                    runtime_install::write_launch_files(&root, entry, release)?;
+                    root
+                }
             };
             let fresh = fs::read(root.join(runtime_install::DESCRIPTOR)).map_err(err)?;
             if previous.is_some_and(|bytes| bytes != fresh) {

@@ -754,7 +754,7 @@ impl Adapter {
         if populated("shaders") && populated("pipelines") {
             "Present"
         } else {
-            "Incomplete"
+            "Not built yet"
         }
     }
 

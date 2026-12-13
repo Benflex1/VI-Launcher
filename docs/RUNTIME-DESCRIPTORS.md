@@ -156,7 +156,17 @@ executable and wrapper as trusted, so Play starts it without asking. The
 trusted digest covers the executable and wrapper; the package's scripts are
 covered by the download check. Every install replaces the earlier trust with
 the package now in place. A later install replaces only a
-descriptor whose `provenance` says an earlier install wrote it.
+descriptor whose `provenance` says an earlier install wrote it. Update
+rewrites `vi-launch.sh` and `vi-runtime.json` even when the newest release
+is already installed, so wrapper fixes in a newer launcher reach the install
+without a download.
+
+LarpCity's `setup.sh` installs Microsoft's shader compiler with winetricks.
+The wrapper puts a `winetricks` shim from `state/bin` first on `PATH` for
+that step; it runs `umu-run winetricks`, so Proton's Wine sets up the Proton
+prefix. The system Wine would update the prefix to its own version and ask to
+install Wine Mono. A Proton without its own winetricks falls back to the
+system one.
 
 The wrappers use the Proton path in `state/proton-path` when that file
 exists, and otherwise the newest Proton under the Steam compatibility tool

@@ -2666,6 +2666,28 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
         "an update keeps one installation record"
     );
 
+    // Updating to the release that is already installed downloads nothing
+    // but rewrites the generated wrapper, so launcher fixes reach the
+    // install; the package, saves and trust stay as they are.
+    let wrapper = installed.join(runtime_install::WRAPPER);
+    let generated = fs::read(&wrapper).unwrap();
+    fs::write(
+        &wrapper,
+        b"#!/usr/bin/env bash\n# an older launcher's wrapper\n",
+    )
+    .unwrap();
+    state.install_runtime(minixs, &second, None).unwrap();
+    assert_eq!(fs::read(&wrapper).unwrap(), generated);
+    assert_eq!(
+        fs::read(installed.join("app/MiniXS.exe")).unwrap(),
+        b"MZ two"
+    );
+    assert_eq!(fs::read(&saves).unwrap(), b"keep");
+    assert_eq!(trusted(&state), Some(digest(b"MZ two")));
+    let runtime = state.adapter("minixs").unwrap().clone();
+    let view = runtime.view(&installed, &state.acceptance(&active(&state)));
+    assert_eq!(view.launch_issue, None, "the rewritten wrapper is trusted");
+
     // A descriptor with the same id that the user imported is never replaced.
     let vodka = runtime_install::entry("vodka").unwrap();
     let foreign = home.join("config/runtimes/vodka.json");

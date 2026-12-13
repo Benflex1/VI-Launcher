@@ -684,16 +684,7 @@ pub fn place(
     }
     let _ = crate::staging::remove_tree(&old);
 
-    let wrapper = root.join(WRAPPER);
-    storage::write_text(&wrapper, &wrapper_script(entry, release))
-        .map_err(|error| error.to_string())?;
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))
-        .map_err(|error| error.to_string())?;
-    let descriptor = serde_json::to_string_pretty(&descriptor(entry, release))
-        .map_err(|error| error.to_string())?;
-    storage::write_text(&root.join(DESCRIPTOR), &format!("{descriptor}\n"))
-        .map_err(|error| error.to_string())?;
+    write_launch_files(&root, entry, release)?;
     storage::write_json(
         &root.join(RECORD),
         &Installed {
@@ -706,6 +697,22 @@ pub fn place(
     )
     .map_err(|error| error.to_string())?;
     Ok(root)
+}
+
+/// Writes the wrapper and descriptor this launcher generates for `release`.
+/// An update to the newest release that is already installed rewrites them
+/// too, so fixes to the generated files reach installs without a download.
+pub fn write_launch_files(root: &Path, entry: &Entry, release: &Release) -> Result<(), String> {
+    let wrapper = root.join(WRAPPER);
+    storage::write_text(&wrapper, &wrapper_script(entry, release))
+        .map_err(|error| error.to_string())?;
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))
+        .map_err(|error| error.to_string())?;
+    let descriptor = serde_json::to_string_pretty(&descriptor(entry, release))
+        .map_err(|error| error.to_string())?;
+    storage::write_text(&root.join(DESCRIPTOR), &format!("{descriptor}\n"))
+        .map_err(|error| error.to_string())
 }
 
 /// True when `installed` already is `release`.
@@ -851,7 +858,29 @@ export LARP_LINUX_DATA="$state"
 export LARP_LINUX_CACHE="$state/cache"
 use_proton
 need_umu
-once setup-done bash "$app/linux/setup.sh"
+# setup.sh installs Microsoft's shader compiler with winetricks. Run winetricks
+# through umu, so Proton's Wine does it: the system Wine would rewrite the
+# Proton prefix and ask to install Wine Mono.
+mkdir -p "$state/bin"
+cat >"$state/bin/winetricks" <<'SHIM'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == -q ]]; then shift; fi
+if [[ -x "${PROTONPATH:-}/protonfixes/winetricks" ]]; then
+    WINEPREFIX="$(realpath -m "$WINEPREFIX")"
+    export WINEPREFIX
+    exec umu-run winetricks "$@"
+fi
+# A Proton without its own winetricks: fall back to the system one.
+here="$(dirname "$(realpath "$0")")"
+path=":$PATH:"
+PATH="${path//:$here:/:}"
+PATH="${PATH#:}"
+PATH="${PATH%:}"
+exec winetricks -q "$@"
+SHIM
+chmod +x "$state/bin/winetricks"
+PATH="$state/bin:$PATH" once setup-done bash "$app/linux/setup.sh"
 args=()
 if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
 exec bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
@@ -1184,6 +1213,80 @@ mod tests {
                 "{} must not shadow a reviewed runtime",
                 entry.id
             );
+        }
+    }
+
+    /// LarpCity's setup.sh runs `WINEPREFIX=<prefix>/pfx winetricks -q
+    /// d3dcompiler_47`. The wrapper routes that through umu, so Proton's Wine
+    /// runs it, and falls back to the system winetricks only for a Proton
+    /// without its own.
+    #[test]
+    fn larpcity_setup_runs_winetricks_with_protons_wine() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let tool = |path: &Path, body: &str| {
+            fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let larpcity = entry("larpcity").unwrap();
+        let release = sample("larp-v1.0.0-linux-linux-FULL.zip", b"zip");
+        for own_winetricks in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("larpcity");
+            let prefix = root.join("state/pfx");
+            fs::create_dir_all(&prefix).unwrap();
+            symlink(".", prefix.join("pfx")).unwrap();
+            fs::create_dir_all(root.join("app/linux")).unwrap();
+            tool(
+                &root.join("app/linux/setup.sh"),
+                "WINEPREFIX=\"$LARP_LINUX_DATA/pfx/pfx\" winetricks -q d3dcompiler_47",
+            );
+            tool(&root.join("app/linux/run.sh"), "true");
+            fs::write(root.join(WRAPPER), wrapper_script(larpcity, &release)).unwrap();
+            let game = dir.path().join("game");
+            fs::create_dir_all(&game).unwrap();
+            fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
+            let proton = dir.path().join("proton");
+            fs::create_dir_all(proton.join("protonfixes")).unwrap();
+            if own_winetricks {
+                tool(&proton.join("protonfixes/winetricks"), "true");
+            }
+            let bin = dir.path().join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            let log = dir.path().join("calls");
+            let record = format!(
+                "echo \"$(basename \"$0\") $* in $WINEPREFIX\" >>{}",
+                log.display()
+            );
+            tool(&bin.join("umu-run"), &record);
+            tool(&bin.join("winetricks"), &record);
+            fs::write(root.join("state/proton-path"), proton.display().to_string()).unwrap();
+
+            let output = std::process::Command::new("bash")
+                .arg(root.join(WRAPPER))
+                .arg("play")
+                .arg(&game)
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("HOME", dir.path())
+                .env("VI_INSTALLATION_ROOT", &root)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let calls = fs::read_to_string(&log).unwrap();
+            let expected = if own_winetricks {
+                format!(
+                    "umu-run winetricks d3dcompiler_47 in {}\n",
+                    prefix.display()
+                )
+            } else {
+                format!("winetricks -q d3dcompiler_47 in {}/pfx\n", prefix.display())
+            };
+            assert_eq!(calls, expected);
+            assert!(root.join("state/.setup-done").exists());
         }
     }
 

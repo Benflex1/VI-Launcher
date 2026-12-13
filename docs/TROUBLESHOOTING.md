@@ -159,6 +159,9 @@ folder field.
 - The first Play runs the runtime's one-time setup (for VODKA and LarpCity the
   Microsoft shader compiler, for MiniXS the D3D12 Agility SDK). It needs the
   network; a failed step is retried on the next Play.
+- **Shader cache: Not built yet** means the runtime has not compiled shaders
+  in its cache folder yet. The first start of a new or updated runtime is slow
+  while it builds them.
 - An install that stopped with "Its layout changed" found a package the
   launcher cannot start yet. Nothing was changed; import the runtime folder
   with your own descriptor instead.
