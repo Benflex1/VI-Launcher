@@ -576,10 +576,10 @@ milestone v0.9):
 | Mod service: views, preview, install into the Default profile with consent from the preview, prepare before a modded Play, edits, consent grant and revoke, adopt and forget detached profiles, startup sweep; organize-only on unsupported installations; tampered content, changed consent, interrupted and disk-full operations; unreadable documents kept and fail closed; consent not reused after metadata or data changes | `mods::service` | 13 |
 | Synthetic Wine end-to-end acceptance, and the real-acceptance plugin importing as consented x64 code (both ignored by default) | `mods::service`, `qa/mod-e2e` | 2 |
 | IPC commands (lease-held, refused during a session) and missing-path errors | `mods::commands` | 1 |
-| Installation-change subscriber: no transfer on any change, disarm on a changed executable, Forget refused while profiles or consent remain, a re-import of the same folder starts clean, a fallback installation never uses the missing one's selection | `mods::service::ModEvents`, engine tests in `main.rs` | 4 |
+| Installation-change subscriber: no transfer on any change, disarm on a changed executable, Forget refused while profiles or consent remain, a re-import of the same folder starts clean, a fallback installation never uses the missing one's selection | `mods::service::ModEvents`, engine tests in `tests.rs` | 4 |
 | Mods page in navigation, on IPC | `src/components/mods.tsx` | 15 + 1 app test |
 | Play Mods field and modded launch call, gated on contract support and enabled mods, never downgraded to vanilla | `src/components/play.tsx`, `src/app.tsx` | 5 + 1 app test |
-| Registered launch contribution (selected live deployment, fail-closed) | `mods::service`, engine test in `main.rs` | 2 |
+| Registered launch contribution (selected live deployment, fail-closed) | `mods::service`, engine test in `tests.rs` | 2 |
 
 Modded launch in production is enabled only for the verified contract
 `cnf-v124-amd@3` (CNF v1.2.4-amd, with its exact executable, wrappers and

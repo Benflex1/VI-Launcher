@@ -95,7 +95,7 @@ Rules for mod management:
 
 `Engine::installation_events()` returns the subscribers. Until M06 registers
 the mod handler, the list is empty; registering it is the only change needed
-in `main.rs`. Every call happens under the operation lease and the
+in `engine.rs`. Every call happens under the operation lease and the
 running-session check:
 
 | Operation | `before_change` | `after_change(old, new, …)` |
@@ -314,7 +314,7 @@ representable and leaves no mod files in effect.
 
 ## 5. Locking
 
-`Engine::exclusive(&self) -> Result<OperationLease, String>` (`main.rs`):
+`Engine::exclusive(&self) -> Result<OperationLease, String>` (`engine.rs`):
 refuses while a session is active, takes the coordination locks
 (`session::idle_locks`: kernel `flock`, legacy family locks, process scan) and
 raises the operation flag that blocks window close. Hold the returned lease
