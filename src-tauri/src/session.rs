@@ -1302,7 +1302,7 @@ impl Active {
                 .collect();
             if !missing.is_empty() {
                 return Err(format!(
-                    "The game directory is incomplete. Missing: {}",
+                    "The game directory is incomplete. Missing: {}. Choose the folder that contains your game in Settings.",
                     missing.join(", ")
                 ));
             }
@@ -1451,7 +1451,7 @@ impl Active {
                 let actual = storage::tree_digest(&modded.source).map_err(|e| e.to_string())?;
                 if actual != modded.digest {
                     return Err(
-                        "The mod deployment changed after it was prepared; deploy it again".into(),
+                        "The mod deployment changed after it was prepared. Press Play again to prepare it once more.".into(),
                     );
                 }
                 command.envs(modded.environment());
@@ -1474,7 +1474,7 @@ impl Active {
                 && actual.as_deref() != Some(modded.binary_hash.as_str())
             {
                 return Err(
-                    "The runtime executable is not the build the mod contract was reviewed for"
+                    "The runtime executable is not the build the mod contract was reviewed for. Switch mods off on Play to play this build."
                         .into(),
                 );
             }

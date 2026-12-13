@@ -60,8 +60,7 @@ export function SettingsPage({ setup, pending, run, refresh, open }: {
     }
     for (const path of absent) await api.createDirectory(path)
     setMissing([])
-    // The execution mode is kept as configured in host.json.
-    await api.saveHostSettings(cleanRoots, game || null, setup.execution)
+    await api.saveHostSettings(cleanRoots, game || null)
     setSaved(true)
     await refresh()
   }, 'Settings saved')

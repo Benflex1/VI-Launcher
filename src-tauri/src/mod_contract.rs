@@ -881,7 +881,7 @@ impl ModLaunch {
         }
         let actual = crate::storage::tree_digest(&resolved).map_err(|e| e.to_string())?;
         if &actual != digest {
-            return Err("The mod deployment changed after it was prepared; deploy it again".into());
+            return Err("The mod deployment changed after it was prepared. Press Play again to prepare it once more.".into());
         }
         let state = &contract.modded.state;
         let backup_profile = state.backup_profile(profile)?;

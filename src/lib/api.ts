@@ -333,8 +333,8 @@ export const api = {
   revokeAcceptance: (id: string) => invoke<void>('revoke_runtime_acceptance', { id }),
   completeSetup: () => invoke<void>('complete_setup'),
   firstRun: (folder: string) => invoke<FirstRun>('first_run', { folder }),
-  saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null, execution: 'standard' | 'managed' | 'sandboxed') =>
-    invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory, execution }),
+  saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null) =>
+    invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory }),
   validateDirectory: (path: string, kind: 'runtime' | 'game') =>
     invoke<DirectoryCheck>('validate_directory', { path, kind }),
   createDirectory: (path: string) => invoke<string>('create_directory', { path }),

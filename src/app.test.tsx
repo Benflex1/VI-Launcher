@@ -113,6 +113,22 @@ describe('Application shell', () => {
     expect(stop).toHaveBeenCalledOnce()
   })
 
+  it('offers to open the page that fixes a failed launch', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    vi.spyOn(api, 'launch').mockRejectedValue('No mods are enabled. Enable one on the Mods page, or switch mods off on Play.')
+    vi.spyOn(modsApi, 'state').mockResolvedValue({
+      problem: null, installations: [], detached: [], installation: null, library: [], profiles: null,
+    })
+    render(<App />)
+
+    await screen.findByText('Ready to play')
+    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Play' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Mods' }))
+    expect(await screen.findByRole('heading', { name: 'Mods' })).toBeInTheDocument()
+    expect(screen.queryByText(/No mods are enabled/)).not.toBeInTheDocument()
+  })
+
   it('plays with enabled mods and sends exactly { kind } once they are switched off', async () => {
     prepare()
     const installationId = 'cnf-v117-amd.0123456789abcdef'

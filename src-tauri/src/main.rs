@@ -1789,7 +1789,6 @@ fn save_host_settings(
     app: State<'_, App>,
     runtime_roots: Vec<String>,
     game_directory: Option<String>,
-    execution: ExecutionMode,
 ) -> Result<serde_json::Value> {
     let mut state = engine(&app)?;
     if state.active.is_some() {
@@ -1803,9 +1802,9 @@ fn save_host_settings(
         &state.config.join(crate::paths::HOST_CONFIG),
         roots,
         game,
-        execution,
+        // The execution mode is an advanced host.json setting; keep it.
+        state.execution,
     )?;
-    state.execution = config.execution;
     state.runtime_roots = config.runtime_roots(&state.home);
     state.game_directory = config.game_directory(&state.home);
     state.tools = Tools::new(config.tools.clone());

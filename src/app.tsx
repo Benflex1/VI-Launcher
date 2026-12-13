@@ -21,6 +21,13 @@ const pages = [
 /** Runtimes, Updates and Diagnostics open from Settings (and the topbar chips). */
 type Page = typeof pages[number]['title'] | SettingsTarget
 const section = (page: Page) => (page === 'Runtimes' || page === 'Updates' || page === 'Diagnostics' ? 'Settings' : page)
+/** Backend errors name the place where they are fixed; the toast opens it. */
+const fixes: [RegExp, Page, string][] = [
+  [/on the Mods page/, 'Mods', 'Open Mods'],
+  [/on the Saves page/, 'Saves', 'Open Saves'],
+  [/under Manage runtimes/, 'Runtimes', 'Manage runtimes'],
+  [/in Settings/, 'Settings', 'Open Settings'],
+]
 
 const isControl = (target: EventTarget) => target instanceof Element && Boolean(target.closest('button, a, input, select, summary'))
 const windowAction = (action: Parameters<typeof api.window>[0]) => void api.window(action).catch(() => undefined)
@@ -268,6 +275,8 @@ export function App() {
       )}
     </main>
     {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>
+      {message.error && fixes.filter(([pattern, target]) => pattern.test(message.text) && target !== page).slice(0, 1).map(([, target, label]) =>
+        <Button key={target} size="sm" variant="outline" onClick={() => { setPage(target); setMessage(undefined) }}>{label}</Button>)}
       <Button aria-label="Dismiss message" variant="ghost" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
     </div>}
   </div>

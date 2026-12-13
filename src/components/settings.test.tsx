@@ -25,7 +25,7 @@ describe('Settings folders', () => {
     expect(save).not.toHaveBeenCalled()
 
     await userEvent.click(screen.getByRole('button', { name: /Create folders and save/ }))
-    await waitFor(() => expect(save).toHaveBeenCalledWith(['/home/p/Games'], '/home/p/Games', 'standard'))
+    await waitFor(() => expect(save).toHaveBeenCalledWith(['/home/p/Games'], '/home/p/Games'))
     expect(create).toHaveBeenCalledWith('/home/p/Games')
   })
 
