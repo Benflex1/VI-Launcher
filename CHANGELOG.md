@@ -8,6 +8,9 @@ Semantic Versioning once it reaches a public release.
 
 ## [0.9.0] - 2026-12-13
 
+Tagged at `4c2d0ab`; the published artifacts are the attested bytes of
+release workflow run `49118158054`.
+
 The Simplicity & Usability update. Fewer pages, fewer steps and less code,
 with the same visual identity and the same save, consent and sandbox
 protections. One-click installs of five community runtimes, and mods on
