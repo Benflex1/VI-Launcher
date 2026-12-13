@@ -26,7 +26,7 @@ optdepends=(
 makedepends=('base-devel' 'nodejs' 'npm' 'rustup' 'pkgconf')
 options=('!debug' '!lto')
 source=("$pkgname-$pkgver.tar.gz")
-sha256sums=('5e6a0001e736af2872ac3c87b8b2fb8193aac8210fabd19e5414f6f75d60a75b')
+sha256sums=('ce07a1239d6871ec071cb45848727605dcc71d3fef3d68165497d08bfb6148fb')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
