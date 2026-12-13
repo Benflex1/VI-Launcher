@@ -1,7 +1,9 @@
 # VI Launcher v0.9.0
 
-**Release:** prepared 2026-12-13 as a regular Linux release, to be tagged
-`v0.9.0` on `master`.
+**Release:** 2026-12-13, a regular Linux release. Tagged `v0.9.0` on
+`master`. The published artifacts are the exact bytes built, attested and
+retained by release workflow run
+[`49118158054`](https://github.com/Benflex1/VI-Launcher/actions/runs/49118158054).
 
 v0.9.0 is the Simplicity & Usability update on top of
 [v0.8.0](RELEASE-NOTES-v0.8.0.md). It brings fewer pages, fewer steps and
@@ -115,6 +117,14 @@ SHA-256 to check them:
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify vi-launcher-0.9.0-x86_64.AppImage --repo Benflex1/VI-Launcher
 ```
+
+## Release checks
+
+- `sha256sum --check --strict SHA256SUMS` and `gh attestation verify` passed for
+  all three artifacts (tag `v0.9.0`, commit `4c2d0ab`, `release.yml`). The
+  source tarball matches the pinned Arch checksum.
+- The AppImage passed `--mock-smoke` from a clean HOME.
+- The published assets, downloaded again, match `SHA256SUMS`.
 
 ## Known limitations
 

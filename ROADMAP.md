@@ -1,7 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Updated 13 December 2026. Baseline: `v0.8.0`, published 13 December 2026
-together with `v0.7.0`.
+Updated 13 December 2026. Baseline: `v0.9.0`, published 13 December 2026.
 
 ## Product goal
 
@@ -76,7 +75,8 @@ end-to-end session on a real installation (all ten steps of
 [docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md)). Added during that session:
 user environment variables on the Graphics page, mod profile transfer
 between runtimes, and mods on trusted runtimes that load them themselves
-(LarpCity, VODKA). Prepared for release as `v0.9.0`
+(LarpCity, VODKA). **Released as `v0.9.0`** on 13 December 2026, tagged at
+`4c2d0ab` with the attested artifacts of release run `49118158054`
 ([release notes](docs/RELEASE-NOTES-v0.9.0.md)).
 
 ## 0.10 — Distribution
