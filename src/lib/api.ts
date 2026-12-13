@@ -25,11 +25,11 @@ export type OptionGroup = { id: string; label: string; options: string[] }
 export type ContractSource = 'reviewed' | 'imported' | 'userSupplied'
 export type Installation = {
   /**
-   * Stable `<runtime-id>.<16 hex>` identifier, persisted in installations.json
+   * Stable `<runtime-id>.<16 hex>` identifier, persisted in the launcher state
    * the first time the installation is seen. Relocation keeps it.
    */
   installationId: string
-  runtimeId: string; version: string; root: string; origin: 'external' | 'managed'
+  runtimeId: string; version: string; root: string
   source: ContractSource
   active: boolean
 }
@@ -40,7 +40,7 @@ export type MissingActive = { runtimeId: string; root: string; using: string }
 /** An installation record whose folder was not found. Kept, never deleted. */
 export type DetachedInstallation = {
   installationId: string
-  runtimeId: string; root: string; origin: 'external' | 'managed'
+  runtimeId: string; root: string
   backups: number
   accepted: boolean
 }
@@ -96,9 +96,10 @@ export type Runtime = {
   version: string
   root: string
   trust: 'official' | 'legacy' | 'user'
-  origin: 'external' | 'managed'
   hashMismatch: boolean
   accepted: boolean
+  /** The executable differs from the reviewed build and was not accepted yet: Play offers Accept & Play. */
+  needsAcceptance: boolean
   /** The wrapper changed since it was reviewed or accepted, and may be accepted. */
   wrapperChanged: boolean
   contract: RuntimeContract
@@ -314,7 +315,9 @@ export const api = {
   minimize: () => invoke<boolean>('minimize_launcher'),
   window: (action: 'drag' | 'minimize' | 'maximize' | 'close') => invoke<void>('window_control', { action }),
   select: (id: string) => invoke<void>('select_runtime', { id }),
-  accept: (id: string) => invoke<void>('accept_runtime', { id }),
+  /** Accepts the executable with `digest` as shown; `wrapper` also accepts a changed wrapper of a user runtime. */
+  accept: (id: string, digest: string, wrapper = false) => invoke<void>('accept_runtime', { id, digest, wrapper }),
+  revokeAcceptance: (id: string) => invoke<void>('revoke_runtime_acceptance', { id }),
   completeSetup: () => invoke<void>('complete_setup'),
   saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null, execution: 'standard' | 'managed' | 'sandboxed') =>
     invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory, execution }),

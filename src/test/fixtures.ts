@@ -44,9 +44,9 @@ export const runtime: Runtime = {
   version: 'fixture-1',
   root: '/srv/Games',
   trust: 'official',
-  origin: 'external',
   hashMismatch: false,
   accepted: false,
+  needsAcceptance: false,
   wrapperChanged: false,
   contract: {
     version: 1,

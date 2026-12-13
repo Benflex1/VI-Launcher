@@ -943,7 +943,6 @@ pub trait InstallationEvents {
 pub(crate) mod tests {
     use super::*;
     use crate::adapters::roster;
-    use crate::registry::Origin;
 
     fn adapter() -> Adapter {
         roster(false)
@@ -1110,11 +1109,7 @@ pub(crate) mod tests {
                 ..
             }
         ));
-        for source in [
-            ContractSource::Imported,
-            ContractSource::UserSupplied,
-            ContractSource::Managed,
-        ] {
+        for source in [ContractSource::Imported, ContractSource::UserSupplied] {
             assert!(
                 ModSupport::derive(source, &adapter(), &ModPolicy::production(), &reviewed)
                     .contract()
@@ -1134,11 +1129,7 @@ pub(crate) mod tests {
                 .contract()
                 .is_some()
         );
-        for source in [
-            ContractSource::Imported,
-            ContractSource::UserSupplied,
-            ContractSource::Managed,
-        ] {
+        for source in [ContractSource::Imported, ContractSource::UserSupplied] {
             assert!(matches!(
                 derive(source, verified),
                 ModSupport::Unavailable {
@@ -1547,8 +1538,7 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&generation).unwrap();
         std::fs::write(generation.join("example.asi"), b"synthetic").unwrap();
         let digest = crate::storage::tree_digest(&generation).unwrap();
-        let installation =
-            InstallationId::derive(&adapter.id, Origin::External, Path::new("/srv/runtime"));
+        let installation = InstallationId::derive(&adapter.id, Path::new("/srv/runtime"));
         let support = ModSupport::Available {
             contract: Box::new(synthetic(&adapter)),
         };
@@ -1634,7 +1624,7 @@ pub(crate) mod tests {
                 .authorize(&installation, &support, &deploy_root, &state_base)
                 .is_err()
         );
-        let other = InstallationId::derive(&adapter.id, Origin::External, Path::new("/srv/other"));
+        let other = InstallationId::derive(&adapter.id, Path::new("/srv/other"));
         assert!(
             launch(generation.clone(), &digest, true)
                 .authorize(&other, &support, &deploy_root, &state_base)

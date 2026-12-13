@@ -1,15 +1,15 @@
 import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, GitMerge, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type LauncherUpdate, type Backup, type BackupFile, type DiskUsage, type MigrationPlan, type Profile, type Setup } from '@/lib/api'
+import { api, type LauncherUpdate, type Backup, type BackupFile, type DiskUsage, type MigrationPlan, type Profile, type Runtime, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { LauncherUpdates } from './launcher-updates'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
-export function RuntimesPage({ setup, pending, active, select, rollback, refresh, accept, installation, importRuntime }: {
+export function RuntimesPage({ setup, pending, active, select, rollback, refresh, accept, revoke, installation, importRuntime }: {
   setup: Setup; pending: boolean; active: boolean
   select: (id: string) => void; rollback: () => void; refresh: () => void
-  accept: (id: string) => void; installation: (id: string, root: string) => void
+  accept: (runtime: Runtime) => void; revoke: (id: string) => void; installation: (id: string, root: string) => void
   importRuntime: (folder: string, descriptor?: string) => void
 }) {
   const [folder, setFolder] = useState('')
@@ -54,7 +54,7 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
           </ul>
           <dl className="facts">
             <div><dt>Version</dt><dd>{runtime.version}</dd></div>
-            <div><dt>Origin</dt><dd>{runtime.origin} · {runtime.trust}</dd></div>
+            <div><dt>Source</dt><dd>{runtime.trust}</dd></div>
             <div><dt>Revision</dt><dd>{runtime.revision}</dd></div>
             <div><dt>Cache compatibility</dt><dd>{runtime.cacheCompatibility} · {runtime.cache}</dd></div>
             <div><dt>Save profile</dt><dd>{runtime.profile}{runtime.experimental ? ' · Experimental build' : runtime.family === 'Cnf' ? ' · Stable fallback' : ''}</dd></div>
@@ -69,16 +69,19 @@ export function RuntimesPage({ setup, pending, active, select, rollback, refresh
             VI Launcher does not download or bundle runtime files.
           </p>}
           {((runtime.hashMismatch && !runtime.accepted) || runtime.wrapperChanged) && <div className="actions">
-            <Button size="sm" variant="outline" disabled={pending || active} onClick={() => accept(runtime.id)}>Accept this build</Button>
+            <Button size="sm" variant="outline" disabled={pending || active || !runtime.hash} onClick={() => accept(runtime)}>Accept this build</Button>
           </div>}
-          {runtime.accepted && <p className="panel-note"><ShieldCheck size={15} /> You accepted this executable digest for this installation.</p>}
+          {runtime.accepted && <div className="actions">
+            <p className="panel-note"><ShieldCheck size={15} /> You accepted this executable digest for this installation.</p>
+            <Button size="sm" variant="ghost" disabled={pending || active} onClick={() => revoke(runtime.id)}>Withdraw acceptance</Button>
+          </div>}
           {!runtime.launchIssue && runtime.family !== 'Mock' && <p className="panel-note"><ShieldCheck size={15} /> Wrapper and executable match reviewed hashes</p>}
           {setup.installations.filter(item => item.runtimeId === runtime.id).length > 1 &&
             <Row title="Installation" description="Several installations of this runtime were found. The active one is used for launching.">
               <Select aria-label="Runtime installation" value={setup.installations.find(item => item.runtimeId === runtime.id && item.active)?.root} disabled={pending || active}
                 onChange={event => installation(runtime.id, event.target.value)}>
                 {setup.installations.filter(item => item.runtimeId === runtime.id).map(item =>
-                  <option key={item.root} value={item.root}>{item.version} · {item.origin} · {item.root}</option>)}
+                  <option key={item.root} value={item.root}>{item.version} · {item.root}</option>)}
               </Select>
             </Row>}
         </article>
@@ -132,7 +135,7 @@ function DetachedPanel({ setup, pending, refresh, message, setMessage }: {
     <div className="setting-list">
       {setup.detached.map(item => {
         const candidates = setup.installations.filter(installation =>
-          installation.runtimeId === item.runtimeId && installation.origin === 'external' && item.origin === 'external')
+          installation.runtimeId === item.runtimeId)
         return <Row key={item.installationId} title={item.runtimeId}
           description={`${item.root}${item.backups ? ` · ${item.backups} backup${item.backups === 1 ? '' : 's'}` : ''}${item.accepted ? ' · executable accepted' : ''}`}>
           {forgetting === item.installationId

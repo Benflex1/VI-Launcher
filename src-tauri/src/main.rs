@@ -17,7 +17,6 @@ mod folders;
 mod gpu;
 mod host;
 mod host_config;
-mod import_journal;
 mod importer;
 mod installations;
 mod launcher_update;
@@ -59,7 +58,7 @@ use execution::ExecutionMode;
 use gpu::GpuDevice;
 use host_config::HostConfig;
 use paths::AppPaths;
-use registry::{Origin, Registry, RegistryState, Runtime, Trust};
+use registry::{Registry, Runtime, Trust};
 use serde::{Deserialize, Serialize};
 use session::{Active, LaunchContext, LaunchKind, Summary};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -75,17 +74,17 @@ use tools::Tools;
 
 pub(crate) type App = Arc<Mutex<Engine>>;
 type Result<T> = std::result::Result<T, String>;
-pub(crate) const PREFERENCES_VERSION: u32 = 2;
 const SNAPSHOT_LIMITS: [u32; 5] = [3, 5, 10, 20, 50];
 const DEFAULT_SNAPSHOT_LIMIT: u32 = 10;
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct Preferences {
-    pub(crate) version: u32,
     pub(crate) selected: String,
     pub(crate) previous: Option<String>,
-    pub(crate) approved: BTreeSet<String>,
+    /// Settings of each runtime's active installation. Stored with the
+    /// installation records; kept here for the frontend.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) settings: BTreeMap<String, Settings>,
     /// Automatic pre-session snapshots kept per save profile. `None` means the default.
     pub(crate) snapshot_limit: Option<u32>,
@@ -233,10 +232,7 @@ impl Engine {
         // rewrite the documents while this process owns them in memory.
         let instance = storage::lock(&paths.data.join("instance.lock"))
             .map_err(|error| format!("Cannot acquire the launcher instance lock: {error}"))?;
-        // A journal from an interrupted runtime import is resolved before any
-        // migration or discovery reads the documents it protects.
-        let import_notice = import_journal::recover(&paths.config, &paths.data).map_err(err)?;
-        data_migration::run(&paths)?;
+        let migration = data_migration::run(&paths)?;
         let host = HostConfig::load(&paths.host_config())?;
         let config = paths.config;
         let data = paths.data;
@@ -248,8 +244,8 @@ impl Engine {
                 "The configured GPU '{wanted}' was not found. GPU memory readings are unavailable."
             )
         });
-        let startup_notice = match (import_notice, gpu_notice) {
-            (Some(import), Some(gpu)) => Some(format!("{import} {gpu}")),
+        let startup_notice = match (migration.notice, gpu_notice) {
+            (Some(migration), Some(gpu)) => Some(format!("{migration} {gpu}")),
             (Some(notice), None) | (None, Some(notice)) => Some(notice),
             (None, None) => None,
         };
@@ -285,21 +281,7 @@ impl Engine {
             runtime_roots = vec![fixture.clone()];
             game_directory = fixture;
         }
-        let preferences_path = data.join("preferences.json");
-        let stored = match storage::json::<Preferences>(&preferences_path) {
-            Ok(prefs) => Some(prefs),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => {
-                return Err(format!(
-                    "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting VI Launcher.",
-                    preferences_path.display()
-                ));
-            }
-        };
-        let needs_migration = stored
-            .as_ref()
-            .is_some_and(|prefs| prefs.version < PREFERENCES_VERSION);
-        let mut prefs = stored.unwrap_or_default();
+        let mut prefs = registry::State::load(&data.join(registry::STATE))?.preferences;
         let stored_history = session::read_sessions(&data.join("sessions.json"))?;
         let can_prune = stored_history.is_some();
         let mut history = stored_history
@@ -320,10 +302,6 @@ impl Engine {
                     storage::sweep_restore_staging(parent);
                 }
             }
-        }
-        if needs_migration {
-            storage::write_json(&preferences_path, &prefs)
-                .map_err(|error| format!("Cannot migrate launcher preferences: {error}"))?;
         }
         let mut state = Self {
             home,
@@ -411,33 +389,14 @@ impl Engine {
         prefs: &mut Preferences,
         importing: Option<(&str, &Path)>,
     ) -> Result<(Vec<Runtime>, Registry)> {
-        let registry_path = data.join("registry.json");
-        let (adapters, registry) = if mock {
+        let path = data.join(registry::STATE);
+        let state = registry::State::load(&path)?;
+        let found = if mock {
             let root = data.join("fixture");
-            let roster: Vec<Runtime> = adapters::roster(true)
+            adapters::roster(true)
                 .into_iter()
-                .map(|adapter| Runtime {
-                    installation: None,
-                    version: adapter
-                        .release
-                        .clone()
-                        .unwrap_or_else(|| adapter.revision.clone()),
-                    adapter,
-                    root: root.clone(),
-                    origin: Origin::External,
-                    trust: Trust::Official,
-                })
-                .collect();
-            let registry = Registry::discover(
-                &[],
-                &[],
-                RegistryState::default(),
-                installations::Installations::default(),
-                &[],
-                registry_path,
-                None,
-            );
-            (roster, registry)
+                .map(|adapter| Runtime::new(adapter, root.clone(), Trust::Official))
+                .collect()
         } else {
             let mut descriptors: Vec<registry::Descriptor> = adapters::roster(false)
                 .into_iter()
@@ -447,63 +406,41 @@ impl Engine {
                 })
                 .collect();
             descriptors.extend(registry::user_descriptors(config));
-            let state = RegistryState::load(&registry_path)?;
-            let records =
-                installations::Installations::load(&data.join(installations::INSTALLATIONS))?;
-            let backups = storage::backups(data);
-            let mod_state = storage::canonical_or_given(&data.join(mods::deploy::MOD_STATE));
-            let sources: Vec<installations::BackupSource> = backups
-                .iter()
-                .map(|backup| installations::BackupSource {
-                    id: &backup.id,
-                    profile: &backup.profile,
-                    root: backup.root.as_deref().map(Path::new),
-                    mod_state: Some(&mod_state),
-                })
-                .collect();
-            let mut registry = Registry::discover(
-                &descriptors,
-                runtime_roots,
-                state,
-                records,
-                &sources,
-                registry_path,
-                importing,
-            );
-            registry.persist()?;
-            (registry.active(), registry)
+            registry::find(&descriptors, runtime_roots, &state.installations, importing)
         };
-        let mut registry = registry;
+        let backups = storage::backups(data);
+        let mod_state = storage::canonical_or_given(&data.join(mods::deploy::MOD_STATE));
+        let sources: Vec<installations::BackupSource> = backups
+            .iter()
+            .map(|backup| installations::BackupSource {
+                id: &backup.id,
+                profile: &backup.profile,
+                root: backup.root.as_deref().map(Path::new),
+                mod_state: Some(&mod_state),
+            })
+            .collect();
+        let mut registry = Registry::new(found, state, &sources, path);
+        let adapters = registry.active();
+        // Settings belong to the active installation. An installation without
+        // its own settings starts from the runtime's current ones.
         for adapter in &adapters {
-            if let Some(current) = prefs.settings.get_mut(&adapter.id) {
-                adapter.reconcile_settings(current, prefs.version < PREFERENCES_VERSION);
-            }
-        }
-        prefs.version = prefs.version.max(PREFERENCES_VERSION);
-        for adapter in &adapters {
-            prefs
+            let current = prefs
                 .settings
                 .entry(adapter.id.clone())
                 .or_insert_with(|| adapter.defaults());
-        }
-        // Settings belong to the active installation. An installation without
-        // its own settings starts from the runtime's current ones.
-        if !mock {
-            for adapter in &adapters {
-                match registry.settings(adapter).cloned() {
-                    Some(mut saved) => {
-                        adapter.reconcile_settings(&mut saved, false);
-                        if adapter.validate(&saved).is_ok() {
-                            prefs.settings.insert(adapter.id.clone(), saved);
-                        }
-                    }
-                    None => {
-                        if let Some(current) = prefs.settings.get(&adapter.id).cloned() {
-                            registry.set_settings(adapter, current)?;
-                        }
+            match registry.settings(adapter).cloned() {
+                Some(mut saved) => {
+                    adapter.reconcile_settings(&mut saved, false);
+                    if adapter.validate(&saved).is_ok() {
+                        *current = saved;
                     }
                 }
+                None => registry.seed_settings(adapter, current.clone()),
             }
+        }
+        // An import writes its records together with its selection.
+        if importing.is_none() {
+            registry.persist()?;
         }
         if !adapters.iter().any(|adapter| adapter.id == prefs.selected) {
             prefs.selected = adapters
@@ -512,42 +449,6 @@ impl Engine {
                 .map_or_else(String::new, |adapter| adapter.id.clone());
         }
         Ok((adapters, registry))
-    }
-
-    /// Ensures an imported runtime folder is discoverable. Descriptor paths are
-    /// relative to an installation root, so the exact folder must be a root;
-    /// being nested below a broader configured root is not enough. The folder
-    /// is added and persisted when it is not already present. This prevents a
-    /// half-import where the descriptor is saved but the installation cannot be
-    /// selected.
-    fn ensure_runtime_root(&mut self, folder: &Path) -> Result<bool> {
-        let canonical = fs::canonicalize(folder)
-            .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
-        let covered = self
-            .runtime_roots
-            .iter()
-            .any(|root| fs::canonicalize(root).is_ok_and(|root| root == canonical));
-        if covered {
-            return Ok(false);
-        }
-        // Keep a configured root that is missing right now (an unmounted
-        // drive or share): only the implicit default is dropped when absent.
-        let implicit_default = self.home.join("Games");
-        let mut roots: Vec<PathBuf> = self
-            .runtime_roots
-            .iter()
-            .filter(|root| root.is_dir() || root.as_path() != implicit_default.as_path())
-            .cloned()
-            .collect();
-        roots.push(folder.to_path_buf());
-        let config = HostConfig::persist(
-            &self.config.join(crate::paths::HOST_CONFIG),
-            roots,
-            Some(self.game_directory.clone()),
-            self.execution,
-        )?;
-        self.runtime_roots = config.runtime_roots(&self.home);
-        Ok(true)
     }
 
     /// Imports a folder that has no descriptor of its own by registering the
@@ -568,50 +469,71 @@ impl Engine {
                 layout::supported(&templates)
             )
         })?;
-        let snapshot = self.import_snapshot();
-        let root_changed = self.would_change_root(&found.root)?;
-        self.begin_import(&snapshot, root_changed, None)?;
-        let root_changed = match self.ensure_runtime_root(&found.root) {
-            Ok(changed) => changed,
-            Err(error) => return Err(self.rollback_import(snapshot, root_changed, error)),
-        };
-        #[cfg(test)]
-        if IMPORT_CRASH.with(|fault| fault.get()) == 1 {
-            panic!("injected interruption after the runtime root was saved");
-        }
-        let result = (|| -> Result<String> {
-            self.refresh()?;
-            #[cfg(test)]
-            if IMPORT_CRASH.with(|fault| fault.get()) == 4 {
-                panic!("injected interruption after the installation record was saved");
-            }
-            self.registry.select(&found.adapter_id, &found.root)?;
-            #[cfg(test)]
-            if IMPORT_FAULT.with(|fault| fault.get()) {
-                return Err("injected failure after the selection was saved".into());
-            }
-            #[cfg(test)]
-            if IMPORT_CRASH.with(|fault| fault.get()) == 3 {
-                panic!("injected interruption after the active pointer was saved");
-            }
-            self.refresh()?;
-            Ok(found.adapter_id.clone())
-        })();
-        match result {
-            Ok(id) => self.finish_import(snapshot, root_changed, id),
-            Err(error) => Err(self.rollback_import(snapshot, root_changed, error)),
-        }
+        self.register_import(&found.adapter_id, &found.root, None)
     }
 
-    /// Imports an existing runtime folder in place.
+    /// Discovers the imported installation and makes it active. Its record
+    /// and the selection are one write of the state document, so an import
+    /// either happened completely or not at all. The folder is not added to
+    /// the configured runtime roots: its record keeps it known.
     ///
-    /// The operation is transactional: if any later step fails (descriptor
-    /// write, discovery, installation selection), the descriptor created by
-    /// this import is removed and the previous runtime roots/host config are
-    /// restored. A folder outside the configured roots is registered as a root
-    /// first, so the runtime is selectable. Importing a second installation for
-    /// an already-known runtime is supported when its descriptor bytes match;
-    /// a different descriptor with the same id is rejected before any change.
+    /// `created` is a descriptor copy this import wrote, as its path and
+    /// bytes. It is removed again when the import fails.
+    fn register_import(
+        &mut self,
+        id: &str,
+        folder: &Path,
+        created: Option<(&Path, &[u8])>,
+    ) -> Result<String> {
+        let canonical = fs::canonicalize(folder)
+            .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
+        // A folder that is already known keeps the spelling it is known by.
+        let root = self
+            .runtime_roots
+            .iter()
+            .chain(
+                self.registry
+                    .installations()
+                    .iter()
+                    .map(|runtime| &runtime.root),
+            )
+            .find(|root| fs::canonicalize(root).is_ok_and(|root| root == canonical))
+            .cloned()
+            .unwrap_or_else(|| folder.to_path_buf());
+        let result = self.refresh_importing(Some((id, &root))).and_then(|()| {
+            #[cfg(test)]
+            if IMPORT_FAULT.with(|fault| fault.get()) {
+                return Err("injected failure before the state was saved".into());
+            }
+            self.registry.select(id, &root)
+        });
+        if let Err(error) = result {
+            if let Some((path, bytes)) = created
+                && fs::read(path).is_ok_and(|existing| existing == bytes)
+            {
+                let _ = fs::remove_file(path);
+            }
+            // Memory returns to what is on disk.
+            return Err(match self.refresh() {
+                Ok(()) => error,
+                Err(refresh) => {
+                    format!("{error}. Reloading the launcher state also failed: {refresh}")
+                }
+            });
+        }
+        self.refresh()?;
+        Ok(id.to_owned())
+    }
+
+    /// Imports an existing runtime folder in place and makes it active.
+    ///
+    /// A folder with a `vi-runtime.json` descriptor has the descriptor copied
+    /// to the configuration; any other folder must match a bundled reviewed
+    /// layout. The installation record and selection are saved in one write
+    /// (see [`Engine::register_import`]); a descriptor copy this import made
+    /// is removed again if that fails. Importing a second installation for an
+    /// already-known runtime is supported when its descriptor bytes match; a
+    /// different descriptor with the same id is rejected before any change.
     ///
     /// The import holds the operation lease. Its selection is reported to
     /// installation-change subscribers with `after_change(Activate)` only: the
@@ -713,218 +635,28 @@ impl Engine {
             Err(error) => return Err(err(error)),
         };
 
-        let snapshot = self.import_snapshot();
-        let root_changed = self.would_change_root(folder)?;
-        self.begin_import(
-            &snapshot,
-            root_changed,
-            Some(import_journal::DescriptorRecord {
-                name: adapter.id.clone(),
-                digest: import_journal::digest(&bytes),
-                created: !shared,
-            }),
-        )?;
-        let root_changed = match self.ensure_runtime_root(folder) {
-            Ok(changed) => changed,
-            Err(error) => return Err(self.rollback_import(snapshot, root_changed, error)),
-        };
-        #[cfg(test)]
-        if IMPORT_CRASH.with(|fault| fault.get()) == 1 {
-            panic!("injected interruption after the runtime root was saved");
-        }
-
-        let result = (|| -> Result<String> {
-            if !shared {
-                let mut target = tempfile::NamedTempFile::new_in(&descriptors).map_err(err)?;
-                use std::io::Write;
-                target.write_all(&bytes).map_err(err)?;
-                target.as_file().sync_all().map_err(err)?;
-                match target.persist_noclobber(&destination) {
-                    Ok(_) => {}
-                    Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
-                        // A concurrent import wrote the same or a different file.
-                        let existing = fs::read(&destination).map_err(err)?;
-                        if existing != bytes {
-                            return Err(format!(
-                                "A different descriptor named {} was created during import",
-                                adapter.id
-                            ));
-                        }
-                    }
-                    Err(error) => return Err(err(error.error)),
-                }
-            }
-            #[cfg(test)]
-            if IMPORT_CRASH.with(|fault| fault.get()) == 2 {
-                panic!("injected interruption after the descriptor was saved");
-            }
-            self.refresh_importing(Some((&adapter.id, folder)))?;
-            #[cfg(test)]
-            if IMPORT_CRASH.with(|fault| fault.get()) == 4 {
-                panic!("injected interruption after the installation record was saved");
-            }
-            self.registry.select(&adapter.id, folder)?;
-            #[cfg(test)]
-            if IMPORT_FAULT.with(|fault| fault.get()) {
-                return Err("injected failure after the selection was saved".into());
-            }
-            #[cfg(test)]
-            if IMPORT_CRASH.with(|fault| fault.get()) == 3 {
-                panic!("injected interruption after the active pointer was saved");
-            }
-            self.refresh()?;
-            Ok(adapter.id.clone())
-        })();
-
-        match result {
-            Ok(id) => self.finish_import(snapshot, root_changed, id),
-            Err(error) => {
-                // Roll back only what this import created.
-                if !shared {
-                    let same = fs::read(&destination).is_ok_and(|existing| existing == bytes);
-                    if same {
-                        let _ = fs::remove_file(&destination);
+        if !shared {
+            let mut target = tempfile::NamedTempFile::new_in(&descriptors).map_err(err)?;
+            use std::io::Write;
+            target.write_all(&bytes).map_err(err)?;
+            target.as_file().sync_all().map_err(err)?;
+            match target.persist_noclobber(&destination) {
+                Ok(_) => {}
+                Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // A concurrent import wrote the same or a different file.
+                    let existing = fs::read(&destination).map_err(err)?;
+                    if existing != bytes {
+                        return Err(format!(
+                            "A different descriptor named {} was created during import",
+                            adapter.id
+                        ));
                     }
                 }
-                Err(self.rollback_import(snapshot, root_changed, error))
+                Err(error) => return Err(err(error.error)),
             }
         }
-    }
-
-    /// Whether registering this folder would add a runtime root. Read-only and
-    /// computed before the journal so recovery knows if `host.json` changes.
-    fn would_change_root(&self, folder: &Path) -> Result<bool> {
-        let canonical = fs::canonicalize(folder)
-            .map_err(|error| format!("Cannot resolve {}: {error}", folder.display()))?;
-        Ok(!self
-            .runtime_roots
-            .iter()
-            .any(|root| fs::canonicalize(root).is_ok_and(|root| root == canonical)))
-    }
-
-    /// Writes the transaction journal before the first mutation of an import.
-    fn begin_import(
-        &self,
-        snapshot: &ImportSnapshot,
-        root_changed: bool,
-        descriptor: Option<import_journal::DescriptorRecord>,
-    ) -> Result<()> {
-        let mut journal = import_journal::Journal::new(root_changed);
-        journal.host = snapshot
-            .host
-            .as_ref()
-            .map(|before| import_journal::FileSnapshot {
-                before: before.clone(),
-            });
-        journal.registry = snapshot
-            .registry
-            .as_ref()
-            .map(|before| import_journal::FileSnapshot {
-                before: before.clone(),
-            });
-        journal.installations =
-            snapshot
-                .installations
-                .as_ref()
-                .map(|before| import_journal::FileSnapshot {
-                    before: before.clone(),
-                });
-        journal.descriptor = descriptor;
-        import_journal::write(&self.data, &journal)
-    }
-
-    /// Commits an import by clearing its journal. If that fails the import is
-    /// rolled back, because a journal left behind would undo it on the next start.
-    fn finish_import(
-        &mut self,
-        snapshot: ImportSnapshot,
-        root_changed: bool,
-        id: String,
-    ) -> Result<String> {
-        match import_journal::clear(&self.data) {
-            Ok(()) => Ok(id),
-            Err(error) => Err(self.rollback_import(
-                snapshot,
-                root_changed,
-                format!("The runtime was imported but its transaction journal could not be cleared: {error}"),
-            )),
-        }
-    }
-
-    /// Captures everything an import can change outside the descriptor: the
-    /// host configuration, the active-runtime pointer file and the in-memory
-    /// copies derived from them.
-    fn import_snapshot(&self) -> ImportSnapshot {
-        let read = |path: &Path| match fs::symlink_metadata(path) {
-            Ok(meta) if meta.is_file() => fs::read(path).ok().map(Some),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(None),
-            // A directory, link or unreadable file is never overwritten.
-            _ => None,
-        };
-        let host_path = self.config.join(crate::paths::HOST_CONFIG);
-        let registry_path = self.data.join("registry.json");
-        let installations_path = self.data.join(installations::INSTALLATIONS);
-        ImportSnapshot {
-            host: read(&host_path),
-            registry: read(&registry_path),
-            installations: read(&installations_path),
-            host_path,
-            registry_path,
-            installations_path,
-            roots: self.runtime_roots.clone(),
-            game: self.game_directory.clone(),
-            execution: self.execution,
-        }
-    }
-
-    /// Restores the snapshot with atomic writes. A failed restore step is
-    /// reported in the returned message together with the file that needs
-    /// attention, instead of being ignored.
-    fn rollback_import(
-        &mut self,
-        snapshot: ImportSnapshot,
-        root_changed: bool,
-        error: String,
-    ) -> String {
-        let mut problems = Vec::new();
-        let mut restore = |path: &Path, previous: &Option<Option<Vec<u8>>>| {
-            let outcome = match previous {
-                Some(Some(bytes)) => storage::write_bytes(path, bytes),
-                Some(None) => match fs::remove_file(path) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-                    _ => Ok(()),
-                },
-                None => return,
-            };
-            if let Err(error) = outcome {
-                problems.push(format!("{}: {error}", path.display()));
-            }
-        };
-        if root_changed {
-            restore(&snapshot.host_path, &snapshot.host);
-            self.runtime_roots = snapshot.roots;
-            self.game_directory = snapshot.game;
-            self.execution = snapshot.execution;
-        }
-        restore(&snapshot.registry_path, &snapshot.registry);
-        restore(&snapshot.installations_path, &snapshot.installations);
-        if let Err(refresh) = self.refresh() {
-            problems.push(format!("reloading the restored state failed: {refresh}"));
-        }
-        if problems.is_empty()
-            && let Err(error) = import_journal::clear(&self.data)
-        {
-            problems.push(error);
-        }
-        if problems.is_empty() {
-            error
-        } else {
-            format!(
-                "{error}. The previous configuration could not be fully restored ({}). \
-                 Restart VI Launcher; if the runtime list looks wrong, check these files.",
-                problems.join("; ")
-            )
-        }
+        let created = (!shared).then_some((destination.as_path(), bytes.as_slice()));
+        self.register_import(&adapter.id, folder, created)
     }
 
     fn refresh(&mut self) -> Result<()> {
@@ -1409,36 +1141,54 @@ impl Engine {
         if self.prefs.selected == id {
             return Ok(());
         }
-        let previous = self.prefs.previous.clone();
+        let previous = self.prefs.clone();
         let old = std::mem::replace(&mut self.prefs.selected, id);
-        self.prefs.previous = Some(old.clone());
-        if let Err(error) = storage::write_json(&self.data.join("preferences.json"), &self.prefs) {
-            self.prefs.selected = old;
-            self.prefs.previous = previous;
-            return Err(err(error));
+        self.prefs.previous = Some(old);
+        self.save_preferences(previous)
+    }
+
+    /// Saves the preferences. If the write fails, memory returns to
+    /// `previous`, which matches the file.
+    fn save_preferences(&mut self, previous: Preferences) -> Result<()> {
+        if let Err(error) = self.registry.save_preferences(&self.prefs) {
+            self.prefs = previous;
+            return Err(error);
         }
         Ok(())
+    }
+
+    /// Accepts the current executable of a runtime's active installation if it
+    /// is still the file with `digest`. Official runtimes never accept a
+    /// changed wrapper; for other runtimes, `wrapper` accepts the current one
+    /// and otherwise an earlier wrapper acceptance is kept.
+    fn accept_runtime(&mut self, id: &str, digest: &str, wrapper: bool) -> Result<()> {
+        let runtime = self.adapter(id)?.clone();
+        let exe = adapters::hash_file(&runtime.path(&runtime.binary))
+            .map_err(|error| format!("Cannot read the runtime executable: {error}"))?;
+        if !exe.eq_ignore_ascii_case(digest.trim()) {
+            return Err(
+                "The executable changed since it was shown. Review it again before accepting."
+                    .into(),
+            );
+        }
+        let wrapper_digest = if runtime.trust == Trust::Official {
+            None
+        } else if wrapper {
+            adapters::hash_file(&runtime.path(&runtime.wrapper)).ok()
+        } else {
+            self.registry
+                .accepted(&runtime)
+                .and_then(|accepted| accepted.wrapper_sha256.clone())
+        };
+        self.registry.accept(&runtime, &exe, wrapper_digest)
     }
 
     /// Validates and persists graphics settings for a runtime.
     fn save_settings(&mut self, id: &str, settings: Settings) -> Result<()> {
         let runtime = self.adapter(id)?.clone();
         runtime.validate(&settings)?;
-        if !self.mock {
-            self.registry.set_settings(&runtime, settings.clone())?;
-        }
-        let previous = self.prefs.settings.insert(id.to_owned(), settings);
-        if let Err(error) = storage::write_json(&self.data.join("preferences.json"), &self.prefs) {
-            match previous {
-                Some(previous) => {
-                    self.prefs.settings.insert(id.to_owned(), previous);
-                }
-                None => {
-                    self.prefs.settings.remove(id);
-                }
-            }
-            return Err(err(error));
-        }
+        self.registry.set_settings(&runtime, settings.clone())?;
+        self.prefs.settings.insert(id.to_owned(), settings);
         Ok(())
     }
 }
@@ -1747,28 +1497,10 @@ fn startup_failure_message(error: &str, data: &Path) -> String {
     )
 }
 
-struct ImportSnapshot {
-    host_path: PathBuf,
-    registry_path: PathBuf,
-    /// `None`: not a regular file, never touched. `Some(None)`: did not exist.
-    host: Option<Option<Vec<u8>>>,
-    registry: Option<Option<Vec<u8>>>,
-    /// Records discovery may add during an import; restored with the registry
-    /// so a failed import leaves no detached record behind.
-    installations_path: PathBuf,
-    installations: Option<Option<Vec<u8>>>,
-    roots: Vec<PathBuf>,
-    game: PathBuf,
-    execution: ExecutionMode,
-}
-
 #[cfg(test)]
 thread_local! {
-    /// Lets tests interrupt an import after the active pointer was saved.
+    /// Lets tests fail an import just before its state is saved.
     static IMPORT_FAULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Simulates an abrupt process death between individual import writes:
-    /// 1 after `host.json`, 2 after the descriptor, 3 after `registry.json`.
-    static IMPORT_CRASH: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 pub(crate) fn engine<'a>(app: &'a App) -> Result<MutexGuard<'a, Engine>> {
@@ -1795,7 +1527,6 @@ impl Engine {
                 .map(|a| registry::RuntimeSummary {
                     view: a.view(&a.root, &state.acceptance(a)),
                     trust: a.trust,
-                    origin: a.origin,
                     version: &a.version,
                     root: a.root.display().to_string(),
                     contract: contract::RuntimeContract::of(a),
@@ -1852,10 +1583,11 @@ impl Engine {
 #[tauri::command]
 fn complete_setup(app: State<'_, App>) -> Result<()> {
     let mut state = engine(&app)?;
+    let previous = state.prefs.clone();
     state.prefs.onboarded = true;
-    storage::write_json(&state.data.join("preferences.json"), &state.prefs)
-        .map_err(|error| format!("Cannot save setup choice: {error}"))?;
-    Ok(())
+    state
+        .save_preferences(previous)
+        .map_err(|error| format!("Cannot save setup choice: {error}"))
 }
 
 #[tauri::command]
@@ -2113,6 +1845,13 @@ async fn import_legacy_gui(app: State<'_, App>, source: String) -> Result<import
     .await
     .map_err(err)??;
     let mut state = engine(app.inner())?;
+    // Copied documents are folded into the launcher state, which they only
+    // complete: nothing the launcher already has is replaced.
+    data_migration::run(&AppPaths::from_roots(
+        state.config.clone(),
+        state.data.clone(),
+    ))?;
+    state.prefs = registry::State::load(&state.data.join(registry::STATE))?.preferences;
     state.refresh()?;
     Ok(report)
 }
@@ -2166,7 +1905,6 @@ fn diagnostic_context(state: &Engine) -> serde_json::Value {
             "revision": runtime.revision,
             "version": runtime.version,
             "trust": runtime.trust,
-            "origin": runtime.origin,
         })
     });
     serde_json::json!({
@@ -2705,26 +2443,18 @@ fn set_session_options(
     performance_profile: bool,
 ) -> Result<()> {
     let mut state = engine(&app)?;
-    let previous = (state.prefs.keep_awake, state.prefs.performance_profile);
+    let previous = state.prefs.clone();
     state.prefs.keep_awake = Some(keep_awake);
     state.prefs.performance_profile = performance_profile;
-    if let Err(error) = storage::write_json(&state.data.join("preferences.json"), &state.prefs) {
-        (state.prefs.keep_awake, state.prefs.performance_profile) = previous;
-        return Err(err(error));
-    }
-    Ok(())
+    state.save_preferences(previous)
 }
 
 #[tauri::command]
 fn set_watchdog(app: State<'_, App>, enabled: bool) -> Result<()> {
     let mut state = engine(&app)?;
-    let previous = state.prefs.watchdog_enabled;
+    let previous = state.prefs.clone();
     state.prefs.watchdog_enabled = Some(enabled);
-    if let Err(error) = storage::write_json(&state.data.join("preferences.json"), &state.prefs) {
-        state.prefs.watchdog_enabled = previous;
-        return Err(err(error));
-    }
-    Ok(())
+    state.save_preferences(previous)
 }
 
 /// Stores the snapshot limit and prunes right away when no session or operation is running.
@@ -2735,12 +2465,9 @@ fn set_snapshot_limit(app: State<'_, App>, limit: u32) -> Result<usize> {
         return Err("Unsupported snapshot limit".into());
     }
     let mut state = engine(&app)?;
-    let previous = state.prefs.snapshot_limit;
+    let previous = state.prefs.clone();
     state.prefs.snapshot_limit = Some(limit);
-    if let Err(error) = storage::write_json(&state.data.join("preferences.json"), &state.prefs) {
-        state.prefs.snapshot_limit = previous;
-        return Err(err(error));
-    }
+    state.save_preferences(previous)?;
     let Ok(_lease) = state.exclusive() else {
         return Ok(0);
     };
@@ -3035,20 +2762,28 @@ fn export_report(app: State<'_, App>, id: String) -> Result<String> {
     Ok(path.display().to_string())
 }
 
+/// Accepts the executable of a runtime's active installation: the one-time
+/// confirmation of Accept & Play, or the explicit acceptance in the runtime
+/// details. `digest` is the executable digest the user was shown; nothing is
+/// accepted if the file changed since. `wrapper` also accepts a changed
+/// launch wrapper of a legacy or user runtime.
 #[tauri::command]
-fn accept_runtime(app: State<'_, App>, id: String) -> Result<()> {
+fn accept_runtime(
+    app: State<'_, App>,
+    id: String,
+    digest: String,
+    wrapper: Option<bool>,
+) -> Result<()> {
+    engine(&app)?.accept_runtime(&id, &digest, wrapper.unwrap_or(false))
+}
+
+/// Withdraws the executable and wrapper acceptance of a runtime's active
+/// installation. Its next launch asks again.
+#[tauri::command]
+fn revoke_runtime_acceptance(app: State<'_, App>, id: String) -> Result<()> {
     let mut state = engine(&app)?;
-    let (digest, wrapper_digest, allow_wrapper) = {
-        let adapter = state.adapter(&id)?;
-        let exe = adapters::hash_file(&adapter.path(&adapter.binary))
-            .map_err(|error| format!("Cannot read the runtime executable: {error}"))?;
-        let wrapper = adapters::hash_file(&adapter.path(&adapter.wrapper)).ok();
-        let allow = !matches!(adapter.trust, Trust::Official);
-        (exe, if allow { wrapper } else { None }, allow)
-    };
-    let _ = allow_wrapper;
     let runtime = state.adapter(&id)?.clone();
-    state.registry.accept(&runtime, &digest, wrapper_digest)
+    state.registry.revoke(&runtime)
 }
 
 #[tauri::command]
@@ -3367,6 +3102,7 @@ fn main() -> Result<()> {
             select_runtime,
             rollback_runtime,
             accept_runtime,
+            revoke_runtime_acceptance,
             import_runtime,
             select_installation,
             forget_installation,
@@ -4102,34 +3838,17 @@ mod tests {
 
     #[test]
     fn cnf_preferences_migrate_only_known_defaults_and_keep_intentional_values() {
-        let games = tempfile::tempdir().unwrap();
         let adapter = adapters::roster(false)
             .into_iter()
             .find(|a| a.id == "cnf-v117-amd")
             .unwrap();
-        let wrapper = games.path().join(&adapter.wrapper);
-        fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
-        fs::write(wrapper, b"discovery fixture").unwrap();
         let defaults = adapter.defaults();
         assert_eq!(defaults.preset, Preset::Recommended);
-        let migrate = |old: Settings| {
-            let mut prefs = Preferences::default();
-            prefs.settings.insert(adapter.id.clone(), old);
-            // Fresh launcher data each time, so no installation record from an
-            // earlier pass carries settings over.
-            let data = tempfile::tempdir().unwrap();
-            Engine::detect(
-                &[games.path().to_path_buf()],
-                games.path(),
-                data.path(),
-                false,
-                &mut prefs,
-                None,
-            )
-            .unwrap();
-            assert_eq!(prefs.version, PREFERENCES_VERSION);
-            assert!(adapter.validate(&prefs.settings[&adapter.id]).is_ok());
-            prefs.settings.remove(&adapter.id).unwrap()
+        // The dataset migration applies this to unversioned preferences.
+        let migrate = |mut old: Settings| {
+            adapter.reconcile_settings(&mut old, true);
+            assert!(adapter.validate(&old).is_ok());
+            old
         };
         let mut legacy = defaults.clone();
         legacy.preset = Preset::Balanced;
@@ -4193,7 +3912,6 @@ mod tests {
             .unwrap();
         assert_eq!(fixture.root, runtime);
         assert_eq!(fixture.trust, Trust::User);
-        assert_eq!(fixture.origin, Origin::External);
     }
 
     /// The registered contribution is mod management itself: the live
@@ -4482,6 +4200,53 @@ mod tests {
     }
 
     #[test]
+    fn accept_and_play_remembers_exactly_the_shown_executable() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let library = root.path().join("Library");
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        install_layout(&library, &adapter);
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        state.import_runtime(&library, None).unwrap();
+        let view = |state: &Engine| {
+            let runtime = state.adapter(&adapter.id).unwrap();
+            let acceptance = state.acceptance(runtime);
+            let view = runtime.view(&runtime.root, &acceptance);
+            (view.needs_acceptance, view.accepted)
+        };
+        assert_eq!(view(&state), (true, false));
+        let shown = adapters::hash_file(&library.join(&adapter.binary)).unwrap();
+
+        // The file changed after it was shown: nothing is accepted.
+        fs::write(library.join(&adapter.binary), b"replaced").unwrap();
+        let error = state
+            .accept_runtime(&adapter.id, &shown, false)
+            .unwrap_err();
+        assert!(error.contains("changed"), "{error}");
+        assert_eq!(view(&state), (true, false));
+
+        fs::write(library.join(&adapter.binary), b"fixture").unwrap();
+        state.accept_runtime(&adapter.id, &shown, false).unwrap();
+        assert_eq!(view(&state), (false, true));
+        // Remembered for this digest across restarts.
+        drop(state);
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        assert_eq!(view(&state), (false, true));
+        // A different executable asks again.
+        fs::write(library.join(&adapter.binary), b"another build").unwrap();
+        assert_eq!(view(&state), (true, false));
+        fs::write(library.join(&adapter.binary), b"fixture").unwrap();
+        // Withdrawing asks again too.
+        let runtime = state.adapter(&adapter.id).unwrap().clone();
+        state.registry.revoke(&runtime).unwrap();
+        assert_eq!(view(&state), (true, false));
+    }
+
+    #[test]
     fn clean_install_imports_a_supported_layout_without_a_descriptor() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home with spaces");
@@ -4507,13 +4272,10 @@ mod tests {
             state.adapter(&adapter.id).unwrap().root,
             fs::canonicalize(&library).unwrap()
         );
-        assert_eq!(
-            state.runtime_roots,
-            vec![fs::canonicalize(&library).unwrap()]
-        );
-        // A fresh HOME never gains a Games folder and the config is isolated.
+        // The import is remembered in the launcher state; the configured
+        // runtime folders are not changed and a fresh HOME gains nothing.
         assert!(!home.join("Games").exists());
-        assert!(home.join("config/host.json").is_file());
+        assert!(!home.join("config/host.json").exists());
         // Recognition never accepts the executable bytes.
         let view = state
             .adapter(&adapter.id)
@@ -4524,7 +4286,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_layout_roots_are_registered_beside_a_broader_root() {
+    fn a_nested_layout_inside_a_broader_root_is_imported_at_its_own_root() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         fs::create_dir_all(&home).unwrap();
@@ -4546,12 +4308,7 @@ mod tests {
         let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
         let id = state.import_runtime(&library, None).unwrap();
         assert_eq!(id, adapter.id);
-        assert!(
-            state
-                .runtime_roots
-                .iter()
-                .any(|root| root == &fs::canonicalize(&library).unwrap())
-        );
+        assert_eq!(state.runtime_roots, vec![broader.clone()]);
         assert_eq!(
             state.adapter(&adapter.id).unwrap().root,
             fs::canonicalize(&library).unwrap()
@@ -4586,7 +4343,6 @@ mod tests {
 
         let settings = adapter.defaults();
         let mut prefs = Preferences {
-            version: PREFERENCES_VERSION,
             selected: adapter.id.clone(),
             settings: BTreeMap::from([(adapter.id.clone(), settings.clone())]),
             onboarded: true,
@@ -4716,7 +4472,7 @@ mod tests {
     }
 
     #[test]
-    fn import_keeps_a_configured_root_that_is_currently_missing() {
+    fn import_never_rewrites_the_configured_runtime_folders() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         fs::create_dir_all(&home).unwrap();
@@ -4738,20 +4494,11 @@ mod tests {
         fs::write(home.join("config/host.json"), &host).unwrap();
 
         let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        let before = fs::read(home.join("config/host.json")).unwrap();
         state.import_runtime(&library, None).unwrap();
-        let loaded = HostConfig::load(&home.join("config/host.json")).unwrap();
-        // An unmounted configured root is not a reason to forget it.
-        assert!(
-            loaded.runtime_roots.contains(&missing),
-            "{:?}",
-            loaded.runtime_roots
-        );
+        // Importing never rewrites the configured folders.
+        assert_eq!(fs::read(home.join("config/host.json")).unwrap(), before);
         assert!(state.runtime_roots.contains(&missing));
-        assert!(
-            state
-                .runtime_roots
-                .contains(&fs::canonicalize(&library).unwrap())
-        );
     }
 
     #[test]
@@ -4781,7 +4528,7 @@ mod tests {
     }
 
     #[test]
-    fn import_outside_roots_registers_root_and_is_idempotent() {
+    fn import_outside_roots_is_remembered_and_idempotent() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         let configured = home.join("Games");
@@ -4805,16 +4552,27 @@ mod tests {
             .find(|adapter| adapter.id == "imported-runtime")
             .expect("runtime discovered");
         assert_eq!(found.root, external);
-        assert!(state.runtime_roots.iter().any(|root| root == &external));
+        assert!(!state.runtime_roots.iter().any(|root| root == &external));
         assert!(home.join("config/runtimes/imported-runtime.json").is_file());
 
         // Re-importing the same folder shares the identical descriptor and does
-        // not duplicate the root.
-        let before = state.runtime_roots.len();
+        // not duplicate the installation.
         state
             .import_runtime(&external, None)
             .expect("re-import succeeds");
-        assert_eq!(state.runtime_roots.len(), before);
+        let count = |state: &Engine| {
+            state
+                .registry
+                .installations()
+                .iter()
+                .filter(|runtime| runtime.id == "imported-runtime")
+                .count()
+        };
+        assert_eq!(count(&state), 1);
+        drop(state);
+        let state = test_engine(home, home.join("data"), false).unwrap();
+        assert_eq!(count(&state), 1);
+        assert_eq!(state.adapter("imported-runtime").unwrap().root, external);
     }
 
     /// Records installation-change events and can refuse one change kind.
@@ -5094,8 +4852,8 @@ mod tests {
         drop(state);
         let moved = home.join("moved-away");
         fs::rename(&b.root, &moved).unwrap();
-        let registry = home.join("data/registry.json");
-        // Makes the next registry.json write fail, as a crash would.
+        let registry = home.join("data/state.json");
+        // Makes the next state.json write fail, as a crash would.
         let block = || {
             let saved = fs::read(&registry).unwrap();
             fs::remove_file(&registry).unwrap();
@@ -5311,16 +5069,13 @@ mod tests {
             refuse: Some(Activate),
             ..recorder.clone()
         });
-        let registry = fs::read(state.data.join("registry.json")).unwrap();
+        let registry = fs::read(state.data.join("state.json")).unwrap();
         let error = state
             .select_installation("multi-runtime", &a.root)
             .unwrap_err();
         assert!(error.contains("refused"), "{error}");
         assert_eq!(recorder.take(), [format!("before {a_id} Activate")]);
-        assert_eq!(
-            fs::read(state.data.join("registry.json")).unwrap(),
-            registry
-        );
+        assert_eq!(fs::read(state.data.join("state.json")).unwrap(), registry);
         assert_eq!(state.active_installation("multi-runtime"), Some(b_id));
     }
 
@@ -5712,9 +5467,10 @@ mod tests {
 
         let mut state = test_engine(home, home.join("data"), false).unwrap();
         let host_before = fs::read_to_string(&host).unwrap();
-        // Force discovery to fail after the descriptor write and root change.
-        let registry = home.join("data/registry.json");
-        fs::create_dir_all(&registry).unwrap();
+        // Force the state write to fail after the descriptor was copied.
+        let saved = home.join("data/state.json");
+        let _ = fs::remove_file(&saved);
+        fs::create_dir_all(&saved).unwrap();
         let error = state.import_runtime(&external, None).unwrap_err();
         assert!(!error.is_empty());
         assert!(!home.join("config/runtimes/rollback-runtime.json").exists());
@@ -5731,7 +5487,7 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_descriptor_import_restores_host_registry_and_pointer() {
+    fn a_failed_import_changes_no_document() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         let configured = home.join("Games");
@@ -5745,24 +5501,14 @@ mod tests {
             format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
         )
         .unwrap();
-        let registry = home.join("data/registry.json");
-
         let mut state = test_engine(home, home.join("data"), false).unwrap();
-        // Startup migration may normalise the file; compare against that state.
-        let host_text = fs::read_to_string(&host).unwrap();
-        // A pre-existing pointer for another runtime must survive untouched.
-        fs::write(
-            &registry,
-            r#"{"version":3,"active":{"other":"other.0123456789abcdef"}}"#,
-        )
-        .unwrap();
-        let registry_before = fs::read(&registry).unwrap();
+        state.select("cnf-v117-amd".into()).ok();
+        let saved = home.join("data/state.json");
+        let before = (fs::read(&host).unwrap(), fs::read(&saved).ok());
 
         let error = import_with_fault(&mut state, &external, None);
         assert!(error.contains("injected"));
-        assert!(!error.contains("could not be fully restored"), "{error}");
-        assert_eq!(fs::read_to_string(&host).unwrap(), host_text);
-        assert_eq!(fs::read(&registry).unwrap(), registry_before);
+        assert_eq!((fs::read(&host).unwrap(), fs::read(&saved).ok()), before);
         assert!(!home.join("config/runtimes/pointer-runtime.json").exists());
         assert!(
             !state
@@ -5771,11 +5517,18 @@ mod tests {
                 .active
                 .contains_key("pointer-runtime")
         );
+        assert!(state.adapter("pointer-runtime").is_err());
+        // The same folder imports normally afterwards, without a new root.
+        assert_eq!(
+            state.import_runtime(&external, None).unwrap(),
+            "pointer-runtime"
+        );
+        assert_eq!(fs::read(&host).unwrap(), before.0);
         assert!(!state.runtime_roots.iter().any(|root| root == &external));
     }
 
     #[test]
-    fn interrupted_import_removes_a_pointer_file_that_did_not_exist() {
+    fn a_failed_layout_import_writes_nothing() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         fs::create_dir_all(&home).unwrap();
@@ -5786,151 +5539,21 @@ mod tests {
             .unwrap();
         install_layout(&library, &adapter);
         let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
-        assert!(!root.path().join("data/registry.json").exists());
+        assert!(!root.path().join("data/state.json").exists());
 
         let error = import_with_fault(&mut state, &library, None);
         assert!(error.contains("injected"));
-        assert!(!root.path().join("data/registry.json").exists());
+        assert!(!root.path().join("data/state.json").exists());
         assert!(!home.join("config/host.json").exists());
         assert!(state.registry.state().active.is_empty());
+        assert!(state.adapters.is_empty());
         // The same folder imports normally afterwards.
         assert_eq!(state.import_runtime(&library, None).unwrap(), adapter.id);
-    }
-
-    #[test]
-    fn a_process_interruption_between_import_writes_is_recovered_on_start() {
-        // The writes are host.json (1), the descriptor (2), installations.json
-        // (4) and registry.json (3); a crash after each one is recovered.
-        for crash in [1u8, 2, 4, 3] {
-            let root = tempfile::tempdir().unwrap();
-            let home = root.path().join("home");
-            fs::create_dir_all(&home).unwrap();
-            let configured = home.join("Games");
-            let external = root.path().join("external-fixture");
-            fs::create_dir_all(&configured).unwrap();
-            write_import_fixture(&external, "crash-runtime", "Crash");
-            fs::create_dir_all(home.join("config")).unwrap();
-            let host = home.join("config/host.json");
-            fs::write(
-                &host,
-                format!(r#"{{"runtimeRoots":["{}"]}}"#, configured.display()),
-            )
-            .unwrap();
-            let data = root.path().join("data");
-            let mut state = test_engine(&home, data.clone(), false).unwrap();
-            // Startup migration may normalise the file; compare against that state.
-            let host_before = fs::read_to_string(&host).unwrap();
-            let registry = data.join("registry.json");
-            let registry_before = fs::read(&registry).ok();
-            let records = data.join(installations::INSTALLATIONS);
-            let records_before = fs::read(&records).ok();
-
-            IMPORT_CRASH.with(|fault| fault.set(crash));
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                state.import_runtime(&external, None)
-            }));
-            IMPORT_CRASH.with(|fault| fault.set(0));
-            assert!(outcome.is_err(), "crash point {crash} did not interrupt");
-            assert!(
-                data.join(import_journal::DOCUMENT).is_file(),
-                "crash point {crash} left no journal"
-            );
-
-            // Simulated process death: dropping the engine releases its locks.
-            drop(state);
-            let mut restarted = test_engine(&home, data.clone(), false).unwrap();
-            let notice = restarted.status.notice.clone().unwrap_or_default();
-            assert!(
-                notice.contains("interrupted runtime import"),
-                "crash point {crash}: {notice}"
-            );
-            assert_eq!(fs::read_to_string(&host).unwrap(), host_before, "{crash}");
-            assert_eq!(fs::read(&registry).ok(), registry_before, "{crash}");
-            assert_eq!(fs::read(&records).ok(), records_before, "{crash}");
-            assert!(
-                !home.join("config/runtimes/crash-runtime.json").exists(),
-                "crash point {crash} left the descriptor"
-            );
-            assert!(
-                !restarted
-                    .registry
-                    .state()
-                    .active
-                    .contains_key("crash-runtime")
-            );
-            assert!(!restarted.runtime_roots.iter().any(|root| root == &external));
-            assert!(!data.join(import_journal::DOCUMENT).exists());
-            // Recovery leaves the folder importable.
-            assert_eq!(
-                restarted.import_runtime(&external, None).unwrap(),
-                "crash-runtime"
-            );
-        }
-    }
-
-    #[test]
-    fn an_interrupted_layout_import_restores_the_installation_record_on_start() {
-        for crash in [1u8, 4, 3] {
-            let root = tempfile::tempdir().unwrap();
-            let home = root.path().join("home");
-            fs::create_dir_all(&home).unwrap();
-            let library = root.path().join("Library");
-            let adapter = adapters::roster(false)
-                .into_iter()
-                .find(|adapter| !adapter.opt_in)
-                .unwrap();
-            install_layout(&library, &adapter);
-            let data = root.path().join("data");
-            let mut state = test_engine(&home, data.clone(), false).unwrap();
-            let records = data.join(installations::INSTALLATIONS);
-            let records_before = fs::read(&records).ok();
-            let registry_before = fs::read(data.join("registry.json")).ok();
-
-            IMPORT_CRASH.with(|fault| fault.set(crash));
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                state.import_runtime(&library, None)
-            }));
-            IMPORT_CRASH.with(|fault| fault.set(0));
-            assert!(outcome.is_err(), "crash point {crash} did not interrupt");
-            if crash != 1 {
-                assert_ne!(
-                    fs::read(&records).ok(),
-                    records_before,
-                    "crash point {crash} wrote no installation record"
-                );
-            }
-
-            drop(state);
-            let restarted = test_engine(&home, data.clone(), false).unwrap();
-            let notice = restarted.status.notice.clone().unwrap_or_default();
-            assert!(notice.contains("interrupted runtime import"), "{notice}");
-            assert!(!notice.contains("was not captured"), "{notice}");
-            assert_eq!(fs::read(&records).ok(), records_before, "{crash}");
-            assert_eq!(
-                fs::read(data.join("registry.json")).ok(),
-                registry_before,
-                "{crash}"
-            );
-            assert!(!home.join("config/host.json").exists(), "{crash}");
-        }
-    }
-
-    #[test]
-    fn a_rollback_that_cannot_restore_says_which_file_needs_attention() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path().join("home");
-        fs::create_dir_all(&home).unwrap();
-        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
-        let mut snapshot = state.import_snapshot();
-        snapshot.registry = Some(Some(b"{\"version\":2}".to_vec()));
-        let data = state.data.clone();
-        fs::set_permissions(&data, fs::Permissions::from_mode(0o500)).unwrap();
-        let message = state.rollback_import(snapshot, false, "boom".into());
-        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(message.starts_with("boom."), "{message}");
-        assert!(message.contains("could not be fully restored"), "{message}");
-        assert!(message.contains("registry.json"), "{message}");
+        assert!(!home.join("config/host.json").exists());
+        drop(state);
+        // Later starts find it through its record.
+        let restarted = test_engine(&home, root.path().join("data"), false).unwrap();
+        assert_eq!(restarted.adapter(&adapter.id).unwrap().root, library);
     }
 
     #[test]

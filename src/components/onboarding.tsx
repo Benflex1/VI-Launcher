@@ -214,7 +214,7 @@ export function OnboardingView({ setup, run, refresh, onClose }: Props) {
           : <ul className="wizard-list">
               {setup.runtimes.map(runtime => <li key={runtime.id}>
                 <strong>{runtime.name}</strong>
-                <span>{runtime.version} · {runtime.origin} · {runtime.trust}{runtime.launchIssue ? ' · needs attention' : ' · ready'}</span>
+                <span>{runtime.version} · {runtime.trust}{runtime.launchIssue ? ' · needs attention' : ' · ready'}</span>
               </li>)}
             </ul>}
         <Row title="Add an installed runtime" description="Select the folder of a runtime you already have. It is used in place and nothing in it is executed. Supported layouts are recognised automatically.">

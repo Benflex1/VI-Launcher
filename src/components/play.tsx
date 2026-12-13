@@ -16,6 +16,7 @@ interface Props {
   onRuntime: (id: string) => void
   onPreset: (preset: Preset) => void
   onPlay: (session: SessionKind) => void
+  onAcceptAndPlay: (session: SessionKind) => void
   onDiagnosticPlay: (session: SessionKind) => void
   onStop: () => void
   onPrepare: () => void
@@ -23,7 +24,7 @@ interface Props {
   onSessionOptions: (keepAwake: boolean, performanceProfile: boolean) => void
 }
 
-export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions }: Props) {
+export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const required = new Set(runtime?.requires ?? [])
@@ -44,7 +45,10 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
   const preflight = usePreflight(runtime?.id, Boolean(active))
   const [logOpen, setLogOpen] = useState(false)
   const blocking = preflight?.checks.find(check => check.state === 'Fail')
-  const issue = runtime?.launchIssue || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
+  // A build that differs from the reviewed one is confirmed once, on Play. A
+  // changed wrapper is reviewed in the runtime details instead.
+  const confirm = Boolean(runtime?.needsAcceptance && !runtime.wrapperChanged)
+  const issue = (confirm ? null : runtime?.launchIssue) || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
   const modded = useModdedSession(setup, runtime)
   const [chosen, setChosen] = useState<SessionKind>('vanilla')
@@ -77,16 +81,24 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
             </Button>
             <Button size="lg" variant="outline" onClick={onDiagnostics}><Activity /> Live diagnostics</Button>
           </> : <>
-            <Button size="lg" className="play-button" onClick={() => onPlay(session)} disabled={pending || Boolean(issue) || !runtime}>
-              <Play fill="currentColor" /> Play
-            </Button>
+            {confirm
+              ? <Button size="lg" className="play-button" onClick={() => onAcceptAndPlay(session)} disabled={pending || Boolean(issue)}>
+                <ShieldCheck /> Accept &amp; Play
+              </Button>
+              : <Button size="lg" className="play-button" onClick={() => onPlay(session)} disabled={pending || Boolean(issue) || !runtime}>
+                <Play fill="currentColor" /> Play
+              </Button>}
             {runtime?.detailedTiming && <Button size="lg" variant="outline" onClick={() => onDiagnosticPlay(session)}
-              disabled={pending || Boolean(issue)}><Activity /> Diagnostic Play</Button>}
+              disabled={pending || Boolean(issue) || confirm}><Activity /> Diagnostic Play</Button>}
           </>}
         </div>
       </div>
     </section>
     {issue && <Notice error>{issue}</Notice>}
+    {confirm && !issue && runtime?.hash && <Notice>
+      This {runtime.name} executable is not the reviewed build. Accept &amp; Play trusts this exact file
+      (SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) for this installation and remembers it. You can withdraw it in the runtime details.
+    </Notice>}
     {fallbackNotice(setup, runtime?.id) && <Notice>{fallbackNotice(setup, runtime?.id)}</Notice>}
     {active?.explanation && <Notice error>{active.explanation}</Notice>}
     {!active?.explanation && active?.metrics.pressure && <Notice error>{active.metrics.pressure}</Notice>}

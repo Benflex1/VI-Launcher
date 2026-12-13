@@ -83,13 +83,16 @@ are in [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md) and
 ## Installations and the managed store (v0.7 C02a–C05)
 
 **Identity and selection.**
-- `installations.rs` persists one record per installation in
-  `installations.json`, keyed by `InstallationId`.
+- `registry.rs` keeps the launcher state in one document, `state.json`:
+  preferences, the active installation per runtime and one record per
+  installation (`installations.rs`), keyed by `InstallationId`. Every change
+  is one atomic write, so a runtime import needs no journal.
 - Discovery seeds new records with the derived identifier. After that the
   record is authoritative. It holds per-installation settings, executable
   acceptance, owned save backups and relocation history.
-- `registry.json` schema 3 is the only record of the active installation per
-  runtime, with a bounded rollback history.
+- Discovery searches the configured runtime folders and the folders of
+  existing records, so an imported folder stays known without changing
+  `host.json`.
 - Relocation is an explicit user action. A copy never inherits an identity.
 
 **Shared foundation.** Mod management uses the same primitives:

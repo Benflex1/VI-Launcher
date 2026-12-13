@@ -157,6 +157,14 @@ export function App() {
     await (session === 'modded' ? api.launch(kind, session) : api.launch(kind))
     setStatus(await api.status(page === 'Diagnostics'))
   })
+  // The one-time confirmation of a build that differs from the reviewed one.
+  const acceptAndPlay = (session: SessionKind) => void run(async () => {
+    if (!runtime?.hash) return
+    await api.accept(runtime.id, runtime.hash)
+    await refreshSetup()
+    await (session === 'modded' ? api.launch('Play', session) : api.launch('Play'))
+    setStatus(await api.status(page === 'Diagnostics'))
+  })
   const stop = () => void run(async () => { await api.stop(); setStatus(await api.status(page === 'Diagnostics')) })
   const dirty = Boolean(draft && settings && (draft.preset !== settings.preset || draft.mode !== settings.mode ||
     runtime?.options.some(option => draft.options[option.id] !== settings.options[option.id])))
@@ -216,7 +224,7 @@ export function App() {
       {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
       {setup && <>
         {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
-          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
+          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
           onStop={stop} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')}
           onSessionOptions={(keepAwake, performanceProfile) => void run(async () => {
@@ -232,7 +240,12 @@ export function App() {
         {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)} select={chooseRuntime}
           rollback={() => void run(async () => { await api.rollback(); await refreshSetup() }, 'Runtime selection restored')}
           refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
-          accept={id => void run(async () => { await api.accept(id); await refreshSetup() }, 'Build accepted')}
+          accept={build => void run(async () => {
+            if (!build.hash) return
+            await api.accept(build.id, build.hash, true)
+            await refreshSetup()
+          }, 'Build accepted')}
+          revoke={id => void run(async () => { await api.revokeAcceptance(id); await refreshSetup() }, 'Acceptance withdrawn. The next launch asks again.')}
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
           importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')} />}
         {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}

@@ -11,7 +11,8 @@ function runtimesPage(overrides: {
   setup?: ReturnType<typeof makeSetup>
   select?: (id: string) => void
   importRuntime?: (folder: string, descriptor?: string) => void
-  accept?: (id: string) => void
+  accept?: (runtime: import('@/lib/api').Runtime) => void
+  revoke?: (id: string) => void
 } = {}) {
   return <RuntimesPage
     setup={overrides.setup ?? makeSetup()}
@@ -21,6 +22,7 @@ function runtimesPage(overrides: {
     rollback={vi.fn()}
     refresh={vi.fn()}
     accept={overrides.accept ?? vi.fn()}
+    revoke={overrides.revoke ?? vi.fn()}
     installation={vi.fn()}
     importRuntime={overrides.importRuntime ?? vi.fn()}
   />
@@ -55,12 +57,15 @@ describe('Integrity acceptance', () => {
     }
     render(runtimesPage({ setup: makeSetup({ runtimes: [changed] }), accept }))
     await userEvent.click(screen.getByRole('button', { name: 'Accept this build' }))
-    expect(accept).toHaveBeenCalledWith(runtime.id)
+    expect(accept).toHaveBeenCalledWith(changed)
   })
 
-  it('offers no acceptance when the accepted build is unchanged', () => {
-    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, accepted: true }] }) }))
+  it('offers no acceptance when the accepted build is unchanged, but lets it be withdrawn', async () => {
+    const revoke = vi.fn()
+    render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, accepted: true }] }), revoke }))
     expect(screen.queryByRole('button', { name: 'Accept this build' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Withdraw acceptance' }))
+    expect(revoke).toHaveBeenCalledWith(runtime.id)
   })
 })
 
@@ -87,10 +92,10 @@ describe('Compatibility catalogue and missing installations', () => {
     const forget = vi.spyOn(api, 'forgetMissingInstallation').mockResolvedValue(undefined)
     const refresh = vi.fn()
     const setup = makeSetup({
-      detached: [{ installationId: 'cnf-v130-import.00000000000000dd', runtimeId: 'cnf-v130-import', root: '/srv/games/alt', origin: 'external', backups: 0, accepted: false }],
+      detached: [{ installationId: 'cnf-v130-import.00000000000000dd', runtimeId: 'cnf-v130-import', root: '/srv/games/alt', backups: 0, accepted: false }],
     })
     render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()} rollback={vi.fn()}
-      refresh={refresh} accept={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
+      refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
 
     await userEvent.click(screen.getByRole('button', { name: 'Forget' }))
     expect(screen.getByText(/Backups and files are kept/)).toBeInTheDocument()
@@ -106,13 +111,13 @@ describe('Compatibility catalogue and missing installations', () => {
     const refresh = vi.fn()
     const setup = makeSetup({
       installations: [
-        { installationId: `${runtime.id}.00000000000000aa`, runtimeId: runtime.id, version: '1', root: '/srv/games/moved', origin: 'external', source: 'reviewed', active: true },
-        { installationId: 'other.00000000000000bb', runtimeId: 'other', version: '1', root: '/srv/games/other', origin: 'external', source: 'reviewed', active: true },
+        { installationId: `${runtime.id}.00000000000000aa`, runtimeId: runtime.id, version: '1', root: '/srv/games/moved', source: 'reviewed', active: true },
+        { installationId: 'other.00000000000000bb', runtimeId: 'other', version: '1', root: '/srv/games/other', source: 'reviewed', active: true },
       ],
-      detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', origin: 'external', backups: 2, accepted: true }],
+      detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 2, accepted: true }],
     })
     render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()} rollback={vi.fn()}
-      refresh={refresh} accept={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
+      refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
 
     expect(screen.getByText('Missing installations')).toBeInTheDocument()
     expect(screen.getByText(/2 backups · executable accepted/)).toBeInTheDocument()
@@ -128,15 +133,15 @@ describe('Compatibility catalogue and missing installations', () => {
   it('keeps the relocation result once the last missing installation is resolved', async () => {
     vi.spyOn(api, 'relocateInstallation').mockResolvedValue(true)
     const installations = [
-      { installationId: `${runtime.id}.00000000000000aa`, runtimeId: runtime.id, version: '1', root: '/srv/games/moved', origin: 'external' as const, source: 'reviewed' as const, active: true },
+      { installationId: `${runtime.id}.00000000000000aa`, runtimeId: runtime.id, version: '1', root: '/srv/games/moved', source: 'reviewed' as const, active: true },
     ]
     const before = makeSetup({
       installations,
-      detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', origin: 'external', backups: 0, accepted: true }],
+      detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 0, accepted: true }],
     })
     const after = makeSetup({ installations, detached: [] })
     const page = (setup: typeof before, refresh: () => void) => <RuntimesPage setup={setup} pending={false} active={false}
-      select={vi.fn()} rollback={vi.fn()} refresh={refresh} accept={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />
+      select={vi.fn()} rollback={vi.fn()} refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />
     const view = render(page(before, () => view.rerender(page(after, vi.fn()))))
 
     await userEvent.selectOptions(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')
@@ -177,7 +182,7 @@ describe('Destructive save confirmations', () => {
 describe('Backup ownership', () => {
   it('names the installation each backup belongs to', async () => {
     const installation = (id: string, root: string, active: boolean) => ({
-      installationId: id, runtimeId: runtime.id, version: 'fixture-1', root, origin: 'external' as const,
+      installationId: id, runtimeId: runtime.id, version: 'fixture-1', root,
       source: 'reviewed' as const, active,
     })
     vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile()], [
@@ -188,7 +193,7 @@ describe('Backup ownership', () => {
     ]])
     const setup = makeSetup({
       installations: [installation('cnf.aaaaaaaaaaaaaaaa', '/srv/games/a', true), installation('cnf.bbbbbbbbbbbbbbbb', '/srv/games/b', false)],
-      detached: [{ installationId: 'cnf.cccccccccccccccc', runtimeId: runtime.id, root: '/srv/games/old', origin: 'external', backups: 1, accepted: false }],
+      detached: [{ installationId: 'cnf.cccccccccccccccc', runtimeId: runtime.id, root: '/srv/games/old', backups: 1, accepted: false }],
     })
     render(<SavesPage setup={setup} pending={false} running={false} run={run} onSetup={vi.fn()} />)
 

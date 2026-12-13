@@ -1,4 +1,4 @@
-//! Persisted installation records (C03): `installations.json`.
+//! Installation records, stored in `state.json`.
 //!
 //! One record per installation, keyed by a stable [`InstallationId`]. The
 //! identifier is derived once, when an installation is first seen (or by the
@@ -17,15 +17,11 @@
 
 use crate::adapters::Settings;
 use crate::contract::InstallationId;
-use crate::registry::{Accepted, Origin};
+use crate::registry::Accepted;
 use crate::storage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-/// Current `installations.json` schema.
-pub const INSTALLATIONS_VERSION: u32 = 1;
-pub const INSTALLATIONS: &str = "installations.json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,7 +43,6 @@ pub struct Relocation {
 #[serde(rename_all = "camelCase")]
 pub struct InstallationRecord {
     pub runtime_id: String,
-    pub origin: Origin,
     pub root: PathBuf,
     pub created: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,10 +60,9 @@ pub struct InstallationRecord {
 }
 
 impl InstallationRecord {
-    pub fn new(runtime_id: &str, origin: Origin, root: &Path) -> Self {
+    pub fn new(runtime_id: &str, root: &Path) -> Self {
         Self {
             runtime_id: runtime_id.to_owned(),
-            origin,
             root: root.to_path_buf(),
             created: storage::now(),
             settings: None,
@@ -90,27 +84,17 @@ pub struct Unassigned {
     /// Backups whose source matches no installation, or more than one.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub backups: BTreeSet<String>,
+    /// Graphics settings by runtime ID, saved before settings were kept per
+    /// installation. The first installation of that runtime found takes them.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, Settings>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Installations {
-    pub version: u32,
     pub records: BTreeMap<InstallationId, InstallationRecord>,
     pub unassigned: Unassigned,
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
-}
-
-impl Default for Installations {
-    fn default() -> Self {
-        Self {
-            version: INSTALLATIONS_VERSION,
-            records: BTreeMap::new(),
-            unassigned: Unassigned::default(),
-            extra: BTreeMap::new(),
-        }
-    }
 }
 
 /// A backup as far as ownership is concerned.
@@ -130,41 +114,12 @@ pub struct Discovered<'a> {
     pub runtime_id: &'a str,
     /// Save profile this installation uses.
     pub profile: &'a str,
-    pub origin: Origin,
     pub root: &'a Path,
     /// Lazily computes the current executable digest.
     pub executable: &'a dyn Fn() -> Option<String>,
 }
 
 impl Installations {
-    pub fn load(path: &Path) -> Result<Self, String> {
-        match storage::json::<Self>(path) {
-            Ok(document) => {
-                if document.version > INSTALLATIONS_VERSION {
-                    return Err(format!(
-                        "{} uses installation schema {}; this launcher supports up to {INSTALLATIONS_VERSION}. Update VI Launcher. The file was not changed.",
-                        path.display(),
-                        document.version
-                    ));
-                }
-                Ok(document)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(error) => Err(format!(
-                "Cannot read {}: {error}. The file was not changed.",
-                path.display()
-            )),
-        }
-    }
-
-    pub fn save(&mut self, path: &Path) -> Result<(), String> {
-        self.version = INSTALLATIONS_VERSION;
-        if let Some(parent) = path.parent() {
-            storage::private_dir(parent).map_err(|error| error.to_string())?;
-        }
-        storage::write_json(path, self).map_err(|error| error.to_string())
-    }
-
     pub fn find(&self, runtime_id: &str, root: &Path) -> Option<&InstallationId> {
         self.records
             .iter()
@@ -175,13 +130,12 @@ impl Installations {
     /// An identifier for a new record. Normally the derived one; if that is
     /// taken (the original root of a relocated installation reappeared, for
     /// example a copy), a distinct one is derived so data is never shared.
-    fn fresh_id(&self, runtime_id: &str, origin: Origin, root: &Path) -> InstallationId {
-        let mut id = InstallationId::derive(runtime_id, origin, root);
+    fn fresh_id(&self, runtime_id: &str, root: &Path) -> InstallationId {
+        let mut id = InstallationId::derive(runtime_id, root);
         let mut salt = 1u32;
         while self.records.contains_key(&id) {
             id = InstallationId::derive(
                 runtime_id,
-                origin,
                 &root.join(format!("\0vi-launcher-duplicate-{salt}")),
             );
             salt += 1;
@@ -261,16 +215,26 @@ impl Installations {
             let id = match self.find(item.runtime_id, item.root) {
                 Some(id) => id.clone(),
                 None => {
-                    let id = self.fresh_id(item.runtime_id, item.origin, item.root);
+                    let id = self.fresh_id(item.runtime_id, item.root);
                     self.records.insert(
                         id.clone(),
-                        InstallationRecord::new(item.runtime_id, item.origin, item.root),
+                        InstallationRecord::new(item.runtime_id, item.root),
                     );
                     changed = true;
                     id
                 }
             };
             ids.push(id);
+        }
+
+        for (item, id) in discovered.iter().zip(&ids) {
+            if let Some(record) = self.records.get_mut(id)
+                && record.settings.is_none()
+                && let Some(settings) = self.unassigned.settings.remove(item.runtime_id)
+            {
+                record.settings = Some(settings);
+                changed = true;
+            }
         }
 
         // Legacy acceptance follows an installation only when it is the one
@@ -365,9 +329,6 @@ impl Installations {
         if old.runtime_id != new.runtime_id {
             return Err("Both folders must contain the same runtime".into());
         }
-        if old.origin != Origin::External || new.origin != Origin::External {
-            return Err("Only external installations can be relocated".into());
-        }
         if new.accepted.is_some() || !new.backups.is_empty() || !new.relocations.is_empty() {
             return Err(
                 "The new location already has its own acceptance or backups, so it cannot be merged automatically"
@@ -430,7 +391,6 @@ mod tests {
         Discovered {
             runtime_id: runtime,
             profile: runtime,
-            origin: Origin::External,
             root,
             executable: exe,
         }
@@ -524,10 +484,7 @@ mod tests {
         let (ids, changed) = document.reconcile(&[found("cnf-v117-amd", a, &exe)], &[]);
         assert!(changed);
         let original = ids[0].clone();
-        assert_eq!(
-            original,
-            InstallationId::derive("cnf-v117-amd", Origin::External, a)
-        );
+        assert_eq!(original, InstallationId::derive("cnf-v117-amd", a));
         document.records.get_mut(&original).unwrap().accepted = Some(accepted(&"e".repeat(64)));
 
         // Same root next start: same identifier, no change.
@@ -792,25 +749,5 @@ mod tests {
         );
         assert!(document.records[&ids[1]].backups.is_empty());
         assert!(document.unassigned.backups.contains("2-unknown"));
-    }
-
-    #[test]
-    fn newer_or_malformed_documents_are_not_replaced() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join(INSTALLATIONS);
-        std::fs::write(&path, r#"{"version": 99}"#).unwrap();
-        assert!(
-            Installations::load(&path)
-                .unwrap_err()
-                .contains("supports up to")
-        );
-        std::fs::write(&path, b"{ nope").unwrap();
-        assert!(Installations::load(&path).is_err());
-        assert_eq!(std::fs::read(&path).unwrap(), b"{ nope");
-        std::fs::write(&path, r#"{"version":1,"records":{},"future":1}"#).unwrap();
-        let mut document = Installations::load(&path).unwrap();
-        document.save(&path).unwrap();
-        let saved: serde_json::Value = storage::json(&path).unwrap();
-        assert_eq!(saved["future"], serde_json::json!(1));
     }
 }

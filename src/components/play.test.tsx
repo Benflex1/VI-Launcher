@@ -11,6 +11,7 @@ function playPage(overrides: {
   runtime?: typeof runtime
   status?: ReturnType<typeof makeStatus>
   onPlay?: (session: 'vanilla' | 'modded') => void
+  onAcceptAndPlay?: (session: 'vanilla' | 'modded') => void
   onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
   onStop?: () => void
 } = {}) {
@@ -27,6 +28,7 @@ function playPage(overrides: {
     onRuntime={vi.fn()}
     onPreset={vi.fn()}
     onPlay={overrides.onPlay ?? vi.fn()}
+    onAcceptAndPlay={overrides.onAcceptAndPlay ?? vi.fn()}
     onDiagnosticPlay={overrides.onDiagnosticPlay ?? vi.fn()}
     onStop={overrides.onStop ?? vi.fn()}
     onPrepare={vi.fn()}
@@ -73,6 +75,30 @@ describe('Play page session states', () => {
     expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
   })
 
+  it('confirms a changed executable once with Accept & Play', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const onAcceptAndPlay = vi.fn()
+    render(playPage({
+      runtime: { ...runtime, hashMismatch: true, needsAcceptance: true, launchIssue: 'The executable hash differs from the reviewed build.' },
+      onAcceptAndPlay,
+    }))
+
+    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull()
+    expect(screen.getByText(/trusts this exact file/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Accept & Play' }))
+    expect(onAcceptAndPlay).toHaveBeenCalledWith('vanilla')
+  })
+
+  it('does not confirm a changed wrapper from Play', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    render(playPage({
+      runtime: { ...runtime, trust: 'user', hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'The executable hash differs from the reviewed build.' },
+    }))
+
+    expect(screen.queryByRole('button', { name: 'Accept & Play' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
+  })
+
   it('disables Play when a required capability is missing', async () => {
     vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     render(playPage({
@@ -114,7 +140,7 @@ describe('Play page session type', () => {
   const installationId = 'cnf-v117-amd.0123456789abcdef'
   const setup = () => ({
     ...makeSetup(),
-    installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', origin: 'external' as const, source: 'reviewed' as const, active: true }],
+    installations: [{ installationId, runtimeId: runtime.id, version: '1.1.7', root: '/srv/Games', source: 'reviewed' as const, active: true }],
   })
   const view = (selected: string | null): ModsView => ({
     problem: null, installations: [], detached: [], installation: installationId, library: [],

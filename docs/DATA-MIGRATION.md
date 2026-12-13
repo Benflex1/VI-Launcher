@@ -13,13 +13,12 @@ serialized with a dedicated lock.
 
 | Document | Location | Schema in v0.5.0-alpha.1 | Current | Mutability |
 | --- | --- | --- | --- | --- |
-| `data-version.json` | data | absent | 4 (dataset marker) | Migration-owned |
-| `preferences.json` | data | 1 (`version`) | 2 | Read/write |
+| `data-version.json` | data | absent | 5 (dataset marker) | Migration-owned |
+| `state.json` | data | absent (added in dataset 5) | 1: preferences, the active `InstallationId` per runtime and one record per installation | Read/write, one atomic write per change |
+| `preferences.json`, `registry.json`, `installations.json` | data | 1, 1, absent | Folded into `state.json` by dataset 5 and removed; the bytes stay in the migration backup | Read by the migration only |
 | `sessions.json` | data | bare array (unversioned) | 2 (`{version, sessions}`) | Read/write |
-| `registry.json` | data | 1 (`version`) | 3 (active `InstallationId` and rollback history per runtime) | Read/write |
-| `installations.json` | data | absent | 1 (one record per persisted `InstallationId`) | Read/write |
 | `recordings.json` | data | bare string array | Covered by the dataset marker, unversioned document | Read/write (dev UI) |
-| `active-versions.json` | data | unversioned | 2, frozen: folded into `registry.json` by dataset 3 and kept unchanged as a backup | Read by the migration only |
+| `active-versions.json` | data | unversioned | Pointers of the removed managed installations; backed up and removed by dataset 5 | Read by the migration only |
 | `host.json` | config | unversioned | 2 (`version`, legacy defaults to 1) | Read/write |
 | `mod-profiles.json` | data | absent (added in dataset 4) | 1 (`version`, strict) | Read/write (mod management) |
 | `runtimes/*.json` | config | manifest 1 or 2 | 2 | User descriptors, never rewritten |
@@ -28,11 +27,12 @@ serialized with a dedicated lock.
 | `backups/*/data/**` | data | Save tree | Same | Immutable snapshots |
 | `trace-*.json` | data | Unversioned session trace | Same | Session-scoped |
 | `reports/session-*.json` | data | `{version: 1, session}` export | Same | User-exported |
-| `updates/**` | data | `Staged` metadata | Same | Developer tooling |
-| `downloads/**` | data | Archives | Same | Developer tooling; managed downloads are removed after use |
-| `managed-records/<runtime>/<release>.json` | data | absent | 1 (`version`) | Launcher-owned install records (provenance, archive and executable digests, file manifest) |
-| `runtime-state/<installation-id>/**` | data | absent | Same | Persistent config and saves of managed installations, outside every generation; never deleted by removal |
-| `staging/`, `transactions/` | data | absent | Transaction journal 1 | Working areas; recovered or swept at startup |
+| `staging/`, `transactions/` | data | absent | Transaction journal 1 | Working areas for mod deployments; recovered or swept at startup |
+
+Earlier development builds could also leave `updates/`, `downloads/`,
+`managed-records/` and `runtime-state/` from the removed developer build
+pipeline and managed installation. They are no longer read and are never
+deleted automatically.
 
 `preferences.json` version 0 means the oldest unversioned format. It receives
 the legacy CNF default-settings reconciliation. Version 1 was the v0.5.0-alpha.1
@@ -48,10 +48,10 @@ format and keeps its settings unchanged during the upgrade.
    never rewritten, truncated or replaced by defaults.
 4. Malformed JSON, wrong document shapes and unsafe file types abort before any
    write. The file is left byte-for-byte intact.
-5. Unknown top-level fields are preserved for `preferences.json`,
-   `registry.json`, `installations.json` (document and records),
-   `sessions.json` (including per-session fields, nested metrics and the
-   envelope), `active-versions.json` and `data-version.json`.
+5. Unknown top-level fields are preserved for `state.json` (the document, its
+   preferences and each installation record), `sessions.json` (including
+   per-session fields, nested metrics and the envelope) and
+   `data-version.json`.
 6. `host.json`, runtime descriptors and `Settings` objects are strict: unknown
    fields are rejected instead of being silently dropped.
 7. Runtime descriptor schemas newer than manifest 2 are skipped at discovery and
@@ -85,21 +85,49 @@ A real failure attempts recovery immediately. An interrupted process is recovere
 on the next start from the journal and backup. The backup directory is never
 deleted automatically.
 
+## Dataset 5: one state document
+
+Dataset 5 folds `preferences.json`, `registry.json` and `installations.json`
+into `state.json` and removes them. Their original bytes are in the migration
+backup, like every migrated document. Older datasets are read directly into
+the new document; the intermediate documents of datasets 3 and 4 are not
+written any more.
+
+- Preferences keep every field, including unknown ones. The retired
+  `version` and `approved` fields are dropped.
+- Graphics settings move into the record of the installation they belong
+  to. Settings of a runtime without any record are kept under `unassigned`
+  until its first installation is found.
+- The active installation per runtime is kept. The rollback history of
+  registry schema 3 is dropped.
+- Records of launcher-managed installations are removed together with any
+  selection of them, like a forgotten installation: their save backups are
+  kept without an owner. The `origin` field of the other records is dropped;
+  installation identifiers do not change.
+- `active-versions.json` is backed up and removed without being read.
+- If `state.json` already exists, the folded documents can only have been
+  copied next to it by the legacy data import. They fill gaps and never
+  replace anything the state already holds.
+- Runtime imports in earlier releases changed several documents and kept
+  `import-journal.json` to undo an unfinished import. An import is now one
+  write of `state.json`. A journal left behind is moved into `migrations/`
+  and the launcher says once that an import was interrupted; whatever that
+  import completed stays visible in the runtime list.
+
+The upgrade is tested from the alpha.1, alpha.3 (dataset 2) and dataset-3
+release fixtures, and datasets 2 and 3 end in the same state.
+
 ## Dataset 3: installation records
 
-Dataset 3 (C02a/C03) gives each installation a persisted identity and makes
-`registry.json` the only record of what is active.
+Dataset 3 (C02a/C03) gave each installation a persisted identity. Dataset 5
+still applies these rules when it reads a registry schema 1 or 2 directly.
 
 - Each `registry.json` schema 1 or 2 active root becomes an
   `installations.json` record, keyed by its derived `InstallationId`. The
   record takes that runtime's settings from `preferences.json` and its
   executable acceptance.
-- Pointers from `active-versions.json` select the managed installation
-  `runtimes/<runtime>/<release>` only where the registry had no selection.
-  Previous versions become rollback history. The file is not changed and is
-  no longer written.
 - Acceptance for a runtime without an active root cannot be tied to one
-  installation. It is kept under `unassigned` in `installations.json`.
+  installation. It is kept under `unassigned` in the installation records.
   Discovery attaches it later only if exactly one installation of that runtime
   is found and its executable has the accepted digest. It is never copied to
   several installations.
@@ -107,8 +135,9 @@ Dataset 3 (C02a/C03) gives each installation a persisted identity and makes
   installation whose root contains its recorded source. Backups without a
   recorded source, or under several roots, stay unassigned. Ownership is never
   duplicated.
-- `installations.json` is part of the backup and journal set. A journal
-  written by the previous release, which does not list it, is still recovered.
+- Every document of an earlier dataset stays part of the backup and journal
+  set. A journal written by an earlier release, which does not list the
+  documents added since, is still recovered.
 - The source dataset in the report and the backup folder name is taken from
   the marker. Document schema numbers are per document and are used only for
   data that predates the marker.
@@ -127,8 +156,9 @@ Fixtures for this step are in `src-tauri/fixtures/v0.5.0-alpha.3/`.
   host configuration use schema 2, which v0.5.0-alpha.1 does not read. To return
   to an older release, restore the pre-migration documents from
   `migrations/from-<old>-to-<new>-*/` while the older launcher is closed. Keep
-  the backup until the older build starts successfully. v0.5.0-alpha.3 does not
-  read registry schema 3; restore the `from-2-to-3-*` backup to return to it.
+  the backup until the older build starts successfully. Releases before
+  dataset 5 do not read `state.json`; restore the `from-<n>-to-5-*` backup to
+  return to one.
 - Migrations never delete save backups, session traces, reports, recordings,
   runtime descriptors or runtime installations.
 
@@ -156,13 +186,11 @@ blocks migration or startup. Mod management reads it strictly on its own; an
 unreadable document disables only mod-profile edits and is reported on the
 Mods page, while vanilla play and the rest of the dataset are unaffected.
 
-The upgrade path is tested from both directions: the dataset-3 release fixture
-(`src-tauri/fixtures/dataset-3/`) upgrades directly to 4 with every document
-byte for byte, and a 2→3→4 chain produces the same documents as the direct
-upgrade (normalizing only timestamps, the data path and derived IDs).
+Dataset 5 adds `state.json` the same way and folds three documents into it.
 
 ## Fixtures
 
 Static previous-release fixtures are in
-`src-tauri/fixtures/v0.5.0-alpha.1/` and `src-tauri/fixtures/v0.5.0-alpha.3/`. They are synthetic, contain no personal
+`src-tauri/fixtures/v0.5.0-alpha.1/`, `src-tauri/fixtures/v0.5.0-alpha.3/` and
+`src-tauri/fixtures/dataset-3/`. They are synthetic, contain no personal
 data and exercise the released document shapes in isolated temporary XDG roots.

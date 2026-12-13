@@ -27,9 +27,9 @@
   of editing `data-version.json` by hand. Downgrading is not supported in place;
   restore the pre-migration files from `migrations/from-1-to-2-*/` while the
   older launcher is closed.
-- Do not delete `preferences.json`, `sessions.json` or `registry.json` to
-  "start clean"; that discards settings, history or accepted-build decisions.
-  Move them aside only after making a copy.
+- Do not delete `state.json` or `sessions.json` to "start clean"; that
+  discards settings, installations, accepted builds or history. Move them
+  aside only after making a copy.
 
 ## First-run folders
 
@@ -85,30 +85,19 @@ touched, and you can choose folders again in Settings.
   old one from the configuration directory after confirming it is obsolete.
   Re-importing the *same* descriptor is supported and adds a second
   installation without duplicating settings.
-- A failed import is rolled back: no descriptor, runtime root or host setting
-  change is left behind.
-- If the launcher was killed in the middle of an import, the next start restores
-  the previous configuration from a transaction journal and says so. Import the
-  runtime again. If startup reports that it could not restore the journal, fix
-  the named file's permissions and restart; do not delete the journal while it
-  still names a problem.
-- The import journal also restores `installations.json`, so a crash after the
-  launcher recorded the new installation leaves no stray record behind.
+- An import is saved in one write of the launcher state. A failed or
+  interrupted import leaves nothing behind except, at most, the descriptor
+  copy in the configuration directory, which the next import of the same
+  folder reuses. Importing never changes the configured runtime folders.
 
 ## An interrupted operation could not be recovered
 
-Managed installs, repairs and removals, and mod deployments, write a journal
+Mod deployments write a journal
 in `~/.local/share/vi-launcher/transactions/` before they move any file. On the
 next start the launcher finishes or rolls back each one. If a journal cannot be
-read, is from a newer launcher, or its rollback fails, the launcher keeps it,
-says so at startup and **blocks** what may depend on it:
-
-- every new managed install, repair, removal or mod deployment;
-- launching or activating the managed installation the journal names, or
-  every managed installation when the journal cannot say which.
-
-Installations you imported from your own folders are never written by these
-operations, so their normal play stays available.
+read, is from a newer launcher, or its rollback fails, the launcher keeps it and
+blocks new mod deployments until it is resolved. Runtime folders are never
+written by these operations, so vanilla play stays available.
 
 Restart the launcher first: recovery is retried on every start. If it keeps
 failing, fix the permissions or free space of the folder the message names.

@@ -414,6 +414,9 @@ pub struct RuntimeView<'a> {
     pub hash_mismatch: bool,
     /// The user accepted this exact executable digest.
     pub accepted: bool,
+    /// The executable is readable but differs from the reviewed build and was
+    /// not accepted. Accept & Play confirms it once, for this digest.
+    pub needs_acceptance: bool,
     /// The launch wrapper changed since it was reviewed or accepted, and the
     /// user may accept the current one for this installation.
     pub wrapper_changed: bool,
@@ -819,13 +822,14 @@ impl Adapter {
             && self.read_wrapper(games).is_ok_and(|(_, digest)| {
                 digest != self.wrapper_hash && acceptance.wrapper_digest != Some(digest.as_str())
             });
+        let needs_acceptance = hash_mismatch && !accepted && hash.is_some();
         let launch_issue = if !real {
             None
         } else if hash_mismatch && !accepted {
             Some(if hash.is_none() {
                 "Runtime executable is missing".into()
             } else {
-                "Runtime executable hash differs from the reviewed build. Review the change, then accept this build if you trust it.".into()
+                "The executable hash differs from the reviewed build. Accept it once if you trust this file.".into()
             })
         } else if !acceptance.allow_wrapper_change && self.launch_root.is_none() {
             Some(UNVERIFIED_LAUNCH_ROOT.into())
@@ -902,6 +906,7 @@ impl Adapter {
             requires: &self.requires,
             option_groups: &self.option_groups,
             required_files: &self.required_files,
+            needs_acceptance,
             hash_mismatch,
             accepted,
             wrapper_changed,

@@ -1,18 +1,30 @@
-//! Runtime registry.
+//! Runtime registry and the launcher's persistent state.
 //!
 //! A runtime descriptor (identity, launch recipe, pins) is separate from an
 //! installation (where those files actually live). Several installations of
 //! one runtime can coexist; exactly one is active for launching.
 //!
+//! Everything the launcher remembers about the user's choices and
+//! installations lives in one document, `state.json`, which is replaced
+//! atomically. A change such as importing a runtime is therefore one write:
+//! it either happened completely or not at all.
+//!
 //! Trust is assigned by the launcher from where a descriptor came from. A
 //! manifest cannot declare itself trusted.
 
 use crate::adapters::Adapter;
+use crate::contract::InstallationId;
+use crate::installations::{InstallationRecord, Installations};
 use crate::storage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
+
+/// The consolidated state document in the data directory.
+pub const STATE: &str = "state.json";
+/// Current `state.json` schema.
+pub const STATE_VERSION: u32 = 1;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,34 +32,22 @@ pub struct RuntimeSummary<'a> {
     #[serde(flatten)]
     pub view: crate::adapters::RuntimeView<'a>,
     pub trust: Trust,
-    pub origin: Origin,
     pub version: &'a str,
     pub root: String,
     /// Launcher-derived contract: installation identity, contract source,
-    /// declared capabilities, protected paths and lifecycle eligibility.
+    /// declared capabilities and protected paths.
     pub contract: crate::contract::RuntimeContract,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallationView {
-    pub installation_id: crate::contract::InstallationId,
+    pub installation_id: InstallationId,
     pub runtime_id: String,
     pub version: String,
     pub root: String,
-    pub origin: Origin,
     pub source: crate::contract::ContractSource,
     pub active: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Origin {
-    /// Owned by the user or another tool. Never deleted by the launcher.
-    #[default]
-    External,
-    /// Under the launcher's own data directory.
-    Managed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -65,11 +65,10 @@ pub enum Trust {
 pub struct Runtime {
     pub adapter: Adapter,
     pub root: PathBuf,
-    pub origin: Origin,
     pub trust: Trust,
     pub version: String,
-    /// Persisted identifier from `installations.json`, set by discovery.
-    pub installation: Option<crate::contract::InstallationId>,
+    /// Persisted identifier of this installation, set by discovery.
+    pub installation: Option<InstallationId>,
 }
 
 impl Deref for Runtime {
@@ -81,6 +80,19 @@ impl Deref for Runtime {
 }
 
 impl Runtime {
+    pub fn new(adapter: Adapter, root: PathBuf, trust: Trust) -> Self {
+        Self {
+            version: adapter
+                .release
+                .clone()
+                .unwrap_or_else(|| adapter.revision.clone()),
+            adapter,
+            root,
+            trust,
+            installation: None,
+        }
+    }
+
     pub fn path(&self, relative: &str) -> PathBuf {
         self.root.join(relative)
     }
@@ -91,14 +103,14 @@ impl Runtime {
 
     /// Stable identifier for this installation: the persisted one when
     /// discovery assigned it, otherwise the derivation it would be seeded with.
-    pub fn installation_id(&self) -> crate::contract::InstallationId {
-        self.installation.clone().unwrap_or_else(|| {
-            crate::contract::InstallationId::derive(&self.id, self.origin, &self.root)
-        })
+    pub fn installation_id(&self) -> InstallationId {
+        self.installation
+            .clone()
+            .unwrap_or_else(|| InstallationId::derive(&self.id, &self.root))
     }
 
     pub fn contract_source(&self) -> crate::contract::ContractSource {
-        crate::contract::ContractSource::of(self.trust, self.origin)
+        crate::contract::ContractSource::of(self.trust)
     }
 }
 
@@ -121,83 +133,60 @@ pub struct Accepted {
     pub at: u64,
 }
 
-/// How many earlier selections per runtime are kept for rollback.
-const HISTORY: usize = 8;
-
-/// `registry.json` from schema 3: the single authority for which installation
-/// of each runtime is active. Acceptance and settings moved to
-/// `installations.json`; `active-versions.json` was folded in here.
+/// `state.json`: preferences, the active installation of each runtime and
+/// the installation records. Graphics settings are kept per installation in
+/// the records only.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
-pub struct RegistryState {
-    #[serde(default = "legacy_registry_version")]
+pub struct State {
     pub version: u32,
+    pub preferences: crate::Preferences,
     /// Active installation per runtime ID.
-    pub active: BTreeMap<String, crate::contract::InstallationId>,
-    /// Earlier active installations per runtime ID, newest first.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub history: BTreeMap<String, Vec<crate::contract::InstallationId>>,
+    pub active: BTreeMap<String, InstallationId>,
+    pub installations: Installations,
     /// Unknown top-level fields written by a newer launcher are preserved.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
 }
 
-/// `registry.json` schemas 1 and 2, read only by the dataset-3 migration.
-#[derive(Clone, Debug, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct LegacyRegistryState {
-    pub version: u32,
-    pub active: BTreeMap<String, PathBuf>,
-    pub accepted: BTreeMap<String, Accepted>,
-    #[serde(flatten)]
-    pub extra: BTreeMap<String, serde_json::Value>,
-}
-
-/// Current registry schema.
-pub const REGISTRY_VERSION: u32 = 3;
-
-fn legacy_registry_version() -> u32 {
-    1
-}
-
-impl Default for RegistryState {
+impl Default for State {
     fn default() -> Self {
         Self {
-            version: REGISTRY_VERSION,
+            version: STATE_VERSION,
+            preferences: crate::Preferences::default(),
             active: BTreeMap::new(),
-            history: BTreeMap::new(),
+            installations: Installations::default(),
             extra: BTreeMap::new(),
         }
     }
 }
 
-impl RegistryState {
+impl State {
     pub fn load(path: &Path) -> Result<Self, String> {
         match storage::json::<Self>(path) {
-            Ok(state) => {
-                if state.version < REGISTRY_VERSION {
-                    return Err(format!(
-                        "{} uses registry schema {}; it must be migrated before use. The file was not changed.",
-                        path.display(),
-                        state.version
-                    ));
-                }
-                if state.version > REGISTRY_VERSION {
-                    return Err(format!(
-                        "{} uses registry schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
-                        path.display(),
-                        state.version,
-                        REGISTRY_VERSION
-                    ));
-                }
-                Ok(state)
-            }
+            Ok(state) if state.version > STATE_VERSION => Err(format!(
+                "{} uses state schema {}; this launcher supports up to {STATE_VERSION}. Update VI Launcher. The file was not changed.",
+                path.display(),
+                state.version
+            )),
+            Ok(state) => Ok(state),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(format!(
-                "Cannot read {}: {error}. The file was not changed.",
+                "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting VI Launcher.",
                 path.display()
             )),
         }
+    }
+
+    /// Replaces the document atomically.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let parent = path.parent().ok_or("State path has no parent directory")?;
+        storage::private_dir(parent).map_err(|error| error.to_string())?;
+        let mut document = self.clone();
+        document.version = STATE_VERSION;
+        // Settings are stored with the installation they belong to.
+        document.preferences.settings.clear();
+        storage::write_json(path, &document).map_err(|error| error.to_string())
     }
 }
 
@@ -250,12 +239,79 @@ pub fn user_descriptors(config: &Path) -> Vec<Descriptor> {
     descriptors
 }
 
+/// Finds installations of every descriptor.
+///
+/// Each descriptor is looked for in the configured runtime roots and in the
+/// folders of its own installation records, so an imported folder stays
+/// known without being added to the host configuration. `importing` names a
+/// runtime and the folder it is being imported from.
+///
+/// Reviewed and legacy descriptors are found in every runtime root. A user
+/// descriptor applies to a root that already has its record and to the
+/// folder being imported. It is looked for in every root only while one of
+/// its recorded installations is missing, so a moved copy can be found and
+/// relocated, or when the runtime has no record at all. So importing one
+/// runtime's folder never registers another runtime that has files there.
+pub fn find(
+    descriptors: &[Descriptor],
+    runtime_roots: &[PathBuf],
+    records: &Installations,
+    importing: Option<(&str, &Path)>,
+) -> Vec<Runtime> {
+    let mut found: Vec<Runtime> = vec![];
+    for descriptor in descriptors {
+        let id = descriptor.adapter.id.as_str();
+        let present = |root: &Path| {
+            root.join(&descriptor.adapter.wrapper).is_file()
+                || root.join(&descriptor.adapter.binary).is_file()
+        };
+        let own: Vec<&InstallationRecord> = records
+            .records
+            .values()
+            .filter(|record| record.runtime_id == id)
+            .collect();
+        let search_everywhere = if own.is_empty() {
+            importing.is_none_or(|(importing, _)| importing != id)
+        } else {
+            own.iter().any(|record| !present(&record.root))
+        };
+        let mut roots: Vec<(&Path, bool)> = runtime_roots
+            .iter()
+            .map(|root| {
+                let applies = descriptor.trust != Trust::User
+                    || search_everywhere
+                    || records.find(id, root).is_some();
+                (root.as_path(), applies)
+            })
+            .collect();
+        roots.extend(own.iter().map(|record| (record.root.as_path(), true)));
+        if let Some((importing, folder)) = importing
+            && importing == id
+        {
+            roots.push((folder, true));
+        }
+        for (root, applies) in roots {
+            if applies
+                && present(root)
+                && !found.iter().any(|item| item.same_installation(id, root))
+            {
+                found.push(Runtime::new(
+                    descriptor.adapter.clone(),
+                    root.to_path_buf(),
+                    descriptor.trust,
+                ));
+            }
+        }
+    }
+    found.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.root.cmp(&b.root)));
+    found
+}
+
 pub struct Registry {
     installations: Vec<Runtime>,
-    state: RegistryState,
-    records: crate::installations::Installations,
-    state_path: PathBuf,
-    /// `installations.json` needs saving (new records or resolved ownership).
+    state: State,
+    path: PathBuf,
+    /// Discovery added records or resolved legacy ownership.
     dirty: bool,
 }
 
@@ -275,85 +331,23 @@ pub struct MissingActive {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DetachedView {
-    pub installation_id: crate::contract::InstallationId,
+    pub installation_id: InstallationId,
     pub runtime_id: String,
     pub root: String,
-    pub origin: Origin,
     pub backups: usize,
     pub accepted: bool,
 }
 
 impl Registry {
-    /// Discovers installations of every descriptor in its runtime roots, plus
-    /// managed installations below the launcher data directory.
-    ///
-    /// Reviewed and legacy descriptors are found in every runtime root. A
-    /// user descriptor applies to a root that already has its record and to
-    /// the folder `importing` names. It is looked for in every root only
-    /// while one of its recorded installations is missing, so a moved copy
-    /// can be found and relocated, or when the runtime has no record at all
-    /// (data from before installation records). So importing one runtime's
-    /// folder never registers another runtime that has files there.
-    #[allow(clippy::too_many_arguments)]
-    pub fn discover(
-        descriptors: &[Descriptor],
-        runtime_roots: &[PathBuf],
-        state: RegistryState,
-        records: crate::installations::Installations,
+    /// Gives every found installation a persisted record. `backups` are the
+    /// save backups whose ownership may still need assigning.
+    pub fn new(
+        installations: Vec<Runtime>,
+        mut state: State,
         backups: &[crate::installations::BackupSource],
-        state_path: PathBuf,
-        importing: Option<(&str, &Path)>,
+        path: PathBuf,
     ) -> Self {
-        let mut installations: Vec<Runtime> = vec![];
-        let mut push = |runtime: Runtime| {
-            if !installations
-                .iter()
-                .any(|item| item.same_installation(&runtime.id, &runtime.root))
-            {
-                installations.push(runtime);
-            }
-        };
-        for descriptor in descriptors {
-            let id = descriptor.adapter.id.as_str();
-            let present = |root: &Path| {
-                root.join(&descriptor.adapter.wrapper).is_file()
-                    || root.join(&descriptor.adapter.binary).is_file()
-            };
-            let own: Vec<_> = records
-                .records
-                .values()
-                .filter(|record| record.runtime_id == id)
-                .collect();
-            let search_everywhere = if own.is_empty() {
-                importing.is_none_or(|(importing, _)| importing != id)
-            } else {
-                own.iter()
-                    .any(|record| record.origin == Origin::External && !present(&record.root))
-            };
-            for root in runtime_roots {
-                let installed = present(root);
-                let applies = descriptor.trust != Trust::User
-                    || search_everywhere
-                    || records.find(id, root).is_some()
-                    || importing == Some((id, root.as_path()));
-                if installed && applies {
-                    push(Runtime {
-                        installation: None,
-                        adapter: descriptor.adapter.clone(),
-                        root: root.clone(),
-                        origin: Origin::External,
-                        trust: descriptor.trust,
-                        version: descriptor
-                            .adapter
-                            .release
-                            .clone()
-                            .unwrap_or_else(|| descriptor.adapter.revision.clone()),
-                    });
-                }
-            }
-        }
-        installations.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.root.cmp(&b.root)));
-        let mut records = records;
+        let mut installations = installations;
         let digests: Vec<Box<dyn Fn() -> Option<String>>> = installations
             .iter()
             .map(|runtime| {
@@ -368,12 +362,11 @@ impl Registry {
             .map(|(runtime, digest)| crate::installations::Discovered {
                 runtime_id: &runtime.id,
                 profile: &runtime.profile,
-                origin: runtime.origin,
                 root: &runtime.root,
                 executable: digest.as_ref(),
             })
             .collect();
-        let (ids, dirty) = records.reconcile(&discovered, backups);
+        let (ids, dirty) = state.installations.reconcile(&discovered, backups);
         drop(discovered);
         for (runtime, id) in installations.iter_mut().zip(ids) {
             runtime.installation = Some(id);
@@ -381,40 +374,38 @@ impl Registry {
         Self {
             installations,
             state,
-            records,
-            state_path,
+            path,
             dirty,
         }
     }
 
-    fn records_path(&self) -> PathBuf {
-        self.state_path
-            .with_file_name(crate::installations::INSTALLATIONS)
-    }
-
-    /// Writes `installations.json` if discovery added records or resolved
-    /// legacy ownership.
+    /// Writes the state if discovery added records or resolved legacy
+    /// ownership.
     pub fn persist(&mut self) -> Result<(), String> {
         if self.dirty {
-            let path = self.records_path();
-            self.records.save(&path)?;
+            self.state.save(&self.path)?;
             self.dirty = false;
         }
         Ok(())
     }
 
-    fn save_records(&mut self) -> Result<(), String> {
-        let path = self.records_path();
-        self.records.save(&path)?;
+    /// Writes a changed copy of the state. Memory follows only a write that
+    /// succeeded, so it always matches the file.
+    fn commit(&mut self, state: State) -> Result<(), String> {
+        state.save(&self.path)?;
+        self.state = state;
         self.dirty = false;
         Ok(())
     }
 
-    pub fn record(
-        &self,
-        id: &crate::contract::InstallationId,
-    ) -> Option<&crate::installations::InstallationRecord> {
-        self.records.records.get(id)
+    pub fn save_preferences(&mut self, preferences: &crate::Preferences) -> Result<(), String> {
+        let mut state = self.state.clone();
+        state.preferences = preferences.clone();
+        self.commit(state)
+    }
+
+    pub fn record(&self, id: &InstallationId) -> Option<&InstallationRecord> {
+        self.state.installations.records.get(id)
     }
 
     /// The installation a backup belongs to, by the same rule that assigns
@@ -424,7 +415,7 @@ impl Registry {
         &self,
         backup: &crate::storage::Backup,
         data: &Path,
-    ) -> Option<crate::contract::InstallationId> {
+    ) -> Option<InstallationId> {
         let mod_state =
             crate::storage::canonical_or_given(&data.join(crate::mods::deploy::MOD_STATE));
         let profiles: std::collections::BTreeSet<(&str, &str)> = self
@@ -438,7 +429,7 @@ impl Registry {
             root: backup.root.as_deref().map(Path::new),
             mod_state: Some(&mod_state),
         };
-        self.records.backup_owner(&source, &profiles)
+        self.state.installations.backup_owner(&source, &profiles)
     }
 
     /// Runtimes whose selected installation was not found, with the
@@ -451,7 +442,7 @@ impl Registry {
             .iter()
             .filter(|(_, id)| self.find(id).is_none())
             .filter_map(|(runtime_id, id)| {
-                let record = self.records.records.get(id)?;
+                let record = self.record(id)?;
                 let using = active.iter().find(|runtime| &runtime.id == runtime_id)?;
                 Some(MissingActive {
                     runtime_id: runtime_id.clone(),
@@ -464,27 +455,22 @@ impl Registry {
 
     /// Records whose installation was not found at their root.
     pub fn detached(&self) -> Vec<DetachedView> {
-        self.records
+        self.state
+            .installations
             .records
             .iter()
-            .filter(|(id, _)| {
-                !self
-                    .installations
-                    .iter()
-                    .any(|runtime| runtime.installation.as_ref() == Some(id))
-            })
+            .filter(|(id, _)| self.find(id).is_none())
             .map(|(id, record)| DetachedView {
                 installation_id: id.clone(),
                 runtime_id: record.runtime_id.clone(),
                 root: record.root.display().to_string(),
-                origin: record.origin,
                 backups: record.backups.len(),
                 accepted: record.accepted.is_some(),
             })
             .collect()
     }
 
-    fn find(&self, id: &crate::contract::InstallationId) -> Option<&Runtime> {
+    fn find(&self, id: &InstallationId) -> Option<&Runtime> {
         self.installations
             .iter()
             .find(|runtime| runtime.installation.as_ref() == Some(id))
@@ -523,7 +509,6 @@ impl Registry {
                 runtime_id: item.id.clone(),
                 version: item.version.clone(),
                 root: item.root.display().to_string(),
-                origin: item.origin,
                 source: item.contract_source(),
                 active: active
                     .iter()
@@ -533,7 +518,7 @@ impl Registry {
     }
 
     #[cfg(test)]
-    pub fn state(&self) -> &RegistryState {
+    pub fn state(&self) -> &State {
         &self.state
     }
 
@@ -543,39 +528,7 @@ impl Registry {
         self.record(&runtime.installation_id())?.accepted.as_ref()
     }
 
-    pub fn save(&self) -> Result<(), String> {
-        self.write_state(&self.state)
-    }
-
-    fn write_state(&self, state: &RegistryState) -> Result<(), String> {
-        let parent = self
-            .state_path
-            .parent()
-            .ok_or("Registry path has no parent directory")?;
-        storage::private_dir(parent).map_err(|error| error.to_string())?;
-        storage::write_json(&self.state_path, state).map_err(|error| error.to_string())
-    }
-
-    /// Writes a change to both the selection and the records. The selection
-    /// is written first: an interruption between the two writes leaves a
-    /// record that nothing selects, which the user can act on again, never a
-    /// selection that names a removed record. Memory follows each write that
-    /// succeeded, so it always matches the files.
-    fn commit(
-        &mut self,
-        state: RegistryState,
-        mut records: crate::installations::Installations,
-    ) -> Result<(), String> {
-        self.write_state(&state)?;
-        self.state = state;
-        records.save(&self.records_path())?;
-        self.records = records;
-        self.dirty = false;
-        Ok(())
-    }
-
-    /// Makes an installation active and remembers the previous one for
-    /// rollback. The registry is the only active-installation record.
+    /// Makes an installation active.
     pub fn select(&mut self, id: &str, root: &Path) -> Result<(), String> {
         let installation = self
             .installations
@@ -583,41 +536,27 @@ impl Registry {
             .find(|item| item.id == id && item.root == root)
             .map(Runtime::installation_id)
             .ok_or("That runtime installation is not registered")?;
-        let previous = self
-            .state
-            .active
-            .insert(id.to_owned(), installation.clone());
-        if let Some(previous) = previous.filter(|previous| *previous != installation) {
-            let history = self.state.history.entry(id.to_owned()).or_default();
-            history.retain(|item| *item != previous && *item != installation);
-            history.insert(0, previous);
-            history.truncate(HISTORY);
+        if self.state.active.get(id) == Some(&installation) && !self.dirty {
+            return Ok(());
         }
-        self.save()
+        let mut state = self.state.clone();
+        state.active.insert(id.to_owned(), installation);
+        self.commit(state)
     }
 
-    /// Switches back to the most recent earlier installation that is still
-    /// present. Returns its root, or `None` if there is nothing to go back to.
-    /// The engine selects [`Registry::rollback_target`] itself so the
-    /// installation events surround the write.
-    #[cfg(test)]
-    pub fn rollback(&mut self, id: &str) -> Result<Option<PathBuf>, String> {
-        let Some(target) = self.rollback_target(id) else {
-            return Ok(None);
-        };
-        let root = target.root.clone();
-        self.select(id, &root)?;
-        Ok(Some(root))
-    }
-
-    /// The installation [`Registry::rollback`] would switch to.
-    #[cfg(test)]
-    pub fn rollback_target(&self, id: &str) -> Option<&Runtime> {
-        self.state
-            .history
-            .get(id)?
-            .iter()
-            .find_map(|candidate| self.find(candidate))
+    fn update_record(
+        &mut self,
+        runtime: &Runtime,
+        change: impl FnOnce(&mut InstallationRecord),
+    ) -> Result<(), String> {
+        let mut state = self.state.clone();
+        let record = state
+            .installations
+            .records
+            .get_mut(&runtime.installation_id())
+            .ok_or("That runtime installation is not registered")?;
+        change(record);
+        self.commit(state)
     }
 
     pub fn accept(
@@ -629,18 +568,20 @@ impl Registry {
         if sha256.is_empty() {
             return Err("Cannot accept an empty executable digest".into());
         }
-        let id = runtime.installation_id();
-        let record = self
-            .records
-            .records
-            .get_mut(&id)
-            .ok_or("That runtime installation is not registered")?;
-        record.accepted = Some(Accepted {
+        let accepted = Accepted {
             sha256: sha256.to_owned(),
             wrapper_sha256,
             at: storage::now(),
-        });
-        self.save_records()
+        };
+        self.update_record(runtime, |record| record.accepted = Some(accepted))
+    }
+
+    /// Withdraws the executable acceptance of one installation.
+    pub fn revoke(&mut self, runtime: &Runtime) -> Result<(), String> {
+        if self.accepted(runtime).is_none() {
+            return Ok(());
+        }
+        self.update_record(runtime, |record| record.accepted = None)
     }
 
     /// Settings saved for one installation, if any.
@@ -648,22 +589,30 @@ impl Registry {
         self.record(&runtime.installation_id())?.settings.as_ref()
     }
 
+    /// Gives a record without settings the runtime's current ones. Saved by
+    /// the next write of the state.
+    pub fn seed_settings(&mut self, runtime: &Runtime, settings: crate::adapters::Settings) {
+        if let Some(record) = self
+            .state
+            .installations
+            .records
+            .get_mut(&runtime.installation_id())
+            && record.settings.is_none()
+        {
+            record.settings = Some(settings);
+            self.dirty = true;
+        }
+    }
+
     pub fn set_settings(
         &mut self,
         runtime: &Runtime,
         settings: crate::adapters::Settings,
     ) -> Result<(), String> {
-        let id = runtime.installation_id();
-        let record = self
-            .records
-            .records
-            .get_mut(&id)
-            .ok_or("That runtime installation is not registered")?;
-        if record.settings.as_ref() == Some(&settings) {
+        if self.settings(runtime) == Some(&settings) && !self.dirty {
             return Ok(());
         }
-        record.settings = Some(settings);
-        self.save_records()
+        self.update_record(runtime, |record| record.settings = Some(settings))
     }
 
     /// Moves a detached record's identity, settings, backups and history to
@@ -671,8 +620,8 @@ impl Registry {
     /// [`crate::installations::Installations::relocate`].
     pub fn relocate(
         &mut self,
-        detached: &crate::contract::InstallationId,
-        current: &crate::contract::InstallationId,
+        detached: &InstallationId,
+        current: &InstallationId,
     ) -> Result<crate::installations::Relocation, String> {
         let target = self
             .find(current)
@@ -685,23 +634,19 @@ impl Registry {
             .iter()
             .map(Runtime::installation_id)
             .collect();
-        let mut records = self.records.clone();
-        let relocation = records.relocate(
+        let mut state = self.state.clone();
+        let relocation = state.installations.relocate(
             detached,
             current,
             &attached,
             executable.as_deref(),
             Some(&reviewed),
         )?;
-        // Selections that named the temporary record now name the original.
-        let mut state = self.state.clone();
+        // A selection that named the temporary record now names the original.
         if state.active.get(&runtime_id) == Some(current) {
-            state.active.insert(runtime_id.clone(), detached.clone());
+            state.active.insert(runtime_id, detached.clone());
         }
-        if let Some(history) = state.history.get_mut(&runtime_id) {
-            history.retain(|item| item != current);
-        }
-        self.commit(state, records)?;
+        self.commit(state)?;
         for runtime in &mut self.installations {
             if runtime.installation.as_ref() == Some(current) {
                 runtime.installation = Some(detached.clone());
@@ -711,47 +656,39 @@ impl Registry {
     }
 
     /// Removes the record of an installation that was not found: its
-    /// identity, settings, acceptance, selection and history. Its backups
-    /// stay on disk without an owner. No file changes.
-    pub fn forget_installation(
-        &mut self,
-        id: &crate::contract::InstallationId,
-    ) -> Result<(), String> {
+    /// identity, settings, acceptance and selection. Its backups stay on
+    /// disk without an owner. No file changes.
+    pub fn forget_installation(&mut self, id: &InstallationId) -> Result<(), String> {
         if self.find(id).is_some() {
             return Err("Only a missing installation can be forgotten".into());
         }
-        let mut records = self.records.clone();
-        let record = records
+        let mut state = self.state.clone();
+        let record = state
+            .installations
             .records
             .remove(id)
             .ok_or("That installation is not recorded")?;
-        records.unassigned.backups.extend(record.backups);
-        let mut state = self.state.clone();
+        state
+            .installations
+            .unassigned
+            .backups
+            .extend(record.backups);
         state.active.retain(|_, active| active != id);
-        for history in state.history.values_mut() {
-            history.retain(|item| item != id);
-        }
-        self.commit(state, records)
+        self.commit(state)
     }
 
-    /// Removes the selection, rollback history and executable acceptance of
-    /// a runtime's installations. Runtime files are never touched, whether
-    /// the installation is external or managed, and records are kept.
-    ///
-    /// Records are written first so that an interruption never leaves an
-    /// acceptance the user revoked. No record is removed, so the selection
-    /// cannot name a missing one.
+    /// Removes the selection and executable acceptance of a runtime's
+    /// installations. Runtime files are never touched and records are kept.
     pub fn forget(&mut self, id: &str) -> Result<(), String> {
-        self.state.active.remove(id);
-        self.state.history.remove(id);
-        for record in self.records.records.values_mut() {
+        let mut state = self.state.clone();
+        state.active.remove(id);
+        for record in state.installations.records.values_mut() {
             if record.runtime_id == id {
                 record.accepted = None;
             }
         }
-        self.records.unassigned.accepted.remove(id);
-        self.save_records()?;
-        self.save()
+        state.installations.unassigned.accepted.remove(id);
+        self.commit(state)
     }
 }
 
@@ -769,23 +706,15 @@ mod tests {
         adapter
     }
 
-    /// Discovery with an empty installation document and no backups.
+    /// Discovery without backups.
     fn discover(
         descriptors: &[Descriptor],
         roots: &[PathBuf],
-        _managed: &Path,
-        state: RegistryState,
+        state: State,
         state_path: PathBuf,
     ) -> Registry {
-        Registry::discover(
-            descriptors,
-            roots,
-            state,
-            crate::installations::Installations::default(),
-            &[],
-            state_path,
-            None,
-        )
+        let found = find(descriptors, roots, &state.installations, None);
+        Registry::new(found, state, &[], state_path)
     }
 
     fn install(root: &Path, adapter: &Adapter) {
@@ -802,30 +731,27 @@ mod tests {
         let adapter = descriptor("cnf-v117-amd");
         install(&first, &adapter);
         install(&second, &adapter);
-        let state_path = temp.path().join("app/registry.json");
+        let state_path = temp.path().join("app/state.json");
         let registry = discover(
             &[Descriptor {
                 adapter,
                 trust: Trust::Official,
             }],
             &[first.clone(), second.clone()],
-            &temp.path().join("managed"),
-            RegistryState::default(),
+            State::default(),
             state_path.clone(),
         );
         assert_eq!(registry.installations.len(), 2);
         assert_eq!(registry.active().len(), 1);
         assert_eq!(registry.active()[0].root, first);
         assert_eq!(registry.active()[0].trust, Trust::Official);
-        assert_eq!(registry.active()[0].origin, Origin::External);
 
         let mut registry = registry;
         registry.select("cnf-v117-amd", &second).unwrap();
         let reloaded = discover(
             &[],
             &[first.clone(), second.clone()],
-            &temp.path().join("managed"),
-            RegistryState::load(&state_path).unwrap(),
+            State::load(&state_path).unwrap(),
             state_path,
         );
         // No descriptors means no installations; the saved state stays valid.
@@ -847,9 +773,8 @@ mod tests {
                     trust: Trust::Official,
                 }],
                 &[first.clone(), second.clone()],
-                &temp.path().join("managed"),
-                RegistryState::default(),
-                temp.path().join("registry.json"),
+                State::default(),
+                temp.path().join("state.json"),
             )
         };
         let registry = discover();
@@ -882,23 +807,6 @@ mod tests {
         assert_eq!(json["source"], "reviewed");
     }
 
-    #[test]
-    fn a_legacy_registry_is_left_to_the_migration_and_never_rewritten() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("registry.json");
-        let fixture = include_str!("../fixtures/v0.5.0-alpha.1/registry.json");
-        fs::write(&path, fixture).unwrap();
-        // Schema 1 and 2 registries are migrated by dataset 3 before the
-        // engine reads them; a direct load refuses rather than guessing.
-        assert!(RegistryState::load(&path).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), fixture);
-        let legacy: LegacyRegistryState = storage::json(&path).unwrap();
-        for (id, root) in &legacy.active {
-            let derived = crate::contract::InstallationId::derive(id, Origin::External, root);
-            assert_eq!(derived.runtime_id(), id);
-        }
-    }
-
     fn two_installations(temp: &Path) -> (Registry, PathBuf, PathBuf) {
         let first = temp.join("first");
         let second = temp.join("second");
@@ -911,9 +819,8 @@ mod tests {
                 trust: Trust::Official,
             }],
             &[first.clone(), second.clone()],
-            &temp.join("managed"),
-            RegistryState::default(),
-            temp.join("app/registry.json"),
+            State::default(),
+            temp.join("app/state.json"),
         );
         (registry, first, second)
     }
@@ -930,11 +837,15 @@ mod tests {
         );
         // The other installation of the same runtime is not accepted.
         assert!(registry.accepted(&second).is_none());
-        // Acceptance is persisted in installations.json, not the registry.
-        let records =
-            crate::installations::Installations::load(&temp.path().join("app/installations.json"))
-                .unwrap();
-        assert!(records.records[&first.installation_id()].accepted.is_some());
+        let saved = State::load(&temp.path().join("app/state.json")).unwrap();
+        assert!(
+            saved.installations.records[&first.installation_id()]
+                .accepted
+                .is_some()
+        );
+        registry.revoke(&first).unwrap();
+        assert!(registry.accepted(&first).is_none());
+        registry.accept(&first, &"a".repeat(64), None).unwrap();
         registry.forget("cnf-v117-amd").unwrap();
         assert!(registry.accepted(&first).is_none());
     }
@@ -957,30 +868,49 @@ mod tests {
     }
 
     #[test]
-    fn the_registry_records_selection_history_and_rolls_back() {
+    fn a_selection_is_one_write_of_the_state_document() {
         let temp = tempfile::tempdir().unwrap();
         let (mut registry, first, second) = two_installations(temp.path());
-        assert_eq!(registry.rollback("cnf-v117-amd").unwrap(), None);
         registry.select("cnf-v117-amd", &first).unwrap();
         registry.select("cnf-v117-amd", &second).unwrap();
         assert_eq!(registry.active()[0].root, second);
-        assert_eq!(
-            registry.rollback("cnf-v117-amd").unwrap(),
-            Some(first.clone())
-        );
-        assert_eq!(registry.active()[0].root, first);
-        // Rolling back again returns to the other one.
-        assert_eq!(
-            registry.rollback("cnf-v117-amd").unwrap(),
-            Some(second.clone())
-        );
-        let saved = RegistryState::load(&temp.path().join("app/registry.json")).unwrap();
-        assert_eq!(saved.version, REGISTRY_VERSION);
+        let saved = State::load(&temp.path().join("app/state.json")).unwrap();
+        assert_eq!(saved.version, STATE_VERSION);
         assert_eq!(
             saved.active["cnf-v117-amd"],
             registry.active()[0].installation_id()
         );
-        assert_eq!(saved.history["cnf-v117-amd"].len(), 1);
+        assert_eq!(saved.installations.records.len(), 2);
+    }
+
+    #[test]
+    fn an_imported_folder_is_found_through_its_record_without_a_runtime_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("elsewhere/runtime");
+        let adapter = descriptor("cnf-v117-amd");
+        install(&folder, &adapter);
+        let path = temp.path().join("app/state.json");
+        let descriptors = || {
+            vec![Descriptor {
+                adapter: adapter.clone(),
+                trust: Trust::Official,
+            }]
+        };
+        let state = State::load(&path).unwrap();
+        let found = find(
+            &descriptors(),
+            &[],
+            &state.installations,
+            Some(("cnf-v117-amd", &folder)),
+        );
+        let mut registry = Registry::new(found, state, &[], path.clone());
+        registry.select("cnf-v117-amd", &folder).unwrap();
+        // Later starts find it through the record alone.
+        let state = State::load(&path).unwrap();
+        let found = find(&descriptors(), &[], &state.installations, None);
+        let registry = Registry::new(found, state, &[], path);
+        assert_eq!(registry.active()[0].root, folder);
+        assert!(registry.detached().is_empty());
     }
 
     #[test]
@@ -1002,8 +932,7 @@ mod tests {
         let old_root = temp.path().join("old");
         let new_root = temp.path().join("new");
         install(&old_root, &adapter);
-        let state_path = temp.path().join("app/registry.json");
-        let records_path = temp.path().join("app/installations.json");
+        let state_path = temp.path().join("app/state.json");
         let descriptors = || {
             vec![Descriptor {
                 adapter: adapter.clone(),
@@ -1011,15 +940,9 @@ mod tests {
             }]
         };
         let load = |roots: &[PathBuf]| {
-            let mut registry = Registry::discover(
-                &descriptors(),
-                roots,
-                RegistryState::load(&state_path).unwrap(),
-                crate::installations::Installations::load(&records_path).unwrap(),
-                &[],
-                state_path.clone(),
-                None,
-            );
+            let state = State::load(&state_path).unwrap();
+            let found = find(&descriptors(), roots, &state.installations, None);
+            let mut registry = Registry::new(found, state, &[], state_path.clone());
             registry.persist().unwrap();
             registry
         };
@@ -1106,28 +1029,28 @@ mod tests {
     }
 
     #[test]
-    fn newer_registry_schemas_are_rejected_without_being_rewritten() {
+    fn newer_or_malformed_state_is_rejected_without_being_rewritten() {
         let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("registry.json");
-        std::fs::write(
-            &path,
-            format!(
-                r#"{{"version":{},"active":{{}},"accepted":{{}}}}"#,
-                REGISTRY_VERSION + 1
-            ),
-        )
-        .unwrap();
+        let path = temp.path().join("state.json");
+        std::fs::write(&path, format!(r#"{{"version":{}}}"#, STATE_VERSION + 1)).unwrap();
         let before = std::fs::read(&path).unwrap();
-        let error = RegistryState::load(&path).unwrap_err();
+        let error = State::load(&path).unwrap_err();
         assert!(error.contains("supports up to"), "{error}");
         assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::write(&path, b"{ nope").unwrap();
+        assert!(State::load(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ nope");
 
-        std::fs::write(&path, r#"{"version":3,"active":{},"future":true}"#).unwrap();
-        let state = RegistryState::load(&path).unwrap();
-        assert_eq!(state.version, 3);
-        assert_eq!(state.extra["future"], serde_json::json!(true));
-        // An unmigrated schema is refused, not reinterpreted.
-        std::fs::write(&path, r#"{"version":2,"active":{},"accepted":{}}"#).unwrap();
-        assert!(RegistryState::load(&path).is_err());
+        // Unknown fields survive a save; settings live in the records only.
+        std::fs::write(&path, r#"{"version":1,"future":true}"#).unwrap();
+        let mut state = State::load(&path).unwrap();
+        state
+            .preferences
+            .settings
+            .insert("cnf-v117-amd".into(), descriptor("cnf-v117-amd").defaults());
+        state.save(&path).unwrap();
+        let saved: serde_json::Value = storage::json(&path).unwrap();
+        assert_eq!(saved["future"], serde_json::json!(true));
+        assert!(saved["preferences"].get("settings").is_none());
     }
 }

@@ -20,7 +20,7 @@
 //! preferences and descriptors keep working unchanged.
 
 use crate::adapters::{Adapter, safe_relative};
-use crate::registry::{Origin, Trust};
+use crate::registry::Trust;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::os::unix::ffi::OsStrExt;
@@ -39,25 +39,22 @@ const INSTALLATION_ID_HEX: usize = 16;
 ///
 /// Format: `<runtime-id>.<16 lowercase hex>`. The runtime ID cannot contain a
 /// dot, so the separator is unambiguous and the runtime ID can always be
-/// recovered. The suffix is derived from the origin and the root path as the
-/// registry stores it, so the same installation gets the same identifier on
-/// every start without any persisted state. Moving an installation to another
-/// root yields a new identifier; C03 is expected to add an explicit,
-/// persisted re-association for that case.
+/// recovered. The suffix is derived from the root path when an installation
+/// is first seen and then persisted with its record, so moving an
+/// installation keeps its identifier through explicit relocation.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct InstallationId(String);
 
 impl InstallationId {
-    pub fn derive(runtime_id: &str, origin: Origin, root: &Path) -> Self {
+    pub fn derive(runtime_id: &str, root: &Path) -> Self {
         let mut sha = Sha256::new();
         sha.update(INSTALLATION_ID_DOMAIN);
         sha.update(runtime_id.as_bytes());
         sha.update([0]);
-        sha.update(match origin {
-            Origin::External => b"external".as_slice(),
-            Origin::Managed => b"managed".as_slice(),
-        });
+        // Earlier releases also derived identifiers for launcher-managed
+        // installations. The constant keeps existing identifiers stable.
+        sha.update(b"external");
         sha.update([0]);
         sha.update(root.as_os_str().as_bytes());
         let digest = format!("{:x}", sha.finalize());
@@ -122,18 +119,14 @@ pub enum ContractSource {
     Imported,
     /// A descriptor the user supplied for an installation they own.
     UserSupplied,
-    /// A descriptor found inside a launcher-managed installation. Managed
-    /// installations are unreviewed until C02 proves an authorized contract.
-    Managed,
 }
 
 impl ContractSource {
-    pub fn of(trust: Trust, origin: Origin) -> Self {
-        match (trust, origin) {
-            (_, Origin::Managed) => Self::Managed,
-            (Trust::Official, Origin::External) => Self::Reviewed,
-            (Trust::Legacy, Origin::External) => Self::Imported,
-            (Trust::User, Origin::External) => Self::UserSupplied,
+    pub fn of(trust: Trust) -> Self {
+        match trust {
+            Trust::Official => Self::Reviewed,
+            Trust::Legacy => Self::Imported,
+            Trust::User => Self::UserSupplied,
         }
     }
 
@@ -327,7 +320,7 @@ pub struct RuntimeContract {
 
 impl RuntimeContract {
     pub fn of(runtime: &crate::registry::Runtime) -> Self {
-        let source = ContractSource::of(runtime.trust, runtime.origin);
+        let source = ContractSource::of(runtime.trust);
         Self {
             version: RUNTIME_CONTRACT_VERSION,
             // The persisted identity, which survives an explicit relocation.
@@ -360,20 +353,16 @@ mod tests {
     #[test]
     fn installation_ids_are_stable_distinct_and_parseable() {
         let root = Path::new("/srv/Games");
-        let first = InstallationId::derive("cnf-v117-amd", Origin::External, root);
-        assert_eq!(
-            first,
-            InstallationId::derive("cnf-v117-amd", Origin::External, root)
-        );
+        let first = InstallationId::derive("cnf-v117-amd", root);
+        assert_eq!(first, InstallationId::derive("cnf-v117-amd", root));
         assert_eq!(first.runtime_id(), "cnf-v117-amd");
         assert_eq!(InstallationId::parse(first.as_str()).unwrap(), first);
         // Golden value: the derivation is part of the persisted contract once
         // later milestones key state by it, so it must never drift silently.
         assert_eq!(first.as_str(), "cnf-v117-amd.037de6c51b5e8012");
         for other in [
-            InstallationId::derive("cnf-v117-amd", Origin::External, Path::new("/srv/Other")),
-            InstallationId::derive("cnf-v117-amd", Origin::Managed, root),
-            InstallationId::derive("cnf-v118-stream", Origin::External, root),
+            InstallationId::derive("cnf-v117-amd", Path::new("/srv/Other")),
+            InstallationId::derive("cnf-v118-stream", root),
         ] {
             assert_ne!(other, first);
         }
@@ -405,26 +394,18 @@ mod tests {
     }
 
     #[test]
-    fn contract_source_is_assigned_from_trust_and_origin_only() {
+    fn contract_source_is_assigned_from_trust_only() {
         assert_eq!(
-            ContractSource::of(Trust::Official, Origin::External),
+            ContractSource::of(Trust::Official),
             ContractSource::Reviewed
         );
+        assert_eq!(ContractSource::of(Trust::Legacy), ContractSource::Imported);
         assert_eq!(
-            ContractSource::of(Trust::Legacy, Origin::External),
-            ContractSource::Imported
-        );
-        assert_eq!(
-            ContractSource::of(Trust::User, Origin::External),
+            ContractSource::of(Trust::User),
             ContractSource::UserSupplied
         );
-        for trust in [Trust::Official, Trust::Legacy, Trust::User] {
-            assert_eq!(
-                ContractSource::of(trust, Origin::Managed),
-                ContractSource::Managed
-            );
-            assert!(!ContractSource::of(trust, Origin::Managed).reviewed());
-        }
+        assert!(ContractSource::of(Trust::Official).reviewed());
+        assert!(!ContractSource::of(Trust::User).reviewed());
     }
 
     #[test]
@@ -522,7 +503,6 @@ mod tests {
             installation: None,
             adapter: adapter("cnf-v117-amd"),
             root: PathBuf::from("/srv/Games"),
-            origin: Origin::External,
             trust: Trust::Official,
             version: "1".into(),
         };
