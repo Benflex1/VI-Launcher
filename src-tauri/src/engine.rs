@@ -467,6 +467,7 @@ impl Engine {
                     ));
                 }
             }
+            let replaced = staged.is_some();
             let root = match staged {
                 Some(staged) => runtime_install::place(&data, entry, release, staged)?,
                 None => runtime_install::root(&data, entry.id),
@@ -475,7 +476,20 @@ impl Engine {
             if previous.is_some_and(|bytes| bytes != fresh) {
                 fs::remove_file(&existing).map_err(err)?;
             }
-            engine.import_runtime_locked(&root, None)
+            let id = engine.import_runtime_locked(&root, None)?;
+            // The accepted digest covers the executable, not the package's
+            // scripts. A new package therefore always asks again on Play,
+            // even when only its scripts changed.
+            if replaced
+                && let Some(runtime) = engine
+                    .registry
+                    .active()
+                    .into_iter()
+                    .find(|runtime| runtime.id == id)
+            {
+                engine.registry.revoke(&runtime)?;
+            }
+            Ok(id)
         })
     }
 

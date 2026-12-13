@@ -150,7 +150,10 @@ LarpCity, larp-amd, MiniXS and VIctory-xmem) into
 | `vi-install.json` | The installed tag, file name and SHA-256. |
 
 The descriptor is imported like any other, so Play asks once to accept the
-executable, and again after each update. A later install replaces only a
+executable. The accepted digest covers that executable only; the package's
+scripts are covered by the download check. Every install of a new package
+therefore withdraws the acceptance, and Play asks again even when only the
+scripts changed. A later install replaces only a
 descriptor whose `provenance` says an earlier install wrote it.
 
 The wrappers use the Proton path in `state/proton-path` when that file
