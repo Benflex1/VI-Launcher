@@ -66,6 +66,8 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
   card's *Accept this build* and *Stop trusting* buttons are gone.
 - Graphics changes are saved immediately.
 - **Use this runtime** opens Play with the chosen runtime.
+- The Mods page opens on the runtime selected for Play, whose profile Play
+  uses, instead of the first runtime with mods.
 - Mod profiles have their own panel on the Mods page instead of sitting
   under Advanced.
 - Preferences, the active installation per runtime and the installation

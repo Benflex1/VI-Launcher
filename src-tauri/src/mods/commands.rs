@@ -45,6 +45,15 @@ pub(crate) fn targets(state: &Engine) -> Vec<Target> {
         .collect()
 }
 
+/// The installation the Mods page opens on: the active installation of the
+/// runtime selected for Play, whose mod profile Play uses.
+fn default_installation(targets: &[Target], selected: &str) -> Option<String> {
+    targets
+        .iter()
+        .find(|target| target.active && target.runtime_id == selected)
+        .map(|target| target.installation.as_str().to_owned())
+}
+
 /// Targets, the service and the operation lease for one mutation.
 fn mutation(app: &App) -> Result<(Vec<Target>, ModService, OperationLease)> {
     let state = engine(app)?;
@@ -79,14 +88,16 @@ async fn blocking<T: Send + 'static>(
 
 #[tauri::command]
 pub(crate) fn mods_state(app: State<'_, App>, installation: Option<String>) -> Result<ModsView> {
-    let (targets, service, missing) = {
+    let (targets, service, missing, selected) = {
         let state = engine(app.inner())?;
         (
             targets(&state),
             ModService::new(&state.data),
             state.registry.detached(),
+            state.prefs.selected.clone(),
         )
     };
+    let installation = installation.or_else(|| default_installation(&targets, &selected));
     let mut view = service.view(&targets, installation.as_deref());
     // Name the folder of each detached installation the launcher still has
     // a record of, as Runtimes → Missing installations does.
@@ -200,7 +211,42 @@ pub(crate) fn mods_forget_detached(app: State<'_, App>, installation: String) ->
 
 #[cfg(test)]
 mod tests {
-    use super::absolute;
+    use super::{Target, absolute, default_installation};
+    use crate::contract::InstallationId;
+    use crate::mods::domain::Availability;
+
+    /// The Mods page opens on the runtime Play uses, not on the first
+    /// runtime with an active installation.
+    #[test]
+    fn the_mods_page_opens_on_the_runtime_selected_for_play() {
+        let target = |id: &str, runtime: &str, active: bool| Target {
+            installation: InstallationId::parse(id).unwrap(),
+            runtime_id: runtime.into(),
+            name: runtime.into(),
+            version: "1".into(),
+            root: "/srv/synthetic".into(),
+            active,
+            family: None,
+            release: None,
+            availability: Availability::Unknown {
+                reason: "test".into(),
+            },
+        };
+        let targets = [
+            target("cnf-v124-amd.00000000000000a1", "cnf-v124-amd", true),
+            target("larpcity.00000000000000b1", "larpcity", false),
+            target("larpcity.00000000000000b2", "larpcity", true),
+        ];
+        assert_eq!(
+            default_installation(&targets, "larpcity").as_deref(),
+            Some("larpcity.00000000000000b2")
+        );
+        assert_eq!(
+            default_installation(&targets, "cnf-v124-amd").as_deref(),
+            Some("cnf-v124-amd.00000000000000a1")
+        );
+        assert_eq!(default_installation(&targets, "vodka"), None);
+    }
 
     #[test]
     fn import_paths_must_be_absolute_and_exist() {
