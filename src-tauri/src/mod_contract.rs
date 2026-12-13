@@ -488,7 +488,7 @@ pub fn reviewed_contracts() -> Vec<ModContract> {
     vec![cnf_v124_contract()]
 }
 
-/// SHA-256 of `qa/mod-acceptance/launch-cnf-v124-modded.sh`, the reviewed
+/// SHA-256 of `src-tauri/wrappers/launch-cnf-v124-modded.sh`, the reviewed
 /// S3 modded wrapper for CNF v1.2.4-amd. A test keeps the two in step.
 pub const CNF_V124_MODDED_WRAPPER_HASH: &str =
     "8fa6296ce2410b11a4e75f8026d533614da0e64e92db424393414322f7d6aa29";
@@ -1245,7 +1245,7 @@ pub(crate) mod tests {
     #[test]
     fn the_candidate_wrapper_file_is_the_pinned_one() {
         use sha2::Digest;
-        let bytes = include_bytes!("../../qa/mod-acceptance/launch-cnf-v124-modded.sh");
+        let bytes = include_bytes!("../wrappers/launch-cnf-v124-modded.sh");
         assert_eq!(
             format!("{:x}", sha2::Sha256::digest(bytes)),
             CNF_V124_MODDED_WRAPPER_HASH
@@ -1254,7 +1254,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_candidate_wrapper_starts_no_host_helper() {
-        let text = include_str!("../../qa/mod-acceptance/launch-cnf-v124-modded.sh");
+        let text = include_str!("../wrappers/launch-cnf-v124-modded.sh");
         let code: Vec<&str> = text
             .lines()
             .map(str::trim)
@@ -1318,7 +1318,7 @@ pub(crate) mod tests {
         let inputs = &contract.protected_inputs;
         let set = adapter.shader_set.as_ref().unwrap();
         assert!(inputs.contains(&ProtectedInput::tree(&set.path, set.files, &set.digest)));
-        let wrapper = include_str!("../../qa/mod-acceptance/launch-cnf-v124-modded.sh");
+        let wrapper = include_str!("../wrappers/launch-cnf-v124-modded.sh");
         let fidelityfx: Vec<_> = inputs
             .iter()
             .filter(|input| input.path.starts_with("victory-amd/fidelityfx/"))

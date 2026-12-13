@@ -455,7 +455,7 @@ locks are free.
 1. A reviewed descriptor and pinned vanilla wrapper for the runtime under
    test (`cnf-v124-amd` today; v1.3.1 after its reviewed descriptor, see
    MOD-SUPPORT-RESEARCH Finding 5).
-2. The S3 modded wrapper `qa/mod-acceptance/launch-cnf-v124-modded.sh`
+2. The S3 modded wrapper `src-tauri/wrappers/launch-cnf-v124-modded.sh`
    (candidate, pinned as `CNF_V124_MODDED_WRAPPER_HASH`), reviewed with the
    fixed `"environment"` launch-root contract (the launcher does not inspect
    its text). It starts the installation in `VI_INSTALLATION_ROOT` and checks

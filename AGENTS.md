@@ -21,8 +21,11 @@ similar tools) working on VI Launcher. Read this before your first commit.
 ## Branch and release handling
 
 - Do not force-push, rewrite published history, amend merged commits, merge pull
-  requests, bump versions, tag releases or publish artifacts without explicit
-  owner approval.
+  requests, tag releases or publish artifacts without explicit owner approval.
+- Routine implementation decisions, ordinary fixes and version changes on a
+  development branch need no separate approval. Ask first only when a change
+  alters product scope, risks existing user data or weakens a security
+  boundary.
 - Work on a feature branch and open a pull request. Do not push directly to
   `master`.
 - Force-pushing a review branch is fine when the owner asks for it, and only
@@ -35,5 +38,11 @@ similar tools) working on VI Launcher. Read this before your first commit.
   and the synthetic runtime smoke test.
 - Keep runtime binaries, game files, shader caches and unlicensed assets out of
   the tree, and never commit real user data or paths.
+- Add focused tests for meaningful changes and delete tests that only cover
+  removed code. Keep coverage of save safety, code consent, archive extraction
+  and sandbox isolation.
+- Manual acceptance is one short end-to-end session using the launcher as a
+  normal user ([docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md)). Do not add
+  evidence harnesses or per-case acceptance records.
 - Update documentation when behaviour, installation or limitations change; see
-  [CONTRIBUTING.md](CONTRIBUTING.md) for the full review expectations.
+  [CONTRIBUTING.md](CONTRIBUTING.md).

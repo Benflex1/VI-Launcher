@@ -6,7 +6,7 @@ reports are all useful.
 
 ## Ways to help
 
-- **Test the alpha** on your distribution, desktop session and GPU. Report
+- **Test the launcher** on your distribution, desktop session and GPU. Report
   reproducible problems with the bug template.
 - **Report a runtime layout** with the runtime support template. Do not attach
   runtime binaries, game files, shaders or unredacted logs.
@@ -124,7 +124,8 @@ dependency scanning are described in
 [docs/RELEASE-SECURITY.md](docs/RELEASE-SECURITY.md).
 
 Tests marked `#[ignore]` require real runtime installations, a desktop session
-or Bubblewrap and are run manually in a reserved test window.
+or Bubblewrap. Before a release, run the short end-to-end session in
+[docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md).
 
 ## Good first contributions
 
@@ -153,9 +154,12 @@ layout.
 - Explain the user-facing problem and the verification you performed.
 - Add or update tests for behavior changes. Include the exact commands you ran.
 - UI changes should include screenshots at relevant window sizes and must keep
-  the seven navigation items visible and clickable.
+  every navigation item visible and clickable.
 - Update documentation when behavior, installation or limitations change.
-- Do not edit version numbers or publish releases; releases are owner-managed.
+- Do not tag or publish releases; releases are owner-managed.
+- Prefer deleting complexity to adding another abstraction. Defaults and
+  automatic behaviour beat new settings and confirmations; keep real
+  protections (save safety, code consent, archive safety, sandbox isolation).
 - Contributions are accepted under the Mozilla Public License 2.0. By
   submitting a change you agree that it may be distributed under that license.
 
