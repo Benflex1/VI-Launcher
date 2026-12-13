@@ -233,7 +233,7 @@ function PreflightPanel({ preflight }: { preflight: Preflight }) {
 /** The mods Play would load for the selected runtime: the active profile of
  * its installation. Mods load only where the runtime contract reports
  * verified support; the backend checks everything again at launch. */
-export const MODDED_UNAVAILABLE = 'Mods need a reviewed runtime. Play starts without them.'
+export const MODDED_UNAVAILABLE = 'This runtime cannot load mods. Play starts without them.'
 
 type Mods = { profile: string | null; enabled: number; supported: boolean; ready: boolean }
 

@@ -38,6 +38,12 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
   selected runtime, passed on every Play. Reserved names (`PATH`, `LD_*`,
   `VI_*` and the like) and variables the descriptor or an option sets are
   refused, and the launcher's own values always win.
+- Mods on LarpCity and VODKA. A runtime you trusted can declare that it loads
+  mods itself (`"mods"` in its descriptor; installed LarpCity and VODKA do).
+  Play with mods then runs its own wrapper with separate, launcher-owned
+  saves, Wine prefix and settings for each mod profile, backs up those saves
+  first, and still asks before mod code runs. With mods off, both start with
+  their mod loader switched off.
 - Transfer a mod profile to another runtime (Mods → Advanced). The copy gets
   the same mods, enabled state and conflict choices in a new profile there.
   Code consent is not copied: code mods ask again.

@@ -9,8 +9,8 @@ Verify a downloaded release before running it; see
 If a checksum or attestation does not match, stop and report it.
 
 The Runtimes tab installs the newest release of five community runtimes, or
-imports a runtime folder you already have. Mods load only on CNF v1.2.4-amd with the verified contract
-`cnf-v124-amd@3`; every other runtime is organize-only.
+imports a runtime folder you already have. Mods load on CNF v1.2.4-amd with the verified contract
+`cnf-v124-amd@3` and on installed LarpCity and VODKA, which load mods themselves; every other runtime is organize-only.
 
 ## Use disposable state
 

@@ -1357,30 +1357,34 @@ impl Active {
                     (&adapter.wrapper, &adapter.wrapper_hash)
                 }
                 LaunchKind::Play | LaunchKind::DiagnosticPlay => match modded {
-                    Some(modded) => (&modded.wrapper, &modded.wrapper_hash),
-                    None => (&adapter.wrapper, &adapter.wrapper_hash),
+                    Some(modded) if !modded.declared => (&modded.wrapper, &modded.wrapper_hash),
+                    _ => (&adapter.wrapper, &adapter.wrapper_hash),
                 },
                 LaunchKind::Benchmark | LaunchKind::PrepareShaders => {
                     let task = task.ok_or("This runtime has no audited task entry point")?;
                     (&task.wrapper, &task.hash)
                 }
             };
-            // Modded wrappers are reviewed to read the installation from the
-            // environment (RUNTIME-MOD-CONTRACT section 7); everything else
-            // follows the runtime's declared launch root.
-            let contract = match modded {
-                Some(_) => RootContract::Declared,
-                None => launch_root_contract(
+            // Reviewed modded wrappers read the installation from the
+            // environment (RUNTIME-MOD-CONTRACT section 7); everything else,
+            // including a runtime that loads mods itself, follows the
+            // runtime's declared launch root.
+            let reviewed_modded = modded.is_some_and(|modded| !modded.declared);
+            let contract = if reviewed_modded {
+                RootContract::Declared
+            } else {
+                launch_root_contract(
                     adapter.launch_root.as_ref(),
                     !acceptance.allow_wrapper_change,
                     runtime_root,
                     home,
-                )?,
+                )?
             };
-            // The main launch wrapper may be user-accepted for custom runtimes;
-            // recording, task and modded wrappers always require their
-            // reviewed hash.
-            let code = if modded.is_none()
+            // The main launch wrapper may be user-accepted for custom runtimes,
+            // and a runtime that declares its own mod loading runs it for
+            // modded Play too; recording, task and reviewed modded wrappers
+            // always require their reviewed hash.
+            let code = if !reviewed_modded
                 && matches!(
                     kind,
                     LaunchKind::Play | LaunchKind::DiagnosticPlay | LaunchKind::Capture
@@ -1471,9 +1475,11 @@ impl Active {
             {
                 return Err("Runtime executable changed during preflight".into());
             }
-            // A modded session has no accepted-build fallback: it runs only
-            // the exact executable its contract was reviewed for.
+            // A reviewed modded session has no accepted-build fallback: it
+            // runs only the exact executable its contract was reviewed for. A
+            // runtime that declares its own mod loading keeps its own trust.
             if let Some(modded) = modded
+                && !modded.declared
                 && actual.as_deref() != Some(modded.binary_hash.as_str())
             {
                 return Err(

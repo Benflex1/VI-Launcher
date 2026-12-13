@@ -45,9 +45,10 @@ earlier setup is **imported**. Neither can:
 
 - become **reviewed**. Only descriptors bundled with the launcher are reviewed.
   Copying a reviewed descriptor's ID gives a warning and no trust.
-- declare **mod support**. Mod capability comes only from compiled-in,
-  reviewed contracts (see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)).
-  No descriptor field enables it.
+- declare **reviewed** mod support. Reviewed mod contracts are compiled in
+  (see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)). A descriptor may
+  instead say that its own wrapper loads mods (`"mods"`, below); you trust
+  that together with the runtime.
 - skip **integrity checks**. Without a pinned `wrapperHash` or `binaryHash`,
   the executable and wrapper digests are trusted when you confirm the safety
   warning of the import; otherwise Play asks before the first launch.
@@ -142,6 +143,34 @@ include:
 - Invalid files in these folders are skipped at startup. One bad file never
   blocks the launcher.
 
+## Mods the runtime loads itself
+
+A descriptor may declare that its wrapper loads native mods:
+
+```json
+"mods": { "formats": ["dll", "asi"], "asiHosts": ["vicehook.dll"] }
+```
+
+`formats` lists `dll` and/or `asi`; `asiHosts` names plugin hosts (lower-case
+`.dll` file names) that load the `.asi` files beside them. The Mods page then
+treats the runtime like one with mod support: it prepares the active profile's
+mods, asks before code runs, and Play with mods starts a modded session. That
+session runs the same wrapper you trusted, with:
+
+- `VI_SESSION=modded`;
+- `VI_MOD_DEPLOYMENT`: the prepared mods, verified right before the start;
+- `VI_MOD_STATE_COUNT=3` and, for each `i`, `VI_MOD_STATE_<i>_KIND`
+  (`saves`, `wine-prefix`, `config`) and `VI_MOD_STATE_<i>_SOURCE`, the
+  launcher-owned folder below `mod-state/<installation>/<mod profile>/`.
+
+The wrapper must keep this mod profile's saves, Wine prefix and settings in
+those folders and load the mods from `VI_MOD_DEPLOYMENT`. The launcher backs
+up the `saves` folder before every modded session under the save profile
+`<profile>-modded-<mod profile>`, and the vanilla saves are not part of it.
+Unlike a reviewed contract, nothing is sandboxed or pinned beyond the trust
+the runtime already has: the launcher relies on the wrapper to keep vanilla
+and modded state apart. A reviewed runtime never gets mod support this way.
+
 ## Installed runtimes
 
 The Runtimes page installs the newest release of five projects (VODKA,
@@ -173,6 +202,15 @@ descriptor offers them on the Graphics page (Upscaler, Upscaler mode, Frame
 rate), and the wrapper passes the choice as `LARP_UPSCALER`,
 `LARP_UPSCALER_SCALE` and `LARP_FRAME_RATE`. Automatic leaves the upscaler to
 `run.sh`.
+
+LarpCity and VODKA load mods themselves, so their descriptors declare
+`"mods"`. With mods on Play, the wrapper uses the launcher's folders: the
+modded Wine prefix (with its own one-time setup), `LARP_DATA_DIR` or
+`LARP_LINUX_DATA` for the modded saves, and the settings folder. LarpCity
+loads the mods copied into the modded prefix's
+`AppData\Local\larp\mods`; VODKA gets them through `LARP_MODS_DIR`. The
+shader cache and the downloaded upscaler files are shared. With mods off the
+wrapper sets `LARP_NO_MODS=1`, so vanilla Play loads no mods at all.
 
 LarpCity's `setup.sh` installs Microsoft's shader compiler with winetricks.
 The wrapper puts a `winetricks` shim from `state/bin` first on `PATH` for

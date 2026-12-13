@@ -121,6 +121,17 @@ running-session check:
 
 ## 2. Mod capability (typed, reviewed)
 
+Since v0.9 a runtime the user trusted (user-supplied or imported) may also
+declare that its own wrapper loads mods (`"mods"` in its descriptor; see
+[RUNTIME-DESCRIPTORS.md](RUNTIME-DESCRIPTORS.md#mods-the-runtime-loads-itself)).
+`ModContract::declared` turns that into a contract with
+`ModMechanism::RuntimeDeclared`, `SandboxMount::RuntimeDefined` and three
+launcher-owned state slots (saves, Wine prefix, settings). Its modded session
+runs the runtime's own accepted wrapper under the runtime's trust, with no
+sandbox or pins; consent, deployment verification, separate save backups and
+the rest of this section apply unchanged. A reviewed runtime never gets
+support this way, and a reviewed contract for the same ID always decides.
+
 **Foundation.** `src-tauri/src/mod_contract.rs`:
 
 ```rust

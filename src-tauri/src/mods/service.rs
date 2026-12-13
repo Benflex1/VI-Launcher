@@ -5,7 +5,8 @@
 //! - **Organizing is always allowed.** Users may import, preview, remove
 //!   versions and edit profiles (including which mods are enabled) for any
 //!   attached installation.
-//! - **Activation needs a reviewed, verified mod contract.** Selecting a
+//! - **Activation needs mod support:** a reviewed, verified contract, or the
+//!   declaration of a runtime the user trusted. Selecting a
 //!   profile for modded sessions and deploying are refused unless the
 //!   installation's [`Availability`] is `Available`. Deployment happens only
 //!   in [`ModService::prepare`], right before a modded Play, which then still

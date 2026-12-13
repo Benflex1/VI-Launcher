@@ -264,6 +264,15 @@ describe('A supported installation', () => {
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'transferProfile', profile: 'default', to: 'larpcity.00000000000000c0' })
   })
 
+  it('says when a runtime loads mods itself with its own modded state', async () => {
+    const view = makeView({}, true)
+    view.installations[0].availability = { state: 'available', contract: { adapterId: 'larpcity', release: '1.3.1', asiHosts: ['vicehook.dll'], requiresConsent: true, mechanism: 'runtime-declared' } }
+    renderPage(view)
+    const mods = await screen.findByRole('region', { name: 'Your mods' })
+    expect(within(mods).getByText(/loads them itself, as its descriptor says; modded Play gives it its own saves, Wine prefix and settings/)).toBeInTheDocument()
+    expect(screen.queryByText(/Organize only/)).not.toBeInTheDocument()
+  })
+
   it('offers no transfer when only one runtime is installed', async () => {
     renderPage(makeView({}, true))
     await screen.findByRole('region', { name: 'Mod profiles' })

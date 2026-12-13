@@ -1,10 +1,11 @@
 // Typed IPC for the Mods page (v0.8, M06). Shapes mirror the Rust
 // `mods::service` views; see docs/MOD-MANAGEMENT-DESIGN.md. Nothing here can
-// launch a session: modded play needs a separately reviewed runtime contract.
+// launch a session: modded play needs a reviewed runtime contract or a
+// trusted runtime that declares its own mod loading ('runtime-declared').
 import { invoke } from '@tauri-apps/api/core'
 
 export type Availability =
-  | { state: 'available'; contract: { adapterId: string; release: string; asiHosts: string[]; requiresConsent: boolean } }
+  | { state: 'available'; contract: { adapterId: string; release: string; asiHosts: string[]; requiresConsent: boolean; mechanism?: 'cnf-native-plugins' | 'runtime-declared' } }
   | { state: 'unavailable'; reason: string }
   | { state: 'loaderDisabled'; reason: string }
   | { state: 'noLoader'; reason: string }

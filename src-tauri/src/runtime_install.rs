@@ -736,6 +736,10 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
     // LarpCity's run.sh sets these through the environment, which locks them
     // in the game's own settings menu (F10): the launcher offers them instead.
     let larpcity = entry.launch == Launch::LarpLinux;
+    // LarpCity and VODKA load native mods themselves; their wrappers follow
+    // the modded-session protocol (PRELUDE).
+    let mods = matches!(entry.launch, Launch::LarpLinux | Launch::Vodka)
+        .then(|| json!({ "formats": ["dll", "asi"], "asiHosts": ["vicehook.dll"] }));
     let mut options = if xmem { vec![] } else { vec![console] };
     let mut groups = json!([]);
     if larpcity {
@@ -780,7 +784,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
             { "id": "rendering", "label": "Rendering", "options": ["upscaler", "upscaler-mode", "console"] }
         ]);
     }
-    json!({
+    let mut descriptor = json!({
         "version": 2,
         "id": entry.id,
         "family": if xmem { "Victory" } else { "Cnf" },
@@ -820,7 +824,11 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
         "shaderPreparation": null,
         "launchProfile": "generic",
         "gameDirArg": { "position": 2 }
-    })
+    });
+    if let Some(mods) = mods {
+        descriptor["mods"] = mods;
+    }
+    descriptor
 }
 
 const PRELUDE: &str = r#"#!/usr/bin/env bash
@@ -833,6 +841,34 @@ app="$root/app"
 state="$root/state"
 console="${RUNTIME_CONSOLE:-series-x}"
 mkdir -p "$state/data" "$state/cache"
+
+# Modded Play (VI_SESSION=modded): VI Launcher names this mod profile's own
+# folders for saves, the Wine prefix and settings, and the prepared mods in
+# VI_MOD_DEPLOYMENT. The vanilla saves and prefix are never used then; the
+# shader cache and the downloaded upscaler files are shared.
+marks="$state"
+modded=""
+mod_folder() {
+    local i kind source
+    for ((i = 0; i < ${VI_MOD_STATE_COUNT:-0}; i++)); do
+        kind="VI_MOD_STATE_${i}_KIND"
+        source="VI_MOD_STATE_${i}_SOURCE"
+        if [[ "${!kind:-}" == "$1" && -n "${!source:-}" ]]; then
+            printf '%s\n' "${!source}"
+            return
+        fi
+    done
+    echo "VI Launcher did not name the modded $1 folder." >&2
+    return 1
+}
+if [[ "${VI_SESSION:-}" == modded ]]; then
+    modded=1
+    mods="${VI_MOD_DEPLOYMENT:?VI Launcher did not name the prepared mods}"
+    mod_saves="$(mod_folder saves)"
+    mod_prefix="$(mod_folder wine-prefix)"
+    mod_config="$(mod_folder config)"
+    marks="$mod_config"
+fi
 
 # The game executable below the game folder chosen in Settings.
 game_exe() {
@@ -872,9 +908,9 @@ need_umu() {
     fi
 }
 
-# Runs a one-time setup step and remembers that it succeeded.
+# Runs a one-time setup step and remembers that it succeeded, per prefix.
 once() {
-    local marker="$state/.$1"
+    local marker="$marks/.$1"
     shift
     if [[ ! -f "$marker" ]]; then
         if "$@"; then
@@ -889,8 +925,18 @@ once() {
 const LARP_LINUX: &str = r#"
 exe="$(game_exe "${2:-}")"
 export LARP_LINUX_CONFIG="$state/linux.env"
-export LARP_LINUX_DATA="$state"
 export LARP_LINUX_CACHE="$state/cache"
+if [[ -n "$modded" ]]; then
+    # larp.exe loads mods from %LOCALAPPDATA%\larp\mods in this own prefix.
+    export LARP_LINUX_DATA="$mod_config" WINEPREFIX="$mod_prefix"
+    export LARP_LINUX_DLSS_DIR="$state/dlss" LARP_LINUX_FSR_DIR="$state/fsr"
+    LARP_DATA_DIR="$(wine_path "$mod_saves")"
+    export LARP_DATA_DIR
+    export PRESSURE_VESSEL_FILESYSTEMS_RW="${PRESSURE_VESSEL_FILESYSTEMS_RW:+$PRESSURE_VESSEL_FILESYSTEMS_RW:}$mod_saves"
+else
+    # Mods off on Play means no mods at all.
+    export LARP_LINUX_DATA="$state" LARP_NO_MODS=1
+fi
 # The choices on the Graphics page. run.sh fills in the rest.
 case "${RUNTIME_UPSCALER:-auto}" in
     fsr | dlss | off) export LARP_UPSCALER="$RUNTIME_UPSCALER" ;;
@@ -929,6 +975,12 @@ exec winetricks -q "$@"
 SHIM
 chmod +x "$state/bin/winetricks"
 PATH="$state/bin:$PATH" once setup-done bash "$app/linux/setup.sh"
+if [[ -n "$modded" ]]; then
+    local_mods="$mod_prefix/pfx/drive_c/users/steamuser/AppData/Local/larp/mods"
+    rm -rf -- "$local_mods"
+    mkdir -p -- "$local_mods"
+    cp -R -- "$mods/." "$local_mods/"
+fi
 args=()
 if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
 exec bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
@@ -936,9 +988,13 @@ exec bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
 
 const VODKA: &str = r#"
 exe="$(game_exe "${2:-}")"
-export LARP_LINUX_DATA="$state/data"
 export LARP_LINUX_CACHE="$state/cache"
-export WINEPREFIX="$state/prefix"
+if [[ -n "$modded" ]]; then
+    export LARP_LINUX_DATA="$mod_saves" WINEPREFIX="$mod_prefix" LARP_MODS_DIR="$mods"
+else
+    # Mods off on Play means no mods at all.
+    export LARP_LINUX_DATA="$state/data" WINEPREFIX="$state/prefix" LARP_NO_MODS=1
+fi
 use_proton
 need_umu
 once compiler-installed bash "$app/linux/setup.sh" --install-compiler
@@ -1350,6 +1406,183 @@ mod tests {
             );
             assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
         }
+    }
+
+    /// LarpCity and VODKA declare their own mod loading. Modded Play keeps
+    /// every piece of state in the launcher-named folders and loads the
+    /// prepared mods; vanilla Play turns the runtime's loader off.
+    #[test]
+    fn modded_play_uses_the_launcher_folders_and_vanilla_loads_no_mods() {
+        use std::os::unix::fs::PermissionsExt;
+        let release = sample("v1.0.0.zip", b"zip");
+        for id in ["larpcity", "vodka"] {
+            let entry = entry(id).unwrap();
+            let declared = descriptor(entry, &release)["mods"].clone();
+            assert_eq!(declared["formats"], json!(["dll", "asi"]), "{id}");
+            for modded in [true, false] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path().join(id);
+                let log = dir.path().join("env");
+                let report = format!(
+                    "echo \"${{WINEPREFIX-unset}}|${{LARP_LINUX_DATA-unset}}|${{LARP_DATA_DIR-unset}}|${{LARP_MODS_DIR-unset}}|${{LARP_NO_MODS-unset}}\" >>{}\n",
+                    log.display()
+                );
+                for script in ["app/linux/setup.sh", "app/linux/run.sh"] {
+                    let path = root.join(script);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, &report).unwrap();
+                }
+                fs::write(root.join(WRAPPER), wrapper_script(entry, &release)).unwrap();
+                let game = dir.path().join("game");
+                fs::create_dir_all(&game).unwrap();
+                fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
+                let bin = dir.path().join("bin");
+                fs::create_dir_all(&bin).unwrap();
+                fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
+                fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755))
+                    .unwrap();
+                let deploy = dir.path().join("deploy");
+                fs::create_dir_all(&deploy).unwrap();
+                fs::write(deploy.join("overlay.asi"), b"MZ").unwrap();
+                let state = dir.path().join("mod-state");
+                let folders = ["00-saves", "01-wine-prefix", "02-config"];
+                for folder in folders {
+                    fs::create_dir_all(state.join(folder)).unwrap();
+                }
+                let mut command = std::process::Command::new("bash");
+                command
+                    .arg(root.join(WRAPPER))
+                    .arg("play")
+                    .arg(&game)
+                    .env_clear()
+                    .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                    .env("HOME", dir.path())
+                    .env("VI_INSTALLATION_ROOT", &root);
+                if modded {
+                    command
+                        .env("VI_SESSION", "modded")
+                        .env("VI_MOD_DEPLOYMENT", &deploy)
+                        .env("VI_MOD_STATE_COUNT", "3");
+                    for (index, (kind, folder)) in ["saves", "wine-prefix", "config"]
+                        .into_iter()
+                        .zip(folders)
+                        .enumerate()
+                    {
+                        command
+                            .env(format!("VI_MOD_STATE_{index}_KIND"), kind)
+                            .env(format!("VI_MOD_STATE_{index}_SOURCE"), state.join(folder));
+                    }
+                }
+                let output = command.output().unwrap();
+                assert!(
+                    output.status.success(),
+                    "{id}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                // setup.sh, then run.sh: both see the same state.
+                let lines = fs::read_to_string(&log).unwrap();
+                let lines: Vec<&str> = lines.lines().collect();
+                assert_eq!(lines.len(), 2, "{id}: {lines:?}");
+                assert_eq!(lines[0], lines[1], "{id}");
+                let fields: Vec<&str> = lines[1].split('|').collect();
+                let (saves, prefix, config) = (
+                    state.join("00-saves"),
+                    state.join("01-wine-prefix"),
+                    state.join("02-config"),
+                );
+                let windows = |path: &Path| format!("Z:{}", path.display()).replace('/', "\\");
+                match (id, modded) {
+                    ("larpcity", true) => {
+                        assert_eq!(
+                            fields,
+                            [
+                                prefix.to_str().unwrap(),
+                                config.to_str().unwrap(),
+                                &windows(&saves),
+                                "unset",
+                                "unset"
+                            ]
+                        );
+                        let loaded = prefix.join(
+                            "pfx/drive_c/users/steamuser/AppData/Local/larp/mods/overlay.asi",
+                        );
+                        assert!(loaded.is_file());
+                        assert!(config.join(".setup-done").is_file());
+                        assert!(!root.join("state/.setup-done").exists());
+                    }
+                    ("vodka", true) => {
+                        assert_eq!(
+                            fields,
+                            [
+                                prefix.to_str().unwrap(),
+                                saves.to_str().unwrap(),
+                                "unset",
+                                deploy.to_str().unwrap(),
+                                "unset"
+                            ]
+                        );
+                        assert!(config.join(".compiler-installed").is_file());
+                    }
+                    ("larpcity", false) => {
+                        assert_eq!(
+                            fields,
+                            [
+                                "unset",
+                                root.join("state").to_str().unwrap(),
+                                "unset",
+                                "unset",
+                                "1"
+                            ]
+                        );
+                    }
+                    _ => {
+                        assert_eq!(
+                            fields,
+                            [
+                                root.join("state/prefix").to_str().unwrap(),
+                                root.join("state/data").to_str().unwrap(),
+                                "unset",
+                                "unset",
+                                "1"
+                            ]
+                        );
+                    }
+                }
+                if !modded {
+                    assert!(fs::read_dir(&prefix).unwrap().next().is_none(), "{id}");
+                }
+            }
+        }
+    }
+
+    /// A modded session without its folders stops before the runtime runs.
+    #[test]
+    fn a_modded_session_without_its_folders_does_not_start() {
+        let release = sample("v1.0.0.zip", b"zip");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("larpcity");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join(WRAPPER),
+            wrapper_script(entry("larpcity").unwrap(), &release),
+        )
+        .unwrap();
+        let output = std::process::Command::new("bash")
+            .arg(root.join(WRAPPER))
+            .arg("play")
+            .arg(dir.path())
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("VI_INSTALLATION_ROOT", &root)
+            .env("VI_SESSION", "modded")
+            .env("VI_MOD_DEPLOYMENT", dir.path())
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("did not name the modded saves folder")
+        );
     }
 
     /// The wrappers never pick a Proton themselves: LarpCity and VODKA skip

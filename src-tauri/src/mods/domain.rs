@@ -34,7 +34,8 @@ pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
 // Runtime availability
 
 /// Why a runtime installation can or cannot use mods. `Available` is only
-/// ever derived from the shared reviewed capability
+/// ever derived from the shared capability (a reviewed contract or a
+/// trusted runtime's declaration)
 /// ([`crate::mod_contract::ModSupport`]); the research findings below only
 /// explain why a runtime without one cannot use mods.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

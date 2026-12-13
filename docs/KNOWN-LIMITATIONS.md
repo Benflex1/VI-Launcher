@@ -26,13 +26,15 @@ items are recorded in the [changelog](../CHANGELOG.md).
     and keeps its own settings and saves outside the launcher's backups;
   - a new upstream package layout can break an install until the launcher
     is updated. The install then stops with a message and changes nothing.
-- **Mods: one verified runtime.** The Mods page keeps a mod library,
-  profiles, conflicts, load order and code consent per installation. Modded
-  Play is available only on CNF v1.2.4-amd, through the verified contract
-  `cnf-v124-amd@3`, and only while the installation has the exact reviewed
-  executable, wrappers and protected runtime files. Every other runtime is
-  organize-only: its reviewed wrapper sets `LARP_NO_MODS=1`. Each further
-  runtime needs its own reviewed contract and real-runtime acceptance.
+- **Mods: one verified runtime, plus runtimes that load mods themselves.**
+  The Mods page keeps a mod library, profiles, conflicts, load order and code
+  consent per installation. Reviewed modded Play is available only on CNF
+  v1.2.4-amd, through the verified contract `cnf-v124-amd@3`, and only while
+  the installation has the exact reviewed executable, wrappers and protected
+  runtime files. A runtime you trusted can declare that it loads mods itself;
+  installed LarpCity and VODKA do. Their modded Play gets separate saves, Wine
+  prefix and settings, but no sandbox and no review: the separation relies on
+  the runtime's wrapper. Every other runtime is organize-only.
   Accepted limitations of modded sessions:
   - no live telemetry in the launcher (#10);
   - the first modded session compiles its own pipeline caches (#13).

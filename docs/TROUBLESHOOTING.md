@@ -254,10 +254,14 @@ unredacted reports to a public issue.
 
 ## Mods do not load
 
-- Mods load only on a runtime with a verified mod contract (today CNF
-  v1.2.4-amd, `cnf-v124-amd@3`) and only while its executable, wrappers and
-  protected files are the reviewed ones. Elsewhere Play shows that mods are
-  unavailable and starts without them.
+- Mods load on a runtime with a verified mod contract (today CNF v1.2.4-amd,
+  `cnf-v124-amd@3`, while its executable, wrappers and protected files are
+  the reviewed ones) and on runtimes that load mods themselves (installed
+  LarpCity and VODKA). Elsewhere Play says the runtime cannot load mods and
+  starts without them.
+- The first modded Play of LarpCity or VODKA sets up a separate Wine prefix
+  (the shader compiler again), so it takes longer. Modded saves are separate
+  from vanilla saves and appear on the Saves page tagged **Mods**.
 - With **Mods** set to On, Play prepares the active profile first. If a mod
   needs attention (missing consent, a conflict, a missing dependency), Play
   stops with a message that opens the Mods page. It never starts vanilla

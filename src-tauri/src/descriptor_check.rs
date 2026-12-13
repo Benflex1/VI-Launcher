@@ -4,8 +4,9 @@
 //! `vi-runtime.json` with exactly the rules the launcher applies when it
 //! imports or discovers a user descriptor, without touching launcher data,
 //! runtime folders or the network. It also states what a user descriptor can
-//! never do: it is always "user-supplied", it cannot make a runtime reviewed,
-//! qualify it for managed installation or declare mod support.
+//! never do: it is always "user-supplied", it cannot make a runtime reviewed
+//! or qualify it for managed installation. It may declare that its own
+//! wrapper loads mods (`"mods"`), which the user trusts with the runtime.
 
 use crate::adapters::{self, Adapter};
 use serde::Serialize;
@@ -134,8 +135,14 @@ pub fn check_bytes(bytes: &[u8]) -> Report {
     }
     report.push(
         Level::Note,
-        "Imported as user-supplied. A descriptor cannot make a runtime reviewed or enable mod support",
+        "Imported as user-supplied. A descriptor cannot make a runtime reviewed",
     );
+    if adapter.mods.is_some() {
+        report.push(
+            Level::Note,
+            "Declares its own mod loading: modded Play runs this wrapper with VI_SESSION=modded and launcher-owned saves, Wine prefix and settings folders, which it must use instead of its own",
+        );
+    }
     if adapter.native_install.is_some() {
         report.push(
             Level::Note,

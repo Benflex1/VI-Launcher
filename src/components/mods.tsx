@@ -220,6 +220,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     .filter(({ mod }) => !inProfile.has(mod.id))
   const attention = profile?.plan.issues.filter(issue => issue.kind !== 'capabilityUnavailable') ?? []
   const enabled = profile?.mods.filter(mod => mod.enabled).length ?? 0
+  const declared = installation?.availability.state === 'available' && installation.availability.contract.mechanism === 'runtime-declared'
   const others = view.installations.filter(item => item.installationId !== installationId)
   const transferTarget = others.find(item => item.installationId === transferTo) ?? others[0]
   const state = !supported ? 'Organize only' : !enabled ? 'No mods enabled' : profile?.plan.deployable ? 'Ready for Play' : 'Needs attention'
@@ -294,7 +295,9 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
       <div className="section-title"><h2><Package size={18} /> {profiles.profiles.length > 1 && profile ? profile.name : 'Your mods'}</h2>
         <span className={state === 'Ready for Play' ? 'good' : state === 'Needs attention' ? 'attention' : ''}>{state}</span>
       </div>
-      {supported && <p className="panel-note">Enabled mods load when Play is set to use mods. They are prepared automatically and keep their own saves.</p>}
+      {supported && <p className="panel-note">Enabled mods load when Play is set to use mods. They are prepared automatically and keep their own saves.{declared
+        ? ` ${installation.name} loads them itself, as its descriptor says; modded Play gives it its own saves, Wine prefix and settings.`
+        : ''}</p>}
       <div className="setting-list mods-profile">
         {profile?.mods.map(mod => <Row key={mod.id} title={`${mod.name}${mod.version ? ` ${mod.version}` : ''}`}
           description={mod.missing ? `Missing from the library (${short(mod.digest)})` : `${mod.plugins.join(', ') || 'no plugins'}${mod.declaration && mod.declaration !== 'thisRelease' ? ` · ${declarationLabel[mod.declaration]}` : ''}`}>

@@ -321,6 +321,21 @@ pub struct TaskSpec {
     pub review: String,
 }
 
+/// Native mods a runtime's own wrapper loads, declared by a descriptor the
+/// user trusted. The wrapper must follow the modded-session protocol
+/// (docs/RUNTIME-DESCRIPTORS.md): keep every piece of state in the
+/// launcher-owned folders it is given and load the mods from
+/// `VI_MOD_DEPLOYMENT`. Reviewed runtimes use compiled-in contracts instead.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredMods {
+    /// Lower-case extensions the loader accepts: `dll` and/or `asi`.
+    pub formats: Vec<String>,
+    /// Lower-case plugin hosts that load `.asi` files beside them.
+    #[serde(default)]
+    pub asi_hosts: Vec<String>,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Adapter {
@@ -420,6 +435,9 @@ pub struct Adapter {
     /// Runtime-relative directory receiving audited GPU captures.
     #[serde(default)]
     pub capture_output: Option<String>,
+    /// Native mods the runtime's wrapper loads itself; see [`DeclaredMods`].
+    #[serde(default)]
+    pub mods: Option<DeclaredMods>,
 }
 
 #[derive(Serialize)]
@@ -605,6 +623,31 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
                 "descriptor option sets a reserved environment variable: {}",
                 option.env
             ));
+        }
+    }
+    if let Some(mods) = &adapter.mods {
+        if mods.formats.is_empty()
+            || mods
+                .formats
+                .iter()
+                .any(|format| !matches!(format.as_str(), "dll" | "asi"))
+        {
+            return Err("descriptor mods.formats may only list \"dll\" and \"asi\"".into());
+        }
+        for host in &mods.asi_hosts {
+            let plain = host.len() <= 64
+                && host.ends_with(".dll")
+                && host
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b));
+            if !plain {
+                return Err(format!(
+                    "descriptor mods.asiHosts must be lower-case .dll file names: {host:?}"
+                ));
+            }
+        }
+        if !crate::storage::id(&format!("{}-modded", adapter.profile)) {
+            return Err("descriptor profile cannot name a modded save profile".into());
         }
     }
     Ok(())
@@ -1517,6 +1560,38 @@ mod tests {
             .presets
             .insert("Balanced".into(), adapter.modes[0].id.clone());
         assert!(validate_user_descriptor(&adapter).is_ok());
+    }
+
+    #[test]
+    fn declared_mods_name_only_native_plugin_formats_and_plain_hosts() {
+        let mut adapter = roster(false).remove(0);
+        let declare = |formats: &[&str], hosts: &[&str]| {
+            Some(DeclaredMods {
+                formats: formats.iter().map(|s| s.to_string()).collect(),
+                asi_hosts: hosts.iter().map(|s| s.to_string()).collect(),
+            })
+        };
+        adapter.mods = declare(&["dll", "asi"], &["vicehook.dll"]);
+        assert!(validate_user_descriptor(&adapter).is_ok());
+        for (formats, hosts) in [
+            (&[][..], &[][..]),
+            (&["exe"][..], &[][..]),
+            (&["dll"][..], &["../x.dll"][..]),
+            (&["dll"][..], &["ViceHook.dll"][..]),
+            (&["dll"][..], &["host.asi"][..]),
+        ] {
+            adapter.mods = declare(formats, hosts);
+            assert!(
+                validate_user_descriptor(&adapter).is_err(),
+                "{formats:?} {hosts:?}"
+            );
+        }
+        let parsed: DeclaredMods =
+            serde_json::from_str(r#"{"formats":["asi"],"asiHosts":["vicehook.dll"]}"#).unwrap();
+        assert_eq!(parsed.asi_hosts, ["vicehook.dll"]);
+        assert!(
+            serde_json::from_str::<DeclaredMods>(r#"{"formats":["asi"],"mount":"/x"}"#).is_err()
+        );
     }
 
     #[test]

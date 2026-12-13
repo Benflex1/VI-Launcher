@@ -43,7 +43,7 @@
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
 - **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. The only network request the launcher makes by itself is the optional, off-by-default launcher update check, which reads the public release list of this repository and sends no identifiers.
-- **Mods without the bookkeeping.** Install a mod archive in one step; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load only on runtimes with a verified mod contract.
+- **Mods without the bookkeeping.** Install a mod archive in one step; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load on runtimes with a verified mod contract and on trusted runtimes that load mods themselves, such as LarpCity and VODKA.
 
 ## Features
 

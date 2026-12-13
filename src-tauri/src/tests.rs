@@ -167,6 +167,139 @@ fn an_accepted_imported_runtime_still_launches_through_its_wrapper() {
     assert!(state.active.is_none() && !ran.exists());
 }
 
+/// A runtime the user trusted may declare that it loads mods itself. Its
+/// modded Play runs its own accepted wrapper with the modded-session
+/// protocol and launcher-owned saves, prefix and settings folders; the
+/// vanilla saves are not part of it.
+#[test]
+fn a_trusted_runtime_that_declares_mods_runs_its_own_wrapper_with_modded_state() {
+    use mod_contract::*;
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let external = home.join("declaring runtime");
+    write_import_fixture(&external, "declaring-runtime", "Declaring");
+    let descriptor = external.join("vi-runtime.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&descriptor).unwrap()).unwrap();
+    manifest["mods"] =
+        serde_json::json!({ "formats": ["dll", "asi"], "asiHosts": ["vicehook.dll"] });
+    fs::write(&descriptor, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    let env_log = home.join("env");
+    fs::write(
+        external.join("wrap.sh"),
+        format!(
+            "#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" || exit 1\nenv | sort > '{}'\n",
+            env_log.display()
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(external.join("saves")).unwrap();
+    fs::write(external.join("saves/vanilla.sav"), b"vanilla progress").unwrap();
+    fs::create_dir_all(home.join("Games")).unwrap();
+
+    let data = home.join("data");
+    let mut state = test_engine(home, data.clone(), false).unwrap();
+    let id = state.import_runtime(&external, None).unwrap();
+    state.select(id.clone()).unwrap();
+    let runtime = state.adapter(&id).unwrap().clone();
+    let support = state.mod_support(&runtime);
+    let contract = support.contract().expect("declared mod support").clone();
+    assert_eq!(contract.mechanism, ModMechanism::RuntimeDeclared);
+    assert_eq!(contract.asi_hosts, ["vicehook.dll"]);
+    let digest = adapters::hash_file(&runtime.path(&runtime.binary)).unwrap();
+    let wrapper = adapters::hash_file(&runtime.path(&runtime.wrapper)).ok();
+    state.registry.accept(&runtime, &digest, wrapper).unwrap();
+    state.game_directory = runtime.root.clone();
+    let installation = runtime.installation_id();
+    let deployment = data
+        .join("mods/deploy")
+        .join(installation.as_str())
+        .join("default/g000001");
+    fs::create_dir_all(&deployment).unwrap();
+    fs::write(deployment.join("overlay.asi"), b"MZ plugin").unwrap();
+    state.contribution = Some(FixedContribution(ModLaunch::Modded {
+        installation: installation.clone(),
+        profile: "default".into(),
+        deployment: deployment.clone(),
+        digest: storage::tree_digest(&deployment).unwrap(),
+        consented: true,
+    }));
+
+    state
+        .launch_session(LaunchKind::Play, SessionKind::Modded)
+        .expect("modded session starts");
+    wait_for_session(&mut state);
+    let state_root = data
+        .join("mod-state")
+        .join(installation.as_str())
+        .join("default");
+    let folder = |name: &str| state_root.join(name);
+    let expected = [
+        format!("VI_INSTALLATION_ROOT={}", runtime.root.display()),
+        format!("VI_MOD_DEPLOYMENT={}", deployment.display()),
+        "VI_MOD_STATE_0_ANCHOR=installation".into(),
+        "VI_MOD_STATE_0_KIND=saves".into(),
+        "VI_MOD_STATE_0_PATH=saves".into(),
+        format!("VI_MOD_STATE_0_SOURCE={}", folder("00-saves").display()),
+        "VI_MOD_STATE_1_ANCHOR=installation".into(),
+        "VI_MOD_STATE_1_KIND=wine-prefix".into(),
+        "VI_MOD_STATE_1_PATH=prefix".into(),
+        format!(
+            "VI_MOD_STATE_1_SOURCE={}",
+            folder("01-wine-prefix").display()
+        ),
+        "VI_MOD_STATE_2_ANCHOR=installation".into(),
+        "VI_MOD_STATE_2_KIND=config".into(),
+        "VI_MOD_STATE_2_PATH=config".into(),
+        format!("VI_MOD_STATE_2_SOURCE={}", folder("02-config").display()),
+        "VI_MOD_STATE_COUNT=3".into(),
+        "VI_MOD_WINE_PREFIX=isolated".into(),
+        "VI_SESSION=modded".into(),
+    ];
+    assert_eq!(
+        fs::read_to_string(&env_log)
+            .unwrap()
+            .lines()
+            .filter(|line| line.starts_with("VI_"))
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for name in ["00-saves", "01-wine-prefix", "02-config"] {
+        assert!(folder(name).is_dir(), "{name}");
+    }
+    let profiles: Vec<String> = storage::backups(&data)
+        .into_iter()
+        .map(|backup| backup.profile)
+        .collect();
+    assert!(profiles.contains(&"declaring-runtime-modded-default".to_string()));
+    assert!(!profiles.contains(&"declaring-runtime".to_string()));
+    assert_eq!(
+        fs::read(external.join("saves/vanilla.sav")).unwrap(),
+        b"vanilla progress"
+    );
+
+    // Vanilla Play gets no modded environment.
+    fs::remove_file(&env_log).unwrap();
+    state.launch(LaunchKind::Play).expect("vanilla launches");
+    wait_for_session(&mut state);
+    assert!(
+        !fs::read_to_string(&env_log)
+            .unwrap()
+            .contains("VI_SESSION=modded")
+    );
+
+    // Modded Play follows the runtime's own trust: a changed executable is
+    // refused until the user trusts it again.
+    fs::remove_file(&env_log).unwrap();
+    fs::write(external.join("game.exe"), b"MZ replaced").unwrap();
+    assert!(
+        state
+            .launch_session(LaunchKind::Play, SessionKind::Modded)
+            .is_err()
+    );
+    assert!(!env_log.exists());
+}
+
 /// A test stand-in for mod management's deployments.
 #[derive(Clone)]
 pub(super) struct FixedContribution(pub mod_contract::ModLaunch);
