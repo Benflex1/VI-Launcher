@@ -7,9 +7,8 @@
 //!
 //! ```text
 //! mods/deploy/<installation-id>/<profile>/
-//!   current.json        Pointer: the live generation and the previous one
+//!   current.json        Pointer: the live generation
 //!   g000007/            sealed (0500/0400) generation, the staged mods folder
-//!   g000006/            previous generation, kept for rollback
 //! transactions/         shared TransactionStore (journal per operation)
 //! ```
 //!
@@ -22,7 +21,9 @@
 //! module adds no lock protocol of its own.
 //!
 //! A generation records `storage::tree_digest` of its folder, the digest the
-//! shared [`ModLaunch::authorize`] re-checks before a modded launch.
+//! shared [`ModLaunch::authorize`] re-checks before a modded launch, and the
+//! fingerprint of the plan it was built from, so a modded Play can tell
+//! whether the profile changed since (see `ModService::prepare`).
 
 use super::consent::ConsentLedger;
 use super::domain;
@@ -58,6 +59,10 @@ pub struct Generation {
     pub mods: Vec<DeployedMod>,
     pub files: usize,
     pub created: u64,
+    /// [`Plan::fingerprint`] of the plan this generation was built from.
+    /// Generations from before v0.9 have none and are rebuilt when needed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
 }
 
 /// `current.json`: the live generation of one profile.
@@ -68,7 +73,8 @@ pub struct Pointer {
     pub installation: InstallationId,
     pub profile: String,
     pub current: Generation,
-    /// The generation rollback returns to, if one is kept.
+    /// A generation kept by launchers before v0.9 for rollback. It is
+    /// removed with the next deployment and never written again.
     pub previous: Option<Generation>,
 }
 
@@ -197,8 +203,7 @@ impl Deployments {
     }
 
     /// Builds a new generation from a deployable plan and makes it live.
-    /// The previous live generation is kept for rollback; older ones are
-    /// discarded in the same transaction.
+    /// Earlier generations are discarded in the same transaction.
     pub fn deploy(
         &self,
         installation: &InstallationId,
@@ -277,16 +282,19 @@ impl Deployments {
                 mods: mods.into_iter().collect(),
                 files: plan.staged.len(),
                 created: now,
+                plan: Some(plan.fingerprint()),
             },
-            previous: old.as_ref().map(|old| old.current.clone()),
+            previous: None,
         };
         tx.place(&stage, &dir.join(&name)).map_err(io)?;
         self.swap_pointer(&mut tx, &dir, &pointer, old.is_some())?;
-        // Keep the new live generation and its predecessor only.
-        if let Some(stale) = old.and_then(|old| old.previous) {
-            let path = dir.join(&stale.name);
-            if fs::symlink_metadata(&path).is_ok() {
-                tx.remove(&path).map_err(io)?;
+        // Only the new live generation is kept.
+        if let Some(old) = old {
+            for stale in std::iter::once(old.current).chain(old.previous) {
+                let path = dir.join(&stale.name);
+                if fs::symlink_metadata(&path).is_ok() {
+                    tx.remove(&path).map_err(io)?;
+                }
             }
         }
         tx.commit().map_err(io)?;
@@ -308,37 +316,6 @@ impl Deployments {
         } else {
             tx.place(&staged, &live).map_err(io)
         }
-    }
-
-    /// Makes the previous generation live again after checking it is intact.
-    /// The generation it replaces becomes the new previous one, so a rollback
-    /// can itself be undone.
-    pub fn rollback(
-        &self,
-        installation: &InstallationId,
-        profile: &str,
-    ) -> Result<Pointer, String> {
-        let dir = self.profile_dir(installation, profile)?;
-        let old = self
-            .pointer(installation, profile)?
-            .ok_or("This mod profile is not deployed")?;
-        let previous = old
-            .previous
-            .clone()
-            .ok_or("There is no earlier deployment to return to")?;
-        self.check(&dir, &previous)?;
-        let pointer = Pointer {
-            previous: Some(old.current.clone()),
-            current: previous,
-            ..old
-        };
-        let store = self.store()?;
-        let mut tx = store
-            .begin(TRANSACTION_KIND, Some(installation))
-            .map_err(io)?;
-        self.swap_pointer(&mut tx, &dir, &pointer, true)?;
-        tx.commit().map_err(io)?;
-        Ok(pointer)
     }
 
     /// Removes every generation of one profile. Vanilla play never depends on
@@ -519,7 +496,7 @@ mod tests {
     }
 
     #[test]
-    fn generations_are_sealed_isolated_copies_with_rollback() {
+    fn generations_are_sealed_isolated_copies_and_replace_each_other() {
         let f = fixture();
         let contract = contract();
         let dll = x64_dll();
@@ -569,8 +546,9 @@ mod tests {
             )
             .unwrap();
         assert_eq!(second.current.name, "g000002");
-        assert_eq!(second.previous.as_ref(), Some(&first.current));
+        assert!(second.previous.is_none());
         assert_eq!(second.current.files, 3);
+        assert_ne!(second.current.plan, first.current.plan);
 
         let third = f
             .deployments
@@ -582,19 +560,27 @@ mod tests {
                 12,
             )
             .unwrap();
-        // Only the live and the previous generation are kept.
+        // Only the live generation is kept.
         let dir = f.deployments.root().join(inst.as_str()).join(PROFILE);
-        assert!(!dir.join("g000001").exists());
-        assert!(dir.join("g000002").is_dir() && dir.join("g000003").is_dir());
+        assert!(!dir.join("g000001").exists() && !dir.join("g000002").exists());
+        assert!(dir.join("g000003").is_dir());
+        assert_eq!(f.deployments.verify(&inst, PROFILE).unwrap().0, third);
+        assert_eq!(
+            f.deployments.referenced_digests().unwrap(),
+            BTreeSet::from([hud.digest.clone()])
+        );
 
-        let back = f.deployments.rollback(&inst, PROFILE).unwrap();
-        assert_eq!(back.current, second.current);
-        assert_eq!(back.previous.as_ref(), Some(&third.current));
-        f.deployments.verify(&inst, PROFILE).unwrap();
-        // A rollback can be undone.
-        let forward = f.deployments.rollback(&inst, PROFILE).unwrap();
-        assert_eq!(forward.current, third.current);
-
+        let fourth = f
+            .deployments
+            .deploy(
+                &inst,
+                PROFILE,
+                &plan_for(&[&overlay, &hud], Some(&contract)),
+                &f.library,
+                13,
+            )
+            .unwrap();
+        assert_eq!(fourth.current.plan, second.current.plan);
         let referenced = f.deployments.referenced_digests().unwrap();
         assert_eq!(
             referenced,
@@ -653,6 +639,38 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_from_an_earlier_launcher_is_read_and_cleaned_up() {
+        let f = fixture();
+        let contract = contract();
+        let overlay = f.import("overlay", &[("overlay.asi", &x64_dll())]);
+        let inst = installation();
+        let plan = plan_for(&[&overlay], Some(&contract));
+        f.deployments
+            .deploy(&inst, PROFILE, &plan, &f.library, 1)
+            .unwrap();
+        // v0.8 kept a previous generation and recorded no plan.
+        let dir = f.deployments.root().join(inst.as_str()).join(PROFILE);
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join(POINTER)).unwrap()).unwrap();
+        value["current"].as_object_mut().unwrap().remove("plan");
+        let mut previous = value["current"].clone();
+        previous["name"] = "g000000".into();
+        value["previous"] = previous;
+        fs::write(dir.join(POINTER), serde_json::to_vec(&value).unwrap()).unwrap();
+        fs::create_dir(dir.join("g000000")).unwrap();
+
+        let (old, _) = f.deployments.verify(&inst, PROFILE).unwrap();
+        assert!(old.current.plan.is_none() && old.previous.is_some());
+        let new = f
+            .deployments
+            .deploy(&inst, PROFILE, &plan, &f.library, 2)
+            .unwrap();
+        assert_eq!(new.current.plan, Some(plan.fingerprint()));
+        assert!(new.previous.is_none());
+        assert!(!dir.join("g000000").exists() && !dir.join("g000001").exists());
+    }
+
+    #[test]
     fn tampering_and_inconsistent_records_are_detected() {
         let f = fixture();
         let contract = contract();
@@ -672,8 +690,6 @@ mod tests {
         fs::write(folder.join("added.ini"), b"x").unwrap();
         let error = f.deployments.verify(&inst, PROFILE).unwrap_err();
         assert!(error.contains("modified after it was prepared"), "{error}");
-        // Rollback has nothing intact to return to.
-        assert!(f.deployments.rollback(&inst, PROFILE).is_err());
 
         // A pointer for another installation is refused, not followed.
         let other = InstallationId::parse("cnf-v124-amd.0000000000000001").unwrap();

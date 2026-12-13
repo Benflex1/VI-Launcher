@@ -7,8 +7,9 @@
 //!   attached installation.
 //! - **Activation needs a reviewed, verified mod contract.** Selecting a
 //!   profile for modded sessions and deploying are refused unless the
-//!   installation's [`Availability`] is `Available`, which no runtime is
-//!   today. Launch is not reachable from here at all.
+//!   installation's [`Availability`] is `Available`. Deployment happens only
+//!   in [`ModService::prepare`], right before a modded Play, which then still
+//!   has to pass `ModLaunch::authorize`.
 //! - **Nothing moves between installations implicitly.** Detached profiles
 //!   are kept read-only. Moving them is an explicit action that disables every
 //!   mod and clears consent.
@@ -25,8 +26,10 @@ use super::plan::{Issue, LoadEntry, Severity};
 use super::profiles::{self, ModProfiles};
 use crate::cancel::CancelToken;
 use crate::contract::InstallationId;
-use crate::mod_contract::{InstallationChange, InstallationEvents, LaunchContribution, ModLaunch};
-use serde::Serialize;
+use crate::mod_contract::{
+    InstallationChange, InstallationEvents, LaunchContribution, ModContract, ModLaunch,
+};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -306,6 +309,37 @@ pub enum Edit {
         winner: Option<String>,
     },
 }
+
+/// What the Mods page installs: a previewed package and, when a runtime is
+/// found, the installation whose active profile receives it.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallRequest {
+    pub path: PathBuf,
+    pub kind: SourceKind,
+    /// Content digest of the preview the user reviewed.
+    pub digest: String,
+    /// Mod id the user chose, for packages without `vi-mod.json`.
+    pub id: Option<String>,
+    pub installation: Option<String>,
+    /// The user allowed this content's native code in the preview.
+    pub allow_code: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Installed {
+    pub name: String,
+    /// The profile it was added to.
+    pub profile: Option<String>,
+    pub enabled: bool,
+    /// Blocking issues enabling it would add; it stays disabled.
+    pub issues: Vec<IssueView>,
+}
+
+/// Why a modded Play cannot start without enabled mods.
+pub const NO_MODS_ENABLED: &str =
+    "No mods are enabled. Enable one on the Mods page, or switch mods off on Play.";
 
 pub struct ModService {
     data: PathBuf,
@@ -624,8 +658,9 @@ impl ModService {
             supported: target.supported(),
             // A selection is only meaningful where it can be used.
             selected: entry
-                .and_then(|entry| entry.selected.clone())
-                .filter(|_| target.supported()),
+                .and_then(|entry| entry.active())
+                .filter(|_| target.supported())
+                .map(str::to_owned),
             profiles,
         }
     }
@@ -827,63 +862,163 @@ impl ModService {
     }
 
     // ---------------------------------------------------------------------
-    // Deployment
+    // Installing and preparing
 
-    pub fn deploy(
+    /// Imports a reviewed package and makes it part of modded Play for one
+    /// installation: the package goes into the library, the installation's
+    /// active profile (Default, created when there is none) uses this
+    /// version, and the mod is enabled. Its native code is allowed only when
+    /// the user ticked that in the preview, which showed this exact content.
+    /// A mod that would add a blocking issue stays disabled and the issues
+    /// are returned. Without an installation it is only imported.
+    pub fn install(
         &self,
         targets: &[Target],
-        installation: &str,
-        profile: &str,
+        request: &InstallRequest,
         now: u64,
-    ) -> Result<Pointer, String> {
-        let target = Self::target(targets, installation)?;
-        let Some(contract) = target.availability.contract() else {
-            return Err(format!("{UNSUPPORTED} Nothing was deployed."));
+        cancel: &CancelToken,
+    ) -> Result<Installed, String> {
+        let target = request
+            .installation
+            .as_deref()
+            .map(|id| Self::target(targets, id))
+            .transpose()?;
+        // An unreadable profile document refuses before anything is copied.
+        let document = target.map(|_| self.profiles()).transpose()?;
+        let record = self.import(
+            &request.path,
+            request.kind,
+            &request.digest,
+            request.id.as_deref(),
+            now,
+            cancel,
+        )?;
+        let (Some(target), Some(mut document)) = (target, document) else {
+            return Ok(Installed {
+                name: record.name,
+                profile: None,
+                enabled: false,
+                issues: vec![],
+            });
         };
-        let document = self.profiles()?;
-        let records = self.library.records();
-        let plan = document.analyse(installation, profile, &records, Some(contract))?;
-        self.deployments
-            .deploy(&target.installation, profile, &plan, &self.library, now)
-    }
-
-    /// Re-hashes the live generation of one profile.
-    pub fn verify_deployment(
-        &self,
-        targets: &[Target],
-        installation: &str,
-        profile: &str,
-    ) -> Result<Pointer, String> {
-        let target = Self::target(targets, installation)?;
-        self.deployments
-            .verify(&target.installation, profile)
-            .map(|(pointer, _)| pointer)
-    }
-
-    pub fn rollback(
-        &self,
-        targets: &[Target],
-        installation: &str,
-        profile: &str,
-    ) -> Result<Pointer, String> {
-        let target = Self::target(targets, installation)?;
-        // Rolling back re-activates content, so it needs the same conditions
-        // as deploying: a supported installation and a readable document.
-        if target.availability.contract().is_none() {
-            return Err(format!("{UNSUPPORTED} Nothing was changed."));
+        let key = target.installation.as_str();
+        let profile = match document.installations.get(key).and_then(|e| e.active()) {
+            Some(profile) => profile.to_owned(),
+            None => {
+                let (id, name) = profiles::DEFAULT_PROFILE;
+                document.create_profile(key, id, name, now)?;
+                id.to_owned()
+            }
+        };
+        let present = document.installations[key].profiles[&profile]
+            .mods
+            .iter()
+            .any(|item| item.id == record.id);
+        if present {
+            document.update_mod(key, &profile, &record, now)?;
+        } else {
+            document.add_mod(key, &profile, &record, now)?;
         }
-        self.profiles()?;
-        self.deployments.rollback(&target.installation, profile)
+        if request.allow_code && ConsentSubject::of(&record).runs_code() {
+            self.library.verify(&record.digest)?;
+            document
+                .installations
+                .entry(key.to_owned())
+                .or_default()
+                .consent
+                .grant(&record, now);
+        }
+
+        // Enabled unless that adds a blocking issue.
+        let records = self.library.records();
+        let contract = target.availability.contract();
+        let blocking = |document: &ModProfiles| {
+            document
+                .analyse(key, &profile, &records, contract)
+                .map(|plan| {
+                    plan.issues
+                        .into_iter()
+                        .filter(|issue| issue.severity() == Severity::Blocking)
+                        .collect::<Vec<_>>()
+                })
+        };
+        document.set_enabled(key, &profile, &record.id, false, now)?;
+        let before = blocking(&document)?;
+        document.set_enabled(key, &profile, &record.id, true, now)?;
+        let added: Vec<Issue> = blocking(&document)?
+            .into_iter()
+            .filter(|issue| !before.contains(issue))
+            .collect();
+        let enabled = added.is_empty();
+        if !enabled {
+            document.set_enabled(key, &profile, &record.id, false, now)?;
+        }
+        self.save(&document)?;
+        Ok(Installed {
+            name: record.name,
+            profile: Some(document.installations[key].profiles[&profile].name.clone()),
+            enabled,
+            issues: added
+                .into_iter()
+                .map(|issue| IssueView {
+                    issue,
+                    blocking: true,
+                })
+                .collect(),
+        })
     }
 
-    pub fn undeploy(
+    /// Makes the active profile's deployment match its current plan, right
+    /// before a modded session. Deploys only when the profile changed since
+    /// the live generation was built or that generation is damaged. Every
+    /// failure is an error: a modded Play never starts without its mods.
+    pub fn prepare(
         &self,
-        targets: &[Target],
-        installation: &str,
-        profile: &str,
+        installation: &InstallationId,
+        contract: &ModContract,
+        now: u64,
     ) -> Result<(), String> {
-        let target = Self::target(targets, installation)?;
-        self.deployments.undeploy(&target.installation, profile)
+        let document = self.profiles()?;
+        let entry = document
+            .installations
+            .get(installation.as_str())
+            .ok_or(NO_MODS_ENABLED)?;
+        let profile = entry.active().ok_or(NO_MODS_ENABLED)?;
+        if !entry.profiles[profile].mods.iter().any(|item| item.enabled) {
+            return Err(NO_MODS_ENABLED.into());
+        }
+        let plan = document.analyse(
+            installation.as_str(),
+            profile,
+            &self.library.records(),
+            Some(contract),
+        )?;
+        if !plan.deployable() {
+            let count = plan
+                .issues
+                .iter()
+                .filter(|issue| issue.severity() == Severity::Blocking)
+                .count();
+            return Err(format!(
+                "The mods cannot be prepared: {count} problem{} on the Mods page {} attention. \
+                 Fix {}, or switch mods off on Play.",
+                if count == 1 { "" } else { "s" },
+                if count == 1 { "needs" } else { "need" },
+                if count == 1 { "it" } else { "them" },
+            ));
+        }
+        let fingerprint = plan.fingerprint();
+        let current = self
+            .deployments
+            .verify(installation, profile)
+            .is_ok_and(|(pointer, _)| {
+                pointer.current.plan.as_deref() == Some(fingerprint.as_str())
+            });
+        if !current {
+            self.deployments
+                .deploy(installation, profile, &plan, &self.library, now)?;
+        }
+        Ok(())
     }
 
     // ---------------------------------------------------------------------
@@ -1007,17 +1142,23 @@ fn plugins(record: &ModRecord) -> Vec<String> {
 /// result still has to pass `ModLaunch::authorize`, which checks support,
 /// consent and the deployment digest.
 impl LaunchContribution for ModService {
+    fn prepare(
+        &self,
+        installation: &InstallationId,
+        contract: &ModContract,
+        now: u64,
+    ) -> Result<(), String> {
+        ModService::prepare(self, installation, contract, now)
+    }
+
     fn for_launch(&self, installation: &InstallationId) -> Result<ModLaunch, String> {
         let document = self.profiles()?;
         let Some(entry) = document.installations.get(installation.as_str()) else {
             return Ok(ModLaunch::Vanilla);
         };
-        let Some(profile) = &entry.selected else {
+        let Some(profile) = entry.active() else {
             return Ok(ModLaunch::Vanilla);
         };
-        if !entry.profiles.contains_key(profile) {
-            return Err("The selected mod profile no longer exists.".into());
-        }
         self.deployments
             .launch(installation, profile, &self.library, &entry.consent)
     }

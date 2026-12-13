@@ -734,6 +734,18 @@ pub enum ModLaunch {
 
 /// Implemented by mod management; consumed by launch.
 pub trait LaunchContribution {
+    /// Brings the deployment of the profile modded Play uses up to date.
+    /// Runs under the operation lease, before [`Self::for_launch`]; an error
+    /// stops the modded launch.
+    fn prepare(
+        &self,
+        _installation: &InstallationId,
+        _contract: &ModContract,
+        _now: u64,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
     fn for_launch(&self, installation: &InstallationId) -> Result<ModLaunch, String>;
 }
 

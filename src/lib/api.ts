@@ -139,6 +139,8 @@ export type Setup = {
   performanceProfile: boolean
   performanceAvailable: boolean
   watchdogEnabled: boolean
+  /** Play loads the active mod profile when it has enabled mods. */
+  playWithMods: boolean
   /** Set when this computer is outside the supported configuration. */
   unsupportedHost: string | null
 }
@@ -369,6 +371,7 @@ export const api = {
   snapshotLimit: (limit: number) => invoke<number>('set_snapshot_limit', { limit }),
   sessionOptions: (keepAwake: boolean, performanceProfile: boolean) => invoke<void>('set_session_options', { keepAwake, performanceProfile }),
   setWatchdog: (enabled: boolean) => invoke<void>('set_watchdog', { enabled }),
+  setPlayWithMods: (enabled: boolean) => invoke<void>('set_play_with_mods', { enabled }),
   preflight: () => invoke<Preflight>('preflight'),
   diskUsage: () => invoke<DiskUsage>('disk_usage'),
   benchmarks: () => invoke<Benchmark[]>('saved_benchmarks'),

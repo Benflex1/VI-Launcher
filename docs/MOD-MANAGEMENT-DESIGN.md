@@ -147,8 +147,10 @@ owner because it also adds `active-versions.json` changes.
 - Keyed by **installation**, not runtime ID: two installations of the same
   runtime keep separate profiles (M03). `installation-key` comes from the
   shared interface below.
-- Vanilla is the absence of a selected profile, not an empty profile, so
-  "Play vanilla" never depends on a deployment.
+- Whether Play loads mods is a launcher preference (`playWithMods`, on by
+  default), not a profile, so "Play without mods" never depends on a
+  deployment. Since v0.9 the profile selection only names the profile
+  modded Play uses; without one it is **Default**.
 - Profile edits are refused while a session or exclusive operation holds the
   coordination lease (M03 "prevent changes during an active session").
 
@@ -237,10 +239,14 @@ Implemented in `mods::plan::analyse(profile, capability)`:
   shown as "loaded by <host>" when the host is present.
 - **Unknown compatibility** is a warning, never silently a pass or a block.
 
-## Deployment and rollback (M05)
+## Deployment (M05, automatic since v0.9)
 
 Implemented in `mods::deploy` on the shared `transaction::TransactionStore`
 (`<data>/transactions`, kind `mod-deploy`). Callers hold `Engine::exclusive()`.
+Users never deploy by hand: `ModService::prepare` runs under the operation
+lease right before every modded Play and deploys only when the active
+profile's plan fingerprint differs from the live generation's, or that
+generation fails verification.
 
 1. Refuse unless the plan is deployable: no blocking issue, which includes a
    reviewed mod contract (`CapabilityUnavailable`) and consent for every
@@ -248,11 +254,13 @@ Implemented in `mods::deploy` on the shared `transaction::TransactionStore`
    free space is checked (`staging::ensure_free_space`).
 2. Build the generation in the transaction's private directory by isolated
    copy (copy-on-write clone or byte copy, never hard links) of the planned
-   files, seal it read-only and record its `storage::tree_digest`.
+   files, seal it read-only and record its `storage::tree_digest` and the
+   plan's fingerprint (`Plan::fingerprint`: every staged path with the
+   library version and bytes that supply it).
 3. `place` it at `deploy/<installation-id>/<profile>/g<NNNNNN>` (never
    replacing anything), write the new `current.json` in the transaction
-   directory and `replace` the live pointer. The generation before the new
-   one stays for rollback; the one before that is `remove`d in the same
+   directory and `replace` the live pointer. Earlier generations, including
+   one a v0.8 launcher kept for rollback, are `remove`d in the same
    transaction. Commit.
 4. Before a modded launch, `Deployments::launch` re-hashes the live generation
    and reports consent; the shared `ModLaunch::authorize` checks the contract,
@@ -261,35 +269,35 @@ Implemented in `mods::deploy` on the shared `transaction::TransactionStore`
 Failure model: an error at any step, or a crash, rolls the transaction back
 (on drop, or by `Deployments::recover` at startup), restoring the previous
 pointer and generations byte for byte; tests inject failures at the
-transaction's `intent`, `rename` and `commit` checkpoints. Rollback makes the
-previous generation live after verifying its digest, and keeps the replaced
-generation as the new previous one so it can be undone. Undeploy removes a
-profile's generations in one transaction. Nothing in the runtime tree, game
-tree or prefix is ever written.
+transaction's `intent`, `rename` and `commit` checkpoints. Deleting a profile
+removes its generations in one transaction. Nothing in the runtime tree, game
+tree or prefix is ever written. User-facing rollback, verify and undeploy were
+removed in v0.9: the next modded Play would rebuild the profile as it is, so
+the way back is to disable a mod.
 
-## Vanilla / modded session selection (M03, M06)
+## Mods on Play (M03, M06; simplified in v0.9)
 
-- The Mods page holds the session type per installation: **Vanilla**
-  (default) or a mod profile. Choosing a profile is refused unless the
-  installation supports mods, so on every current runtime only Vanilla can be
-  chosen. On an organize-only installation the control is hidden unless a
-  profile is still selected, in which case it offers Vanilla.
-- The Play page shows a **Session** field (`SessionTypeField` in
-  `src/components/play.tsx`), read from `mods_state` for the runtime's
-  active installation. Modded can be chosen only when
-  `runtimes[].contract.capabilities.mods.state` is `available` and the
-  selected profile is deployable and deployed; otherwise it is disabled and
-  the hint names what is missing. Play and Diagnostic Play call
-  `api.launch(kind)` for vanilla, unchanged, and `api.launch(kind, 'modded')`
-  only for a modded choice (S7).
+- **Install → enable → Play.** `mods_import` (`ModService::install`) imports
+  the previewed package, adds it to the installation's active profile
+  (creating **Default** when there is none) and enables it. Native code is
+  granted only when the user ticked *Allow its code to run* in the preview;
+  the grant is for the previewed content digest. A mod that would add a
+  blocking issue (code not allowed, a collision, a declared conflict) stays
+  disabled and the issues are returned and shown.
+- The Play page shows a **Mods** field (`ModsField` in
+  `src/components/play.tsx`) for the runtime's active installation: *On* or
+  *Off*, stored as `playWithMods`. Play is modded when mods are on, the
+  runtime contract reports `available` support and the active profile has
+  enabled mods. It is never downgraded to vanilla because the mods need
+  attention: the launch then fails with the reason. Without support or
+  enabled mods the field is disabled and says why, and Play is vanilla.
 - `ModService` is the registered `LaunchContribution`
-  (`Engine::launch_contribution()`). It answers with the live deployment of
-  the selected profile (rollback makes an older generation live on
-  purpose), vanilla when nothing is selected, and an error for an
-  unreadable document, a missing profile or a missing deployment. The engine
-  asks only after the runtime contract reports verified support, then
-  `ModLaunch::authorize` checks consent and the deployment digest. No
-  runtime reports support today, so every modded launch is refused.
+  (`Engine::launch_contribution()`). The engine asks only after the runtime
+  contract reports verified support. `prepare` brings the active profile's
+  deployment up to date, or fails with a clear error (no enabled mods,
+  blocking issues, an unreadable document). `for_launch` then answers with
+  the live deployment, and `ModLaunch::authorize` checks consent and the
+  deployment digest. Only `cnf-v124-amd@3` is verified today.
 - Vanilla: today's launch path, unchanged.
 - Modded: requires (a) a mods capability for the installation, (b) a
   deployable plan, (c) consent for every enabled plugin digest, (d) a
@@ -321,25 +329,22 @@ service over IPC (`src/lib/mods.ts`); there is no mock data. It follows the
 existing page anatomy (`Header`, `panel` sections, `setting-row`, `Notice`,
 `confirm-dialog`) and sections:
 
-1. Installation picker and availability. Unsupported installations show why
-   (from the shared `ModSupport`), what still works (import, profiles,
-   conflicts, load order) and that mods are never deployed or loaded and
-   vanilla play is unaffected, marked **Organize only**.
-2. Profiles of missing installations: kept unchanged, moved here only on
-   request (mods disabled, consent cleared) or deleted after confirmation.
-3. Import preview: files with their class, problems that block import, the
-   mod ID (editable without `vi-mod.json`), existing and other versions.
-4. Profiles: session type, create, rename, delete; each mod with version,
-   declared compatibility, plugins, consent state, update, enable and remove.
-5. Conflicts and compatibility, with an explicit winner per collision.
-6. Effective load order (read-only, explained). On an organize-only
-   installation it says the runtime does not load these mods.
-7. Deployment and recovery: live and previous generation, verify, roll back
-   and remove; Deploy is disabled with the reason when unsupported. Issues
-   that would block deployment are labelled that way there, rather than
-   "Blocks deployment", and the availability reason is stated once.
-8. Library: folder or archive import, versions with their users, use a
-   version, and uninstall (only when nothing uses it, after confirmation).
+1. On an unsupported installation, one notice says why mods do not load
+   (from the shared `ModSupport`) and that Play starts without them; the
+   page is marked **Organize only**.
+2. Install a mod: folder or archive, then a preview with the files and their
+   class, problems that block import, the mod ID (editable without
+   `vi-mod.json`) and the *Allow its code to run* checkbox.
+3. Your mods: the active profile's mods with update, code consent, enable
+   and remove, and whether they are ready for Play.
+4. Needs attention, shown only when the plan has issues, with an explicit
+   winner per collision.
+5. Advanced (collapsed): installation picker, which profile Play uses,
+   rename, delete and create profiles, add from the library, the effective
+   load order, the prepared copy, library verification, the library with its
+   versions and uninstall, and profiles of missing installations (kept
+   unchanged, moved here only on request with mods disabled and consent
+   cleared, or deleted after confirmation).
 
 Every change is refused while a session runs, and the controls are disabled.
 The page was checked in the packaged release build under Xvfb with a synthetic
@@ -385,14 +390,13 @@ Evidence on synthetic data only; no runtime, installation or save is used.
 
 - **Malformed or newer profile documents** (malformed JSON, a newer version
   with unknown fields, an inconsistent selection, no version) are kept byte
-  for byte. Every profile, consent, deploy, rollback, version-removal, adopt
-  and forget operation fails closed with an error; the library and an
+  for byte. Every profile, consent, deploy, version-removal, adopt and
+  forget operation fails closed with an error; the library and an
   existing deployment's verification keep working. A changed executable
   reported while the document is unreadable still removes that
   installation's deployments and leaves a disarm marker
   (`<data>/mods/disarm/<id>`) that is applied before the document is next
-  used, so stale consent never returns. Rollback needs a supported
-  installation.
+  used, so stale consent never returns.
 - **Consent reuse**: the same plugin bytes with changed authors, or changed
   data files, read as changed since consent; the old identity cannot be
   replayed and deployment is refused. Consent never carries to another
@@ -506,7 +510,7 @@ after, and the two must be identical.
 | 5 | Wrong installation and launch root | A modded session on S starts S's executable and S's modded state, never P's (process command line, state folders). Because the modded wrapper is `"environment"`-rooted, a modded session on S is allowed although S is outside `~/Games`. Vanilla Play on S is refused before anything starts, because v1.2.4's vanilla wrapper declares `{"home": "Games"}`. |
 | 6 | Save ownership | The pre-session backup of modded saves uses the profile `<contract profile>-<mod profile>`, is shown with its installation as owner, and cannot be restored into vanilla saves. |
 | 7 | Consent | Updating the plugin bytes, or revoking consent, refuses the next modded launch until consent is granted again. |
-| 8 | Deployment integrity | A byte changed in the live deployment refuses the launch; verify reports it; rollback restores the previous generation and the launch works again. |
+| 8 | Deployment integrity | A byte changed in the live deployment is detected before the next modded Play, which rebuilds the profile from the verified library; a changed library version refuses the launch. (v0.8 refused the launch and offered rollback.) |
 | 9 | Recovery | The launcher killed during a deployment recovers on the next start, with the previous generation live and no partial files. |
 | 10 | Relocation and Forget | Relocating S to a changed executable disables its mods and clears consent; Forget of a missing S is refused until its profiles are deleted. |
 | 11 | Process cleanup | After a modded session ends by quitting the game, and after one is stopped from the launcher, no `larp.exe`, `wineserver` or `bwrap` process and no session scope remain. The shared CNF lock is free, and a vanilla session starts at once. |
@@ -562,16 +566,16 @@ milestone v0.9):
 | Content digest, ID derivation, wrapper-folder unwrapping, case-variant folder and file-versus-folder detection | `mods::domain` | 3 |
 | Content-addressed library on the shared `StagingArea`: folder and archive (shared extractor) preview, preview-bound import, isolated read-only copy, dedupe, update detection, verification, reference-checked removal, startup sweep | `mods::library` | 10 |
 | Dataset 4: `mod-profiles.json` joins the migration set; 3→4 keeps it byte for byte, interrupted runs restore it, newer or malformed documents never block migration or startup; direct upgrade from the dataset-3 release fixture and a 2→3→4 chain | `data_migration` | 5 |
-| Transactional deployment generations on the shared `TransactionStore`: sealed isolated copies, pointer swap, keep-two pruning, verification, rollback and roll-forward, undeploy, injected-failure rollback, crash recovery, deployment references, `ModLaunch` contribution checked by `ModLaunch::authorize`, modded state isolation | `mods::deploy` | 6 |
+| Transactional deployment generations on the shared `TransactionStore`: sealed isolated copies, pointer swap, only the live generation kept, plan fingerprints, v0.8 pointers read and cleaned up, verification, undeploy, injected-failure rollback, crash recovery, deployment references, `ModLaunch` contribution checked by `ModLaunch::authorize`, modded state isolation | `mods::deploy` | 6 |
 | Digest-bound consent with metadata-sensitive identity and revocation | `mods::consent` | 4 |
 | `mod-profiles.json` v1 model: per-installation profiles, vanilla default, add/update/enable/remove, resolutions, detached status, explicit relocation, modded state slots, strict persistence | `mods::profiles` | 6 |
 | Conflict, dependency, incompatibility, consent, structural, folder-case, duplicate, missing-version and load-order analysis | `mods::plan` | 10 |
-| Mod service: views, preview and import, edits, consent grant and revoke, deploy, verify, rollback, undeploy, adopt and forget detached profiles, startup sweep; organize-only on unsupported installations; tampered content, changed consent, interrupted and disk-full operations; unreadable documents kept and fail closed; consent not reused after metadata or data changes | `mods::service` | 13 |
+| Mod service: views, preview, install into the Default profile with consent from the preview, prepare before a modded Play, edits, consent grant and revoke, adopt and forget detached profiles, startup sweep; organize-only on unsupported installations; tampered content, changed consent, interrupted and disk-full operations; unreadable documents kept and fail closed; consent not reused after metadata or data changes | `mods::service` | 13 |
 | Synthetic Wine end-to-end acceptance, and the real-acceptance plugin importing as consented x64 code (both ignored by default) | `mods::service`, `qa/mod-e2e` | 2 |
 | IPC commands (lease-held, refused during a session) and missing-path errors | `mods::commands` | 1 |
 | Installation-change subscriber: no transfer on any change, disarm on a changed executable, Forget refused while profiles or consent remain, a re-import of the same folder starts clean, a fallback installation never uses the missing one's selection | `mods::service::ModEvents`, engine tests in `main.rs` | 4 |
 | Mods page in navigation, on IPC | `src/components/mods.tsx` | 15 + 1 app test |
-| Play session field and modded launch call, gated on contract support and a deployed profile | `src/components/play.tsx`, `src/app.tsx` | 5 + 1 app test |
+| Play Mods field and modded launch call, gated on contract support and enabled mods, never downgraded to vanilla | `src/components/play.tsx`, `src/app.tsx` | 5 + 1 app test |
 | Registered launch contribution (selected live deployment, fail-closed) | `mods::service`, engine test in `main.rs` | 2 |
 
 Modded launch in production is enabled only for the verified contract

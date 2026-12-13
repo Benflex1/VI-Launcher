@@ -147,6 +147,23 @@ impl Plan {
             .iter()
             .all(|i| i.severity() != Severity::Blocking)
     }
+
+    /// Identifies what a deployment of this plan contains: every staged
+    /// path with the library version and bytes that supply it. The runtime
+    /// loads by file name, so nothing else changes the deployed folder.
+    pub fn fingerprint(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut staged: Vec<&StagedFile> = self.staged.iter().collect();
+        staged.sort_by(|a, b| a.path.cmp(&b.path));
+        let mut hash = Sha256::new();
+        for file in staged {
+            for part in [&file.path, &file.mod_id, &file.digest, &file.sha256] {
+                hash.update((part.len() as u64).to_le_bytes());
+                hash.update(part.as_bytes());
+            }
+        }
+        format!("{:x}", hash.finalize())
+    }
 }
 
 /// Files a mod contributes to the staged folder (the manifest stays in the

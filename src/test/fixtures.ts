@@ -115,6 +115,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     performanceProfile: false,
     performanceAvailable: true,
     watchdogEnabled: true,
+    playWithMods: true,
     unsupportedHost: null,
     ...overrides,
   }

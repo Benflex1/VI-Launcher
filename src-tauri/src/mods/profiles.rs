@@ -4,8 +4,8 @@
 //!   installations of one runtime keep separate profiles. The key uses the
 //!   shared `<runtime-id>.<hex16>` format of `contract::InstallationId`; this
 //!   branch validates the format locally until the shared foundation lands.
-//! - Vanilla is the absence of a selected profile. It never depends on any
-//!   mod, deployment or consent.
+//! - Whether Play loads mods is the user's Play choice, not part of this
+//!   document. Vanilla never depends on any mod, deployment or consent.
 //! - A profile whose installation is no longer discovered is *detached*: kept
 //!   unchanged, shown, never deleted automatically. It moves to a new
 //!   installation only through [`ModProfiles::relocate`], which the shared
@@ -75,13 +75,32 @@ pub struct Profile {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InstallationProfiles {
-    /// Selected profile; `None` is vanilla.
+    /// The profile modded Play uses; `None` means the Default profile, or
+    /// the first one when there is no Default (see [`Self::active`]).
     #[serde(default)]
     pub selected: Option<String>,
     #[serde(default)]
     pub profiles: BTreeMap<String, Profile>,
     #[serde(default)]
     pub consent: ConsentLedger,
+}
+
+/// Id and name of the profile created for the first installed mod.
+pub const DEFAULT_PROFILE: (&str, &str) = ("default", "Default");
+
+impl InstallationProfiles {
+    /// The profile modded Play uses.
+    pub fn active(&self) -> Option<&str> {
+        self.selected
+            .as_deref()
+            .filter(|id| self.profiles.contains_key(*id))
+            .or_else(|| {
+                self.profiles
+                    .contains_key(DEFAULT_PROFILE.0)
+                    .then_some(DEFAULT_PROFILE.0)
+            })
+            .or_else(|| self.profiles.keys().next().map(String::as_str))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -343,8 +362,8 @@ impl ModProfiles {
         Ok(())
     }
 
-    /// Deletes a profile. If it was selected, the installation returns to
-    /// vanilla. Library content is not touched.
+    /// Deletes a profile. If it was selected, modded Play returns to the
+    /// Default profile. Library content is not touched.
     pub fn delete_profile(&mut self, installation: &str, id: &str) -> Result<(), String> {
         let entry = self
             .installations
@@ -360,7 +379,7 @@ impl ModProfiles {
         Ok(())
     }
 
-    /// Selects a profile, or vanilla with `None`.
+    /// Chooses the profile modded Play uses; `None` returns to Default.
     pub fn select(&mut self, installation: &str, profile: Option<&str>) -> Result<(), String> {
         let entry = self.entry(installation)?;
         if let Some(id) = profile

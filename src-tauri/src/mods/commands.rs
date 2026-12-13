@@ -5,9 +5,10 @@
 //! None of these commands launches anything or changes how a session starts.
 
 use super::domain::{self, ManifestFamily};
-use super::library::{ModRecord, SourceKind};
+use super::library::SourceKind;
 use super::service::{
-    ConsentRequest, Edit, IntegrityProblem, ModService, ModsView, PreviewView, Target,
+    ConsentRequest, Edit, InstallRequest, Installed, IntegrityProblem, ModService, ModsView,
+    PreviewView, Target,
 };
 use crate::cancel::CancelToken;
 use crate::contract::RuntimeContract;
@@ -109,23 +110,17 @@ pub(crate) async fn mods_preview(
     blocking(move || service.preview(&path, kind, &CancelToken::new())).await
 }
 
+/// Imports a previewed package and enables it for modded Play
+/// ([`ModService::install`]).
 #[tauri::command]
-pub(crate) async fn mods_import(
-    app: State<'_, App>,
-    path: String,
-    kind: SourceKind,
-    digest: String,
-    id: Option<String>,
-) -> Result<ModRecord> {
-    let path = absolute(path)?;
-    let (_, service, lease) = mutation(app.inner())?;
+pub(crate) async fn mods_import(app: State<'_, App>, request: InstallRequest) -> Result<Installed> {
+    absolute(request.path.display().to_string())?;
+    let (targets, service, lease) = mutation(app.inner())?;
     blocking(move || {
         let _lease = lease;
-        service.import(
-            &path,
-            kind,
-            &digest,
-            id.as_deref(),
+        service.install(
+            &targets,
+            &request,
             crate::storage::now(),
             &CancelToken::new(),
         )
@@ -189,53 +184,6 @@ pub(crate) fn mods_revoke_consent(
 ) -> Result<usize> {
     let (targets, service, _lease) = mutation(app.inner())?;
     service.revoke(&targets, &installation, &mod_id)
-}
-
-#[tauri::command]
-pub(crate) async fn mods_deploy(
-    app: State<'_, App>,
-    installation: String,
-    profile: String,
-) -> Result<super::deploy::Pointer> {
-    let (targets, service, lease) = mutation(app.inner())?;
-    blocking(move || {
-        let _lease = lease;
-        service.deploy(&targets, &installation, &profile, crate::storage::now())
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn mods_verify_deployment(
-    app: State<'_, App>,
-    installation: String,
-    profile: String,
-) -> Result<super::deploy::Pointer> {
-    let (targets, service) = {
-        let state = engine(app.inner())?;
-        (targets(&state), ModService::new(&state.data))
-    };
-    blocking(move || service.verify_deployment(&targets, &installation, &profile)).await
-}
-
-#[tauri::command]
-pub(crate) fn mods_rollback(
-    app: State<'_, App>,
-    installation: String,
-    profile: String,
-) -> Result<super::deploy::Pointer> {
-    let (targets, service, _lease) = mutation(app.inner())?;
-    service.rollback(&targets, &installation, &profile)
-}
-
-#[tauri::command]
-pub(crate) fn mods_undeploy(
-    app: State<'_, App>,
-    installation: String,
-    profile: String,
-) -> Result<()> {
-    let (targets, service, _lease) = mutation(app.inner())?;
-    service.undeploy(&targets, &installation, &profile)
 }
 
 #[tauri::command]

@@ -99,6 +99,10 @@ pub(crate) struct Preferences {
     /// First-launch setup has been completed or explicitly skipped.
     #[serde(default)]
     pub(crate) onboarded: bool,
+    /// Play loads the active mod profile when it has enabled mods. `None`
+    /// means the default, which is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) play_with_mods: Option<bool>,
     /// Unknown top-level fields written by a newer launcher are preserved.
     #[serde(flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
@@ -140,6 +144,7 @@ struct Setup<'a> {
     performance_profile: bool,
     performance_available: bool,
     watchdog_enabled: bool,
+    play_with_mods: bool,
     /// Why this host is outside the supported configuration, when it is.
     unsupported_host: Option<String>,
 }
@@ -959,16 +964,22 @@ impl Engine {
 
     /// Authorizes a modded session for `runtime` or explains why not. The
     /// runtime's reviewed mod support is checked first, so a runtime without
-    /// a verified contract is refused whatever mod management reports.
+    /// a verified contract is refused whatever mod management reports. The
+    /// active profile is then prepared under the operation lease; a failure
+    /// stops the launch rather than starting vanilla.
     fn authorize_modded(&self, runtime: &Runtime) -> Result<mod_contract::AuthorizedModLaunch> {
         let support = self.mod_support(runtime);
-        if support.contract().is_none() {
+        let Some(contract) = support.contract() else {
             return Err(mod_contract::MODDED_LAUNCH_UNAVAILABLE.into());
-        }
+        };
         let installation = runtime.installation_id();
         let contribution = self
             .launch_contribution()
             .ok_or(mod_contract::MODDED_LAUNCH_UNAVAILABLE)?;
+        {
+            let _lease = self.exclusive()?;
+            contribution.prepare(&installation, contract, storage::now())?;
+        }
         contribution
             .for_launch(&installation)?
             .authorize(
@@ -977,7 +988,7 @@ impl Engine {
                 &self.data.join("mods").join("deploy"),
                 &self.data.join("mod-state"),
             )?
-            .ok_or_else(|| "Select a mod profile and deploy it before a modded session".into())
+            .ok_or_else(|| mods::service::NO_MODS_ENABLED.into())
     }
 
     /// The runtime's reviewed mod support, as its runtime contract reports it.
@@ -1657,6 +1668,7 @@ impl Engine {
             performance_profile: state.prefs.performance_profile,
             performance_available: host::performance_available(&state.tools),
             watchdog_enabled: state.prefs.watchdog_enabled.unwrap_or(true),
+            play_with_mods: state.prefs.play_with_mods.unwrap_or(true),
             unsupported_host: platform::unsupported_reason(),
         })
         .map_err(err)
@@ -2551,6 +2563,14 @@ fn set_session_options(
 }
 
 #[tauri::command]
+fn set_play_with_mods(app: State<'_, App>, enabled: bool) -> Result<()> {
+    let mut state = engine(&app)?;
+    let previous = state.prefs.clone();
+    state.prefs.play_with_mods = Some(enabled);
+    state.save_preferences(previous)
+}
+
+#[tauri::command]
 fn set_watchdog(app: State<'_, App>, enabled: bool) -> Result<()> {
     let mut state = engine(&app)?;
     let previous = state.prefs.clone();
@@ -3218,10 +3238,6 @@ fn main() -> Result<()> {
             mods::commands::mods_consent_request,
             mods::commands::mods_grant_consent,
             mods::commands::mods_revoke_consent,
-            mods::commands::mods_deploy,
-            mods::commands::mods_verify_deployment,
-            mods::commands::mods_rollback,
-            mods::commands::mods_undeploy,
             mods::commands::mods_adopt_profiles,
             mods::commands::mods_forget_detached,
             save_settings,
@@ -3237,6 +3253,7 @@ fn main() -> Result<()> {
             delete_backup,
             preflight,
             set_session_options,
+            set_play_with_mods,
             set_watchdog,
             set_snapshot_limit,
             disk_usage,
@@ -3550,13 +3567,13 @@ mod tests {
             contract: Box::new(contract),
         });
 
-        // Without a deployed profile there is nothing to authorize.
+        // Without an active profile there is nothing to authorize.
         state.contribution = Some(FixedContribution(ModLaunch::Vanilla));
-        assert!(
+        assert_eq!(
             state
                 .launch_session(LaunchKind::Play, SessionKind::Modded)
-                .unwrap_err()
-                .contains("deploy")
+                .unwrap_err(),
+            mods::service::NO_MODS_ENABLED
         );
         // Only Play and Diagnostic Play can be modded.
         state.contribution = Some(FixedContribution(modded.clone()));
@@ -4021,7 +4038,7 @@ mod tests {
     /// the same service the IPC uses. A synthetic verified contract stands in
     /// for a reviewed runtime (test only).
     #[test]
-    fn the_registered_mod_service_contributes_the_selected_live_deployment() {
+    fn a_modded_play_prepares_the_installed_mods_and_never_starts_vanilla() {
         use mod_contract::*;
         use mods::library::SourceKind;
         use mods::service::{Edit, ModService};
@@ -4112,41 +4129,27 @@ mod tests {
         let preview = service
             .preview(&folder, SourceKind::Folder, &cancel)
             .unwrap();
-        let record = service
-            .import(
-                &folder,
-                SourceKind::Folder,
-                &preview.digest,
-                None,
+        let inst = installation.as_str();
+        // Installing with the code allowed in the preview enables it in a new
+        // Default profile; nothing is deployed until a modded Play.
+        let installed = service
+            .install(
+                &targets,
+                &mods::service::InstallRequest {
+                    path: folder.clone(),
+                    kind: SourceKind::Folder,
+                    digest: preview.digest.clone(),
+                    id: Some("one".into()),
+                    installation: Some(inst.to_owned()),
+                    allow_code: true,
+                },
                 1,
                 &cancel,
             )
             .unwrap();
-        let inst = installation.as_str();
-        for edit in [
-            Edit::CreateProfile {
-                profile: "default".into(),
-                name: "Default".into(),
-            },
-            Edit::AddMod {
-                profile: "default".into(),
-                digest: record.digest.clone(),
-            },
-            Edit::SetEnabled {
-                profile: "default".into(),
-                mod_id: record.id.clone(),
-                enabled: true,
-            },
-        ] {
-            service.edit(&targets, inst, edit, 2).unwrap();
-        }
-        let request = service
-            .consent_request(&targets, inst, &record.digest)
-            .unwrap();
-        service
-            .grant(&targets, inst, &record.digest, &request.identity, 3)
-            .unwrap();
-        service.deploy(&targets, inst, "default", 4).unwrap();
+        assert!(installed.enabled, "{:?}", installed.issues);
+        assert_eq!(installed.profile.as_deref(), Some("Default"));
+        assert!(!data.join("mods/deploy").exists());
 
         // Production support: refused before mod management is asked.
         assert_eq!(
@@ -4158,23 +4161,6 @@ mod tests {
         state.mod_support = Some(ModSupport::Available {
             contract: Box::new(contract),
         });
-        // Deployed but not selected: still vanilla, so nothing to authorize.
-        assert!(
-            state
-                .launch_session(LaunchKind::Play, SessionKind::Modded)
-                .unwrap_err()
-                .contains("deploy")
-        );
-        service
-            .edit(
-                &targets,
-                inst,
-                Edit::Select {
-                    profile: Some("default".into()),
-                },
-                5,
-            )
-            .unwrap();
 
         // An unreadable profile document refuses the modded session instead
         // of starting it without mods, and vanilla is unaffected.
@@ -4191,7 +4177,7 @@ mod tests {
 
         state
             .launch_session(LaunchKind::Play, SessionKind::Modded)
-            .expect("the selected deployment starts a modded session");
+            .expect("the modded Play prepares the deployment and starts");
         wait_for_session(&mut state);
         assert!(!vanilla_ran.exists(), "the vanilla wrapper must not run");
         let env = fs::read_to_string(&modded_env).unwrap();
@@ -4262,14 +4248,33 @@ mod tests {
             .select_installation(&runtime.id, &runtime.root)
             .unwrap();
 
-        // Revoked consent is refused at launch, not only at deploy.
-        service.revoke(&targets, inst, &record.id).unwrap();
-        assert!(
+        // Revoked consent is refused at launch: the mods cannot be prepared,
+        // and Play does not start without them.
+        service.revoke(&targets, inst, "one").unwrap();
+        let error = state
+            .launch_session(LaunchKind::Play, SessionKind::Modded)
+            .unwrap_err();
+        assert!(error.contains("cannot be prepared"), "{error}");
+        // So is a modded Play with every mod disabled.
+        service
+            .edit(
+                &targets,
+                inst,
+                Edit::SetEnabled {
+                    profile: "default".into(),
+                    mod_id: "one".into(),
+                    enabled: false,
+                },
+                6,
+            )
+            .unwrap();
+        assert_eq!(
             state
                 .launch_session(LaunchKind::Play, SessionKind::Modded)
-                .is_err()
+                .unwrap_err(),
+            mods::service::NO_MODS_ENABLED
         );
-        assert!(!modded_env.exists());
+        assert!(!modded_env.exists() && !vanilla_ran.exists());
     }
 
     fn write_import_fixture(dir: &std::path::Path, id: &str, name: &str) -> Vec<u8> {

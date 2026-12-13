@@ -539,6 +539,12 @@ and mod files never live inside the installation.
     selected profile is deployable and deployed.
 - Next is joint work: the S3 wrapper and a registered `ModContract`, then M07
   real acceptance with a harmless test plugin.
+- v0.9 made preparation automatic. `LaunchContribution::prepare` runs under
+  the operation lease before `for_launch` and deploys the active profile when
+  its plan changed; any failure stops the modded launch. The active profile
+  is the selected one, else **Default**, else the first. The Play field is
+  now **Mods** (*On*/*Off*, `playWithMods`); a modded Play is never turned
+  into a vanilla one.
 - A `ContractVerification` is added to `verified_contracts()` only after M07
   real acceptance of that exact revision, with its acceptance record and the
   owner's approval. `cnf-v124-amd@3` is the only one.

@@ -22,9 +22,10 @@ interface Props {
   onPrepare: () => void
   onDiagnostics: () => void
   onSessionOptions: (keepAwake: boolean, performanceProfile: boolean) => void
+  onPlayWithMods: (enabled: boolean) => void
 }
 
-export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions }: Props) {
+export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const required = new Set(runtime?.requires ?? [])
@@ -50,10 +51,11 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
   const confirm = Boolean(runtime?.needsAcceptance && !runtime.wrapperChanged)
   const issue = (confirm ? null : runtime?.launchIssue) || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
-  const modded = useModdedSession(setup, runtime)
-  const [chosen, setChosen] = useState<SessionKind>('vanilla')
-  // Falls back to vanilla as soon as modded is no longer ready.
-  const session: SessionKind = chosen === 'modded' && modded.ready ? 'modded' : 'vanilla'
+  const mods = useMods(setup, runtime)
+  // With mods on, Play is modded whenever enabled mods can load. If they
+  // cannot be prepared, the launch fails with the reason instead of starting
+  // without them.
+  const session: SessionKind = setup.playWithMods && mods.supported && mods.enabled > 0 ? 'modded' : 'vanilla'
 
   return <>
     <h1 className="sr-only">Play</h1>
@@ -123,7 +125,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
             disabled={pending || Boolean(active)}>Use Recommended</button>
           : <p className="field-hint">{currentMode ? `${currentMode.internal} internal render` : 'Preset applies on next launch'}</p>}
       </div>
-      <SessionTypeField modded={modded} value={session} onChange={setChosen} disabled={pending || Boolean(active)} />
+      <ModsField mods={mods} on={setup.playWithMods} onChange={onPlayWithMods} disabled={pending || Boolean(active)} />
       <div className="launch-field launch-cache">
         <span className="field-label"><HardDrive size={15} /> Shader cache</span>
         <strong className="field-value"><i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}</strong>
@@ -226,50 +228,52 @@ function PreflightPanel({ preflight }: { preflight: Preflight }) {
   </section>
 }
 
-/** What a modded session would use for the selected runtime, and why it
- * cannot start yet. Modded is offered only when the runtime contract reports
- * verified mod support and the profile selected on the Mods page is
- * deployable and deployed; the backend checks all of it again at launch. */
-export const MODDED_UNAVAILABLE = 'Modded sessions need a reviewed runtime. Play starts vanilla.'
+/** The mods Play would load for the selected runtime: the active profile of
+ * its installation. Mods load only where the runtime contract reports
+ * verified support; the backend checks everything again at launch. */
+export const MODDED_UNAVAILABLE = 'Mods need a reviewed runtime. Play starts without them.'
 
-type ModdedSession = { profile: string | null; ready: boolean; hint: string; detail?: string }
+type Mods = { profile: string | null; enabled: number; supported: boolean; ready: boolean }
 
-function useModdedSession(setup: Setup, runtime: Runtime | undefined): ModdedSession {
+function useMods(setup: Setup, runtime: Runtime | undefined): Mods {
   const installation = runtime && setup.installations.find(item => item.runtimeId === runtime.id && item.active)?.installationId
-  const mods = runtime?.contract?.capabilities.mods
-  const supported = mods?.state === 'available'
-  const [selected, setSelected] = useState<ProfileView | null>(null)
+  const supported = runtime?.contract?.capabilities.mods.state === 'available'
+  const [profile, setProfile] = useState<ProfileView | null>(null)
   useEffect(() => {
     let current = true
-    setSelected(null)
+    setProfile(null)
     if (!installation) return
     modsApi.state(installation).then(view => {
       const profiles = view.profiles?.installationId === installation ? view.profiles : null
-      if (current) setSelected(profiles?.profiles.find(item => item.id === profiles.selected) ?? null)
+      const active = profiles?.profiles.find(item => item.id === profiles.selected)
+        ?? profiles?.profiles.find(item => item.id === 'default') ?? profiles?.profiles[0]
+      if (current) setProfile(active ?? null)
     }).catch(() => undefined)
     return () => { current = false }
   }, [installation])
-  const profile = selected?.name ?? null
-  if (!supported) return profile
-    ? { profile, ready: false, hint: 'Modded needs a reviewed runtime', detail: MODDED_UNAVAILABLE }
-    : { profile, ready: false, hint: 'No mods are loaded' }
-  if (!selected) return { profile, ready: false, hint: 'Choose a mod profile on the Mods page' }
-  if (!selected.plan.deployable || !selected.deployment || selected.deploymentProblem) {
-    return { profile, ready: false, hint: `Deploy ${selected.name} on the Mods page` }
+  return {
+    profile: profile?.name ?? null,
+    enabled: profile?.mods.filter(mod => mod.enabled).length ?? 0,
+    supported,
+    ready: Boolean(profile?.plan.deployable),
   }
-  return { profile, ready: true, hint: `${selected.name} uses its own saves` }
 }
 
-function SessionTypeField({ modded, value, onChange, disabled }: {
-  modded: ModdedSession; value: SessionKind; onChange: (value: SessionKind) => void; disabled: boolean
+function ModsField({ mods, on, onChange, disabled }: {
+  mods: Mods; on: boolean; onChange: (on: boolean) => void; disabled: boolean
 }) {
+  const usable = mods.supported && mods.enabled > 0
+  const hint = !mods.enabled ? 'No mods enabled'
+    : !mods.supported ? MODDED_UNAVAILABLE
+      : !on ? 'Play starts without mods'
+        : mods.ready ? `${mods.profile} · its own saves` : 'Mods need attention on the Mods page'
   return <div className="launch-field">
-    <label><span className="field-label"><Boxes size={15} /> Session</span>
-      <Select value={value} onChange={event => onChange(event.target.value as SessionKind)} disabled={disabled} title={modded.detail}>
-        <option value="vanilla">Vanilla</option>
-        <option value="modded" disabled={!modded.ready}>{modded.profile ? `Modded · ${modded.profile}` : 'Modded'}</option>
+    <label><span className="field-label"><Boxes size={15} /> Mods</span>
+      <Select value={usable && on ? 'on' : 'off'} onChange={event => onChange(event.target.value === 'on')} disabled={disabled || !usable}>
+        <option value="on">{mods.enabled ? `On · ${mods.enabled} mod${mods.enabled === 1 ? '' : 's'}` : 'On'}</option>
+        <option value="off">Off</option>
       </Select>
     </label>
-    <p className="field-hint" title={modded.detail}>{value === 'vanilla' && modded.ready ? 'No mods are loaded' : modded.hint}</p>
+    <p className="field-hint">{hint}</p>
   </div>
 }

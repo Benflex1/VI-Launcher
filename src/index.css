@@ -1003,11 +1003,6 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 .wizard-body code { color: var(--foreground); background: #ffffff12; padding: 1px 5px; border-radius: 5px; font-size: 11.5px; }
 
 /* Mods page (v0.8). Reuses the panel, row and segmented styles. */
-.mods-can { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin-top: 14px; }
-.mods-can li { display: flex; align-items: center; gap: 8px; color: var(--soft-text); font-size: 13px; }
-.mods-can svg { flex-shrink: 0; color: var(--teal); }
-.mods-can li:nth-child(3) svg { color: var(--gold); }
-.mods-availability .panel-note.flow { color: var(--soft-text); }
 .mods-profile .setting-row .actions, .mods-library-item .setting-row .actions { flex-wrap: wrap; justify-content: flex-end; }
 .mods-import { flex-wrap: wrap; justify-content: flex-end; }
 .mods-import .segmented { margin-top: 0; }
@@ -1018,11 +1013,16 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 .mods-problems svg { flex-shrink: 0; color: var(--gold); }
 .mod-files { max-height: 260px; overflow: auto; }
 .mods-library-item { border-top: 1px solid var(--line); margin-top: 6px; }
+.mods-allow { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; color: var(--soft-text); font-size: 13px; line-height: 1.5; }
+.mods-allow input { margin-top: 3px; }
+.mods-files { margin-top: 12px; color: var(--color-muted); font-size: 12.5px; }
+.mods-files > summary { width: fit-content; cursor: pointer; }
+.advanced .advanced-title { padding: 18px 24px 0; border-top: 1px solid var(--line); }
+.advanced .panel-note, .advanced > .notice { margin-inline: 24px; }
 .mods-library-item > summary { display: flex; align-items: baseline; gap: 10px; padding: 14px 24px 6px; color: white; list-style: none; }
 .mods-library-item > summary::-webkit-details-marker { display: none; }
 .mods-library-item > summary span { color: var(--color-muted); font-size: 12.5px; }
 @media (max-width: 900px) {
-  .mods-can { grid-template-columns: 1fr; }
   .mods-profile .setting-row, .mods-library-item .setting-row { flex-wrap: wrap; }
   .mods-profile .setting-row .actions, .mods-library-item .setting-row .actions { justify-content: flex-start; }
 }

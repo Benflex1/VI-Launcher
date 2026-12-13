@@ -230,7 +230,11 @@ export function App() {
           onSessionOptions={(keepAwake, performanceProfile) => void run(async () => {
             await api.sessionOptions(keepAwake, performanceProfile)
             await refreshSetup()
-          }, status.active ? 'Saved. Applies from the next session.' : undefined)} />}
+          }, status.active ? 'Saved. Applies from the next session.' : undefined)}
+          onPlayWithMods={enabled => void run(async () => {
+            await api.setPlayWithMods(enabled)
+            await refreshSetup()
+          })} />}
         {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={setDraft} dirty={dirty} pending={pending}
           save={() => void run(async () => {
             if (!runtime || !draft) return
