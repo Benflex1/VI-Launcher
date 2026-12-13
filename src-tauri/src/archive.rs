@@ -562,6 +562,28 @@ pub fn resolve_below(root: &Path, relative: &str) -> Result<PathBuf, String> {
     Ok(current)
 }
 
+/// Validates an archive entry path and returns the safe relative destination.
+/// Rejects absolute paths, `..` traversal, Windows prefixes and root components.
+pub fn validate_entry_path(path: &Path) -> Result<PathBuf, String> {
+    use std::path::Component;
+    if path.is_absolute() {
+        return Err(format!("Unsafe absolute path: {}", path.display()));
+    }
+    for component in path.components() {
+        match component {
+            Component::Normal(_) => {}
+            Component::ParentDir => {
+                return Err(format!("Path traversal is not allowed: {}", path.display()));
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(format!("Unsafe path component: {}", path.display()));
+            }
+            Component::CurDir => {}
+        }
+    }
+    Ok(path.to_path_buf())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

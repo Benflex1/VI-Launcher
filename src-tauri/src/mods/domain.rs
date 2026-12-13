@@ -656,7 +656,7 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
             ));
         };
         let child = relative.join(name);
-        crate::lifecycle::validate_entry_path(&child).map_err(ScanError::UnsafeEntry)?;
+        crate::archive::validate_entry_path(&child).map_err(ScanError::UnsafeEntry)?;
         if child
             .components()
             .any(|c| !matches!(c, Component::Normal(_)))

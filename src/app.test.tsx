@@ -137,20 +137,6 @@ describe('Application shell', () => {
     expect(launch).toHaveBeenLastCalledWith('Play', 'modded')
   })
 
-  it('keeps development-only update controls out of release mode', async () => {
-    prepare()
-    vi.spyOn(api, 'managedVersions').mockResolvedValue([])
-    const staged = vi.spyOn(api, 'staged').mockResolvedValue([])
-    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup({ devTools: false }))
-    render(<App />)
-
-    await screen.findByText('Ready to play')
-    await userEvent.click(screen.getByRole('button', { name: 'Updates' }))
-    expect(await screen.findByText('Upstream commits')).toBeInTheDocument()
-    expect(screen.queryByText('Runtime update')).not.toBeInTheDocument()
-    expect(staged).not.toHaveBeenCalled()
-  })
-
   describe('launcher update notifications', () => {
     const availableUpdate = (overrides = {}) =>
       makeLauncherUpdate({ status: 'available', available: newerRelease, ...overrides })

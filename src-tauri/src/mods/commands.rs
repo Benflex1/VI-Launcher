@@ -10,7 +10,7 @@ use super::service::{
     ConsentRequest, Edit, IntegrityProblem, ModService, ModsView, PreviewView, Target,
 };
 use crate::cancel::CancelToken;
-use crate::contract::{LifecyclePolicy, RuntimeContract};
+use crate::contract::RuntimeContract;
 use crate::{App, Engine, OperationLease, Result, engine, err};
 use std::path::PathBuf;
 use tauri::State;
@@ -25,9 +25,7 @@ pub(crate) fn targets(state: &Engine) -> Vec<Target> {
         .installations()
         .iter()
         .map(|runtime| {
-            let support = RuntimeContract::of(runtime, LifecyclePolicy::CURRENT)
-                .capabilities
-                .mods;
+            let support = RuntimeContract::of(runtime).capabilities.mods;
             Target {
                 installation: runtime.installation_id(),
                 runtime_id: runtime.id.clone(),

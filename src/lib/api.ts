@@ -26,7 +26,7 @@ export type Option = {
 }
 export type Capability = { id: string; label: string; available: boolean; detail: string; hint: string }
 export type OptionGroup = { id: string; label: string; options: string[] }
-export type ContractSource = 'reviewed' | 'imported' | 'userSupplied' | 'managed'
+export type ContractSource = 'reviewed' | 'imported' | 'userSupplied'
 export type Installation = {
   /**
    * Stable `<runtime-id>.<16 hex>` identifier, persisted in installations.json
@@ -57,11 +57,9 @@ export type RuntimeContract = {
     launch: { play: boolean; diagnosticTiming: boolean; record: boolean; capture: boolean; benchmark: boolean; shaderPreparation: boolean }
     telemetry: boolean
     saves: { profile: string; savePath: string; sharedRisk: boolean }
-    nativeInstall: boolean
     mods: { state: 'undeclared' } | { state: 'unavailable'; why: string; reason: string } | { state: 'available'; contract: unknown; verification: ModVerification }
   }
   paths: { protected: string[]; state: string[]; conflicts: [string, string][] }
-  managedInstall: { eligible: boolean; reason: string | null }
 }
 export type LegacyReport = {
   source: string; target: string; alreadyImported: boolean
@@ -107,7 +105,6 @@ export type Runtime = {
   accepted: boolean
   /** The wrapper changed since it was reviewed or accepted, and may be accepted. */
   wrapperChanged: boolean
-  distribution: 'legacy' | 'upstream'
   contract: RuntimeContract
 }
 export type Setup = {
@@ -251,13 +248,11 @@ export type BackupFile = { name: string; bytes: number }
 export type PreflightCheck = { id: 'game' | 'controller' | 'memory' | 'vram' | 'cache'; label: string; state: 'Ok' | 'Warn' | 'Fail'; detail: string }
 export type CacheDetails = { bytes: number; files: number; updated: number | null }
 export type Preflight = { runtime: string; checks: PreflightCheck[]; cache: CacheDetails | null }
-export type StagedUsage = { group: string; revision: string; bytes: number; built: boolean }
 export type FolderUsage = { name: string; path: string; bytes: number; complete: boolean; uses: string[] }
 export type DiskUsage = {
   scanned: number
   dataPath: string
   launcher: { id: string; label: string; bytes: number }[]
-  updates: StagedUsage[]
   gamesPath: string
   games: FolderUsage[]
 }
@@ -280,25 +275,7 @@ export type Benchmark = {
   cacheSet: string
 }
 export type Artifact = { id: string; archived: boolean; name: string; kind: string; bytes: number; modified: number }
-export type Upstream = {
-  repo: string
-  changes: { sha: string; message: string; date: string }[]
-  releases: { tag: string; title: string; notes: string; date: string }[]
-  releaseError: string | null
-  changeError: string | null
-}
-export type Staged = { revision: string; sha256: string; location: string; workspace: string | null; built: boolean }
-export type Candidate = { revision: string; sha256: string; bytes: number; eligible: boolean }
 
-export type ReleaseAsset = { name: string; url: string; size: number; digestUrl: string | null }
-export type ReleaseInfo = { tag: string; name: string; prerelease: boolean; publishedAt: string; notes: string; assets: ReleaseAsset[] }
-export type InstalledVersion = {
-  id: string; version: string; path: string; adapterId: string
-  installationId: string
-  /** `null` for a directory without a launcher install record. */
-  generation: number | null
-}
-export type Verification = { missing: string[]; changed: string[] }
 
 export type LauncherRelease = {
   tag: string; version: string; name: string; prerelease: boolean; publishedAt: string; notes: string
@@ -385,27 +362,8 @@ export const api = {
   setWatchdog: (enabled: boolean) => invoke<void>('set_watchdog', { enabled }),
   preflight: () => invoke<Preflight>('preflight'),
   diskUsage: () => invoke<DiskUsage>('disk_usage'),
-  deleteStaged: (group: string, revision: string) => invoke<void>('delete_staged_update', { group, revision }),
   benchmarks: () => invoke<Benchmark[]>('saved_benchmarks'),
   artifacts: () => invoke<Artifact[]>('saved_artifacts'),
   archiveRecording: (id: string, archived: boolean) => invoke<void>('archive_recording', { id, archived }),
   export: (id: string) => invoke<string>('export_report', { id }),
-  check: (id: string) => invoke<Upstream>('check_updates', { id }),
-  download: (id: string, revision: string) => invoke<Staged>('download_source', { id, revision }),
-  staged: (id: string) => invoke<Staged[]>('staged_updates', { id }),
-  prepare: (id: string, revision: string) => invoke<Staged>('prepare_workspace', { id, revision }),
-  candidate: (id: string, revision: string) => invoke<Candidate>('inspect_candidate', { id, revision }),
-  build: (id: string, revision: string) => invoke<Candidate>('build_candidate', { id, revision }),
-  buildLog: (id: string, revision: string) => invoke<string>('build_log', { id, revision }),
-  activate: (id: string, revision: string, confirmation: string) => invoke<void>('activate_candidate', { id, revision, confirmation }),
-  lifecycleReleases: (id: string) => invoke<ReleaseInfo[]>('lifecycle_releases', { id }),
-  lifecycleDownload: (id: string, asset: ReleaseAsset, version: string) =>
-    invoke<InstalledVersion>('lifecycle_download', { id, asset, version }),
-  lifecycleActivate: (id: string, version: string) => invoke<void>('lifecycle_activate', { id, version }),
-  lifecycleRollback: (id: string) => invoke<string | null>('lifecycle_rollback', { id }),
-  lifecycleRemove: (id: string, version: string) => invoke<number>('lifecycle_remove', { id, version }),
-  lifecycleRepair: (id: string, version: string) => invoke<InstalledVersion>('lifecycle_repair', { id, version }),
-  lifecycleVerify: (id: string, version: string) => invoke<Verification>('lifecycle_verify', { id, version }),
-  managedVersions: (id: string) => invoke<InstalledVersion[]>('managed_versions', { id }),
-  managedDiskUsage: () => invoke<number>('managed_disk_usage'),
 }

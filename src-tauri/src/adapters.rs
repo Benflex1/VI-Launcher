@@ -283,13 +283,6 @@ pub struct TaskSpec {
     pub review: String,
 }
 
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UpdateReview {
-    pub commit: String,
-    pub report: String,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Discovered {
@@ -386,7 +379,9 @@ pub struct Adapter {
     pub capture: bool,
     pub benchmark: Option<TaskSpec>,
     pub shader_preparation: Option<TaskSpec>,
-    pub update_review: Option<UpdateReview>,
+    /// Retired source-build review record. Accepted and ignored.
+    #[serde(default, rename = "updateReview", skip_serializing)]
+    _update_review: Option<serde_json::Value>,
     #[serde(default)]
     pub cnf_memory_watchdog: bool,
     /// Human-readable runtime release, separate from the reviewed revision.
@@ -415,10 +410,10 @@ pub struct Adapter {
     /// Required for reviewed runtimes; see [`LaunchRoot`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_root: Option<LaunchRoot>,
-    /// Clean upstream native install/launch contract. Absent for legacy
-    /// customized adapters, which stay on the reviewed-wrapper path.
-    #[serde(default)]
-    pub native_install: Option<crate::native::InstallContract>,
+    /// Retired managed-install contract. Accepted and ignored so descriptors
+    /// written for 0.7 still load.
+    #[serde(default, skip_serializing)]
+    pub native_install: Option<serde_json::Value>,
     /// Capability IDs this runtime needs before it can launch.
     #[serde(default)]
     pub requires: Vec<String>,
@@ -611,39 +606,6 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
             "descriptor has an unsafe launchRoot folder: {relative:?}"
         ));
     }
-    if let Some(native) = &adapter.native_install {
-        let mut paths = vec![native.entry_point.as_str()];
-        paths.extend(native.required_files.iter().map(String::as_str));
-        paths.extend(native.persistent_dirs.iter().map(String::as_str));
-        paths.extend(native.strip_top_level.as_deref());
-        paths.extend(native.save_subpath.as_deref());
-        for relative in paths {
-            if !safe_relative(relative) {
-                return Err(format!("descriptor has an unsafe path: {relative}"));
-            }
-        }
-        for (asset, digest) in &native.archives {
-            let file_name =
-                !asset.is_empty() && !asset.contains('/') && asset != "." && asset != "..";
-            let sha256 = digest.len() == 64 && digest.bytes().all(|b| b.is_ascii_hexdigit());
-            if !file_name || !sha256 {
-                return Err(format!(
-                    "descriptor has an invalid archive digest for {asset}"
-                ));
-            }
-        }
-        if let Some(authorization) = &native.authorization {
-            let text = |value: &str| !value.trim().is_empty() && value.len() <= 512;
-            let repository = crate::lifecycle::github_repo(&format!(
-                "https://github.com/{}",
-                authorization.repository
-            ))
-            .is_some_and(|repo| repo == authorization.repository);
-            if !repository || !text(&authorization.license) || !text(&authorization.review) {
-                return Err("descriptor has an invalid upstream authorization".into());
-            }
-        }
-    }
     for key in adapter.fixed_env.keys() {
         if dangerous_env(key) {
             return Err(format!(
@@ -741,14 +703,6 @@ impl Adapter {
             _ => None,
         }
         .filter(|recipe| !recipe.review.trim().is_empty())
-    }
-
-    pub fn accepts_update(&self, revision: &str, sha: &str) -> bool {
-        self.binary_hash == sha
-            && self
-                .update_review
-                .as_ref()
-                .is_some_and(|review| review.commit == revision && !review.report.trim().is_empty())
     }
 
     pub fn defaults(&self) -> Settings {
@@ -1070,16 +1024,7 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
             namespace: Some(String::new()),
             versioning: Some(SaveVersioning::Plain),
         };
-        let mut candidate = sample.clone();
-        candidate.id = "mock-candidate".into();
-        candidate.name = "CNF · Mock candidate".into();
-        candidate.revision = crate::research::MOCK_REVISION.into();
-        candidate.binary_hash = format!("{:x}", Sha256::digest(crate::research::mock_executable()));
-        candidate.update_review = Some(UpdateReview {
-            commit: crate::research::MOCK_REVISION.into(),
-            report: "Synthetic-only approved fixture".into(),
-        });
-        return vec![sample, candidate];
+        return vec![sample];
     }
     roster
 }
@@ -1598,20 +1543,5 @@ mod tests {
         assert_eq!(defaults.preset, Preset::Balanced);
         assert!(defaults.mode.is_empty());
         assert_eq!(defaults.options.len(), adapter.options.len());
-    }
-
-    #[test]
-    fn user_descriptors_reject_an_unsafe_native_strip_top_level() {
-        let mut adapter = roster(false).remove(0);
-        adapter.native_install = Some(crate::native::InstallContract {
-            entry_point: "run.sh".into(),
-            strip_top_level: Some("../escape".into()),
-            ..Default::default()
-        });
-        assert!(
-            validate_user_descriptor(&adapter)
-                .unwrap_err()
-                .contains("unsafe path")
-        );
     }
 }

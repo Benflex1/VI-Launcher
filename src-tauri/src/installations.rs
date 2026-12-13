@@ -378,16 +378,15 @@ impl Installations {
         self.records.remove(current);
         let record = self.records.get_mut(detached).expect("checked above");
         let kept = match (&record.accepted, executable) {
-            (Some(accepted), Some(actual)) => {
-                crate::lifecycle::verify_digest(actual, &accepted.sha256)
-            }
+            (Some(accepted), Some(actual)) => same_digest(actual, &accepted.sha256),
             (None, _) => true,
             (Some(_), None) => false,
         };
         let identical = match (&record.accepted, executable) {
             (Some(_), Some(_)) => kept,
-            (None, Some(actual)) => reviewed
-                .is_some_and(|pin| !pin.is_empty() && crate::lifecycle::verify_digest(actual, pin)),
+            (None, Some(actual)) => {
+                reviewed.is_some_and(|pin| !pin.is_empty() && same_digest(actual, pin))
+            }
             (_, None) => false,
         };
         if !kept {
@@ -404,6 +403,11 @@ impl Installations {
         record.root = to;
         Ok(relocation)
     }
+}
+
+/// Compares two hex digests, ignoring case and surrounding space.
+fn same_digest(actual: &str, expected: &str) -> bool {
+    actual.trim().eq_ignore_ascii_case(expected.trim())
 }
 
 #[cfg(test)]

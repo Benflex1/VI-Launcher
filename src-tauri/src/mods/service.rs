@@ -377,7 +377,11 @@ impl ModService {
     /// Startup work that must never block the launcher: removes library
     /// staging left by exited processes. Deployment journals are recovered
     /// by the shared transaction store with the managed store's journals.
+    /// Rolls back interrupted deployments and removes abandoned imports.
+    /// Never fails startup: a deployment that cannot be recovered is reported
+    /// by its own verification at launch.
     pub fn startup(&self) {
+        let _ = self.deployments.recover();
         self.library.sweep();
     }
 

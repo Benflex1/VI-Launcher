@@ -928,65 +928,6 @@ fn memory_used(path: &Path) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
-/// Builds the native launch command for a clean, prepared upstream managed
-/// installation. Returns `Ok(None)` for legacy customized adapters or an
-/// unprepared directory, leaving the reviewed-wrapper path unchanged.
-///
-/// The Ready marker (`install-ready.json`) is written only after safe
-/// extraction, entry-point validation, permission setup and persistent
-/// config/save directory creation succeed. No installer script is executed.
-fn prepared_native_command(
-    adapter: &Adapter,
-    runtime_root: &Path,
-    game_directory: &Path,
-    home: &Path,
-    tools: &Tools,
-    kind: LaunchKind,
-    permitted: bool,
-) -> Result<Option<Command>, String> {
-    // The native path does not verify wrapper or executable pins yet. Until
-    // the lifecycle policy admits a reviewed install contract, a ready marker
-    // inside a runtime folder must never bypass the reviewed-wrapper checks.
-    if !permitted || !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
-        return Ok(None);
-    }
-    let Some(contract) = adapter.native_install.as_ref() else {
-        return Ok(None);
-    };
-    let marker = runtime_root.join("install-ready.json");
-    if !marker.is_file() {
-        return Ok(None);
-    }
-    let prepared: crate::native::PreparedInstall =
-        crate::storage::json(&marker).map_err(|e| format!("Invalid installation marker: {e}"))?;
-
-    // Build through the shared, tested native command builder, then resolve
-    // the interpreter through PATH/overrides and add the live host session.
-    let mut command = crate::native::native_command(&prepared, contract, Some(game_directory))?;
-    if let Some(interpreter) = &contract.interpreter {
-        let program = tools
-            .find(interpreter)
-            .unwrap_or_else(|| PathBuf::from(interpreter));
-        command = Command::new(program);
-        command.arg(&prepared.entry_point);
-        command.current_dir(&prepared.root);
-        command.args(&contract.entry_args);
-        if let (Some(var), Some(dir)) = (&contract.game_dir_env, Some(game_directory)) {
-            command.env(var, dir);
-        }
-        if let Some(var) = &contract.save_dir_env {
-            command.env(var, &prepared.save_dir);
-        }
-        command.env("VI_CONFIG_DIR", &prepared.config_dir);
-        command.env("HOME", home);
-        command.env("PATH", tools.path_env());
-    }
-    for (key, value) in crate::native::native_host_environment() {
-        command.env(key, value);
-    }
-    Ok(Some(command))
-}
-
 /// The variable through which a wrapper learns which installation to start.
 pub const INSTALLATION_ROOT_ENV: &str = "VI_INSTALLATION_ROOT";
 
@@ -1212,10 +1153,6 @@ pub struct LaunchContext<'a> {
     pub watchdog: bool,
     /// Descriptor-provided process names and the roots they may belong to.
     pub processes: &'a ProcessRules,
-    /// The lifecycle policy allows a prepared native install of this runtime
-    /// to launch. When false, a ready marker is ignored and the reviewed
-    /// wrapper path with its integrity checks applies.
-    pub native_launch: bool,
     /// A modded session that passed `ModLaunch::authorize`. `None` is vanilla.
     pub modded: Option<&'a crate::mod_contract::AuthorizedModLaunch>,
 }
@@ -1295,7 +1232,6 @@ impl Active {
             acceptance,
             watchdog: watchdog_enabled,
             processes,
-            native_launch,
             modded,
         } = context;
         let mode = adapter.validate(settings)?;
@@ -1307,9 +1243,6 @@ impl Active {
                 return Err("The synthetic runtime has no modded session".into());
             }
         }
-        // A modded session always runs the contract's reviewed modded wrapper,
-        // never a prepared native entry point.
-        let native_launch = native_launch && modded.is_none();
         if kind == LaunchKind::DiagnosticPlay && !adapter.detailed_timing {
             return Err("This runtime does not support diagnostic gameplay".into());
         }
@@ -1354,18 +1287,6 @@ impl Active {
                     });
             }
             command
-        } else if let Some(native) = prepared_native_command(
-            adapter,
-            runtime_root,
-            game_directory,
-            home,
-            tools,
-            kind,
-            native_launch,
-        )? {
-            // Clean upstream managed installation: launch through the runtime's
-            // own prepared entry point, never the legacy ~/Games wrapper.
-            native
         } else {
             if let Some(error) = adapter.view(runtime_root, &acceptance).launch_issue {
                 return Err(error);
@@ -2491,47 +2412,6 @@ mod tests {
             _wrapper: None,
             _locks: idle_locks(app, true, &ProcessRules::default()).unwrap(),
         }
-    }
-
-    #[test]
-    fn a_ready_native_install_is_ignored_unless_the_lifecycle_policy_permits_it() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = temp.path().join("runtime");
-        fs::create_dir_all(&root).unwrap();
-        fs::write(root.join("start.sh"), b"#!/bin/bash\nexit 0\n").unwrap();
-        fs::write(root.join("runtime.exe"), b"MZ fixture").unwrap();
-        let contract = crate::native::InstallContract {
-            entry_point: "start.sh".into(),
-            required_files: vec!["runtime.exe".into()],
-            persistent_dirs: vec!["state".into()],
-            save_subpath: Some("state/saves".into()),
-            ..Default::default()
-        };
-        crate::native::finalize_installed(&root, &contract).unwrap();
-        assert!(root.join("install-ready.json").is_file());
-        let mut adapter = crate::adapters::roster(false).remove(0);
-        adapter.native_install = Some(contract);
-        let tools = Tools::default();
-        let command = |permitted, kind| {
-            prepared_native_command(
-                &adapter,
-                &root,
-                temp.path(),
-                temp.path(),
-                &tools,
-                kind,
-                permitted,
-            )
-            .unwrap()
-        };
-        // The current policy never permits it, so the reviewed wrapper path
-        // and its pins decide whether the runtime can launch.
-        const { assert!(!crate::contract::LifecyclePolicy::CURRENT.managed_install) };
-        assert!(command(false, LaunchKind::Play).is_none());
-        assert!(command(false, LaunchKind::DiagnosticPlay).is_none());
-        // The mechanism itself still works once a reviewed contract is admitted.
-        assert!(command(true, LaunchKind::Play).is_some());
-        assert!(command(true, LaunchKind::Record).is_none());
     }
 
     #[test]

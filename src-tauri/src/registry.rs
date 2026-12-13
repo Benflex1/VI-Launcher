@@ -21,7 +21,6 @@ pub struct RuntimeSummary<'a> {
     pub view: crate::adapters::RuntimeView<'a>,
     pub trust: Trust,
     pub origin: Origin,
-    pub distribution: crate::native::Distribution,
     pub version: &'a str,
     pub root: String,
     /// Launcher-derived contract: installation identity, contract source,
@@ -69,8 +68,6 @@ pub struct Runtime {
     pub origin: Origin,
     pub trust: Trust,
     pub version: String,
-    /// Legacy customized wrapper layout vs a clean upstream managed install.
-    pub distribution: crate::native::Distribution,
     /// Persisted identifier from `installations.json`, set by discovery.
     pub installation: Option<crate::contract::InstallationId>,
 }
@@ -301,7 +298,6 @@ impl Registry {
     pub fn discover(
         descriptors: &[Descriptor],
         runtime_roots: &[PathBuf],
-        managed_root: &Path,
         state: RegistryState,
         records: crate::installations::Installations,
         backups: &[crate::installations::BackupSource],
@@ -347,86 +343,11 @@ impl Registry {
                         root: root.clone(),
                         origin: Origin::External,
                         trust: descriptor.trust,
-                        distribution: crate::native::Distribution::Legacy,
                         version: descriptor
                             .adapter
                             .release
                             .clone()
                             .unwrap_or_else(|| descriptor.adapter.revision.clone()),
-                    });
-                }
-            }
-        }
-        // Managed layout: <data>/runtimes/<id>/<version>/manifest.json
-        if let Ok(entries) = std::fs::read_dir(managed_root) {
-            for entry in entries.flatten().take(100) {
-                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    continue;
-                }
-                let Ok(versions) = std::fs::read_dir(entry.path()) else {
-                    continue;
-                };
-                for version in versions.flatten().take(50) {
-                    if !version.file_type().is_ok_and(|kind| kind.is_dir()) {
-                        continue;
-                    }
-                    // A launcher install record means the release was
-                    // installed from a verified archive for a bundled
-                    // reviewed descriptor; it uses that descriptor, never a
-                    // file inside the installation.
-                    let runtime_id = entry.file_name().to_string_lossy().into_owned();
-                    let release = version.file_name().to_string_lossy().into_owned();
-                    if let Some(data) = managed_root.parent()
-                        && crate::managed::ManagedStore::new(data)
-                            .record(&runtime_id, &release)
-                            .ok()
-                            .flatten()
-                            .is_some()
-                    {
-                        if let Some(reviewed) = descriptors.iter().find(|descriptor| {
-                            descriptor.trust == Trust::Official
-                                && descriptor.adapter.id == runtime_id
-                        }) {
-                            push(Runtime {
-                                installation: None,
-                                adapter: reviewed.adapter.clone(),
-                                root: version.path(),
-                                origin: Origin::Managed,
-                                trust: Trust::Official,
-                                distribution: crate::native::Distribution::Upstream,
-                                version: release,
-                            });
-                        }
-                        continue;
-                    }
-                    let manifest = version.path().join("manifest.json");
-                    let Ok(mut adapter) = storage::json::<Adapter>(&manifest) else {
-                        continue;
-                    };
-                    // Apply the same schema guards as user descriptors so a
-                    // manifest from a newer launcher is skipped, not
-                    // normalized by this build.
-                    if adapter.version == 0
-                        || adapter.version > crate::adapters::MANIFEST_VERSION
-                        || !storage::id(&adapter.id)
-                        || adapter.id != entry.file_name().to_string_lossy()
-                    {
-                        continue;
-                    }
-                    adapter.normalize();
-                    // A managed manifest is as untrusted as a user descriptor:
-                    // the same path and environment rules apply.
-                    if crate::adapters::validate_user_descriptor(&adapter).is_err() {
-                        continue;
-                    }
-                    push(Runtime {
-                        installation: None,
-                        adapter,
-                        root: version.path(),
-                        origin: Origin::Managed,
-                        trust: Trust::User,
-                        distribution: crate::native::Distribution::Upstream,
-                        version: version.file_name().to_string_lossy().into_owned(),
                     });
                 }
             }
@@ -690,6 +611,7 @@ impl Registry {
     }
 
     /// The installation [`Registry::rollback`] would switch to.
+    #[cfg(test)]
     pub fn rollback_target(&self, id: &str) -> Option<&Runtime> {
         self.state
             .history
@@ -851,14 +773,13 @@ mod tests {
     fn discover(
         descriptors: &[Descriptor],
         roots: &[PathBuf],
-        managed: &Path,
+        _managed: &Path,
         state: RegistryState,
         state_path: PathBuf,
     ) -> Registry {
         Registry::discover(
             descriptors,
             roots,
-            managed,
             state,
             crate::installations::Installations::default(),
             &[],
@@ -909,84 +830,6 @@ mod tests {
         );
         // No descriptors means no installations; the saved state stays valid.
         assert!(reloaded.active().is_empty());
-    }
-
-    #[test]
-    fn managed_versions_are_separate_and_forgetting_never_deletes_files() {
-        let temp = tempfile::tempdir().unwrap();
-        let adapter = descriptor("cnf-v117-amd");
-        let managed = temp.path().join("managed");
-        for version in ["1.0.0", "2.0.0"] {
-            let dir = managed.join(&adapter.id).join(version);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(
-                dir.join("manifest.json"),
-                include_str!("../adapters/cnf-v117-amd.json"),
-            )
-            .unwrap();
-            fs::write(dir.join("runtime.bin"), b"managed").unwrap();
-        }
-        let state_path = temp.path().join("registry.json");
-        let mut registry = discover(&[], &[], &managed, RegistryState::default(), state_path);
-        assert_eq!(registry.installations.len(), 2);
-        assert_eq!(registry.active().len(), 1);
-        assert_eq!(registry.active()[0].origin, Origin::Managed);
-        assert_eq!(registry.active()[0].version, "1.0.0");
-        let second = registry.installations[1].root.clone();
-        registry.select(&adapter.id, &second).unwrap();
-        assert_eq!(registry.active()[0].version, "2.0.0");
-        registry.forget(&adapter.id).unwrap();
-        assert!(second.join("runtime.bin").is_file());
-        let active = registry.active();
-        assert!(registry.accepted(&active[0]).is_none());
-    }
-
-    #[test]
-    fn managed_manifests_obey_the_user_descriptor_rules() {
-        let temp = tempfile::tempdir().unwrap();
-        let managed = temp.path().join("managed");
-        let write = |id: &str, version: &str, edit: &dyn Fn(&mut serde_json::Value)| {
-            let mut value: serde_json::Value =
-                serde_json::from_str(include_str!("../adapters/cnf-v117-amd.json")).unwrap();
-            value["id"] = id.into();
-            edit(&mut value);
-            let dir = managed.join(id).join(version);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(
-                dir.join("manifest.json"),
-                serde_json::to_vec(&value).unwrap(),
-            )
-            .unwrap();
-        };
-        write("plain", "1", &|_| {});
-        write("escape", "1", &|value| {
-            value["wrapper"] = "../../outside.sh".into()
-        });
-        write("preload", "1", &|value| {
-            value["fixedEnv"] = serde_json::json!({"LD_PRELOAD": "/tmp/x.so"});
-        });
-        write("absolute", "1", &|value| {
-            value["savePath"] = "/home/user/saves".into()
-        });
-        let registry = discover(
-            &[],
-            &[],
-            &managed,
-            RegistryState::default(),
-            temp.path().join("registry.json"),
-        );
-        let ids: Vec<_> = registry
-            .installations()
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect();
-        assert_eq!(ids, ["plain"]);
-        let only = &registry.installations()[0];
-        assert_eq!(only.trust, Trust::User);
-        assert_eq!(
-            only.contract_source(),
-            crate::contract::ContractSource::Managed
-        );
     }
 
     #[test]
@@ -1171,7 +1014,6 @@ mod tests {
             let mut registry = Registry::discover(
                 &descriptors(),
                 roots,
-                &temp.path().join("managed"),
                 RegistryState::load(&state_path).unwrap(),
                 crate::installations::Installations::load(&records_path).unwrap(),
                 &[],

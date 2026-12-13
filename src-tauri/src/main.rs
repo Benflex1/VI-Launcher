@@ -3,7 +3,6 @@ mod adapters;
 // only by tests until C02a and M02-M05 consume them.
 #[cfg_attr(not(test), allow(dead_code))]
 mod archive;
-mod builder;
 // Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
 // only by tests until C02a and M02-M05 consume them.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -23,8 +22,6 @@ mod importer;
 mod installations;
 mod launcher_update;
 mod layout;
-mod lifecycle;
-mod managed;
 mod migration;
 // Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
 // only by tests until C02a and M02-M05 consume them.
@@ -34,7 +31,6 @@ mod mod_contract;
 // Mods page commands; never from session start or launch.
 #[cfg_attr(not(test), allow(dead_code))]
 mod mods;
-mod native;
 mod paths;
 mod platform;
 mod preflight;
@@ -264,21 +260,8 @@ impl Engine {
         let mut game_directory = host.game_directory(&home);
         storage::sweep_trash(&data.join("backups"));
         storage::sweep_backup_staging(&data);
-        // Finish or roll back interrupted managed installs, repairs and
-        // removals before discovery reads the managed store. Anything that
-        // cannot be resolved stays and blocks the operations it affects.
-        let store = managed::ManagedStore::new(&data);
-        let _ = store.recover();
-        let transaction_notice = match store.unresolved() {
-            Ok(unresolved) => unresolved.first().map(transaction::Unresolved::message),
-            Err(error) => Some(error),
-        };
-        let startup_notice = match (startup_notice, transaction_notice) {
-            (Some(first), Some(second)) => Some(format!("{first} {second}")),
-            (first, second) => first.or(second),
-        };
-        // Abandoned mod imports. Never fails startup; interrupted mod
-        // deployments were handled by the shared transaction store above.
+        // Interrupted mod deployments and abandoned mod imports. Never fails
+        // startup.
         mods::service::ModService::new(&data).startup();
         storage::sweep_session_temp(&data);
         if mock {
@@ -434,9 +417,6 @@ impl Engine {
             let root = data.join("fixture");
             let roster: Vec<Runtime> = adapters::roster(true)
                 .into_iter()
-                .filter(|adapter| {
-                    adapter.id != "mock-candidate" || prefs.approved.contains(&adapter.id)
-                })
                 .map(|adapter| Runtime {
                     installation: None,
                     version: adapter
@@ -447,13 +427,11 @@ impl Engine {
                     root: root.clone(),
                     origin: Origin::External,
                     trust: Trust::Official,
-                    distribution: native::Distribution::Legacy,
                 })
                 .collect();
             let registry = Registry::discover(
                 &[],
                 &[],
-                &data.join("runtimes"),
                 RegistryState::default(),
                 installations::Installations::default(),
                 &[],
@@ -487,7 +465,6 @@ impl Engine {
             let mut registry = Registry::discover(
                 &descriptors,
                 runtime_roots,
-                &data.join("runtimes"),
                 state,
                 records,
                 &sources,
@@ -536,32 +513,6 @@ impl Engine {
                 .map_or_else(String::new, |adapter| adapter.id.clone());
         }
         Ok((adapters, registry))
-    }
-
-    /// Re-runs discovery after descriptors or registry state changed.
-    /// Every runtime an update could activate, including staged opt-in builds
-    /// that are installed but not currently selected.
-    fn approval_candidates(&self) -> Vec<Runtime> {
-        if self.mock {
-            let root = self.data.join("fixture");
-            adapters::roster(true)
-                .into_iter()
-                .map(|adapter| Runtime {
-                    installation: None,
-                    version: adapter
-                        .release
-                        .clone()
-                        .unwrap_or_else(|| adapter.revision.clone()),
-                    adapter,
-                    root: root.clone(),
-                    origin: Origin::External,
-                    trust: Trust::Official,
-                    distribution: native::Distribution::Legacy,
-                })
-                .collect()
-        } else {
-            self.registry.installations().to_vec()
-        }
     }
 
     /// Ensures an imported runtime folder is discoverable. Descriptor paths are
@@ -1221,9 +1172,7 @@ impl Engine {
         if let Some(support) = &self.mod_support {
             return support.clone();
         }
-        contract::RuntimeContract::of(runtime, contract::LifecyclePolicy::CURRENT)
-            .capabilities
-            .mods
+        contract::RuntimeContract::of(runtime).capabilities.mods
     }
 
     fn launch_session(&mut self, kind: LaunchKind, session: SessionKind) -> Result<()> {
@@ -1237,7 +1186,6 @@ impl Engine {
             return Err("A launcher session is already running".into());
         }
         let adapter = self.adapter(&self.prefs.selected)?;
-        self.transaction_gate(adapter)?;
         let settings = self
             .prefs
             .settings
@@ -1268,12 +1216,6 @@ impl Engine {
             acceptance: self.acceptance(adapter),
             watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
             processes: &processes,
-            native_launch: contract::ManagedInstall::decide(
-                contract::LifecyclePolicy::CURRENT,
-                adapter.contract_source(),
-                adapter,
-            )
-            .eligible,
             modded: modded.as_ref(),
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
@@ -1361,22 +1303,6 @@ impl Engine {
         }
     }
 
-    /// Refuses an operation on `runtime` while an unresolved transaction may
-    /// have left its files half moved. Transactions only ever write the
-    /// launcher's own data folder, so external installations are never
-    /// affected and their vanilla play stays available.
-    fn transaction_gate(&self, runtime: &Runtime) -> Result<()> {
-        if runtime.origin != Origin::Managed {
-            return Ok(());
-        }
-        let id = runtime.installation_id();
-        let unresolved = managed::ManagedStore::new(&self.data).unresolved()?;
-        match unresolved.iter().find(|blocked| blocked.affects(&id)) {
-            Some(blocked) => Err(blocked.message()),
-            None => Ok(()),
-        }
-    }
-
     /// The installation the registry currently resolves as active.
     fn active_installation(&self, runtime_id: &str) -> Option<contract::InstallationId> {
         self.registry
@@ -1395,7 +1321,6 @@ impl Engine {
         target: &Runtime,
         select: impl FnOnce(&mut Registry) -> Result<()>,
     ) -> Result<()> {
-        self.transaction_gate(target)?;
         let new = target.installation_id();
         let old = self.active_installation(runtime_id);
         let changes = old.as_ref() != Some(&new);
@@ -1430,22 +1355,6 @@ impl Engine {
         self.activate_installation(runtime_id, &target, |registry| {
             registry.select(runtime_id, root)
         })
-    }
-
-    /// Switches back to the most recent earlier installation that is still
-    /// present and returns its version label.
-    fn rollback_installation(&mut self, runtime_id: &str) -> Result<Option<String>> {
-        if self.active.is_some() {
-            return Err("Stop the running session before rolling back".into());
-        }
-        let _lease = self.exclusive()?;
-        let Some(target) = self.registry.rollback_target(runtime_id).cloned() else {
-            return Ok(None);
-        };
-        self.activate_installation(runtime_id, &target, |registry| {
-            registry.select(runtime_id, &target.root)
-        })?;
-        Ok(Some(target.version))
     }
 
     /// Re-attaches a detached installation record to the installation now
@@ -1490,96 +1399,6 @@ impl Engine {
         self.registry.forget_installation(id)?;
         self.refresh()?;
         self.after_installation_change(id, id, mod_contract::InstallationChange::Forget);
-        Ok(())
-    }
-
-    /// The persisted identity of a managed version: the registry's record for
-    /// its folder, or the derived identity before discovery has recorded it.
-    fn managed_installation(
-        &self,
-        runtime_id: &str,
-        version: &str,
-    ) -> Result<contract::InstallationId> {
-        let store = managed::ManagedStore::new(&self.data);
-        let root = store.version_dir(runtime_id, version)?;
-        self.registry
-            .installations()
-            .iter()
-            .find(|runtime| runtime.id == runtime_id && runtime.root == root)
-            .map(Runtime::installation_id)
-            .map_or_else(|| store.installation_id(runtime_id, version), Ok)
-    }
-
-    /// Removes a launcher-owned managed version. Its records stay, so the
-    /// installation is shown as detached afterwards.
-    fn remove_managed_version(&mut self, runtime_id: &str, version: &str) -> Result<u64> {
-        if self.active.is_some() {
-            return Err("Stop the running session before removing a version".into());
-        }
-        // Removal only deletes launcher-owned managed versions, so it stays
-        // available for cleanup, but never concurrently with another operation.
-        let _lease = self.exclusive()?;
-        let store = managed::ManagedStore::new(&self.data);
-        let target = store.version_dir(runtime_id, version)?;
-        let id = self.managed_installation(runtime_id, version)?;
-        let active = self
-            .registry
-            .active()
-            .iter()
-            .any(|runtime| runtime.id == runtime_id && runtime.root == target);
-        // The launcher's own checks come first; subscribers are asked only
-        // about a removal that would otherwise go ahead.
-        store.removable(runtime_id, version, active)?;
-        store.ready()?;
-        self.before_installation_change(&id, mod_contract::InstallationChange::Remove)?;
-        let removed = store.remove_version(runtime_id, version, active)?;
-        self.refresh()?;
-        self.after_installation_change(&id, &id, mod_contract::InstallationChange::Remove);
-        Ok(removed)
-    }
-
-    fn approve(
-        &mut self,
-        family: adapters::Family,
-        revision: &str,
-        confirmation: &str,
-    ) -> Result<()> {
-        let _lease = self.exclusive()?;
-        let candidate = research::validate_candidate(family, revision, &self.data)?;
-        if candidate.sha256 != confirmation {
-            return Err("Approval must match the validated executable SHA-256".into());
-        }
-        let candidates = self.approval_candidates();
-        let matched = candidates
-            .iter()
-            .find(|adapter| {
-                adapter.family == family
-                    && adapter.accepts_update(revision, &candidate.sha256)
-                    && (self.mock
-                        || adapter
-                            .view(&adapter.root, &self.acceptance(adapter))
-                            .launch_issue
-                            .is_none())
-            })
-            .cloned()
-            .ok_or("No installed audited adapter matches this executable. Review and register an adapter before activation.")?;
-        let prior = self.prefs.clone();
-        self.prefs.approved.insert(matched.id.clone());
-        self.prefs
-            .settings
-            .entry(matched.id.clone())
-            .or_insert_with(|| matched.defaults());
-        if self.prefs.selected != matched.id {
-            self.prefs.previous = Some(std::mem::replace(
-                &mut self.prefs.selected,
-                matched.id.clone(),
-            ));
-        }
-        if let Err(error) = storage::write_json(&self.data.join("preferences.json"), &self.prefs) {
-            self.prefs = prior;
-            return Err(err(error));
-        }
-        self.refresh()?;
         Ok(())
     }
 
@@ -1978,10 +1797,9 @@ impl Engine {
                     view: a.view(&a.root, &state.acceptance(a)),
                     trust: a.trust,
                     origin: a.origin,
-                    distribution: a.distribution,
                     version: &a.version,
                     root: a.root.display().to_string(),
-                    contract: contract::RuntimeContract::of(a, contract::LifecyclePolicy::CURRENT),
+                    contract: contract::RuntimeContract::of(a),
                 })
                 .collect(),
             installations: state.registry.installation_views(&state.adapters),
@@ -2361,7 +2179,6 @@ fn diagnostic_context(state: &Engine) -> serde_json::Value {
             "version": runtime.version,
             "trust": runtime.trust,
             "origin": runtime.origin,
-            "distribution": runtime.distribution,
         })
     });
     serde_json::json!({
@@ -2974,7 +2791,6 @@ struct DiskUsage {
     scanned: u64,
     data_path: String,
     launcher: Vec<LauncherUsage>,
-    updates: Vec<research::StagedUsage>,
     games_path: String,
     games: Vec<FolderUsage>,
 }
@@ -3103,11 +2919,6 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
                 bytes: size(&data.join("backups")),
             },
             LauncherUsage {
-                id: "updates",
-                label: "Update sources and builds",
-                bytes: size(&data.join("updates")),
-            },
-            LauncherUsage {
                 id: "traces",
                 label: "Session telemetry",
                 bytes: traces,
@@ -3118,7 +2929,6 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
                 bytes: size(&data.join("reports")),
             },
         ];
-        let updates = research::staged_usage(&data, &mut seen);
         let mut folders = vec![];
         let mut seen_paths = HashSet::new();
         for root in &roots {
@@ -3152,7 +2962,6 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
             scanned: storage::now(),
             data_path: data.display().to_string(),
             launcher,
-            updates,
             games_path: roots
                 .iter()
                 .map(|root| root.display().to_string())
@@ -3160,21 +2969,6 @@ async fn disk_usage(app: State<'_, App>) -> Result<DiskUsage> {
                 .join(", "),
             games: folders,
         })
-    })
-    .await
-    .map_err(err)?
-}
-
-#[tauri::command]
-async fn delete_staged_update(app: State<'_, App>, group: String, revision: String) -> Result<()> {
-    let (data, lease) = {
-        let state = engine(app.inner())?;
-        require_dev(&state)?;
-        (state.data.clone(), state.exclusive()?)
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lease = lease;
-        research::delete_staged(&data, &group, &revision)
     })
     .await
     .map_err(err)?
@@ -3254,471 +3048,6 @@ fn export_report(app: State<'_, App>, id: String) -> Result<String> {
     redact_report(&mut report, &state.home, &state.runtime_roots);
     storage::write_json(&path, &report).map_err(err)?;
     Ok(path.display().to_string())
-}
-
-#[tauri::command]
-async fn lifecycle_releases(
-    app: State<'_, App>,
-    id: String,
-) -> Result<Vec<lifecycle::ReleaseInfo>> {
-    let (repo, tools, contract, gpu_vendor) = {
-        let state = engine(app.inner())?;
-        let adapter = state.adapter(&id)?;
-        let repo = adapter
-            .upstream
-            .as_deref()
-            .and_then(lifecycle::github_repo)
-            .ok_or("This runtime does not declare a GitHub Releases source")?;
-        let vendor = state
-            .gpu
-            .as_ref()
-            .map(|gpu| match gpu.vendor {
-                gpu::GpuVendor::Amd => "amd",
-                gpu::GpuVendor::Nvidia => "nvidia",
-                gpu::GpuVendor::Intel => "intel",
-                gpu::GpuVendor::Other => "",
-            })
-            .unwrap_or("");
-        (
-            repo,
-            state.tools.clone(),
-            adapter.native_install.clone(),
-            vendor.to_owned(),
-        )
-    };
-    let mut releases =
-        tauri::async_runtime::spawn_blocking(move || lifecycle::fetch_releases(&tools, &repo))
-            .await
-            .map_err(err)??;
-
-    // Only offer complete, platform/GPU-compatible fresh-install assets.
-    // Partial updates, other platforms and unsupported distributions are
-    // filtered out; the runtime remains import-only for those cases.
-    if let Some(contract) = &contract {
-        for release in &mut releases {
-            let assets = std::mem::take(&mut release.assets);
-            let platform = contract.platform_token.clone();
-            let selected = native::select_full_asset(
-                &assets,
-                platform.as_deref(),
-                Some(&gpu_vendor),
-                contract,
-            );
-            release.assets = selected.into_iter().cloned().collect();
-        }
-        releases.retain(|release| !release.assets.is_empty());
-    }
-    Ok(releases)
-}
-
-#[tauri::command]
-fn managed_versions(app: State<'_, App>, id: String) -> Result<Vec<managed::InstalledVersion>> {
-    let state = engine(&app)?;
-    Ok(managed::ManagedStore::new(&state.data).list_versions(&id))
-}
-
-#[tauri::command]
-fn managed_disk_usage(app: State<'_, App>) -> Result<u64> {
-    let state = engine(&app)?;
-    Ok(managed::ManagedStore::new(&state.data).disk_usage())
-}
-
-/// Everything a managed install or repair needs from the engine, taken under
-/// one lock so the webview can only name the runtime, release and asset.
-struct ManagedSource {
-    tools: Tools,
-    data: PathBuf,
-    repo: String,
-    executable: String,
-    executable_sha256: Option<String>,
-    contract: native::InstallContract,
-    _lease: OperationLease,
-}
-
-fn managed_source(state: &Engine, id: &str) -> Result<ManagedSource> {
-    if state.active.is_some() {
-        return Err("Stop the running session before changing runtime installations".into());
-    }
-    let runtime = state.adapter(id)?;
-    // Server-side gate: the webview cannot enable managed installation. It
-    // stays disabled until an authorized upstream contract is proven, and it
-    // only ever admits bundled reviewed descriptors.
-    managed_gate(runtime)?;
-    managed::ManagedStore::new(&state.data).ready()?;
-    let repo = runtime
-        .upstream
-        .as_deref()
-        .and_then(lifecycle::github_repo)
-        .ok_or("This runtime does not declare a GitHub Releases source")?;
-    let contract = runtime
-        .native_install
-        .clone()
-        .ok_or(contract::MANAGED_INSTALL_NO_CONTRACT)?;
-    let executable = runtime.binary.clone();
-    let executable_sha256 = Some(runtime.binary_hash.clone()).filter(|hash| !hash.is_empty());
-    let lease = state.exclusive()?;
-    Ok(ManagedSource {
-        tools: state.tools.clone(),
-        data: state.data.clone(),
-        repo,
-        executable,
-        executable_sha256,
-        contract,
-        _lease: lease,
-    })
-}
-
-/// Downloads one validated release asset and its upstream checksum, then runs
-/// `operation` with the archive. The download is always removed afterwards.
-fn with_verified_download<T>(
-    source: &ManagedSource,
-    id: &str,
-    asset: &lifecycle::ReleaseAsset,
-    operation: impl FnOnce(&Path, Option<&str>, Option<&str>) -> Result<T>,
-) -> Result<T> {
-    lifecycle::validate_download_source(&source.repo, asset)?;
-    let dir = source.data.join("downloads").join(id);
-    let archive = lifecycle::download_asset(&source.tools, asset, &dir)?;
-    let result = (|| {
-        // The archive pin comes only from the reviewed install contract and is
-        // separate from the executable pin. Never from the webview.
-        let reviewed = source
-            .contract
-            .archives
-            .get(&asset.name)
-            .map(String::as_str);
-        let upstream = match &asset.digest_url {
-            Some(url) => lifecycle::fetch_checksum(&source.tools, url, &asset.name)?,
-            None => None,
-        };
-        operation(&archive, upstream.as_deref(), reviewed)
-    })();
-    let _ = fs::remove_file(&archive);
-    result
-}
-
-#[tauri::command]
-async fn lifecycle_download(
-    app: State<'_, App>,
-    id: String,
-    asset: lifecycle::ReleaseAsset,
-    version: String,
-) -> Result<managed::InstalledVersion> {
-    let source = managed_source(&*engine(app.inner())?, &id)?;
-    let installed = tauri::async_runtime::spawn_blocking(move || {
-        // Sessions and other runtime operations stay excluded until the
-        // installation has finished or failed.
-        with_verified_download(&source, &id, &asset, |archive, upstream, reviewed| {
-            managed::ManagedStore::new(&source.data).install(&managed::InstallRequest {
-                runtime_id: &id,
-                release: &version,
-                archive,
-                archive_name: &asset.name,
-                upstream_sha256: upstream,
-                reviewed_sha256: reviewed,
-                executable: &source.executable,
-                executable_sha256: source.executable_sha256.as_deref(),
-                contract: Some(&source.contract),
-                cancel: &cancel::CancelToken::new(),
-            })
-        })
-    })
-    .await
-    .map_err(err)??;
-    engine(app.inner())?.refresh()?;
-    Ok(installed)
-}
-
-/// Rebuilds a managed release from the exact archive it was installed from
-/// and swaps the verified generation in. Saves and settings are untouched.
-#[tauri::command]
-async fn lifecycle_repair(
-    app: State<'_, App>,
-    id: String,
-    version: String,
-) -> Result<managed::InstalledVersion> {
-    // The lease is taken with the source and held until the events are sent.
-    let (source, installation) = {
-        let state = engine(app.inner())?;
-        let source = managed_source(&state, &id)?;
-        let installation = state.managed_installation(&id, &version)?;
-        state
-            .before_installation_change(&installation, mod_contract::InstallationChange::Repair)?;
-        (source, installation)
-    };
-    let (repaired, source) = tauri::async_runtime::spawn_blocking(move || {
-        let repaired = repair_managed_version(&source, &id, &version);
-        (repaired, source)
-    })
-    .await
-    .map_err(err)?;
-    let repaired = repaired?;
-    {
-        let mut state = engine(app.inner())?;
-        state.refresh()?;
-        state.after_installation_change(
-            &installation,
-            &installation,
-            mod_contract::InstallationChange::Repair,
-        );
-    }
-    drop(source);
-    Ok(repaired)
-}
-
-/// Downloads the exact archive a managed version was installed from and
-/// swaps a verified replacement generation in.
-fn repair_managed_version(
-    source: &ManagedSource,
-    id: &str,
-    version: &str,
-) -> Result<managed::InstalledVersion> {
-    let store = managed::ManagedStore::new(&source.data);
-    let record = store
-        .record(id, version)?
-        .ok_or("This version has no launcher install record, so it cannot be repaired")?;
-    let releases = lifecycle::fetch_releases(&source.tools, &source.repo)?;
-    let asset = releases
-        .into_iter()
-        .filter(|release| release.tag == record.release)
-        .flat_map(|release| release.assets)
-        .find(|asset| asset.name == record.archive.name)
-        .ok_or("The release asset this version was installed from is no longer published")?;
-    with_verified_download(source, id, &asset, |archive, upstream, reviewed| {
-        store.repair(&managed::InstallRequest {
-            runtime_id: id,
-            release: version,
-            archive,
-            archive_name: &asset.name,
-            upstream_sha256: upstream,
-            reviewed_sha256: reviewed,
-            executable: &source.executable,
-            executable_sha256: source.executable_sha256.as_deref(),
-            contract: Some(&source.contract),
-            cancel: &cancel::CancelToken::new(),
-        })
-    })
-}
-
-/// Checks a managed release against its install record.
-#[tauri::command]
-async fn lifecycle_verify(
-    app: State<'_, App>,
-    id: String,
-    version: String,
-) -> Result<managed::Verification> {
-    let (data, lease) = {
-        let state = engine(app.inner())?;
-        (state.data.clone(), state.exclusive()?)
-    };
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lease = lease;
-        managed::ManagedStore::new(&data).verify(&id, &version)
-    })
-    .await
-    .map_err(err)?
-}
-
-/// Refuses managed-store operations the current lifecycle policy does not
-/// allow for this runtime. See [`contract::ManagedInstall`].
-fn managed_gate(runtime: &Runtime) -> Result<()> {
-    contract::ManagedInstall::decide(
-        contract::LifecyclePolicy::CURRENT,
-        runtime.contract_source(),
-        runtime,
-    )
-    .require()
-}
-
-#[tauri::command]
-fn lifecycle_activate(app: State<'_, App>, id: String, version: String) -> Result<()> {
-    let mut state = engine(&app)?;
-    if state.active.is_some() {
-        return Err("Stop the running session before switching versions".into());
-    }
-    managed_gate(state.adapter(&id)?)?;
-    let _lease = state.exclusive()?;
-    let store = managed::ManagedStore::new(&state.data);
-    let installed = store.list_versions(&id);
-    let target = installed
-        .iter()
-        .find(|item| item.version == version)
-        .ok_or("That managed version is not installed")?;
-    if target.generation.is_none() {
-        return Err(
-            "This version has no launcher install record. Remove it and install it again.".into(),
-        );
-    }
-    if !store.verify(&id, &version)?.healthy() {
-        return Err(
-            "This version no longer matches its install record. Repair it before switching to it."
-                .into(),
-        );
-    }
-    // The registry is the only active-installation record.
-    let path = target.path.clone();
-    state.refresh()?;
-    let runtime = state
-        .registry
-        .installations()
-        .iter()
-        .find(|runtime| runtime.id == id && runtime.root == path)
-        .cloned()
-        .ok_or("That managed version is not a discovered installation")?;
-    state.activate_installation(&id, &runtime, |registry| {
-        registry
-            .select(&id, &path)
-            .map_err(|e| format!("Installed, but selection was not saved: {e}"))
-    })
-}
-
-#[tauri::command]
-fn lifecycle_rollback(app: State<'_, App>, id: String) -> Result<Option<String>> {
-    let mut state = engine(&app)?;
-    managed_gate(state.adapter(&id)?)?;
-    // Rollback history lives in the registry. It covers every installation
-    // kind, so the previous selection may be external.
-    state.rollback_installation(&id)
-}
-
-#[tauri::command]
-fn lifecycle_remove(app: State<'_, App>, id: String, version: String) -> Result<u64> {
-    engine(&app)?.remove_managed_version(&id, &version)
-}
-
-#[tauri::command]
-async fn check_updates(app: State<'_, App>, id: String) -> Result<research::Upstream> {
-    let (family, tools) = {
-        let state = engine(app.inner())?;
-        (state.adapter(&id)?.family, state.tools.clone())
-    };
-    tauri::async_runtime::spawn_blocking(move || research::check(family, &tools))
-        .await
-        .map_err(err)?
-}
-
-fn update_context(
-    app: &App,
-    id: &str,
-) -> Result<(adapters::Family, PathBuf, PathBuf, Tools, OperationLease)> {
-    let state = engine(app)?;
-    require_dev(&state)?;
-    let adapter = state.adapter(id)?;
-    Ok((
-        adapter.family,
-        state.data.clone(),
-        adapter.root.clone(),
-        state.tools.clone(),
-        state.exclusive()?,
-    ))
-}
-
-#[tauri::command]
-async fn download_source(
-    app: State<'_, App>,
-    id: String,
-    revision: String,
-) -> Result<research::Staged> {
-    let (family, data, _, tools, lease) = update_context(app.inner(), &id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lease = lease;
-        research::stage(family, &revision, &data, &tools)
-    })
-    .await
-    .map_err(err)?
-}
-
-#[tauri::command]
-fn staged_updates(app: State<'_, App>, id: String) -> Result<Vec<research::Staged>> {
-    let state = engine(app.inner())?;
-    require_dev(&state)?;
-    research::staged(state.adapter(&id)?.family, &state.data)
-}
-
-#[tauri::command]
-async fn prepare_workspace(
-    app: State<'_, App>,
-    id: String,
-    revision: String,
-) -> Result<research::Staged> {
-    let (family, data, _, _tools, lease) = update_context(app.inner(), &id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lease = lease;
-        research::prepare(family, &revision, &data)
-    })
-    .await
-    .map_err(err)?
-}
-
-#[tauri::command]
-async fn inspect_candidate(
-    app: State<'_, App>,
-    id: String,
-    revision: String,
-) -> Result<research::Candidate> {
-    let (family, data, games, _tools, lease) = update_context(app.inner(), &id)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let _lease = lease;
-        let mut candidate = research::validate_candidate(family, &revision, &data)?;
-        let mock = family == adapters::Family::Mock;
-        candidate.eligible = adapters::roster(mock).into_iter().any(|adapter| {
-            adapter.family == family
-                && adapter.accepts_update(&revision, &candidate.sha256)
-                && (mock
-                    || adapter
-                        .view(&games, &registry::Acceptance::default())
-                        .launch_issue
-                        .is_none())
-        });
-        Ok(candidate)
-    })
-    .await
-    .map_err(err)?
-}
-
-#[tauri::command]
-async fn build_candidate(
-    app: State<'_, App>,
-    id: String,
-    revision: String,
-) -> Result<research::Candidate> {
-    let (family, data, games, tools, lease) = update_context(app.inner(), &id)?;
-    let short = revision.chars().take(9).collect::<String>();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        let _lease = lease;
-        builder::build(family, &revision, &data, &games, &tools)
-    })
-    .await
-    .map_err(err)?;
-    let notice = match &result {
-        Ok(_) => (
-            "Offline build finished".into(),
-            format!("Revision {short} is ready to validate."),
-        ),
-        Err(error) => (format!("Offline build of {short} failed"), error.clone()),
-    };
-    engine(app.inner())?.notifications.push(notice);
-    result
-}
-
-#[tauri::command]
-fn build_log(app: State<'_, App>, id: String, revision: String) -> Result<String> {
-    let state = engine(&app)?;
-    require_dev(&state)?;
-    builder::recent_log(state.adapter(&id)?.family, &revision, &state.data)
-}
-
-#[tauri::command]
-fn activate_candidate(
-    app: State<'_, App>,
-    id: String,
-    revision: String,
-    confirmation: String,
-) -> Result<()> {
-    let mut state = engine(&app)?;
-    require_dev(&state)?;
-    let family = state.adapter(&id)?.family;
-    state.approve(family, &revision, &confirmation)
 }
 
 #[tauri::command]
@@ -4094,29 +3423,11 @@ fn main() -> Result<()> {
             set_watchdog,
             set_snapshot_limit,
             disk_usage,
-            delete_staged_update,
             saved_benchmarks,
             saved_artifacts,
             archive_recording,
             export_report,
-            check_updates,
-            lifecycle_releases,
-            lifecycle_download,
-            lifecycle_repair,
-            lifecycle_verify,
             relocate_installation,
-            lifecycle_activate,
-            lifecycle_rollback,
-            lifecycle_remove,
-            managed_versions,
-            managed_disk_usage,
-            download_source,
-            staged_updates,
-            prepare_workspace,
-            inspect_candidate,
-            build_candidate,
-            build_log,
-            activate_candidate
         ])
         .run(tauri::generate_context!())
         .map_err(err)
@@ -4228,37 +3539,6 @@ mod tests {
         );
         assert!(session_notification(&summary("a", LaunchKind::Play, "Completed")).is_none());
         assert!(session_notification(&summary("a", LaunchKind::Play, "Stopped")).is_none());
-    }
-
-    #[test]
-    fn managed_store_operations_are_refused_for_every_runtime() {
-        let temp = tempfile::tempdir().unwrap();
-        let state = test_engine(temp.path(), temp.path().join("data"), true).unwrap();
-        assert!(!state.adapters.is_empty());
-        for runtime in &state.adapters {
-            let error = managed_gate(runtime).unwrap_err();
-            assert_eq!(error, contract::MANAGED_INSTALL_DISABLED);
-            let summary =
-                contract::RuntimeContract::of(runtime, contract::LifecyclePolicy::CURRENT);
-            assert!(!summary.managed_install.eligible);
-        }
-        // Reviewed descriptors are refused too, with a native contract added.
-        for adapter in adapters::roster(false) {
-            let mut runtime = Runtime {
-                installation: None,
-                adapter,
-                root: temp.path().join("Games"),
-                origin: Origin::External,
-                trust: Trust::Official,
-                version: "fixture".into(),
-                distribution: native::Distribution::Legacy,
-            };
-            runtime.adapter.native_install = Some(native::InstallContract {
-                entry_point: "run".into(),
-                ..Default::default()
-            });
-            assert!(managed_gate(&runtime).is_err());
-        }
     }
 
     /// Regression for the lifecycle gate: an ordinary imported runtime still
@@ -6013,7 +5293,7 @@ mod tests {
     }
 
     #[test]
-    fn activation_and_rollback_notify_subscribers_around_the_registry_write() {
+    fn activation_notifies_subscribers_around_the_registry_write() {
         use mod_contract::InstallationChange::Activate;
         let root = tempfile::tempdir().unwrap();
         let (mut state, a, b) = two_installations(root.path());
@@ -6042,10 +5322,7 @@ mod tests {
         state.select_installation("multi-runtime", &a.root).unwrap();
         assert!(recorder.take().is_empty());
 
-        assert_eq!(
-            state.rollback_installation("multi-runtime").unwrap(),
-            Some(b.version.clone())
-        );
+        state.select_installation("multi-runtime", &b.root).unwrap();
         assert_eq!(
             recorder.take(),
             [
@@ -6337,194 +5614,6 @@ mod tests {
     }
 
     #[test]
-    fn removing_a_managed_version_notifies_subscribers_and_respects_a_refusal() {
-        use mod_contract::InstallationChange::Remove;
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path();
-        let mut state = test_engine(home, home.join("data"), false).unwrap();
-        let store = install_managed(&mut state, &["v1.2.4", "v1.2.3"]);
-        let other = store.version_dir("cnf-v124-amd", "v1.2.3").unwrap();
-        state.select_installation("cnf-v124-amd", &other).unwrap();
-        // The active version is refused before any subscriber is asked.
-        let recorder = EventRecorder::default();
-        state.event_recorder = Some(recorder.clone());
-        assert!(
-            state
-                .remove_managed_version("cnf-v124-amd", "v1.2.3")
-                .is_err()
-        );
-        assert!(recorder.take().is_empty());
-        let id = state
-            .managed_installation("cnf-v124-amd", "v1.2.4")
-            .unwrap();
-
-        state.event_recorder = Some(EventRecorder {
-            refuse: Some(Remove),
-            ..Default::default()
-        });
-        assert!(
-            state
-                .remove_managed_version("cnf-v124-amd", "v1.2.4")
-                .is_err()
-        );
-        assert!(
-            store
-                .version_dir("cnf-v124-amd", "v1.2.4")
-                .unwrap()
-                .is_dir()
-        );
-
-        let recorder = EventRecorder::default();
-        state.event_recorder = Some(recorder.clone());
-        state
-            .remove_managed_version("cnf-v124-amd", "v1.2.4")
-            .unwrap();
-        assert!(
-            !store
-                .version_dir("cnf-v124-amd", "v1.2.4")
-                .unwrap()
-                .exists()
-        );
-        assert_eq!(
-            recorder.take(),
-            [
-                format!("before {id} Remove"),
-                format!("after {id} {id} Remove")
-            ]
-        );
-    }
-
-    /// Installs synthetic managed versions of a bundled runtime id.
-    fn install_managed(state: &mut Engine, releases: &[&str]) -> managed::ManagedStore {
-        use tar::EntryType;
-        let bytes = crate::archive::tests::targz_bytes(&[
-            ("fixture/", EntryType::Directory, b""),
-            (
-                "fixture/start.sh",
-                EntryType::Regular,
-                b"#!/bin/sh\nexit 0\n",
-            ),
-            ("fixture/runtime.exe", EntryType::Regular, b"MZ synthetic"),
-        ]);
-        let archive = state.data.join("fixture.tar.gz");
-        fs::write(&archive, &bytes).unwrap();
-        let sha = import_journal::digest(&bytes);
-        let executable = import_journal::digest(b"MZ synthetic");
-        let contract = native::InstallContract {
-            entry_point: "start.sh".into(),
-            required_files: vec!["runtime.exe".into()],
-            ..Default::default()
-        };
-        let store = managed::ManagedStore::new(&state.data);
-        for release in releases {
-            store
-                .install(&managed::InstallRequest {
-                    runtime_id: "cnf-v124-amd",
-                    release,
-                    archive: &archive,
-                    archive_name: "fixture.tar.gz",
-                    upstream_sha256: Some(&sha),
-                    reviewed_sha256: Some(&sha),
-                    executable: "runtime.exe",
-                    executable_sha256: Some(&executable),
-                    contract: Some(&contract),
-                    cancel: &cancel::CancelToken::new(),
-                })
-                .unwrap();
-        }
-        fs::remove_file(&archive).unwrap();
-        state.refresh().unwrap();
-        store
-    }
-
-    #[test]
-    fn an_unresolved_journal_blocks_the_installations_it_may_affect() {
-        let root = tempfile::tempdir().unwrap();
-        let home = root.path();
-        let external = home.join("Games");
-        write_import_fixture(&external, "imported-runtime", "Imported");
-        let mut state = test_engine(home, home.join("data"), false).unwrap();
-        state.import_runtime(&external, None).unwrap();
-        let store = install_managed(&mut state, &["v1.2.4", "v1.2.3"]);
-        let v124 = state
-            .managed_installation("cnf-v124-amd", "v1.2.4")
-            .unwrap();
-        let v123_root = store.version_dir("cnf-v124-amd", "v1.2.3").unwrap();
-        let v124_root = store.version_dir("cnf-v124-amd", "v1.2.4").unwrap();
-        state
-            .select_installation("cnf-v124-amd", &v123_root)
-            .unwrap();
-
-        // A removal of v1.2.4 whose rollback never ran.
-        let transactions =
-            transaction::TransactionStore::new(&state.data.join("transactions")).unwrap();
-        let tx = transactions.begin("remove", Some(&v124)).unwrap();
-        let open = tx.dir().to_path_buf();
-        std::mem::forget(tx);
-
-        let blocked = state
-            .select_installation("cnf-v124-amd", &v124_root)
-            .unwrap_err();
-        assert!(blocked.contains("could not be recovered"), "{blocked}");
-        // Any managed-store write is refused while it is unresolved.
-        assert!(
-            state
-                .remove_managed_version("cnf-v124-amd", "v1.2.4")
-                .unwrap_err()
-                .contains("could not be recovered")
-        );
-        // An installation the journal does not name is still usable, and an
-        // external installation is never affected.
-        state
-            .select_installation("cnf-v124-amd", &v123_root)
-            .unwrap();
-        let imported = state
-            .registry
-            .installations()
-            .iter()
-            .find(|runtime| runtime.id == "imported-runtime")
-            .cloned()
-            .unwrap();
-        assert!(state.transaction_gate(&imported).is_ok());
-
-        // An unreadable journal names nothing, so every managed installation
-        // is affected, and it survives restart recovery with a notice.
-        fs::remove_dir_all(&open).unwrap();
-        let broken = state.data.join("transactions/op-2147483646-0-0-broken");
-        fs::create_dir(&broken).unwrap();
-        fs::write(broken.join("journal.json"), b"{not json").unwrap();
-        drop(state);
-        let mut state = test_engine(home, home.join("data"), false).unwrap();
-        let notice = state.status.notice.clone().unwrap_or_default();
-        assert!(notice.contains("could not be recovered"), "{notice}");
-        assert!(
-            state
-                .select_installation("cnf-v124-amd", &v124_root)
-                .is_err()
-        );
-        let active = state
-            .registry
-            .active()
-            .into_iter()
-            .find(|runtime| runtime.id == "cnf-v124-amd")
-            .unwrap();
-        assert!(state.transaction_gate(&active).is_err());
-        state.prefs.selected = "cnf-v124-amd".into();
-        assert!(
-            state
-                .launch(LaunchKind::Play)
-                .unwrap_err()
-                .contains("could not be recovered")
-        );
-        assert!(state.transaction_gate(&imported).is_ok());
-
-        fs::remove_dir_all(&broken).unwrap();
-        state
-            .select_installation("cnf-v124-amd", &v124_root)
-            .unwrap();
-    }
-
-    #[test]
     fn the_setup_payload_reports_persisted_identity_and_missing_installations() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
@@ -6556,10 +5645,6 @@ mod tests {
             .find(|runtime| runtime["id"] == "example-runtime")
             .unwrap();
         assert_eq!(runtime["contract"]["installationId"], original.as_str());
-        assert_eq!(
-            runtime["contract"]["managedInstall"]["reason"],
-            contract::MANAGED_INSTALL_DISABLED
-        );
     }
 
     #[test]
@@ -6975,67 +6060,6 @@ mod tests {
         assert!(test_engine(root.path(), app.clone(), true).is_err());
         drop(state);
         assert!(test_engine(root.path(), app, true).is_ok());
-    }
-
-    #[test]
-    fn discovered_source_and_same_hash_from_unreviewed_commit_do_not_grant_trust() {
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path().join("app");
-        let mut state = test_engine(root.path(), data.clone(), true).unwrap();
-        assert!(
-            adapters::dev_discover_forks(&state.runtime_roots[0])
-                .iter()
-                .any(|item| item.name == "larp-amd")
-        );
-        assert!(state.select("larp-amd".into()).is_err());
-        let wrong_revision = "0436029000000000000000000000000000000002";
-        let family = adapters::Family::Mock;
-        research::stage(family, wrong_revision, &data, &Tools::default()).unwrap();
-        research::prepare(family, wrong_revision, &data).unwrap();
-        let candidate = builder::build(
-            family,
-            wrong_revision,
-            &data,
-            &state.runtime_roots[0],
-            &Tools::default(),
-        )
-        .unwrap();
-        assert!(
-            state
-                .approve(family, wrong_revision, &candidate.sha256)
-                .is_err()
-        );
-        assert_eq!(state.prefs.selected, "mock");
-    }
-
-    #[test]
-    fn synthetic_build_requires_approval_and_remains_rollbackable() {
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path().join("app");
-        let mut state = test_engine(root.path(), data.clone(), true).unwrap();
-        let rev = research::MOCK_REVISION;
-        let family = adapters::Family::Mock;
-        research::stage(family, rev, &data, &Tools::default()).unwrap();
-        research::prepare(family, rev, &data).unwrap();
-        let candidate = builder::build(
-            family,
-            rev,
-            &data,
-            &state.runtime_roots[0],
-            &Tools::default(),
-        )
-        .unwrap();
-        assert!(state.select("mock-candidate".into()).is_err());
-        assert!(state.approve(family, rev, "wrong hash").is_err());
-        state.approve(family, rev, &candidate.sha256).unwrap();
-        assert_eq!(state.prefs.selected, "mock-candidate");
-        let previous = state.prefs.previous.clone().unwrap();
-        assert_eq!(previous, "mock");
-        state.select(previous).unwrap();
-        drop(state);
-        let reopened = test_engine(root.path(), data, true).unwrap();
-        assert_eq!(reopened.prefs.selected, "mock");
-        assert!(reopened.adapter("mock-candidate").is_ok());
     }
 
     #[test]

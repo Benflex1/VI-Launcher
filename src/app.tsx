@@ -236,7 +236,7 @@ export function App() {
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
           importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')} />}
         {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
-        {page === 'Updates' && <UpdatesPage key={runtime?.id} runtime={runtime} mock={setup.mock} devTools={setup.devTools} pending={pending} run={run} onActivate={refreshSetup}
+        {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run}
           launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} />}
         {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}

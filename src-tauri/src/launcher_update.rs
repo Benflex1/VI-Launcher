@@ -9,10 +9,12 @@
 //! Every URL shown to the user is rebuilt here from validated tag and asset
 //! names. A URL taken from the API response is never trusted or opened.
 
-use crate::{research, tools::Tools};
+use crate::tools::Tools;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::cmp::Ordering;
 use std::path::Path;
+use std::process::Stdio;
 
 /// The only repository the launcher ever queries.
 pub const OFFICIAL_REPO: &str = "Benflex1/VI-Launcher";
@@ -211,7 +213,7 @@ fn safe_segment(segment: &str) -> bool {
 /// Parses the release list, keeping only published releases whose tag is a
 /// valid version. Links are rebuilt from the tag and file names.
 pub fn parse_releases(body: &[u8]) -> Result<Vec<(Version, Release)>, String> {
-    let items = research::parse_list(body, OFFICIAL_REPO)?;
+    let items = parse_list(body, OFFICIAL_REPO)?;
     let mut releases = Vec::new();
     for item in items {
         let text = |key: &str| item.get(key).and_then(|v| v.as_str()).unwrap_or("");
@@ -447,7 +449,7 @@ pub fn apply_check(
 }
 
 pub fn fetch(tools: &Tools) -> Result<Vec<u8>, String> {
-    research::curl_for(
+    curl_for(
         tools,
         "Checking for launcher updates",
         &endpoint(),
@@ -464,8 +466,205 @@ pub fn is_official_link(url: &str) -> bool {
     })
 }
 
+/// Like `curl`, with the purpose named in the "curl is missing" message.
+fn curl_for(
+    tools: &Tools,
+    purpose: &str,
+    url: &str,
+    max_bytes: u64,
+    destination: Option<&Path>,
+) -> Result<Vec<u8>, String> {
+    let mut command = tools.command("curl", purpose)?;
+    command
+        .env_clear()
+        .env("PATH", tools.path_env())
+        .stdin(Stdio::null())
+        .args([
+            "--disable",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--connect-timeout",
+            "6",
+            "--max-time",
+            "35",
+            "--max-filesize",
+            &max_bytes.to_string(),
+            "--user-agent",
+            "VI-Launcher/0.1",
+            "--request",
+            "GET",
+        ]);
+    if let Some(path) = destination {
+        command.arg("--output").arg(path);
+    }
+    let output = command
+        .arg(url)
+        .output()
+        .map_err(|e| format!("HTTPS client unavailable: {e}"))?;
+    if !output.status.success() {
+        return Err(describe_failure(
+            output.status.code(),
+            &String::from_utf8_lossy(&output.stderr),
+            url,
+        ));
+    }
+    Ok(output.stdout)
+}
+
+/// Turns a failed `curl` run into one actionable sentence. The raw tool output
+/// (exit codes, "curl: (22) ...") is never shown to users; HTTP statuses from
+/// `--fail` are read from its message.
+fn describe_failure(code: Option<i32>, stderr: &str, url: &str) -> String {
+    let host = url
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split('/').next())
+        .unwrap_or("the server");
+    let status = stderr
+        .split("returned error:")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|token| token.parse::<u16>().ok());
+    match (status, code) {
+        (Some(404 | 410), _) => format!(
+            "{host} reports that this repository or release no longer exists or is private (HTTP {}). \
+             It may have been renamed, removed or made private by its owner. Existing imported \
+             runtimes are not affected; keep using them or check the project page.",
+            status.unwrap_or(404)
+        ),
+        (Some(403 | 429), _) => format!(
+            "{host} is limiting requests from this connection (HTTP {}). GitHub allows a small \
+             number of anonymous requests per hour. Wait up to an hour and try again.",
+            status.unwrap_or(403)
+        ),
+        (Some(401), _) => format!(
+            "{host} requires sign-in for this resource (HTTP 401). VI Launcher does not sign in; \
+             the project may have become private."
+        ),
+        (Some(code @ 500..=599), _) => {
+            format!("{host} is having a problem right now (HTTP {code}). Try again later.")
+        }
+        (Some(code), _) => format!("{host} refused the request (HTTP {code}). Try again later."),
+        (None, Some(6 | 7 | 28 | 35 | 52 | 55 | 56)) => format!(
+            "Cannot reach {host}. Check your internet connection, VPN or proxy and try again."
+        ),
+        (None, Some(60 | 58 | 77 | 83)) => format!(
+            "The secure connection to {host} could not be verified. Check the system date and \
+             certificate store."
+        ),
+        (None, Some(63)) => {
+            "The download was larger than the launcher allows and was stopped.".into()
+        }
+        (None, _) => format!("The request to {host} failed. Check your connection and try again."),
+    }
+}
+
+/// Reads a GitHub JSON list. A JSON object is GitHub's error format, so its
+/// message is translated instead of leaking a deserialization error.
+fn parse_list(body: &[u8], repo: &str) -> Result<Vec<Value>, String> {
+    match serde_json::from_slice::<Value>(body) {
+        Ok(Value::Array(items)) => Ok(items),
+        Ok(Value::Object(object)) => {
+            let message = object
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            Err(if message.contains("rate limit") {
+                "GitHub is limiting requests from this connection. Wait up to an hour and try again."
+                    .to_owned()
+            } else if message.contains("not found") {
+                format!(
+                    "The upstream project {repo} is not available. It may have been renamed, removed or made private."
+                )
+            } else {
+                "GitHub returned an unexpected answer. Try again later.".to_owned()
+            })
+        }
+        _ => Err("GitHub returned an unexpected answer. Try again later.".into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    const API: &str = "https://api.github.com/repos/o/r/releases";
+
+    #[test]
+    fn failures_are_translated_into_actionable_sentences() {
+        let cases = [
+            (
+                Some(22),
+                "curl: (22) The requested URL returned error: 404",
+                "no longer exists",
+            ),
+            (
+                Some(22),
+                "curl: (22) The requested URL returned error: 403",
+                "limiting requests",
+            ),
+            (
+                Some(22),
+                "curl: (22) The requested URL returned error: 429",
+                "limiting requests",
+            ),
+            (
+                Some(22),
+                "curl: (22) The requested URL returned error: 503",
+                "try again later",
+            ),
+            (
+                Some(6),
+                "curl: (6) Could not resolve host: api.github.com",
+                "Check your internet",
+            ),
+            (
+                Some(28),
+                "curl: (28) Operation timed out",
+                "Check your internet",
+            ),
+            (
+                Some(60),
+                "curl: (60) SSL certificate problem",
+                "could not be verified",
+            ),
+        ];
+        for (code, stderr, expected) in cases {
+            let message = describe_failure(code, stderr, API);
+            assert!(
+                message
+                    .to_ascii_lowercase()
+                    .contains(&expected.to_ascii_lowercase()),
+                "{stderr} -> {message}"
+            );
+            assert!(
+                !message.contains("curl"),
+                "raw tool output leaked: {message}"
+            );
+            assert!(message.contains("api.github.com"));
+        }
+        assert!(describe_failure(None, "", API).contains("failed"));
+    }
+
+    #[test]
+    fn github_error_objects_become_readable_messages() {
+        let limited =
+            br#"{"message":"API rate limit exceeded for 1.2.3.4.","documentation_url":"x"}"#;
+        assert!(parse_list(limited, "o/r").unwrap_err().contains("limiting"));
+        let missing = br#"{"message":"Not Found"}"#;
+        let error = parse_list(missing, "o/r").unwrap_err();
+        assert!(error.contains("o/r") && error.contains("not available"));
+        for body in [&b"<html>502</html>"[..], b"null", br#"{"message":"weird"}"#] {
+            let error = parse_list(body, "o/r").unwrap_err();
+            assert!(
+                !error.contains("invalid type") && !error.contains("serde"),
+                "{error}"
+            );
+        }
+        assert_eq!(parse_list(b"[]", "o/r").unwrap().len(), 0);
+    }
+
     use super::*;
 
     fn v(text: &str) -> Version {

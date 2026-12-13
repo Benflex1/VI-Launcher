@@ -18,7 +18,6 @@ use crate::adapters::{Adapter, Settings};
 use crate::contract::InstallationId;
 use crate::host_config::{HOST_CONFIG, HOST_VERSION, HostConfig};
 use crate::installations::{INSTALLATIONS, InstallationRecord, Installations};
-use crate::lifecycle::{ACTIVE_VERSIONS_VERSION, ActivePointers};
 use crate::paths::AppPaths;
 use crate::registry::{LegacyRegistryState, Origin, REGISTRY_VERSION, RegistryState};
 use crate::session::{SESSIONS_VERSION, SessionsDocument};
@@ -584,7 +583,7 @@ fn fold_registry(
 
     if let Some(pointers) = pointers {
         let root = |runtime: &str, version: &str| {
-            crate::managed::safe_version(version)
+            safe_version(version)
                 .ok()
                 .filter(|_| storage::id(runtime))
                 .map(|version| managed.join(runtime).join(version))
@@ -954,6 +953,77 @@ fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
             Err(error)
         }
     }
+}
+
+/// Current active-version pointer schema. Files without a version are schema 1.
+const ACTIVE_VERSIONS_VERSION: u32 = 2;
+
+/// Managed-version pointers written by dataset 2 (`active-versions.json`).
+/// Dataset 3 folds them into the registry and keeps the file unchanged as a
+/// backup; this type is only read by the migration.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct ActivePointers {
+    #[serde(default = "legacy_active_versions")]
+    pub version: u32,
+    pub active: BTreeMap<String, String>,
+    pub previous: BTreeMap<String, String>,
+    /// Unknown fields written by a newer launcher are preserved.
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+fn legacy_active_versions() -> u32 {
+    1
+}
+
+impl Default for ActivePointers {
+    fn default() -> Self {
+        Self {
+            version: ACTIVE_VERSIONS_VERSION,
+            active: BTreeMap::new(),
+            previous: BTreeMap::new(),
+            extra: BTreeMap::new(),
+        }
+    }
+}
+
+impl ActivePointers {
+    fn load(path: &Path) -> Result<Self, String> {
+        match crate::storage::json::<Self>(path) {
+            Ok(pointers) => {
+                if pointers.version > ACTIVE_VERSIONS_VERSION {
+                    return Err(format!(
+                        "{} uses active-version schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+                        path.display(),
+                        pointers.version,
+                        ACTIVE_VERSIONS_VERSION
+                    ));
+                }
+                Ok(pointers)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!(
+                "Cannot read {}: {error}. The file was not changed.",
+                path.display()
+            )),
+        }
+    }
+}
+
+/// A managed version folder name as dataset 2 wrote it.
+fn safe_version(version: &str) -> Result<String, String> {
+    let trimmed = version.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('.')
+        || trimmed.contains("..")
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+    {
+        return Err("Invalid version string".into());
+    }
+    Ok(trimmed.to_owned())
 }
 
 #[cfg(test)]
@@ -1764,10 +1834,7 @@ mod tests {
         assert_eq!(REGISTRY_VERSION, crate::registry::REGISTRY_VERSION);
         assert_eq!(SESSIONS_VERSION, crate::session::SESSIONS_VERSION);
         assert_eq!(HOST_VERSION, crate::host_config::HOST_VERSION);
-        assert_eq!(
-            ACTIVE_VERSIONS_VERSION,
-            crate::lifecycle::ACTIVE_VERSIONS_VERSION
-        );
+        assert_eq!(ACTIVE_VERSIONS_VERSION, ACTIVE_VERSIONS_VERSION);
         assert_eq!(DATA_VERSION, 4);
         assert_eq!(
             crate::mods::profiles::MOD_PROFILES_VERSION,
