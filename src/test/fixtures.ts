@@ -190,6 +190,7 @@ export function makeProfile(overrides: Partial<Profile> = {}): Profile {
     id: 'cnf',
     runtime: [runtime.name],
     isolated: false,
+    modded: false,
     available: true,
     inventory: { files: 3, bytes: 1024 },
     newestSave: 1_700_000_000,

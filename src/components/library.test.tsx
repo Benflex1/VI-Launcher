@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
@@ -176,6 +176,28 @@ describe('Destructive save confirmations', () => {
     expect(restore).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
     await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf', '100-fixture'))
+  })
+})
+
+describe('Modded saves', () => {
+  it('restores a modded backup into its mod profile and never copies modded saves', async () => {
+    const modded = makeProfile({ id: 'cnf-v124-modded-default', runtime: ['CNF with mods · Default'], modded: true })
+    const candidate = makeProfile({ id: 'cnf-candidate', isolated: true })
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), candidate, modded], [
+      makeBackup({ id: '7-modded', profile: 'cnf-v124-modded-default' }),
+    ]])
+    const restore = vi.spyOn(api, 'restore').mockResolvedValue(makeBackup())
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    expect(await screen.findByText('Mods')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
+    await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf-v124-modded-default', '7-modded'))
+
+    // Adding the latest saves to a candidate offers vanilla profiles only.
+    vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0 })
+    await userEvent.click(screen.getByRole('button', { name: /Add latest saves/ }))
+    const source = await screen.findByRole('combobox', { name: 'Source profile', hidden: true })
+    expect(within(source).getAllByRole('option', { hidden: true }).map(option => option.getAttribute('value'))).toEqual(['cnf'])
   })
 })
 

@@ -191,7 +191,8 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
   }, [action])
   const close = () => { dialog.current?.close(); setAction(null); setPlan(null) }
   const migrationTarget = action?.kind === 'migrate' ? action.target : null
-  const sources = profiles.filter(profile => profile.available && profile.id !== migrationTarget)
+  // Saves are only copied between vanilla profiles; modded saves stay apart.
+  const sources = profiles.filter(profile => profile.available && !profile.modded && profile.id !== migrationTarget)
   // Plans are read-only previews, so a changed source simply recomputes them.
   useEffect(() => {
     setPlan(null)
@@ -201,7 +202,7 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
     return () => { canceled = true }
   }, [migrationTarget, source])
   const startMigration = (target: string) => {
-    const latest = profiles.filter(profile => profile.available && profile.id !== target)
+    const latest = profiles.filter(profile => profile.available && !profile.modded && profile.id !== target)
       .sort((a, b) => (b.newestSave ?? 0) - (a.newestSave ?? 0))[0]
     setSource(latest?.id ?? '')
     setAction({ kind: 'migrate', target })
@@ -224,7 +225,7 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
     <section className="panel padded">
       <div className="section-title"><h2>Save profiles</h2></div>
       {profiles.map(profile => <div className="flat-row" key={profile.id}>
-        <div><strong>{profile.id}{profile.isolated && <span className="subtag">Isolated</span>}</strong>
+        <div><strong>{profile.id}{profile.isolated && <span className="subtag">Isolated</span>}{profile.modded && <span className="subtag">Mods</span>}</strong>
           <p>{profile.runtime.join(' · ')}</p>
           <p>{profile.inventory ? `${profile.inventory.files} ${profile.inventory.files === 1 ? 'file' : 'files'} · ${formatBytes(profile.inventory.bytes)}` : profile.available ? 'Inventory unavailable' : 'Profile has not been initialized'}</p>
         </div>

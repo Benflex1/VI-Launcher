@@ -274,7 +274,8 @@ The launcher owns the modded state below
 slot (`NN-<kind>`, stable across sessions). The reviewed modded wrapper binds
 each directory at its slot inside the sandbox. The vanilla locations are never
 mounted into a modded session. Modded saves are backed up under the profile
-`<contract profile>-<mod profile>`.
+`<contract profile>-<mod profile>`, which the Saves page lists and restores
+like any other profile (v0.9).
 - `validate` enforces: adapter ID, family and release match; formats only `dll`/`asi`; consent required; a review
   record; a pinned, runtime-relative modded wrapper different from the vanilla
   wrapper; modded save/cache paths that are safe, overlap no vanilla state

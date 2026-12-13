@@ -29,7 +29,6 @@ shipped in `v0.5.0-alpha.3` and are included in this release.
   runtime needs its own reviewed contract and real-runtime acceptance.
   Accepted limitations of modded sessions, planned for v0.9:
   - no live telemetry in the launcher (#10);
-  - modded save backups cannot be restored from the Saves page (#11);
   - an executable acceptance cannot be withdrawn, which can block a
     relocation (#12);
   - the first modded session compiles its own pipeline caches (#13).

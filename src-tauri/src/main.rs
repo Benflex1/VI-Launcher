@@ -165,9 +165,20 @@ struct Profile {
     id: String,
     runtime: Vec<String>,
     isolated: bool,
+    /// The saves of a mod profile, kept apart from vanilla saves.
+    modded: bool,
     available: bool,
     inventory: Option<storage::Inventory>,
     newest_save: Option<u64>,
+}
+
+/// One mod profile's saves (see [`Engine::modded_saves`]).
+struct ModdedSaves<'a> {
+    /// The save profile its backups use.
+    id: String,
+    path: PathBuf,
+    runtime: &'a Runtime,
+    mod_profile: String,
 }
 
 pub(crate) struct Engine {
@@ -790,6 +801,68 @@ impl Engine {
         storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).map_err(err)
     }
 
+    /// The folder a backup or restore of save profile `id` works on: a
+    /// vanilla save profile, or the modded saves of one mod profile.
+    fn save_dir(&self, id: &str) -> Result<PathBuf> {
+        self.profile(id).or_else(|error| {
+            self.modded_saves()
+                .into_iter()
+                .find(|saves| saves.id == id)
+                .map(|saves| saves.path)
+                .ok_or(error)
+        })
+    }
+
+    /// The modded save folders that exist for active installations with
+    /// verified mod support. Each is the save profile its backups use,
+    /// `<contract profile>-<mod profile>`
+    /// (see `ModdedState::backup_profile`).
+    fn modded_saves(&self) -> Vec<ModdedSaves<'_>> {
+        let mut found = vec![];
+        for runtime in &self.adapters {
+            let support = self.mod_support(runtime);
+            let Some(contract) = support.contract() else {
+                continue;
+            };
+            let state = &contract.modded.state;
+            let base = self
+                .data
+                .join(mods::deploy::MOD_STATE)
+                .join(runtime.installation_id().as_str());
+            let Ok(entries) = fs::read_dir(&base) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Some(mod_profile) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let Ok(id) = state.backup_profile(&mod_profile) else {
+                    continue;
+                };
+                let saves = state
+                    .bindings(&entry.path())
+                    .into_iter()
+                    .find(|binding| binding.slot.kind == mod_contract::StateKind::Saves);
+                let Some(relative) = saves
+                    .as_ref()
+                    .and_then(|binding| binding.source.strip_prefix(&base).ok())
+                else {
+                    continue;
+                };
+                // Real directories only: a link never redirects a restore.
+                if let Ok(path) = storage::checked_dir(&base, relative) {
+                    found.push(ModdedSaves {
+                        id,
+                        path,
+                        runtime,
+                        mod_profile,
+                    });
+                }
+            }
+        }
+        found
+    }
+
     /// Every backup, with the installation it belongs to. Several
     /// installations can share one save profile name.
     fn backup_views(&self) -> Vec<BackupView> {
@@ -825,7 +898,17 @@ impl Engine {
     /// history, oldest first. Backups without an owner get no mapping, so the
     /// recorded folder must match the selected profile exactly.
     fn restore_moves(&self, id: &str, backup: &str) -> Result<Vec<(PathBuf, PathBuf)>> {
-        let target = self.profile_owner(id)?.installation.as_ref();
+        let modded = self.modded_saves();
+        let target = match self.profile_owner(id) {
+            Ok(owner) => owner.installation.as_ref(),
+            Err(error) => modded
+                .iter()
+                .find(|saves| saves.id == id)
+                .ok_or(error)?
+                .runtime
+                .installation
+                .as_ref(),
+        };
         let Some(backup) = storage::backups(&self.data)
             .into_iter()
             .find(|item| item.id == backup)
@@ -2307,7 +2390,7 @@ struct BackupView {
 fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView>)> {
     let state = engine(&app)?;
     let mut seen = BTreeSet::new();
-    let profiles = state
+    let mut profiles = state
         .adapters
         .iter()
         .filter(|a| seen.insert(a.profile.as_str()))
@@ -2322,6 +2405,7 @@ fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView>)> {
                     .map(|build| build.name.clone())
                     .collect(),
                 isolated: a.profile == "victory-hwrt" || a.opt_in || state.mock,
+                modded: false,
                 available: path.is_some(),
                 newest_save: path
                     .as_deref()
@@ -2329,7 +2413,29 @@ fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView>)> {
                 inventory: path.and_then(|path| storage::inventory(&path).ok()),
             }
         })
-        .collect();
+        .collect::<Vec<_>>();
+    let mod_profiles = mods::service::ModService::new(&state.data).profiles().ok();
+    for saves in state.modded_saves() {
+        let name = mod_profiles
+            .as_ref()
+            .and_then(|document| {
+                document
+                    .installations
+                    .get(saves.runtime.installation_id().as_str())?
+                    .profiles
+                    .get(&saves.mod_profile)
+            })
+            .map_or(saves.mod_profile.as_str(), |profile| profile.name.as_str());
+        profiles.push(Profile {
+            runtime: vec![format!("{} with mods · {name}", saves.runtime.name)],
+            isolated: false,
+            modded: true,
+            available: true,
+            newest_save: migration::newest_save(&saves.path, &saves.runtime.save_layout),
+            inventory: storage::inventory(&saves.path).ok(),
+            id: saves.id,
+        });
+    }
     Ok((profiles, state.backup_views()))
 }
 
@@ -2343,7 +2449,7 @@ fn save_operation<T: Send + 'static>(
         return Err("Stop the active session before changing saves".into());
     }
     let locks = state.exclusive()?;
-    let source = state.profile(&profile)?;
+    let source = state.save_dir(&profile)?;
     let data = state.data.clone();
     Ok(move || {
         let _locks = locks;
@@ -4190,15 +4296,28 @@ mod tests {
             Some(inst),
             "the modded backup names its installation"
         );
-        // It restores neither as a profile of its own nor into the vanilla
-        // saves of its installation; the ownership check runs first.
+        // It restores into the saves of its own mod profile, which are
+        // backed up first (#11), and never into the vanilla saves.
         let modded_id = &modded_backup.backup.id;
-        assert!(
-            state
-                .restore_moves("imported-modded-default", modded_id)
-                .unwrap_err()
-                .contains("Unknown save profile")
-        );
+        let modded_saves = state.save_dir("imported-modded-default").unwrap();
+        assert!(modded_saves.starts_with(data.join("mod-state").join(inst).join("default")));
+        fs::write(modded_saves.join("later.sav"), b"later").unwrap();
+        let moves = state
+            .restore_moves("imported-modded-default", modded_id)
+            .unwrap();
+        storage::restore_relocated(
+            &state.data,
+            &modded_saves,
+            "imported-modded-default",
+            modded_id,
+            &moves,
+        )
+        .unwrap();
+        assert!(!modded_saves.join("later.sav").exists());
+        assert!(storage::backups(&state.data).iter().any(|backup| {
+            backup.profile == "imported-modded-default" && backup.reason == "Before restore"
+        }));
+        // The vanilla profile cannot take it.
         let moves = state.restore_moves(&runtime.profile, modded_id).unwrap();
         let vanilla = state.profile(&runtime.profile).unwrap();
         let refused =
@@ -4221,6 +4340,8 @@ mod tests {
                 .unwrap_err()
                 .contains("another installation")
         );
+        // Only the selected installation's modded saves are offered.
+        assert!(state.save_dir("imported-modded-default").is_err());
         state
             .select_installation(&runtime.id, &runtime.root)
             .unwrap();
