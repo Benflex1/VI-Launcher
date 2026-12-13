@@ -1,6 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Baseline: v0.5.0-alpha.5 (security maintenance, published 12 December 2026; alpha.4 was 12 December 2026; alpha.3 was 12 December 2026; alpha.2 was 10 December 2026; alpha.1 was 9 December 2026). Roadmap updated 13 December 2026.
+Baseline: v0.8.0 (mod management, published 13 December 2026 as a regular release; v0.7.0 runtime lifecycle was published the same day; the v0.5.0 alphas were published 9–12 December 2026 as pre-releases). There is no v0.6 release: the planned public beta was skipped and its outstanding requirements are part of the 1.0 acceptance. Roadmap updated 13 December 2026.
 
 ## Product goal
 
@@ -44,29 +44,13 @@ table). External tester evidence is still pending for A02–A04.
 | A07 | P1 | CI and release security | Add scheduled Rust and npm dependency scans, review action permissions, and authenticate release artifacts with provenance attestations or signatures. | **Complete (2026-12-10).** Scheduled and PR dependency audits, SHA-pinned least-privilege actions, release guard, source-artifact rejection, provenance attestations, pre-release metadata workflow and verification docs. The tagged `v0.5.0-alpha.2` run produced attested artifacts and its final job re-verified `SHA256SUMS` and `gh attestation verify`. Independent re-verification on 2026-12-10: the published `SHA256SUMS` matched all three downloaded files and `gh attestation verify --repo Benflex1/VI-Launcher` passed for each, with the source tarball's certificate naming `refs/tags/v0.5.0-alpha.2` at commit `581037e`. |
 | A08 | P1 | Maintainability | Split large command/session modules incrementally where it enables isolated tests. Separate historical internal implementation logs from public docs without breaking links. | Partial: developer research and build workflows are isolated behind development mode. No module split. |
 
-Gate to 0.6 beta: A01–A05 complete; core frontend regression and security checks in place; beta acceptance in the next section passed. No feature additions unrelated to these outcomes.
-
-## 0.6 — Public beta (import-first)
-
-Goal: independent users can complete the supported core workflow reliably. Do not make managed downloads a beta dependency; managed runtime installation belongs to 0.7 (C02) and stays labelled unavailable until verified. A simple optional launcher update notification is sufficient for beta.
-
-| ID | Priority | Deliverable | Acceptance criteria | Status (2026-12-12) |
-| --- | --- | --- | --- | --- |
-| B01 | P0 | First-run and preflight | Clean HOME/XDG install works from AppImage and Arch package; folder selection, permissions, missing dependencies and unsupported configurations give actionable feedback. No extra terminal configuration for supported already-installed runtimes. | Implemented and packaged acceptance passed on the published `v0.5.0-alpha.3`: clean-HOME/XDG AppImage first run, missing-folder validation and creation, import of an external runtime under a path with spaces, onboarding completion and reopen; Arch package installed and started from a clean HOME in an isolated container. Independent evidence is still required. See [docs/v0.6.0-beta-hardening.md](docs/v0.6.0-beta-hardening.md). |
-| B02 | P0 | Real session acceptance | Test Play, normal Stop, startup cancellation, crash, launcher restart, remaining descendants, contention, watchdog dry-run and recovery using isolated test state. The launcher never stops unrelated processes or silently bypasses requested isolation. | Owner acceptance passed: real Play reached `Running`, Stop ended `Stopped`, no runtime descendants remained, coordination locks were released, and an unrelated sentinel survived. Synthetic crash/descendant/watchdog coverage and all 7 applicable live-host tests also passed. **Real runtime crash, launcher-crash recovery, remaining-descendant and watchdog auto-stop acceptance remain beta requirements.** |
-| B03 | P0 | Real save safety | Verify backup, restore, migration, tamper rejection, interrupted operations and disk-full behavior on disposable real profiles. Original saves remain recoverable. | Owner acceptance passed on a disposable profile: manual backup, changed save, restore to baseline, all backups verified, and a corrupted backup refused with the live save preserved. Synthetic coverage plus a real `ENOSPC` tmpfs test passed; real profiles migrated additively on copies with unchanged live fingerprints. **Real interrupted restore and real-game disk-full acceptance remain beta requirements.** |
-| B04 | P0 | External compatibility matrix | At least five independent testers, three distro families (Arch, Ubuntu-family, Fedora), AMD and NVIDIA, both Wayland and X11, KDE and GNOME represented across successful reports. Unsupported configurations documented. Intel exploratory; not a beta blocker unless advertised as supported. | Not started. Needs independent testers; no external evidence exists. |
-| B05 | P0 | Beta release readiness | No open critical security, data loss or core workflow blockers. Previous-alpha upgrade test passes. Publish current installation guide, compatibility matrix, known issues and beta pre-release artifacts. | **alpha.3 published as a pre-release (2026-12-12).** The tagged workflow built and attested AppImage/Arch/source; owner Play/Stop and disposable-save acceptance passed; alpha.2 data upgraded on a disposable copy. Real-runtime crash/descendant/watchdog B02 items, B03 interruption/disk-full, independent B04 and beta readiness remain open. Open blockers are listed in [docs/v0.6.0-beta-hardening.md](docs/v0.6.0-beta-hardening.md). |
-| B06 | P1 | Update notification | Opt-in or clearly disclosed version check against official release metadata; channel-aware comparison, useful changelog and no automatic execution. No usage telemetry. | Implemented on `v0.6.x-beta-hardening` with Rust and frontend tests: official-repository release metadata only, SemVer and pre-release comparison, stable and pre-release channels, opt-in daily check plus manual check, installed/available versions, release notes, official links, dismiss and remind-later, graceful offline/rate-limit/API failures, cached-result channel re-check, no telemetry and no download or execution. A live read of the real release list was verified once. Acceptance against a published beta newer than the installed build is pending because none exists yet. |
-| B07 | P1 | Support experience | Improve messages using tester reports; diagnostic export remains explicit, previewable and redacted. Document common failure and recovery paths. | Implemented on `v0.6.x-beta-hardening`: reports carry safe host context, token-aware UID redaction, sensitive compound keys, a modal preview with copy and an explicit save path; session warnings, watchdog stops, save restore failures, import-journal recovery and report locations are documented. GUI click-through of the packaged preview was blocked by a desktop accessibility-provider timeout; Rust redaction/report tests and the frontend suite pass. Tester-report-driven refinement remains open. |
-
-Beta gate: independent testers complete install -> import -> configure -> Play -> Stop -> relaunch using supported layouts. Test evidence is linked, not inferred from downloads. At least one real authorized runtime is validated; installation remains import-first until the next milestone.
+Gate (historical): A01–A05 complete; core frontend regression and security checks in place. The planned 0.6 public beta that followed was skipped; its outstanding requirements are carried into the 1.0 release candidate (see [Carried from the former 0.6 beta](#carried-from-the-former-06-beta)).
 
 ## 0.7 — Runtime lifecycle
 
 Goal: users can safely maintain supported runtime versions without sacrificing working installations. Managed installation is enabled only for lawful, authorized, reviewed upstream artifacts; if no appropriate upstream contract exists, preserve import-first mode and document the limitation rather than weakening checks.
 
-Status (2026-12-12): v0.7 is prepared as an **import-first** release. Managed installation stays disabled (`LifecyclePolicy::CURRENT.managed_install = false`) because no evaluated distribution meets the licensing and launch-contract requirements; those requirements are not weakened to enable it. Evidence below comes from owner acceptance of the CI-built, attested `0.7.0-dev.1` candidates on isolated data, recorded in [docs/v0.7.0-dev.1-owner-acceptance.md](docs/v0.7.0-dev.1-owner-acceptance.md); design in [docs/RUNTIME-LIFECYCLE-DESIGN.md](docs/RUNTIME-LIFECYCLE-DESIGN.md) and [docs/RUNTIME-MOD-CONTRACT.md](docs/RUNTIME-MOD-CONTRACT.md). Final internal candidate: `0.7.0-dev.3`. It adds the launch-root contract, with each bundled declaration checked against its pinned wrapper bytes ([docs/LAUNCH-ROOT-REVIEW.md](docs/LAUNCH-ROOT-REVIEW.md)), and repeatable Forget/Relocate after that acceptance. It is synced with the published `v0.5.0-alpha.5`. Its owner re-check is pending.
+Status (2026-12-13): **released as `v0.7.0`** on 13 December 2026, a regular release tagged on `release/0.7` on top of `33aeea2` (this milestone plus PR #9); see [release notes](docs/RELEASE-NOTES-v0.7.0.md). v0.7 is an **import-first** release. Managed installation stays disabled (`LifecyclePolicy::CURRENT.managed_install = false`) because no evaluated distribution meets the licensing and launch-contract requirements; those requirements are not weakened to enable it. Evidence below comes from owner acceptance of the CI-built, attested `0.7.0-dev.1` candidates on isolated data, recorded in [docs/v0.7.0-dev.1-owner-acceptance.md](docs/v0.7.0-dev.1-owner-acceptance.md); design in [docs/RUNTIME-LIFECYCLE-DESIGN.md](docs/RUNTIME-LIFECYCLE-DESIGN.md) and [docs/RUNTIME-MOD-CONTRACT.md](docs/RUNTIME-MOD-CONTRACT.md). Final internal candidate: `0.7.0-dev.3`. It adds the launch-root contract, with each bundled declaration checked against its pinned wrapper bytes ([docs/LAUNCH-ROOT-REVIEW.md](docs/LAUNCH-ROOT-REVIEW.md)), and repeatable Forget/Relocate after that acceptance. It is synced with the published `v0.5.0-alpha.5`, and its owner re-check passed, including a restore check. **Carried forward:** C02 managed installation stays open and disabled until an authorized upstream install contract is proven end to end (gate below); see [0.9](#09--polish-and-distribution). Independent evidence for C05 is collected with E02.
 
 | ID | Priority | Deliverable | Acceptance criteria | Status and evidence |
 | --- | --- | --- | --- | --- |
@@ -82,8 +66,10 @@ Gate: at least one authorized install contract proven end to end before managed 
 
 Goal: provide a safe, accessible integrated mod manager for supported runtime layouts. Build on the runtime contracts, version management and data migration work from earlier milestones. Support local, lawfully obtained mods first; do not bundle proprietary assets or promise compatibility with unverified mod formats.
 
-Status (2026-12-13): the v0.8 development milestone is complete on `master`
-at the internal version `0.8.0-dev.6`. It has not been released or tagged.
+Status (2026-12-13): **released as `v0.8.0`** on 13 December 2026, a regular
+release tagged on `master`; see
+[release notes](docs/RELEASE-NOTES-v0.8.0.md). The released tree is the
+`0.8.0-dev.6` milestone with documentation and version changes only.
 Design and evidence are in
 [docs/MOD-MANAGEMENT-DESIGN.md](docs/MOD-MANAGEMENT-DESIGN.md) and
 [docs/RUNTIME-MOD-CONTRACT.md](docs/RUNTIME-MOD-CONTRACT.md).
@@ -132,6 +118,11 @@ Gate: all M01–M07 complete before v1.0. At least one real supported mod-loadin
 
 Goal: a non-technical user can maintain the launcher and understand its state.
 
+Open issues: #10–#13 (accepted limitations of modded sessions from 0.8).
+Carried from 0.7: C02 managed installation, enabled only once an authorized
+upstream install contract passes the 0.7 gate; until then the launcher stays
+import-first.
+
 | ID | Priority | Deliverable | Acceptance criteria |
 | --- | --- | --- | --- |
 | D01 | P0 | Hardware-aware recommendations | Validate real GPU detection, VRAM/RAM thresholds and capability-specific presets on the supported matrix; unknown facts are labelled unknown, not invented. Unsupported metrics shown as unavailable. |
@@ -155,7 +146,24 @@ Goal: freeze feature scope and validate the release, not invent new requirements
 | E04 | P0 | Documentation and support | Publish installation, compatibility, runtime import, mod management, troubleshooting, backup/recovery, privacy, security reporting and contributor guides. Distinguish launcher support from upstream runtime support. |
 | E05 | P1 | Release regression | Test exact release artifacts, not just development builds. Complete a proposed two-week RC observation window without unresolved P0 issues; restart affected acceptance tests after material fixes. |
 
-Gate to 1.0: all P0 gates complete, including the mod-management gate (M01–M07), no open critical security/data-loss/core-workflow defects, supported configurations documented and validated, rollback and recovery demonstrated, release notes and artifacts ready. Record a go/no-go decision with evidence and explicitly accepted limitations.
+### Carried from the former 0.6 beta
+
+The separate 0.6 public beta was skipped. Its implemented work shipped in the
+`v0.5.0` alphas, `v0.7.0` and `v0.8.0`; the requirements below are still open
+and must be met as part of E01–E03 before 1.0. Evidence so far is in
+[docs/v0.6.0-beta-hardening.md](docs/v0.6.0-beta-hardening.md).
+
+| ID | Carried into | Outstanding requirement |
+| --- | --- | --- |
+| B01 | E01, E02 | Independent clean-HOME/XDG first-run evidence for the AppImage and Arch package. |
+| B02 | E01 | Real-runtime crash, launcher-crash recovery, remaining-descendant and watchdog auto-stop acceptance on isolated state. The launcher never stops unrelated processes or silently bypasses requested isolation. |
+| B03 | E01 | Real interrupted restore and real-game disk-full acceptance on disposable profiles; original saves remain recoverable. |
+| B04 | E02 | External compatibility matrix: at least five independent testers, three distro families (Arch, Ubuntu-family, Fedora), AMD and NVIDIA, Wayland and X11, KDE and GNOME. Unsupported configurations documented. |
+| B05 | E01, E03 | No open critical security, data-loss or core-workflow blockers; previous-release upgrade test on the exact release artifacts. |
+| B06 | E01 | Update notification acceptance against a published release newer than the installed build. |
+| B07 | E02 | Message and support refinement from tester reports. |
+
+Gate to 1.0: all P0 gates complete, including the carried 0.6 requirements above and the mod-management gate (M01–M07), no open critical security/data-loss/core-workflow defects, supported configurations documented and validated, rollback and recovery demonstrated, release notes and artifacts ready. Record a go/no-go decision with evidence and explicitly accepted limitations.
 
 ## 1.0 — Stable Linux release
 
@@ -181,9 +189,10 @@ Windows support, Flatpak distribution, localization, Steam Deck-specific polish,
 2. A02/A03 audit portability and reproduce a clean supported import; fix findings before expanding support. (Implementation and automated tests are in place; real-installation evidence is still required.)
 3. A04 migration contract and tests before further persistent-schema changes. (Implemented; external upgrade evidence pending.)
 4. A06/A07 regression coverage and release trust; A08 incremental cleanup only as needed. (A06/A07 implemented; hosted CI and approval evidence pending.)
-5. B01–B05 validate beta workflows and collect independent evidence; B06/B07 improve feedback-driven usability.
-6. C01–C05 establish runtime lifecycle contracts and safe version management. (v0.7 prepared import-first; C02 blocked on an authorized upstream contract.)
-7. M01–M07 implement and validate core mod management before final polish and release-candidate testing.
+5. The former 0.6 beta requirements (B01–B07) are collected with E01–E03; there is no separate beta release.
+6. C01–C05 establish runtime lifecycle contracts and safe version management. (Released in v0.7.0 import-first; C02 carried forward, blocked on an authorized upstream contract.)
+7. M01–M07 implement and validate core mod management. (Released in v0.8.0; independent M07 evidence collected with E01/E02.)
+8. 0.9 polish and distribution, starting with issues #10–#13.
 
 ## Sources and assumptions
 

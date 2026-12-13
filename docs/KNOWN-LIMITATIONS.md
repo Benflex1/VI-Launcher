@@ -1,21 +1,25 @@
-# Known limitations — v0.5.0-alpha.5
+# Known limitations — v0.8.0
 
-This is an alpha. The list below is what the build deliberately does not do, and
-which known risks remain. It is the list referenced by the
-[testing guide](TESTING-GUIDE.md). Items marked **beta** are planned to be
-closed before the 0.6 beta gate; managed runtime installation is **not** a
-beta item, it belongs to the 0.7 runtime-lifecycle milestone (C02).
+The list below is what the build deliberately does not do, and which known
+risks remain. It is the list referenced by the
+[testing guide](TESTING-GUIDE.md). Items marked **beta** are compatibility and
+reliability requirements carried into the v1.0 acceptance (E01–E03); there is
+no separate 0.6 beta release.
 
-The `v0.6.x-beta-hardening` branch resolves several entries below; they are
-listed under [Resolved on the beta-hardening branch](#resolved-on-the-beta-hardening-branch)
-and remain open here until a beta release ships them.
+The entries listed under
+[Resolved on the beta-hardening branch](#resolved-on-the-beta-hardening-branch)
+shipped in `v0.5.0-alpha.3` and are included in this release.
 
 ## Product scope
 
-- **Import-first.** The launcher does not download, install or update runtimes
-  for you. No bundled runtime declares a verified native install contract, so
-  upstream release entries are shown for reference and marked *Import-only*.
-  (0.7: managed installs for verified layouts; not a beta requirement)
+- **Import-first. Managed runtime installation remains unavailable.** The
+  launcher does not download, install or update runtimes for you. No evaluated
+  upstream distribution has an authorized install contract (see
+  [RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md) §6), so
+  `LifecyclePolicy::CURRENT.managed_install` stays off, upstream release
+  entries are shown for reference and marked *Import-only*, and the backend
+  refuses every managed download, activation and rollback. Managed
+  installation is carried forward to a later milestone.
 - **Mods: one verified runtime.** The Mods page keeps a mod library,
   profiles, conflicts, load order and code consent per installation. Modded
   Play is available only on CNF v1.2.4-amd, through the verified contract
@@ -32,8 +36,8 @@ and remain open here until a beta release ships them.
 - A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows
   program is refused at import.
 - No shader compilation UI.
-- No launcher self-update and no remote catalogue. The beta-hardening branch adds update *notifications* only: the launcher never downloads, installs or runs an update.
-- Linux x86_64 only. Windows, macOS and ARM are out of scope for 0.5.x.
+- No launcher self-update and no remote catalogue. The launcher shows update *notifications* only: it never downloads, installs or runs an update.
+- Linux x86_64 only. Windows, macOS and ARM are out of scope.
 - Runtime and game stability is outside the launcher's control. A launcher
   crash report does not imply the runtime is supported.
 - Save migration is additive only: it adds a newer committed save beside the
@@ -48,8 +52,8 @@ and remain open here until a beta release ships them.
   `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow, and
   the published `v0.5.0-alpha.4` artifacts are the exact bytes attested by the
   release-candidate workflow run for the tagged commit. The published
-  `v0.5.0-alpha.5` artifacts are likewise the exact attested bytes of their
-  release-candidate run.
+  `v0.5.0-alpha.5`, `v0.7.0` and `v0.8.0` artifacts are likewise the exact
+  attested bytes of their release workflow runs.
 - There is no repository signing key. `gh attestation verify` is the documented
   verification path.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
@@ -137,14 +141,11 @@ and remain open here until a beta release ships them.
 - GPU enumeration, cgroup, ntsync, Bubblewrap, systemd and Proton detection are
   read-only probes. A missing optional tool is reported as unavailable and does
   not block Standard execution.
-- Proton detection searches `steamapps/compatibilitytools.d` and
-  `steamapps/common` below `~/.steam/steam`, `~/.local/share/Steam` and
-  `/usr/share/steam`. It misses `<steam>/compatibilitytools.d`, where Steam
-  and ProtonUp-Qt install custom builds such as GE-Proton, and
-  `/usr/share/steam/compatibilitytools.d`, where distributions install
-  packages such as `proton-cachyos`. A runtime that requires Proton is then
-  refused with "No Proton installation found". Set `"proton"` in `host.json`
-  to the tool's folder until discovery is fixed.
+- Proton detection searches `compatibilitytools.d`,
+  `steamapps/compatibilitytools.d` and `steamapps/common` below
+  `~/.steam/steam`, `~/.local/share/Steam` and `/usr/share/steam`. A Proton
+  build installed elsewhere is not found; set `"proton"` in `host.json` to its
+  folder.
 - The capture-session path exists in the backend but no bundled descriptor
   declares `captureDriver`/`captureOutput`, so capture sessions are currently
   unavailable for shipped runtimes.
@@ -159,14 +160,12 @@ and remain open here until a beta release ships them.
 
 ## Data migration
 
-- Supported upgrade path: `v0.5.0-alpha.1`, `v0.5.0-alpha.2`, `v0.5.0-alpha.3`
-  or `v0.5.0-alpha.4` data → `v0.5.0-alpha.5`. alpha.4 and alpha.5 keep the
-  alpha.3 dataset unchanged. The
-  migration takes a byte-for-byte backup, writes a journal, rewrites known
-  documents, and writes the dataset marker last.
-- **0.7 development (`feat/runtime-lifecycle`):** alpha.4 data (dataset 2) is
-  upgraded to dataset 3 (installation records); see
-  [DATA-MIGRATION.md](DATA-MIGRATION.md#dataset-3-installation-records).
+- Supported upgrade path: `v0.5.0-alpha.1` to `v0.5.0-alpha.5` data and
+  `v0.7.0` data → `v0.8.0`. Dataset 2 is upgraded to dataset 3 (installation
+  records) and dataset 3 to dataset 4 (`mod-profiles.json`); see
+  [DATA-MIGRATION.md](DATA-MIGRATION.md). The migration takes a byte-for-byte
+  backup, writes a journal, rewrites known documents, and writes the dataset
+  marker last.
 - Supported downgrade path: none automatic. Restore the pre-migration backup;
   older builds refuse newer data without changing it.
 - Malformed and newer-schema documents stop startup, name the file and are left
