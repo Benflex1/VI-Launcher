@@ -109,6 +109,20 @@ mod interfaces are in [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
 **Descriptor validation.** `descriptor_check.rs` backs
 `--validate-descriptor`; see [RUNTIME-DESCRIPTORS.md](RUNTIME-DESCRIPTORS.md).
 
+## Runtime installs
+
+`runtime_install.rs` holds a compiled-in catalogue of five upstream projects,
+each with its release-asset rule and launch style. An install reads the newest
+release from the GitHub API through `curl` (HTTPS only, redirects included),
+takes the asset's name, size and SHA-256 digest from the response, and builds
+the download link from the validated repository, tag and file name. The file
+is downloaded into `<data>/runtimes/.staging`, must match the digest, and is
+unpacked with `archive::extract` under `Policy::RUNTIME`. `place` swaps it in
+as `app/` and writes `vi-launch.sh`, `vi-runtime.json` and `vi-install.json`;
+`state/` is untouched. `Engine::install_runtime` then imports the folder under
+the operation lease like a user import. One install runs at a time; the
+download does not hold the engine lock.
+
 ## Source layout
 
 `main.rs` holds the shared types, startup and command registration;

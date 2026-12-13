@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { OnboardingView } from './onboarding'
 import { makeSetup, runtime } from '@/test/fixtures'
@@ -8,6 +8,8 @@ import { makeSetup, runtime } from '@/test/fixtures'
 const run = async (action: () => Promise<void>) => { await action() }
 
 describe('First-time setup', () => {
+  beforeEach(() => { vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([]) })
+
   it('finds the game and its runtime from one folder and continues to Play', async () => {
     let setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })
     const firstRun = vi.spyOn(api, 'firstRun').mockResolvedValue({

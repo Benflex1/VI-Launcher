@@ -1,11 +1,14 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api'
+import { api, type CatalogRuntime } from '@/lib/api'
+import { pickPath } from '@/lib/picker'
 import { RuntimesPage, SavesPage, UpdatesPage } from './library'
 import { alternateRuntime, makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
 
 const run = async (action: () => Promise<void>) => { await action() }
+
+vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
 
 function runtimesPage(overrides: {
   setup?: ReturnType<typeof makeSetup>
@@ -13,18 +16,21 @@ function runtimesPage(overrides: {
   importRuntime?: (folder: string, descriptor?: string) => void
   accept?: (runtime: import('@/lib/api').Runtime) => void
   revoke?: (id: string) => void
+  onInstalled?: (outcome: import('@/lib/api').InstallOutcome, fresh: boolean) => Promise<void>
+  catalog?: CatalogRuntime[]
 } = {}) {
+  vi.spyOn(api, 'runtimeCatalog').mockResolvedValue(overrides.catalog ?? [])
   return <RuntimesPage
     setup={overrides.setup ?? makeSetup()}
     pending={false}
     active={false}
     select={overrides.select ?? vi.fn()}
-   
     refresh={vi.fn()}
     accept={overrides.accept ?? vi.fn()}
     revoke={overrides.revoke ?? vi.fn()}
     installation={vi.fn()}
     importRuntime={overrides.importRuntime ?? vi.fn()}
+    onInstalled={overrides.onInstalled ?? vi.fn().mockResolvedValue(undefined)}
   />
 }
 
@@ -37,6 +43,14 @@ describe('Runtime import and selection', () => {
     expect(importRuntime).toHaveBeenCalledWith('/srv/New Runtime', undefined)
   })
 
+  it('imports a chosen folder in one step', async () => {
+    vi.mocked(pickPath).mockResolvedValue('/srv/Runtime')
+    const importRuntime = vi.fn()
+    render(runtimesPage({ importRuntime }))
+    await userEvent.click(screen.getByRole('button', { name: /Choose folder/ }))
+    await waitFor(() => expect(importRuntime).toHaveBeenCalledWith('/srv/Runtime'))
+  })
+
   it('selects a runtime installation', async () => {
     const select = vi.fn()
     render(runtimesPage({
@@ -45,6 +59,42 @@ describe('Runtime import and selection', () => {
     }))
     await userEvent.click(screen.getByRole('button', { name: 'Select build' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
+  })
+})
+
+describe('Runtime installs', () => {
+  const vodka: CatalogRuntime = {
+    id: 'vodka', name: 'VODKA', url: 'https://github.com/skuza-oss/vodka', summary: 'Portable runtime.', note: null, installed: null,
+  }
+  const minixs: CatalogRuntime = {
+    id: 'minixs', name: 'MiniXS', url: 'https://github.com/Androtim/MiniXS', summary: 'Low memory.', note: null,
+    installed: { tag: 'v2.1.1', asset: 'MiniXS.exe', sha256: 'a'.repeat(64), installedAt: 1 },
+  }
+
+  it('asks the user to make sure a runtime is safe before installing it', async () => {
+    const onInstalled = vi.fn().mockResolvedValue(undefined)
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.0', unchanged: false })
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ onInstalled, catalog: [vodka, minixs] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
+    const warning = screen.getByRole('alertdialog', { name: 'Install VODKA?' })
+    expect(warning).toHaveTextContent('Make sure VODKA is safe before you install it')
+    expect(install).not.toHaveBeenCalled()
+    await userEvent.click(within(warning).getByRole('button', { name: 'I trust it, install' }))
+    await waitFor(() => expect(onInstalled).toHaveBeenCalledWith({ id: 'vodka', tag: 'v0.7.0', unchanged: false }, true))
+    expect(install).toHaveBeenCalledWith('vodka')
+    expect(await screen.findByText(/VODKA v0.7.0 is installed and selected/)).toBeInTheDocument()
+  })
+
+  it('updates an installed runtime without asking again', async () => {
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'minixs', tag: 'v2.1.1', unchanged: true })
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ catalog: [minixs] }))
+    expect(await screen.findByText('v2.1.1')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Update MiniXS' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(install).toHaveBeenCalledWith('minixs')
+    expect(await screen.findByText(/already installed/)).toBeInTheDocument()
   })
 })
 
@@ -95,7 +145,7 @@ describe('Compatibility catalogue and missing installations', () => {
       detached: [{ installationId: 'cnf-v130-import.00000000000000dd', runtimeId: 'cnf-v130-import', root: '/srv/games/alt', backups: 0, accepted: false }],
     })
     render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
-      refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
+      refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} />)
 
     await userEvent.click(screen.getByRole('button', { name: 'Forget' }))
     expect(screen.getByText(/Backups and files are kept/)).toBeInTheDocument()
@@ -117,7 +167,7 @@ describe('Compatibility catalogue and missing installations', () => {
       detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 2, accepted: true }],
     })
     render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
-      refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />)
+      refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} />)
 
     expect(screen.getByText('Missing installations')).toBeInTheDocument()
     expect(screen.getByText(/2 backups · executable accepted/)).toBeInTheDocument()
@@ -141,7 +191,7 @@ describe('Compatibility catalogue and missing installations', () => {
     })
     const after = makeSetup({ installations, detached: [] })
     const page = (setup: typeof before, refresh: () => void) => <RuntimesPage setup={setup} pending={false} active={false}
-      select={vi.fn()} refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} />
+      select={vi.fn()} refresh={refresh} accept={vi.fn()} revoke={vi.fn()} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} />
     const view = render(page(before, () => view.rerender(page(after, vi.fn()))))
 
     await userEvent.selectOptions(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')

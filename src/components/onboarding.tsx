@@ -3,6 +3,7 @@ import { Check, Import, Play, Search } from 'lucide-react'
 import { api, type FirstRun, type LegacyReport, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
 import { Header, Notice, PathField, Row, type Run } from './shared'
+import { InstallRuntimes } from './runtime-install'
 
 interface Props {
   setup: Setup
@@ -98,13 +99,19 @@ export function OnboardingView({ setup, refresh, onClose }: Props) {
         </ul>}
 
         {!selected && (result || setup.runtimes.length === 0) &&
-          <Row title="Runtime not found?" description="Choose the folder of a runtime you installed. VI Launcher does not download or bundle runtimes; get one from its own project first.">
+          <Row title="Runtime not found?" description="Choose the folder of a runtime you already have, or install one below.">
             <div className="wizard-path-row">
               <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={runtimeFolder}
                 onChange={setRuntimeFolder} disabled={busy} title="Select runtime folder" />
               <Button variant="outline" disabled={busy || !runtimeFolder.trim()} onClick={importRuntime}>Add runtime</Button>
             </div>
           </Row>}
+
+        {!selected && !setup.mock && (result || setup.runtimes.length === 0) &&
+          <InstallRuntimes disabled={busy} onInstalled={async outcome => {
+            await api.select(outcome.id)
+            await refresh()
+          }} />}
 
         <div className="actions wizard-footer">
           <Button disabled={busy || !selected} onClick={finish}>

@@ -1006,11 +1006,12 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 
 /* Mods page (v0.8). Reuses the panel, row and segmented styles. */
 .mods-profile .setting-row .actions, .mods-library-item .setting-row .actions { flex-wrap: wrap; justify-content: flex-end; }
-.mods-import { flex-wrap: wrap; justify-content: flex-end; }
-.mods-import .segmented { margin-top: 0; }
-.mods-import { flex: 1 1 420px; max-width: 640px; }
-.mods-import .path-field { display: flex; flex: 1 1 300px; gap: 8px; min-width: 0; }
-.mods-import .path-field .text-input { flex: 1; min-width: 0; max-width: none; }
+.mods-install { display: flex; align-items: center; gap: 16px; padding: 18px 24px; }
+.mods-install > svg { flex-shrink: 0; color: var(--pink); }
+.mods-install > div { flex: 1; min-width: 0; }
+.mods-install strong { color: white; font-size: 15px; font-weight: 650; }
+.mods-install p { margin-top: 3px; color: var(--soft-text); font-size: 12.5px; }
+.mods-install .actions { flex-shrink: 0; flex-wrap: wrap; justify-content: flex-end; }
 .mods-problems li { justify-content: flex-start; gap: 10px; color: var(--soft-text); }
 .mods-problems svg { flex-shrink: 0; color: var(--gold); }
 .mod-files { max-height: 260px; overflow: auto; }
@@ -1037,3 +1038,22 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
   .mods-profile .setting-row, .mods-library-item .setting-row { flex-wrap: wrap; }
   .mods-profile .setting-row .actions, .mods-library-item .setting-row .actions { justify-content: flex-start; }
 }
+
+/* Runtimes page: one-click installs and importing a folder (v0.9). */
+.runtime-catalog { margin-top: 8px; }
+.runtime-catalog .setting-row > div { min-width: 0; }
+.runtime-catalog strong { display: flex; align-items: center; gap: 10px; }
+.status-chip.tag { color: var(--good); text-transform: none; letter-spacing: 0; }
+.catalog-link { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; color: var(--color-muted); font-size: 12px; text-decoration: none; }
+.catalog-link:hover { color: white; text-decoration: underline; }
+.install-progress { display: grid; gap: 6px; margin-top: 10px; color: var(--color-muted); font-size: 12.5px; }
+.install-warning { display: flex; align-items: flex-start; gap: 12px; margin-top: 14px; padding: 14px 16px; color: #ffe6b8; font-size: 13px; line-height: 1.55; border: 1px solid #ffb45840; border-left: 3px solid var(--gold); border-radius: var(--r-sm); background: #2b1520b3; }
+.install-warning > svg { flex-shrink: 0; margin-top: 2px; color: var(--gold); }
+.install-warning strong { display: block; margin-bottom: 4px; color: white; font-size: 14px; font-weight: 650; }
+.install-warning a { color: white; }
+.install-warning .actions { margin-top: 12px; }
+.import-advanced { margin-top: 4px; }
+.import-advanced > summary { padding: 10px 0 0; color: var(--color-muted); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.import-advanced[open] > summary { border-bottom: 0; }
+.advanced.import-advanced > .setting-list { padding-inline: 0; }
+.advanced.import-advanced > :last-child { margin-bottom: 0; }

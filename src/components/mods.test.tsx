@@ -3,6 +3,9 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ModsPage } from './mods'
 import { modsApi, type Installed, type ModsView, type PreviewView, type ProfileView, type VersionView } from '@/lib/mods'
+import { pickPath } from '@/lib/picker'
+
+vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
 
 const INSTALLATION = 'cnf-v124-amd.037de6c51b5e8012'
 const OVERLAY = 'a'.repeat(64)
@@ -117,16 +120,18 @@ describe('Mods page on an unsupported installation', () => {
     renderPage(makeView(), { running: true })
     expect(await screen.findByText(/A session is running/)).toBeInTheDocument()
     expect(screen.getByLabelText('Enable HUD')).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Choose archive/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Choose folder/ })).toBeDisabled()
   })
 })
 
 describe('Install', () => {
   const previewFolder = async () => {
     const previewCall = vi.spyOn(modsApi, 'preview').mockResolvedValue(preview)
-    await userEvent.type(await screen.findByLabelText('Mod folder'), '/srv/mods/Example Overlay')
-    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(previewCall).toHaveBeenCalledWith('/srv/mods/Example Overlay', 'folder')
+    vi.mocked(pickPath).mockResolvedValue('/srv/mods/Example Overlay')
+    await userEvent.click(await screen.findByRole('button', { name: /Choose folder/ }))
+    await waitFor(() => expect(previewCall).toHaveBeenCalledWith('/srv/mods/Example Overlay', 'folder'))
+    expect(pickPath).toHaveBeenCalledWith(expect.objectContaining({ kind: 'directory' }))
     return screen.findByRole('region', { name: 'Import preview' })
   }
 
@@ -147,7 +152,6 @@ describe('Install', () => {
     })
     await waitFor(() => expect(state).toHaveBeenCalledTimes(2))
     expect(screen.queryByRole('region', { name: 'Import preview' })).not.toBeInTheDocument()
-    expect(screen.getByLabelText('Mod folder')).toHaveValue('')
     expect(screen.getByText('my-overlay is installed and enabled. Play loads it next time.')).toBeInTheDocument()
   })
 
@@ -180,10 +184,10 @@ describe('Install', () => {
       problems: [{ kind: 'rejectedFile', path: 'setup.exe', class: 'installer' }, { kind: 'notX64Plugin', path: 'old.asi', detail: 'A 32-bit DLL' }],
     }
     const previewCall = vi.spyOn(modsApi, 'preview').mockResolvedValue(rejected)
-    await userEvent.click(await screen.findByRole('button', { name: 'Archive' }))
-    await userEvent.type(screen.getByLabelText('Mod archive'), '/srv/mods/bad.zip')
-    await userEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(previewCall).toHaveBeenCalledWith('/srv/mods/bad.zip', 'archive')
+    vi.mocked(pickPath).mockResolvedValue('/srv/mods/bad.zip')
+    await userEvent.click(await screen.findByRole('button', { name: /Choose archive/ }))
+    await waitFor(() => expect(previewCall).toHaveBeenCalledWith('/srv/mods/bad.zip', 'archive'))
+    expect(pickPath).toHaveBeenCalledWith(expect.objectContaining({ kind: 'archive' }))
     expect(await screen.findByText(/setup.exe is an installer or script/)).toBeInTheDocument()
     expect(screen.getByText(/old.asi: A 32-bit DLL/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Install' })).toBeDisabled()

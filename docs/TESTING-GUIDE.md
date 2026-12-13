@@ -8,8 +8,8 @@ Verify a downloaded release before running it; see
 [INSTALL.md](INSTALL.md#verification) for checksums and attestations.
 If a checksum or attestation does not match, stop and report it.
 
-The launcher is import-first: it does not download, install or update
-runtimes. Mods load only on CNF v1.2.4-amd with the verified contract
+Manage runtimes installs the newest release of five community runtimes, or
+imports a runtime folder you already have. Mods load only on CNF v1.2.4-amd with the verified contract
 `cnf-v124-amd@3`; every other runtime is organize-only.
 
 ## Use disposable state
@@ -39,7 +39,7 @@ skipped (with the reason) for each line.
 | --- | --- | --- |
 | 1 | Start with no launcher data and choose your game folder | One screen; a bundled runtime beside the game is found and selected; nothing is executed |
 | 2 | Play, then Stop | The session starts with telemetry; Stop ends only the launcher's own processes |
-| 3 | Play a build that differs from the reviewed one, if you have one | Play asks once ("Accept & Play") and remembers the answer |
+| 3 | Manage runtimes: install a runtime (VODKA is the smallest), then Play it | A warning asks you to make sure it is safe; the download shows progress and the runtime is selected; Play asks once ("Accept & Play") and remembers the answer |
 | 4 | Graphics: change the preset | The change is saved at once and used by the next Play |
 | 5 | Mods: install a mod archive, allowing its code | It appears enabled in the Default profile |
 | 6 | Play with Mods on | The mod loads; vanilla saves are untouched. With Mods off, Play starts without it |

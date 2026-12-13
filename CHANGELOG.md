@@ -24,13 +24,21 @@ from `v0.8.0` (dataset 4) is upgraded to dataset 5.
 - A failed action offers a button to the page that fixes it (Mods, Manage
   runtimes or Settings).
 - An accepted executable can be withdrawn in the runtime details (#12).
+- One-click runtime installs in Manage runtimes and first run: VODKA,
+  LarpCity, larp-amd, MiniXS and VIctory-xmem (through its Xmemlauncher), always
+  the newest release. The launcher asks you to make sure a project is safe
+  first, verifies the download against the SHA-256 GitHub records, keeps saves
+  and the Wine prefix across updates, and imports the result as a
+  user-supplied runtime. Importing a runtime folder you already have stays
+  available.
 
 ### Changed
 
 - Six pages: Play, Graphics, Mods, Saves, Diagnostics and Settings. Manage
   runtimes and Updates open from Settings. Folder settings are saved as soon
   as a folder is chosen or removed.
-- Installing a mod is one step: the preview asks for code consent, a Default
+- Installing a mod starts from **Choose archive…** or **Choose folder…**; the
+  preview opens at once. Installing is one step: the preview asks for code consent, a Default
   profile is created if needed, and the mod is enabled. Deployment, its
   verification and rollback are no longer user operations; Play rebuilds the
   deployment when the profile changed or verification fails.

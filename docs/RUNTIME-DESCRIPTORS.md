@@ -118,8 +118,8 @@ include:
   script does, and you accepted that wrapper's digest yourself. Declare
   `launchRoot` instead of relying on it.
 - **Size.** At most 2 MiB.
-- **`nativeInstall`** is ignored with a note: VI Launcher does not install
-  runtimes.
+- **`nativeInstall`** is ignored with a note: a descriptor cannot make the
+  launcher install anything. Only the compiled-in catalogue below can.
 
 ## Where descriptors live
 
@@ -134,3 +134,26 @@ include:
   relocated. Reviewed descriptors are found in every runtime folder.
 - Invalid files in these folders are skipped at startup. One bad file never
   blocks the launcher.
+
+## Installed runtimes
+
+Manage runtimes installs the newest release of five projects (VODKA,
+LarpCity, larp-amd, MiniXS and VIctory-xmem) into
+`~/.local/share/vi-launcher/runtimes/<id>`:
+
+| Path | Content |
+| --- | --- |
+| `app/` | The release package. Replaced on every update. |
+| `state/` | Wine prefix, `data/` (saves and settings, backed up by the Saves page) and `cache/`. Kept across updates. |
+| `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script, or `umu-run` for Windows-only packages. |
+| `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins and a Console profile option. |
+| `vi-install.json` | The installed tag, file name and SHA-256. |
+
+The descriptor is imported like any other, so Play asks once to accept the
+executable, and again after each update. A later install replaces only a
+descriptor whose `provenance` says an earlier install wrote it.
+
+The wrappers use the Proton path in `state/proton-path` when that file
+exists, and otherwise the newest Proton under the Steam compatibility tool
+folders. Without either, `umu-run` downloads UMU-Proton.
+

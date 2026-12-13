@@ -66,11 +66,12 @@ visiting advanced settings. Plan: [docs/v0.9-SIMPLIFICATION-PLAN.md](docs/v0.9-S
 | S08 | P1 | Restore modded save backups from Saves. Closes #11. |
 | S09 | P1 | Actionable error messages that point to the fix. |
 | S10 | P1 | Short contributor process: automated tests plus one practical end-to-end session. |
+| S11 | P1 | One-click install of the newest release of VODKA, LarpCity, larp-amd, MiniXS and VIctory-xmem, with a safety warning and digest verification; importing a runtime folder stays. |
 
 Gate: the core workflows above work end to end on a real installation and the
 automated suite passes. No silent data loss and no weakened security boundary.
 
-Status: S01–S10 are implemented on the `v0.9` branch and pass the automated
+Status: S01–S11 are implemented on the `v0.9` branch and pass the automated
 suite. The end-to-end session on a real installation is still to be done.
 
 ## 0.10 — Distribution

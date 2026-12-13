@@ -2,10 +2,11 @@
 // installation's active profile (Default) and prepared automatically before a
 // Play with mods. Profiles, the library and the load order are under Advanced.
 // The backend enforces every rule shown here. See docs/MOD-MANAGEMENT-DESIGN.md.
-import { Archive, ChevronDown, FolderOpen, ListOrdered, Package, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Unlink } from 'lucide-react'
+import { Archive, ChevronDown, FileArchive, FolderOpen, ListOrdered, Package, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2, Unlink } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './ui/button'
-import { Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
+import { Empty, formatBytes, formatDate, Header, Notice, Row, Select, type Run } from './shared'
+import { pickPath } from '@/lib/picker'
 import {
   modsApi, type Availability, type ConsentRequest, type ConsentState, type Declaration, type Edit, type Installed, type InstallationView,
   type IntegrityProblem, type IssueView, type LibraryModView, type ModsView, type PackageProblem, type PreviewView, type ProfileModView,
@@ -144,7 +145,6 @@ const fileClass = (value: string) => ({
 export function ModsPage({ pending, running, run }: { pending: boolean; running: boolean; run: Run }) {
   const [view, setView] = useState<ModsView | null>(null)
   const [loadError, setLoadError] = useState('')
-  const [source, setSource] = useState<{ kind: SourceKind; path: string }>({ kind: 'folder', path: '' })
   const [preview, setPreview] = useState<{ path: string; data: PreviewView } | null>(null)
   const [installed, setInstalled] = useState<Installed | null>(null)
   const [consent, setConsent] = useState<{ digest: string; name: string; request: ConsentRequest } | null>(null)
@@ -193,12 +193,15 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     setInstalled(null)
     setPreview({ path, data: await modsApi.preview(path, kind) })
   })
+  const choose = async (kind: SourceKind) => {
+    const path = await pickPath({ kind: kind === 'folder' ? 'directory' : 'archive', title: kind === 'folder' ? 'Choose a mod folder' : 'Choose a mod archive' })
+    if (path) await startPreview(kind, path)
+  }
   const install = (id: string | null, allowCode: boolean) => preview && act(async () => {
     const result = await modsApi.install({
       path: preview.path, kind: preview.data.source.kind, digest: preview.data.digest, id, installation: installationId, allowCode,
     })
     setPreview(null)
-    setSource(current => ({ ...current, path: '' }))
     setInstalled(result)
   })
   const openConsent = (digest: string, name: string) => installationId && run(async () => {
@@ -231,20 +234,16 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
         ? <Notice error>{installed.name} is installed but stays disabled: {installed.issues.map(issue => issueText(issue, nameOf)).join(' ')}</Notice>
         : <Notice>{installed.name} was added to the library.</Notice>)}
 
-    <section className="panel padded" aria-label="Install a mod">
-      <div className="setting-list">
-        <Row title="Install a mod" description="Choose a mod folder or a .zip, .tar.gz or .tgz archive. You see what it contains before anything is copied.">
-          <span className="actions mods-import">
-            <div className="segmented" aria-label="Import source">
-              <button type="button" aria-pressed={source.kind === 'folder'} onClick={() => setSource({ kind: 'folder', path: '' })}>Folder</button>
-              <button type="button" aria-pressed={source.kind === 'archive'} onClick={() => setSource({ kind: 'archive', path: '' })}>Archive</button>
-            </div>
-            <PathField ariaLabel={source.kind === 'folder' ? 'Mod folder' : 'Mod archive'} kind={source.kind === 'folder' ? 'directory' : 'archive'}
-              value={source.path} onChange={path => setSource(current => ({ ...current, path }))} disabled={locked} placeholder="/path/to/mod" />
-            <Button size="sm" disabled={locked || !source.path} onClick={() => void startPreview(source.kind, source.path)}>Preview</Button>
-          </span>
-        </Row>
+    <section className="panel mods-install" aria-label="Install a mod">
+      <Package size={22} aria-hidden />
+      <div>
+        <strong>Install a mod</strong>
+        <p>Choose a .zip, .tar.gz or .tgz archive, or a mod folder. You see what it contains before anything is copied.</p>
       </div>
+      <span className="actions">
+        <Button size="sm" disabled={locked} onClick={() => void choose('archive')}><FileArchive /> Choose archive…</Button>
+        <Button size="sm" variant="outline" disabled={locked} onClick={() => void choose('folder')}><FolderOpen /> Choose folder…</Button>
+      </span>
     </section>
 
     {preview && <ImportPreviewPanel key={preview.data.digest} preview={preview.data} disabled={locked || Boolean(view.problem)}

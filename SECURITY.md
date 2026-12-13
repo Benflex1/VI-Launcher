@@ -30,15 +30,19 @@ launcher does not distribute runtime binaries and cannot patch them.
 
 - No telemetry is sent. Diagnostic reports are created only on request and
   previewed before they are saved.
-- The launcher contacts the network only for explicit upstream browsing and for
-  launcher update notifications. The update check reads the public release
+- The launcher contacts the network only for explicit upstream browsing,
+  runtime installs and launcher update notifications. The update check reads the public release
   list of this repository (`api.github.com/repos/Benflex1/VI-Launcher/releases`)
   on request, or once a day if the user opted in; automatic checks are off by
   default. It sends no identifiers, versions or usage data, builds every link
   it shows from validated names, and never downloads, installs or runs anything.
-- Runtime downloads come from their original upstream project, only after an
-  explicit user action, and are verified when the upstream publishes checksums
-  or signatures.
+- Runtime installs (Manage runtimes) cover five fixed upstream projects and
+  start only after the user confirms they trust the project. The launcher
+  reads the release from `api.github.com`, builds the download link from
+  validated tag and file names, refuses a file without a SHA-256 recorded by
+  GitHub or that does not match it, unpacks archives with the bounded
+  extractor and runs nothing until Play, which asks to accept the executable.
+  The digest proves transport integrity only; the projects are not reviewed.
 - Sandboxing is optional. When sandboxing is explicitly requested and fails,
   the launcher reports the failure; it does not silently run unsandboxed.
 - Untrusted runtime manifests are data-only and cannot supply executable code.

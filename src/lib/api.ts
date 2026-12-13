@@ -315,6 +315,17 @@ export type DirectoryCheck = {
 }
 
 export type SessionKind = 'vanilla' | 'modded'
+/** A runtime VI Launcher can install from its project's newest GitHub release. */
+export type CatalogRuntime = {
+  id: string
+  name: string
+  url: string
+  summary: string
+  note: string | null
+  installed: { tag: string; asset: string; sha256: string; installedAt: number } | null
+}
+export type InstallProgress = { id: string; phase: string; received: number; total: number }
+export type InstallOutcome = { id: string; tag: string; unchanged: boolean }
 
 export const api = {
   setup: () => invoke<Setup>('setup_data'),
@@ -353,6 +364,10 @@ export const api = {
   relocateInstallation: (detached: string, current: string) =>
     invoke<boolean>('relocate_installation', { detached, current }),
   importRuntime: (folder: string, descriptor?: string) => invoke<string>('import_runtime', { folder, descriptor }),
+  runtimeCatalog: () => invoke<CatalogRuntime[]>('runtime_catalog'),
+  installProgress: () => invoke<InstallProgress | null>('runtime_install_progress'),
+  /** Installs or updates a catalogue runtime to its project's newest release. */
+  installRuntime: (id: string) => invoke<InstallOutcome>('install_runtime', { id }),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
   /** `session` defaults to vanilla. A modded session is refused unless the
    * runtime has a verified mod contract and a deployed, consented profile. */

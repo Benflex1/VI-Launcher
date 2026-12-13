@@ -88,3 +88,65 @@ pub(crate) fn forget_installation(app: State<'_, App>, id: String) -> Result<()>
     state.registry.forget(&id)?;
     state.refresh()
 }
+
+/// The runtimes VI Launcher can install, with the release installed of each.
+#[tauri::command]
+pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install::CatalogView>> {
+    let data = engine(&app)?.data.clone();
+    Ok(runtime_install::catalog(&data))
+}
+
+/// The install in progress, if any.
+#[tauri::command]
+pub(crate) fn runtime_install_progress() -> Option<runtime_install::Progress> {
+    runtime_install::progress()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct InstallOutcome {
+    id: String,
+    tag: String,
+    /// The newest release was already installed; nothing was downloaded.
+    unchanged: bool,
+}
+
+/// Installs or updates a catalogue runtime to its newest release. The
+/// download happens without holding the launcher state; only putting the
+/// package in place and importing it does.
+#[tauri::command]
+pub(crate) async fn install_runtime(app: State<'_, App>, id: String) -> Result<InstallOutcome> {
+    let entry = runtime_install::entry(&id)?;
+    let (data, tools) = {
+        let state = engine(&app)?;
+        if state.mock {
+            return Err("Runtime installs are disabled in synthetic mode.".into());
+        }
+        if state.active.is_some() {
+            return Err("Stop the session before installing a runtime".into());
+        }
+        (state.data.clone(), state.tools.clone())
+    };
+    let _slot = runtime_install::Slot::claim(entry.id)?;
+    let (release, staged) = tauri::async_runtime::spawn_blocking(move || {
+        let release = runtime_install::fetch_release(&tools, entry)?;
+        let root = runtime_install::root(&data, entry.id);
+        let installed = runtime_install::installed(&data, entry.id);
+        if runtime_install::current(installed.as_ref(), &release)
+            && root.join(runtime_install::DESCRIPTOR).is_file()
+        {
+            return Ok::<_, String>((release, None));
+        }
+        let staged = runtime_install::download_and_stage(&tools, &data, entry, &release)?;
+        Ok((release, Some(staged)))
+    })
+    .await
+    .map_err(err)??;
+    let unchanged = staged.is_none();
+    engine(&app)?.install_runtime(entry, &release, staged)?;
+    Ok(InstallOutcome {
+        id: entry.id.into(),
+        tag: release.tag,
+        unchanged,
+    })
+}

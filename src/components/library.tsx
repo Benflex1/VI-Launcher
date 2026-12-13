@@ -1,43 +1,58 @@
-import { Archive, Box, Check, CircleAlert, Download, GitCommitHorizontal, GitMerge, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
+import { Archive, Box, Check, ChevronDown, CircleAlert, Download, GitCommitHorizontal, GitMerge, FolderOpen, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type LauncherUpdate, type Backup, type BackupFile, type DiskUsage, type MigrationPlan, type Profile, type Runtime, type Setup } from '@/lib/api'
+import { api, type LauncherUpdate, type Backup, type BackupFile, type DiskUsage, type InstallOutcome, type MigrationPlan, type Profile, type Runtime, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { LauncherUpdates } from './launcher-updates'
+import { InstallRuntimes } from './runtime-install'
+import { pickPath } from '@/lib/picker'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
 
-export function RuntimesPage({ setup, pending, active, select, refresh, accept, revoke, installation, importRuntime }: {
+export function RuntimesPage({ setup, pending, active, select, refresh, accept, revoke, installation, importRuntime, onInstalled }: {
   setup: Setup; pending: boolean; active: boolean
   select: (id: string) => void; refresh: () => void
   accept: (runtime: Runtime) => void; revoke: (id: string) => void; installation: (id: string, root: string) => void
   importRuntime: (folder: string, descriptor?: string) => void
+  onInstalled: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
 }) {
   const [folder, setFolder] = useState('')
   const [descriptor, setDescriptor] = useState('')
   // Kept here, not in the panel: a successful relocation usually resolves the
   // last missing installation, which unmounts the panel on refresh.
   const [relocation, setRelocation] = useState<{ text: string; error: boolean } | null>(null)
+  const chooseFolder = async () => {
+    const chosen = await pickPath({ kind: 'directory', title: 'Choose a runtime folder' })
+    if (chosen) importRuntime(chosen)
+  }
   return <>
     <Header title="Runtimes" description={`Adapter interface v${setup.version}`} actions={<>
       <BusyButton variant="outline" busy={pending} onClick={refresh}><RefreshCw /> Rescan</BusyButton>
     </>} />
-    <details className="panel advanced">
-      <summary>Import a runtime folder</summary>
+    {!setup.mock && <InstallRuntimes disabled={pending || active} onInstalled={onInstalled} />}
+    <section className="panel padded" aria-label="Use a runtime you already have">
       <div className="setting-list">
-        <Row title="Runtime folder" description="An existing installation is used in place. Nothing in it is executed during import. Supported reviewed layouts are detected automatically.">
-          <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={setFolder}
-            disabled={pending} title="Select runtime folder" />
+        <Row title="Use a runtime you already have" description="Choose its folder. A folder with a vi-runtime.json descriptor or a supported layout is used in place; nothing in it runs until you press Play.">
+          <Button size="sm" variant="outline" disabled={pending || active} onClick={() => void chooseFolder()}><FolderOpen size={14} /> Choose folder…</Button>
         </Row>
-        <Row title="Descriptor (optional)" description="Defaults to vi-runtime.json inside the folder. Leave empty for a supported layout; other builds need a descriptor.">
-          <PathField ariaLabel="Descriptor path" kind="manifest" placeholder="vi-runtime.json" value={descriptor} onChange={setDescriptor}
-            disabled={pending} title="Select runtime descriptor" />
-        </Row>
-        <div className="actions">
-          <Button size="sm" variant="outline" disabled={pending || !folder.trim()}
-            onClick={() => importRuntime(folder.trim(), descriptor.trim() || undefined)}>Import runtime</Button>
-        </div>
       </div>
-    </details>
+      <details className="advanced import-advanced">
+        <summary>Type a path or use a descriptor from another place <ChevronDown size={16} /></summary>
+        <div className="setting-list">
+          <Row title="Runtime folder">
+            <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={setFolder}
+              disabled={pending} title="Select runtime folder" />
+          </Row>
+          <Row title="Descriptor (optional)" description="Defaults to vi-runtime.json inside the folder.">
+            <PathField ariaLabel="Descriptor path" kind="manifest" placeholder="vi-runtime.json" value={descriptor} onChange={setDescriptor}
+              disabled={pending} title="Select runtime descriptor" />
+          </Row>
+          <div className="actions">
+            <Button size="sm" variant="outline" disabled={pending || !folder.trim()}
+              onClick={() => importRuntime(folder.trim(), descriptor.trim() || undefined)}>Import runtime</Button>
+          </div>
+        </div>
+      </details>
+    </section>
     {!setup.runtimes.length && <Empty title="No installed builds" />}
     <div className="runtime-list">
       {setup.runtimes.map(runtime => {
@@ -65,7 +80,6 @@ export function RuntimesPage({ setup, pending, active, select, refresh, accept, 
           {runtime.launchIssue && runtime.upstream && <p className="panel-note flow">
             Get or verify this runtime from its upstream project:{' '}
             <a href={runtime.upstream} target="_blank" rel="noreferrer">{runtime.upstream}</a>.
-            VI Launcher does not download or bundle runtime files.
           </p>}
           {((runtime.hashMismatch && !runtime.accepted) || runtime.wrapperChanged) && <div className="actions">
             <Button size="sm" variant="outline" disabled={pending || active || !runtime.hash} onClick={() => accept(runtime)}>Accept this build</Button>

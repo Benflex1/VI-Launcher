@@ -8,10 +8,24 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 ## Product scope
 
-- **Import-first.** The launcher does not download, install or update
-  runtimes. You import a runtime folder you already have. Automatic
-  installation is a later milestone and will be designed against a real
-  upstream install contract.
+- **Runtime installs: five projects, newest release only.** Manage runtimes
+  installs the newest release of VODKA, LarpCity, larp-amd, MiniXS or
+  VIctory-xmem in one click, or imports a runtime folder you already have.
+  Accepted limitations:
+  - nobody reviews these projects. The download must match the SHA-256 that
+    GitHub records for the release file. That proves the file arrived intact,
+    not that it is safe; the launcher asks you to make sure first;
+  - an installed runtime is user-supplied: Play asks once to accept its
+    executable, and mods are organize-only on it;
+  - there is no version choice, rollback or uninstall in the launcher. To
+    remove one, delete `~/.local/share/vi-launcher/runtimes/<id>` and
+    `~/.config/vi-launcher/runtimes/<id>.json`, then rescan;
+  - the generated wrappers need `umu-run` (umu-launcher) and a Proton
+    install. VIctory-xmem needs Flatpak and an AMD RDNA 2 or newer card:
+    Play opens its own Xmemlauncher, which builds a patched graphics driver
+    and keeps its own settings and saves outside the launcher's backups;
+  - a new upstream package layout can break an install until the launcher
+    is updated. The install then stops with a message and changes nothing.
 - **Mods: one verified runtime.** The Mods page keeps a mod library,
   profiles, conflicts, load order and code consent per installation. Modded
   Play is available only on CNF v1.2.4-amd, through the verified contract
@@ -25,7 +39,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
 - A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows
   program is refused at import.
 - No shader compilation UI.
-- No launcher self-update and no remote catalogue. The launcher shows update *notifications* only: it never downloads, installs or runs an update.
+- No launcher self-update and no remote catalogue: the five installable runtimes are compiled in. The launcher shows update *notifications* for itself only: it never downloads, installs or runs a launcher update.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope.
 - Runtime and game stability is outside the launcher's control. A launcher
   crash report does not imply the runtime is supported.

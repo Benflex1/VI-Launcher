@@ -433,6 +433,52 @@ impl Engine {
         self.importing(|engine| engine.import_runtime_locked(folder, descriptor))
     }
 
+    /// Puts a downloaded runtime release in place (unless `staged` is `None`,
+    /// when the newest release is already installed) and imports it as a
+    /// user-supplied runtime. A descriptor with the same ID is replaced only
+    /// when an earlier install wrote it.
+    pub(crate) fn install_runtime(
+        &mut self,
+        entry: &runtime_install::Entry,
+        release: &runtime_install::Release,
+        staged: Option<runtime_install::Staged>,
+    ) -> Result<String> {
+        let existing = self
+            .config
+            .join("runtimes")
+            .join(format!("{}.json", entry.id));
+        let data = self.data.clone();
+        self.importing(|engine| {
+            let previous = fs::read(&existing).ok();
+            if let Some(bytes) = &previous {
+                let ours = serde_json::from_slice::<serde_json::Value>(bytes)
+                    .ok()
+                    .and_then(|value| {
+                        value["provenance"]
+                            .as_str()
+                            .map(|text| text.starts_with(runtime_install::PROVENANCE))
+                    })
+                    .unwrap_or(false);
+                if !ours {
+                    return Err(format!(
+                        "A runtime named {} that VI Launcher did not install was imported earlier. Remove {} first. Nothing was installed.",
+                        entry.id,
+                        existing.display()
+                    ));
+                }
+            }
+            let root = match staged {
+                Some(staged) => runtime_install::place(&data, entry, release, staged)?,
+                None => runtime_install::root(&data, entry.id),
+            };
+            let fresh = fs::read(root.join(runtime_install::DESCRIPTOR)).map_err(err)?;
+            if previous.is_some_and(|bytes| bytes != fresh) {
+                fs::remove_file(&existing).map_err(err)?;
+            }
+            engine.import_runtime_locked(&root, None)
+        })
+    }
+
     /// Runs one import under the operation lease and reports the selection.
     pub(crate) fn importing(
         &mut self,

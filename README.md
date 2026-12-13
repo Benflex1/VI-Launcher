@@ -61,7 +61,7 @@
 
 1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.8.0) and verify `SHA256SUMS`.
 2. **Obtain a runtime** from its own upstream project and install it as that project instructs.
-3. Finish the first-run setup: choose your game folder and the launcher finds the runtime next to it. You can also open **Settings → Manage runtimes → Import a runtime folder** later. Nothing is moved or executed during import.
+3. Finish the first-run setup: choose your game folder and the launcher finds the runtime next to it. You can also open **Settings → Manage runtimes** later to install a community runtime in one click or to use a runtime folder you already have. Nothing is moved or executed during import.
 4. Review **Graphics**; changes are saved automatically.
 5. Start **Play** and stop the session from the launcher.
 
@@ -85,18 +85,19 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | **Supported reviewed layout without a descriptor** | The folder or its installation root is recognised on import; nothing is executed and reviewed pins still apply |
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **VIctory Flatpak layouts** | Import-only |
+| **VODKA, LarpCity, larp-amd, MiniXS, VIctory-xmem** | One-click install of the newest release from Settings → Manage runtimes, checked against the SHA-256 GitHub records. User-supplied: make sure you trust the project first |
 
-The launcher never downloads or installs runtimes; a runtime it cannot launch links to its upstream project. A checksum published upstream proves transport integrity, not that a runtime is safe.
+A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.
 
 ## Release status and limitations
 
 - Linux x86_64 only. Windows support is planned but not shipped.
-- Import-first workflow: runtimes are never downloaded or installed by the launcher.
+- Runtime installs cover five community projects and always take the newest release. Nobody reviews them; Play asks once to accept the executable.
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
 - The v0.7.0 and v0.8.0 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
-- The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, managed runtime installation and Windows execution are out of scope for the current milestone.
+- The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, runtime version pinning and Windows execution are out of scope for the current milestone.
 
 See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.8.0.md) for this build.
 

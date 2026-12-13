@@ -61,10 +61,9 @@ impl Limits {
     };
 }
 
-/// How names are compared for collisions. Only mod archives are extracted
-/// today; the byte-exact policy keeps the Linux semantics tested.
+/// How names are compared for collisions: byte-exact for runtime packages,
+/// case-insensitive for mods.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub enum Collisions {
     /// Byte-exact names (Linux semantics).
     Exact,
@@ -80,7 +79,6 @@ pub struct Policy {
 }
 
 impl Policy {
-    #[cfg(test)]
     pub const RUNTIME: Self = Self {
         limits: Limits::RUNTIME,
         collisions: Collisions::Exact,

@@ -149,6 +149,22 @@ folder field.
   `$XDG_DATA_HOME/vi-launcher/instance.lock`). Close it and retry. Do not delete
   the lock file while a launcher is running.
 
+## An installed runtime does not start
+
+- Read the session log (Diagnostics). The launcher-written wrapper says what is
+  missing: `umu-run` (install umu-launcher), Flatpak (VIctory-xmem) or the game
+  executable in the game folder chosen in Settings.
+- To use a specific Proton, write its folder to
+  `~/.local/share/vi-launcher/runtimes/<id>/state/proton-path`.
+- The first Play runs the runtime's one-time setup (for VODKA and LarpCity the
+  Microsoft shader compiler, for MiniXS the D3D12 Agility SDK). It needs the
+  network; a failed step is retried on the next Play.
+- An install that stopped with "Its layout changed" found a package the
+  launcher cannot start yet. Nothing was changed; import the runtime folder
+  with your own descriptor instead.
+- "GitHub refused the request because of its rate limit": GitHub allows 60
+  unauthenticated API requests an hour. Try again later.
+
 ## Stop leaves a process
 
 Use **Stop** once and wait for the graceful timeout before taking other action.

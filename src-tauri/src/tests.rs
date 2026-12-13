@@ -2589,3 +2589,91 @@ fn reviewed_wrapper_must_match_exact_content() {
     fs::write(&script, b"#!/usr/bin/bash\nexit 1\n").unwrap();
     assert!(adapters::reviewed_script(&script, &expected).is_err());
 }
+
+fn release_of(asset: &str, tag: &str, bytes: &[u8]) -> runtime_install::Release {
+    use sha2::{Digest, Sha256};
+    runtime_install::Release {
+        tag: tag.into(),
+        asset: asset.into(),
+        size: bytes.len() as u64,
+        sha256: format!("{:x}", Sha256::digest(bytes)),
+        updated: String::new(),
+    }
+}
+
+#[test]
+fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descriptor() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    fs::create_dir_all(home.join("Games")).unwrap();
+    let data = home.join("data");
+    let mut state = test_engine(home, data.clone(), false).unwrap();
+    let minixs = runtime_install::entry("minixs").unwrap();
+    let descriptor = home.join("config/runtimes/minixs.json");
+
+    let first = release_of("MiniXS.exe", "v1.0.0", b"MZ one");
+    let staged = runtime_install::stage_bytes(&data, minixs, &first, b"MZ one").unwrap();
+    assert_eq!(
+        state.install_runtime(minixs, &first, Some(staged)).unwrap(),
+        "minixs"
+    );
+    let installed = runtime_install::root(&data, "minixs");
+    let active = |state: &Engine| {
+        state
+            .registry
+            .active()
+            .into_iter()
+            .find(|runtime| runtime.id == "minixs")
+            .unwrap()
+    };
+    assert_eq!(active(&state).root, installed);
+    assert_eq!(active(&state).trust, Trust::User);
+    assert!(fs::read_to_string(&descriptor).unwrap().contains("v1.0.0"));
+
+    let saves = installed.join("state/data/save.bin");
+    fs::write(&saves, b"keep").unwrap();
+    let second = release_of("MiniXS.exe", "v1.1.0", b"MZ two");
+    let staged = runtime_install::stage_bytes(&data, minixs, &second, b"MZ two").unwrap();
+    state
+        .install_runtime(minixs, &second, Some(staged))
+        .unwrap();
+    assert!(fs::read_to_string(&descriptor).unwrap().contains("v1.1.0"));
+    assert_eq!(
+        fs::read(installed.join("app/MiniXS.exe")).unwrap(),
+        b"MZ two"
+    );
+    assert_eq!(fs::read(&saves).unwrap(), b"keep");
+    assert_eq!(
+        state
+            .registry
+            .installations()
+            .iter()
+            .filter(|runtime| runtime.id == "minixs")
+            .count(),
+        1,
+        "an update keeps one installation record"
+    );
+
+    // A descriptor with the same id that the user imported is never replaced.
+    let vodka = runtime_install::entry("vodka").unwrap();
+    let foreign = home.join("config/runtimes/vodka.json");
+    let mut theirs: serde_json::Value = storage::json(&descriptor).unwrap();
+    theirs["id"] = "vodka".into();
+    theirs["provenance"] = "My own build".into();
+    fs::write(&foreign, serde_json::to_vec(&theirs).unwrap()).unwrap();
+    let zip = crate::archive::tests::zip_bytes(&[
+        ("vodka.exe", Some(b"MZ")),
+        ("linux/run.sh", Some(b"#!/bin/bash\n")),
+    ]);
+    let release = release_of("vodka-win64.zip", "v0.7.0", &zip);
+    let staged = runtime_install::stage_bytes(&data, vodka, &release, &zip).unwrap();
+    let error = state
+        .install_runtime(vodka, &release, Some(staged))
+        .unwrap_err();
+    assert!(error.contains("did not install"), "{error}");
+    assert!(!runtime_install::root(&data, "vodka").exists());
+    assert_eq!(
+        storage::json::<serde_json::Value>(&foreign).unwrap(),
+        theirs
+    );
+}

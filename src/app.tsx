@@ -261,7 +261,11 @@ export function App() {
           }, 'Build accepted')}
           revoke={id => void run(async () => { await api.revokeAcceptance(id); await refreshSetup() }, 'Acceptance withdrawn. The next launch asks again.')}
           installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
-          importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')} />}
+          importRuntime={(folder, descriptor) => void run(async () => { await api.importRuntime(folder, descriptor); await refreshSetup() }, 'Runtime imported')}
+          onInstalled={async (outcome, fresh) => {
+            if (fresh) await api.select(outcome.id)
+            await refreshSetup()
+          }} />}
         {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
         {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run}
           launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} />}
