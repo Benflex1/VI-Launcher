@@ -18,6 +18,7 @@ verified only by real-runtime acceptance of that exact contract revision
 | Reviewed at | `8937765` on `feat/mod-management`, 2026-12-12, by the runtime lifecycle owner, who read the bytes from the branch and diffed them against revision 1 at `8460047` |
 | Result | **Passes as an acceptance candidate.** Not verified. Notes a and b of revision 1 are resolved. |
 | Contract revision 3 | Uses these wrapper bytes unchanged. It adds the protected runtime inputs that resolve note f. |
+| Verification | Contract revision 3 was **verified** with the owner's approval on 2026-12-13 (`verified_contracts()`). Its records are `docs/v0.8.0-dev.4-m07-acceptance.md` and `docs/v0.8.0-dev.5-m07-regression.md`. |
 
 **Change from revision 1 (resolves note a; note b becomes a documented limitation)**
 

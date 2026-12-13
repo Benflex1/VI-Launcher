@@ -67,27 +67,26 @@ Semantic Versioning once it reaches a public release.
   KERNEL32 only) and a prepared acceptance plan. Mod support research now
   covers the pinned larp v1.3.1 release and which runtime can carry the
   first reviewed mod contract.
-- An internal acceptance candidate for mod support on CNF v1.2.4-amd
-  (contract `cnf-v124-amd@3` and the modded wrapper
-  `qa/mod-acceptance/launch-cnf-v124-modded.sh`), with a session runbook in
-  `qa/mod-acceptance`. It is not verified. It is available only in a `-dev`
-  launcher version started with `VI_LAUNCHER_DEV=1` and
-  `VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@3`. It is labelled "Mod acceptance
-  candidate · Not verified", logged at start-up and named in diagnostic
-  reports. Production builds report mods as not verified. Its modded wrapper
-  runs no host-side memory watchdog or telemetry helper. VI Launcher
-  supervises the session itself, so modded sessions show no live telemetry.
+- Mod support on CNF v1.2.4-amd (contract `cnf-v124-amd@3`, verified). It
+  is available in every build without developer settings while the
+  installation has the exact reviewed executable, wrappers and protected
+  runtime files. Every other runtime stays organize-only. Native plugins run
+  only after consent, in a sandbox with their own saves, caches, Wine prefix
+  and logs. The modded wrapper
+  (`qa/mod-acceptance/launch-cnf-v124-modded.sh`) runs no host-side memory
+  watchdog or telemetry helper. VI Launcher supervises the session itself, so
+  modded sessions show no live telemetry.
 - Mod contracts are bound to the runtime release, executable digest, vanilla
-  and modded wrapper digests and a contract revision. A contract counts as
-  verified only with an exact acceptance record. The real-runtime acceptance of
-  `cnf-v124-amd@2` passed on `0.8.0-dev.4`
-  (`docs/v0.8.0-dev.4-m07-acceptance.md`). No contract is verified yet.
-- Revision 3 of the candidate pins every runtime-local file its modded wrapper
-  binds into the sandbox. These are the replacement shaders, the VIctory
-  DLLs, DXC, the Mesa build and the FidelityFX DLLs. A modded session is
-  refused before it starts if any of them is missing, linked or changed.
-  Proton and the host system are documented as system trust dependencies
-  with the tested versions. The verification record binds the list. A
+  and modded wrapper digests, protected runtime inputs and a contract
+  revision. A contract is verified only with an exact, owner-approved
+  acceptance record. For `cnf-v124-amd@3`, these are
+  `docs/v0.8.0-dev.4-m07-acceptance.md` and
+  `docs/v0.8.0-dev.5-m07-regression.md`.
+- The contract pins every runtime-local file its modded wrapper binds into
+  the sandbox: the replacement shaders, the VIctory DLLs, DXC, the Mesa build
+  and the FidelityFX DLLs. A modded session is refused before it starts if
+  any of them is missing, linked or changed. Proton and the host system are
+  documented as system trust dependencies with the tested versions. A
   modded session starts only the exact executable its contract names, never
   a build that was accepted only for vanilla play.
 - Mod imports refuse files with a data name that start like a Windows

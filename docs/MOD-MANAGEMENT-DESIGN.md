@@ -376,8 +376,8 @@ A modded session gets `<data>/mod-state/<installation-id>/<mod profile>`
 (`Deployments::state_base`), resolved by `ModLaunch::authorize` against the
 contract's `ModdedState` declaration: one directory per declared slot (saves,
 caches, Wine prefix and so on), never the vanilla save path, and a separate
-save-backup profile. Only the unverified acceptance candidate
-`cnf-v124-amd@3` declares one (seven slots, see below).
+save-backup profile. Only the verified contract `cnf-v124-amd@3` declares
+one (seven slots, see below).
 
 ## Acceptance (M07)
 
@@ -438,8 +438,11 @@ approved that functional acceptance, including its deviations. Revision 3 adds
 only the protected runtime inputs (note f). Its focused regression
 (R0–R4 in `qa/mod-acceptance/README.md`) passed on `0.8.0-dev.5`
 ([v0.8.0-dev.5-m07-regression.md](v0.8.0-dev.5-m07-regression.md)), which
-proposes the `ContractVerification` for revision 3. The contract stays a
-candidate until that record is approved.
+proposes the `ContractVerification` for revision 3. The owner approved that
+record exactly as proposed, and it is applied from `0.8.0-dev.6`:
+`cnf-v124-amd@3` is the only verified and reviewed contract, and no candidate
+remains. A focused production-mode acceptance (P1–P5 in
+`qa/mod-acceptance/README.md`) checks it without any developer variable.
 
 Runs jointly with the runtime lifecycle session, with the owner at the
 machine for Play, once PR #3's final candidate is verified and the runtime
@@ -538,13 +541,14 @@ record exists (`installations::containing`, agreed with PR #3). Restore was
 already safe: the profile name differs from vanilla, so a modded backup is
 refused for vanilla saves.
 
-**Accepted limitations, tracked for v0.9** (owner decision, 2026-12-13):
-- modded sessions show no live telemetry in the launcher;
-- a backup of modded saves cannot be restored from the Saves page;
+**Accepted limitations, tracked for v0.9** (owner decision, 2026-12-13;
+milestone v0.9):
+- modded sessions show no live telemetry in the launcher (#10);
+- a backup of modded saves cannot be restored from the Saves page (#11);
 - an executable acceptance cannot be withdrawn, so a moved copy that was
-  accepted before relocating blocks the relocation;
+  accepted before relocating blocks the relocation (#12);
 - modded sessions compile their own pipeline and shader caches, separate from
-  vanilla.
+  vanilla (#13).
 
 ## Implementation status
 
@@ -568,12 +572,11 @@ refused for vanilla saves.
 | Play session field and modded launch call, gated on contract support and a deployed profile | `src/components/play.tsx`, `src/app.tsx` | 5 + 1 app test |
 | Registered launch contribution (selected live deployment, fail-closed) | `mods::service`, engine test in `main.rs` | 2 |
 
-Disabled, by design: modded launch in production. The whole path is wired
-(S7 session builder, registered contribution, Play field). The candidate
-contract `cnf-v124-amd@3` and its S3 wrapper are prepared for internal
-acceptance only, behind the candidate gate. Production needs an exact
-acceptance record in `verified_contracts()`, which comes only after
-real-runtime acceptance and review.
+Modded launch in production is enabled only for the verified contract
+`cnf-v124-amd@3` (CNF v1.2.4-amd, with its exact executable, wrappers and
+protected inputs). Every other runtime stays organize-only. Another runtime
+or revision needs its own real-runtime acceptance, review and approved
+record in `verified_contracts()`.
 
 ## Shared dependencies (Phase 2)
 

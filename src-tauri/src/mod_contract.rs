@@ -401,11 +401,23 @@ impl ContractVerification {
     }
 }
 
-/// Successful real-runtime acceptances. Empty: no contract has passed one.
-/// An entry is added only with its acceptance record, never because a build
-/// was attested.
+/// Successful real-runtime acceptances. An entry is added only with its
+/// acceptance record and the owner's approval, never because a build was
+/// attested. Exactly one: `cnf-v124-amd@3`, approved on 2026-12-13 as
+/// proposed in docs/v0.8.0-dev.5-m07-regression.md.
 pub fn verified_contracts() -> Vec<ContractVerification> {
-    Vec::new()
+    vec![ContractVerification {
+        adapter_id: "cnf-v124-amd".into(),
+        release: "1.2.4-amd".into(),
+        binary_hash: "57f74952e7c90f97dff19777ba7f798608616a9b52e315d65ded6b84932bd03e".into(),
+        wrapper_hash: "a592fc2700797efbcae4952aa82939029ce8394feff61593e585883d89acd91f".into(),
+        modded_wrapper_hash: "8fa6296ce2410b11a4e75f8026d533614da0e64e92db424393414322f7d6aa29"
+            .into(),
+        protected_inputs: "fcbb6f41183f3eeba88d8de39a729933406f9bb8d56e6240f40f54b71b7c4f42".into(),
+        revision: 3,
+        acceptance: "docs/v0.8.0-dev.4-m07-acceptance.md, docs/v0.8.0-dev.5-m07-regression.md"
+            .into(),
+    }]
 }
 
 /// What may enable mod support. Nothing a user configures can verify a
@@ -469,26 +481,33 @@ impl ModPolicy {
     }
 }
 
-/// Reviewed mod contracts. Empty: a contract joins production only after
-/// its revision passed real-runtime acceptance and review.
+/// Reviewed mod contracts. A contract joins production only after its
+/// revision passed real-runtime acceptance and review; it is available only
+/// while an exact record in [`verified_contracts`] matches it.
 pub fn reviewed_contracts() -> Vec<ModContract> {
-    Vec::new()
+    vec![cnf_v124_contract()]
 }
 
-/// SHA-256 of `qa/mod-acceptance/launch-cnf-v124-modded.sh`, the candidate
+/// SHA-256 of `qa/mod-acceptance/launch-cnf-v124-modded.sh`, the reviewed
 /// S3 modded wrapper for CNF v1.2.4-amd. A test keeps the two in step.
 pub const CNF_V124_MODDED_WRAPPER_HASH: &str =
     "8fa6296ce2410b11a4e75f8026d533614da0e64e92db424393414322f7d6aa29";
 
 /// Reviewed candidate contracts, for internal acceptance testing only. They
-/// are never available in production (see [`ModPolicy::current`]).
+/// are never available in production (see [`ModPolicy::current`]). None:
+/// the last candidate, `cnf-v124-amd@3`, is now reviewed and verified.
 pub fn candidate_contracts() -> Vec<ModContract> {
+    Vec::new()
+}
+
+/// The reviewed contract for CNF v1.2.4-amd, revision 3.
+fn cnf_v124_contract() -> ModContract {
     let slot = |kind, path: &str| StateSlot {
         kind,
         anchor: StateAnchor::Installation,
         path: format!("cnf-eval/runtime/{path}"),
     };
-    vec![ModContract {
+    ModContract {
         adapter_id: "cnf-v124-amd".into(),
         family: crate::adapters::Family::Cnf,
         release: "1.2.4-amd".into(),
@@ -524,11 +543,10 @@ pub fn candidate_contracts() -> Vec<ModContract> {
         },
         protected_inputs: cnf_v124_protected_inputs(),
         requires_consent: true,
-        review: "Candidate revision 3 for internal acceptance: docs/MOD-MANAGEMENT-DESIGN.md \
-                 (Acceptance (M07)), docs/MOD-WRAPPER-REVIEW.md and \
-                 qa/mod-acceptance/launch-cnf-v124-modded.sh. Not verified."
+        review: "Revision 3, reviewed and verified: docs/MOD-WRAPPER-REVIEW.md, \
+                 docs/v0.8.0-dev.4-m07-acceptance.md and docs/v0.8.0-dev.5-m07-regression.md."
             .into(),
-    }]
+    }
 }
 
 /// Every runtime-local input `launch-cnf-v124-modded.sh` binds into the
@@ -1074,19 +1092,111 @@ pub(crate) mod tests {
         }
     }
 
+    /// The owner-approved record, field by field. Changing it, or adding a
+    /// second one, must fail here first.
+    fn approved_record() -> ContractVerification {
+        ContractVerification {
+            adapter_id: "cnf-v124-amd".into(),
+            release: "1.2.4-amd".into(),
+            binary_hash: "57f74952e7c90f97dff19777ba7f798608616a9b52e315d65ded6b84932bd03e".into(),
+            wrapper_hash: "a592fc2700797efbcae4952aa82939029ce8394feff61593e585883d89acd91f".into(),
+            modded_wrapper_hash: "8fa6296ce2410b11a4e75f8026d533614da0e64e92db424393414322f7d6aa29"
+                .into(),
+            protected_inputs: "fcbb6f41183f3eeba88d8de39a729933406f9bb8d56e6240f40f54b71b7c4f42"
+                .into(),
+            revision: 3,
+            acceptance: "docs/v0.8.0-dev.4-m07-acceptance.md, docs/v0.8.0-dev.5-m07-regression.md"
+                .into(),
+        }
+    }
+
     #[test]
-    fn no_runtime_has_mod_support_today() {
-        assert!(reviewed_contracts().is_empty());
-        assert!(verified_contracts().is_empty());
-        assert_eq!(ModPolicy::production(), ModPolicy::default());
+    fn only_the_approved_contract_is_verified() {
+        assert_eq!(verified_contracts(), vec![approved_record()]);
+        assert!(candidate_contracts().is_empty());
+        let reviewed = reviewed_contracts();
+        assert_eq!(reviewed.len(), 1);
+        assert_eq!(reviewed[0].key(), "cnf-v124-amd@3");
+        assert!(approved_record().verifies(&reviewed[0]));
+        assert_eq!(registered_contracts(), reviewed);
+        // In production exactly cnf-v124-amd has mod support; every other
+        // bundled runtime declares none.
         for adapter in roster(true) {
             let support = ModSupport::derive(
                 ContractSource::Reviewed,
                 &adapter,
                 &ModPolicy::production(),
-                &reviewed_contracts(),
+                &registered_contracts(),
             );
-            assert_eq!(support, ModSupport::Undeclared, "{}", adapter.id);
+            if adapter.id == "cnf-v124-amd" {
+                assert_eq!(
+                    support,
+                    ModSupport::Available {
+                        contract: Box::new(reviewed[0].clone()),
+                        verification: Verification::Verified,
+                    }
+                );
+            } else {
+                assert_eq!(support, ModSupport::Undeclared, "{}", adapter.id);
+            }
+        }
+        // The record covers exactly this contract: any other revision,
+        // executable, wrapper or protected input is not verified.
+        let contract = &reviewed[0];
+        let mut changes = vec![];
+        let mut changed = contract.clone();
+        changed.revision = 4;
+        changes.push(changed);
+        let mut changed = contract.clone();
+        changed.binary_hash = "e".repeat(64);
+        changes.push(changed);
+        let mut changed = contract.clone();
+        changed.modded.wrapper_hash = "1".repeat(64);
+        changes.push(changed);
+        let mut changed = contract.clone();
+        changed.protected_inputs[6].digest = "2".repeat(64);
+        changes.push(changed);
+        let mut changed = contract.clone();
+        changed.protected_inputs.pop();
+        changes.push(changed);
+        for changed in changes {
+            assert!(!approved_record().verifies(&changed));
+            assert!(matches!(
+                ModSupport::derive(
+                    ContractSource::Reviewed,
+                    &adapter(),
+                    &ModPolicy::production(),
+                    &[changed],
+                ),
+                ModSupport::Unavailable { .. }
+            ));
+        }
+        // A changed runtime is refused before the record is consulted, and
+        // descriptor sources never gain the contract.
+        let mut rebuilt = adapter();
+        rebuilt.binary_hash = "e".repeat(64);
+        assert!(matches!(
+            ModSupport::derive(
+                ContractSource::Reviewed,
+                &rebuilt,
+                &ModPolicy::production(),
+                &reviewed
+            ),
+            ModSupport::Unavailable {
+                why: ModUnavailable::ExecutableMismatch,
+                ..
+            }
+        ));
+        for source in [
+            ContractSource::Imported,
+            ContractSource::UserSupplied,
+            ContractSource::Managed,
+        ] {
+            assert!(
+                ModSupport::derive(source, &adapter(), &ModPolicy::production(), &reviewed)
+                    .contract()
+                    .is_none()
+            );
         }
     }
 
@@ -1182,9 +1292,9 @@ pub(crate) mod tests {
 
     #[test]
     fn candidate_contracts_match_their_reviewed_runtime() {
-        let candidates = candidate_contracts();
-        assert!(!candidates.is_empty());
-        for contract in candidates {
+        let contracts = registered_contracts();
+        assert!(!contracts.is_empty());
+        for contract in contracts {
             let adapter = roster(false)
                 .into_iter()
                 .find(|a| a.id == contract.adapter_id)
@@ -1204,7 +1314,7 @@ pub(crate) mod tests {
     #[test]
     fn the_candidate_protects_every_runtime_input_its_wrapper_binds() {
         let adapter = adapter();
-        let contract = candidate_contracts().remove(0);
+        let contract = reviewed_contracts().remove(0);
         let inputs = &contract.protected_inputs;
         let set = adapter.shader_set.as_ref().unwrap();
         assert!(inputs.contains(&ProtectedInput::tree(&set.path, set.files, &set.digest)));
@@ -1328,76 +1438,33 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_candidate_needs_a_dev_build_developer_mode_and_the_exact_revision() {
+    fn the_environment_cannot_change_mod_support() {
         let adapter = adapter();
         let contracts = registered_contracts();
-        let opted = [("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@3")];
-        let derive = |version: &str, vars: &[(&str, &str)]| {
-            let policy = ModPolicy::from_environment(version, environment(vars));
-            ModSupport::derive(ContractSource::Reviewed, &adapter, &policy, &contracts)
+        let verified = ModSupport::Available {
+            contract: Box::new(reviewed_contracts().remove(0)),
+            verification: Verification::Verified,
         };
-        assert_eq!(
-            derive("0.8.0-dev.1", &opted),
-            ModSupport::Available {
-                contract: Box::new(candidate_contracts().remove(0)),
-                verification: Verification::Candidate,
+        // No candidate is registered any more, so no opt-in names one: the
+        // policy is production's in every build and environment, and the
+        // verified contract is available without developer mode.
+        let opt_ins: [&[(&str, &str)]; 5] = [
+            &[],
+            &[("VI_LAUNCHER_DEV", "1")],
+            &[("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@3")],
+            &[("VI_LAUNCHER_DEV", "1"), (CANDIDATE_ENV, "cnf-v124-amd@2")],
+            &[("VI_LAUNCHER_DEV", "true"), (CANDIDATE_ENV, "*")],
+        ];
+        for version in ["0.8.0-dev.6", "0.8.0", "0.8.0-rc.1"] {
+            for vars in opt_ins {
+                let policy = ModPolicy::from_environment(version, environment(vars));
+                assert_eq!(policy, ModPolicy::production(), "{version} {vars:?}");
+                assert_eq!(
+                    ModSupport::derive(ContractSource::Reviewed, &adapter, &policy, &contracts),
+                    verified
+                );
             }
-        );
-        let not_verified = |support: ModSupport| {
-            matches!(
-                support,
-                ModSupport::Unavailable {
-                    why: ModUnavailable::NotVerified,
-                    ..
-                }
-            )
-        };
-        // A release build never enables a candidate, whatever the environment.
-        for version in ["0.8.0", "0.8.0-alpha.1", "0.8.0-rc.1"] {
-            assert!(not_verified(derive(version, &opted)), "{version}");
         }
-        // Developer mode and the exact revision are both required.
-        assert!(not_verified(derive("0.8.0-dev.1", &opted[1..])));
-        assert!(not_verified(derive(
-            "0.8.0-dev.1",
-            &[("VI_LAUNCHER_DEV", "yes"), opted[1]]
-        )));
-        for key in [
-            "cnf-v124-amd",
-            "cnf-v124-amd@1",
-            "cnf-v124-amd@2",
-            "cnf-v124-amd@3 ",
-            "*",
-        ] {
-            assert!(not_verified(derive(
-                "0.8.0-dev.1",
-                &[opted[0], (CANDIDATE_ENV, key)]
-            )));
-        }
-        // Production: registered, never available until verified.
-        assert!(not_verified(ModSupport::derive(
-            ContractSource::Reviewed,
-            &adapter,
-            &ModPolicy::production(),
-            &contracts,
-        )));
-        // Descriptor sources never gain a candidate either.
-        let policy = ModPolicy::from_environment("0.8.0-dev.1", environment(&opted));
-        assert!(
-            ModSupport::derive(ContractSource::UserSupplied, &adapter, &policy, &contracts)
-                .contract()
-                .is_none()
-        );
-        // The candidate is bound to the reviewed executable and wrapper.
-        let mut rebuilt = adapter.clone();
-        rebuilt.binary_hash = "e".repeat(64);
-        assert!(matches!(
-            ModSupport::derive(ContractSource::Reviewed, &rebuilt, &policy, &contracts),
-            ModSupport::Unavailable {
-                why: ModUnavailable::ExecutableMismatch,
-                ..
-            }
-        ));
     }
 
     #[test]

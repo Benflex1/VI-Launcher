@@ -1,18 +1,16 @@
 # Real-runtime mod acceptance (M07), CNF v1.2.4-amd
 
-A focused, interactive session that runs the candidate mod contract
-`cnf-v124-amd@3` on a lawful CNF v1.2.4-amd runtime with a self-built
-harmless plugin and disposable state. It is the acceptance in
-[docs/MOD-MANAGEMENT-DESIGN.md](../../docs/MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan),
-run jointly with the runtime lifecycle owner and with the owner at the machine
-for Play.
+Focused, interactive sessions that run the mod contract `cnf-v124-amd@3` on
+a lawful CNF v1.2.4-amd runtime with a self-built harmless plugin and
+disposable state. They are the acceptance in
+[docs/MOD-MANAGEMENT-DESIGN.md](../../docs/MOD-MANAGEMENT-DESIGN.md#real-runtime-acceptance-plan).
 
-The candidate is **not verified**. Attesting the acceptance build does not
-verify it either. Production builds never offer it: the contract is
-available only in a `-dev` launcher version started with
-`VI_LAUNCHER_DEV=1` and `VI_LAUNCHER_MOD_CANDIDATE=cnf-v124-amd@3`. The UI
-labels it "Mod acceptance candidate · Not verified". The launcher also logs
-one line at start-up and names it in diagnostic reports.
+The contract was accepted as a candidate (cases 0–11 on `0.8.0-dev.4`, R0–R4
+on `0.8.0-dev.5`). From `0.8.0-dev.6` it is **verified**: its approved
+`ContractVerification` is compiled in, so no developer variable is needed or
+honoured. `start.sh` starts the launcher in production mode and removes
+`VI_LAUNCHER_DEV` and `VI_LAUNCHER_MOD_CANDIDATE` from its environment. The
+production-mode cases P1–P5 are listed below.
 
 ## Files
 
@@ -20,7 +18,7 @@ one line at start-up and names it in diagnostic reports.
 | --- | --- |
 | `launch-cnf-v124-modded.sh` | The candidate S3 modded wrapper. Its SHA-256 is pinned in `CNF_V124_MODDED_WRAPPER_HASH`, and a unit test keeps the two in step. It is derived from the pinned vanilla wrapper (`a592fc27…`). The header lists every difference. |
 | `prepare.sh` | Builds the disposable tree under `VI_ACCEPT` from reflink copies and builds the plugin fresh. It verifies both runtime pins and the modded wrapper pin. |
-| `start.sh` | Starts the acceptance build as a transient user service with an isolated `HOME` and XDG directories. It sets the candidate opt-in for that service only. |
+| `start.sh` | Starts the acceptance build as a transient user service with an isolated `HOME` and XDG directories. It runs in production mode, without `VI_LAUNCHER_DEV` or `VI_LAUNCHER_MOD_CANDIDATE`. |
 | `manifest.sh` | Writes a read-only SHA-256 manifest of production launcher data, the real CNF save profiles and the vanilla pins. |
 | `evidence.sh` | Run after each case. It records evidence and prints automated verdicts: process and scope cleanup (it waits up to 30 s), the CNF lock, plugin output only in modded state, no plugin file in an installation tree, and what changed since the previous case in deployments, modded saves, each installation's vanilla saves and the pins. |
 | `protected-inputs.py` | Prints the contract's protected runtime inputs (file SHA-256s and tree digests, as the launcher computes them) for an installation, to check the pinned values independently. |
@@ -96,6 +94,21 @@ replacing files never writes into shared extents):
 - `protect` 3: remove it, and move `victory-xmem-runtime-97c995c/app/d3d12.dll`
   aside (missing file);
 - then move it back and check `protected-inputs.py` against the contract.
+
+### Production mode (0.8.0-dev.6, verified contract)
+
+A focused check that the verified contract works as a normal user gets it:
+the launcher starts from `start.sh` with no developer variable. The session
+reuses the prepared folder (P with its deployed `default` profile). Take a
+fresh `manifest.sh > "$VI_ACCEPT.before.sha"` first.
+
+| # | You do | Pass when (you see) | Agent checks |
+| --- | --- | --- | --- |
+| P1 | Open the launcher. Look at P's Mods page and the runtime tags. | Mods are supported. Nothing says candidate, unverified or not verified. | The launcher process has neither variable in its environment. No candidate line in its log. |
+| P2 | Modded Play on P, reach the menu, Stop. | The game starts. | A new plugin line in P's modded prefix and a loader line. |
+| P3 | Vanilla Play on P, Stop. Then modded Play on P again, Stop. | Both start. | Vanilla: no new plugin line. Modded: one more. |
+| P4 | The agent appends a newline to `mesa-inst/share/drirc.d/00-mesa-defaults.conf` in P's copy. Try modded Play. The agent restores the file. | Refused before start, naming the mesa-inst path. | No session. Inputs equal the pins again after the restore. |
+| P5 | Nothing. The agent runs `finish.sh`. | | Processes and lock PASS after every case, and `production: PASS fingerprint identical`. |
 
 Finish with `qa/mod-acceptance/finish.sh vi-m07`. It must print
 `production: PASS fingerprint identical`.

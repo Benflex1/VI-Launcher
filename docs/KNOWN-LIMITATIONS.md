@@ -16,15 +16,19 @@ and remain open here until a beta release ships them.
   for you. No bundled runtime declares a verified native install contract, so
   upstream release entries are shown for reference and marked *Import-only*.
   (0.7: managed installs for verified layouts; not a beta requirement)
-- **Mods: organize only.** The Mods page keeps a mod library, profiles,
-  conflicts, load order and code consent per installation, but no current
-  runtime has a reviewed modded launch mode (the reviewed wrappers set
-  `LARP_NO_MODS=1`), so mods are never deployed or loaded and only vanilla
-  sessions run. The Play page's Session field offers Modded only where a runtime
-  contract supports mods, which none does yet. Modded
-  execution needs a separately reviewed runtime contract, a reviewed wrapper
-  and isolation testing on that runtime. A synthetic end-to-end test exercises
-  the isolation layout under Wine, but no real runtime has been tested.
+- **Mods: one verified runtime.** The Mods page keeps a mod library,
+  profiles, conflicts, load order and code consent per installation. Modded
+  Play is available only on CNF v1.2.4-amd, through the verified contract
+  `cnf-v124-amd@3`, and only while the installation has the exact reviewed
+  executable, wrappers and protected runtime files. Every other runtime is
+  organize-only: its reviewed wrapper sets `LARP_NO_MODS=1`. Each further
+  runtime needs its own reviewed contract and real-runtime acceptance.
+  Accepted limitations of modded sessions, planned for v0.9:
+  - no live telemetry in the launcher (#10);
+  - modded save backups cannot be restored from the Saves page (#11);
+  - an executable acceptance cannot be withdrawn, which can block a
+    relocation (#12);
+  - the first modded session compiles its own pipeline caches (#13).
 - A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows
   program is refused at import.
 - No shader compilation UI.

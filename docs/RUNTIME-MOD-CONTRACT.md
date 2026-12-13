@@ -157,9 +157,9 @@ pub struct ContractVerification {
     adapter_id, release, binary_hash, wrapper_hash, modded_wrapper_hash,
     protected_inputs /* protected_inputs_digest */, revision, acceptance,
 }
-pub fn verified_contracts() -> Vec<ContractVerification>;  // empty today
-pub fn reviewed_contracts() -> Vec<ModContract>;           // empty today
-pub fn candidate_contracts() -> Vec<ModContract>;          // cnf-v124-amd@3
+pub fn verified_contracts() -> Vec<ContractVerification>;  // exactly cnf-v124-amd@3
+pub fn reviewed_contracts() -> Vec<ModContract>;           // cnf-v124-amd@3
+pub fn candidate_contracts() -> Vec<ModContract>;          // empty
 pub fn registered_contracts() -> Vec<ModContract>;         // reviewed + candidates
 
 pub struct ModPolicy { pub verified: Vec<ContractVerification>, pub candidate: Option<String> }
@@ -188,9 +188,14 @@ pub enum ModUnavailable { WrapperMismatch, ExecutableMismatch, NotReviewed, NotV
   whose `reviewed_wrapper_hash` and `binary_hash` equal the adapter's pins, a
   contract that passes `validate` (revision ≥ 1, SHA-256 executable digest),
   and either an exact `ContractVerification` (`Verified`) or the candidate
-  opt-in (`Candidate`). Today `verified_contracts()` and
-  `reviewed_contracts()` are empty. In production `cnf-v124-amd` is
-  `Unavailable { NotVerified }` and every other runtime is `Undeclared`.
+  opt-in (`Candidate`). Exactly one contract is verified: `cnf-v124-amd@3`,
+  owner-approved on 2026-12-13 with its acceptance records
+  (`docs/v0.8.0-dev.4-m07-acceptance.md`,
+  `docs/v0.8.0-dev.5-m07-regression.md`). In every build, without any
+  environment variable, `cnf-v124-amd` is `Available { Verified }` while its
+  executable, wrappers and protected inputs match. Every other runtime is
+  `Undeclared`. No candidate is registered, so the candidate gate below
+  enables nothing. Tests enforce both points.
 - **Candidate gate.** `ModPolicy::current()` reads the launcher's own process
   environment once. A candidate is enabled only when the compiled-in
   `CARGO_PKG_VERSION` contains `-dev`, `VI_LAUNCHER_DEV` is `1` or `true`, and
@@ -535,4 +540,5 @@ and mod files never live inside the installation.
 - Next is joint work: the S3 wrapper and a registered `ModContract`, then M07
   real acceptance with a harmless test plugin.
 - A `ContractVerification` is added to `verified_contracts()` only after M07
-  real acceptance of that exact revision, with its acceptance record.
+  real acceptance of that exact revision, with its acceptance record and the
+  owner's approval. `cnf-v124-amd@3` is the only one.
