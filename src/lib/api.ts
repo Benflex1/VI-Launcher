@@ -44,7 +44,7 @@ export type DetachedInstallation = {
   backups: number
   accepted: boolean
 }
-/** Launcher-derived runtime contract (C01). See docs/RUNTIME-LIFECYCLE-DESIGN.md. */
+/** Launcher-derived runtime contract (C01). See docs/ARCHITECTURE.md. */
 export type RuntimeContract = {
   version: number
   installationId: string

@@ -80,7 +80,7 @@ acceptance again once.
 - **Launch-root contract.** Descriptors declare the installation their wrapper
   starts (`launchRoot`), and the launcher compares folders before any wrapper
   runs. Every bundled declaration was checked against its pinned wrapper
-  bytes; see [LAUNCH-ROOT-REVIEW.md](LAUNCH-ROOT-REVIEW.md).
+  bytes; see [LAUNCH-ROOT-REVIEW.md](archive/LAUNCH-ROOT-REVIEW.md).
 - **Descriptor validation.** `vi-launcher --validate-descriptor <file> [--json]`
   checks a runtime descriptor offline. Reference:
   [RUNTIME-DESCRIPTORS.md](RUNTIME-DESCRIPTORS.md).
@@ -107,7 +107,7 @@ The full list is in the [changelog](../CHANGELOG.md#070---2026-12-13).
 ## Evidence
 
 Owner acceptance of the attested `0.7.0-dev.1` candidates on isolated data is
-recorded in [v0.7.0-dev.1-owner-acceptance.md](v0.7.0-dev.1-owner-acceptance.md).
+recorded in [v0.7.0-dev.1-owner-acceptance.md](archive/v0.7.0-dev.1-owner-acceptance.md).
 The final internal candidate `0.7.0-dev.3` passed the owner re-check, including
 a restore check. The released tree adds only the PR #9 game-directory fix and
 the version change.

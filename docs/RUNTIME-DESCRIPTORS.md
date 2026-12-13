@@ -45,9 +45,6 @@ earlier setup is **imported**. Neither can:
 
 - become **reviewed**. Only descriptors bundled with the launcher are reviewed.
   Copying a reviewed descriptor's ID gives a warning and no trust.
-- qualify for **managed installation**. Only bundled reviewed descriptors can
-  pin release archives (`nativeInstall.archives`). Managed installation is
-  disabled in this release in any case.
 - declare **mod support**. Mod capability comes only from compiled-in,
   reviewed contracts (see [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)).
   No descriptor field enables it.
@@ -111,7 +108,7 @@ include:
   `wrapperHash`, so the declaration describes those exact bytes, and a
   reviewed descriptor without `launchRoot` never launches, and its card says
   so before Play. Each bundled declaration was checked against the pinned
-  wrapper bytes; see `docs/LAUNCH-ROOT-REVIEW.md`.
+  wrapper bytes; see `docs/archive/LAUNCH-ROOT-REVIEW.md`.
 
   A user or legacy descriptor without `launchRoot` gets a configuration check
   instead: the launch is refused unless the wrapper's text mentions
@@ -121,25 +118,8 @@ include:
   script does, and you accepted that wrapper's digest yourself. Declare
   `launchRoot` instead of relying on it.
 - **Size.** At most 2 MiB.
-- **Archive pins.** `nativeInstall.archives` maps an exact release asset file
-  name to a 64-character SHA-256. This archive pin is separate from the
-  executable pin (`binaryHash`), which is checked after extraction. Both are
-  ignored outside bundled reviewed descriptors.
-- **Upstream authorization.** `nativeInstall.authorization` records why the
-  launcher may download and install the upstream archives:
-  - `repository`: an `owner/name` GitHub repository;
-  - `license`: an SPDX identifier;
-  - `review`: where the review is recorded.
-
-  It must be well formed. It counts only in a bundled reviewed descriptor, and
-  only for that descriptor's own upstream repository.
-- **Managed installation, per contract.** When managed installation is
-  enabled, each runtime is still judged on its own reviewed contract. It needs
-  reviewed metadata, a native install contract, an upstream authorization for
-  its own repository, at least one reviewed archive pin and the executable pin.
-  A checksum published next to a download is checked when present. It only
-  proves that the download matches that checksum, not who published it, so it
-  never replaces the reviewed pin.
+- **`nativeInstall`** is ignored with a note: VI Launcher does not install
+  runtimes.
 
 ## Where descriptors live
 

@@ -6,9 +6,9 @@ management (M01–M07, PR #4). The shared foundation lives on
 `feat/runtime-shared-foundation`; mod management consumes that branch and
 never PR #3's unfinished lifecycle or catalogue work.
 
-Research behind the mod side: PR #4 `docs/MOD-SUPPORT-RESEARCH.md` and
+Research behind the mod side: PR #4 `docs/archive/MOD-SUPPORT-RESEARCH.md` and
 `docs/MOD-MANAGEMENT-DESIGN.md`. Lifecycle rationale:
-[RUNTIME-LIFECYCLE-DESIGN.md](RUNTIME-LIFECYCLE-DESIGN.md).
+[RUNTIME-LIFECYCLE-DESIGN.md](archive/RUNTIME-LIFECYCLE-DESIGN.md).
 
 Each item is marked **Foundation** (implemented on the shared-foundation
 branch), **C02a/C03** (implemented on PR #3 after the foundation) or
@@ -190,8 +190,8 @@ pub enum ModUnavailable { WrapperMismatch, ExecutableMismatch, NotReviewed, NotV
   and either an exact `ContractVerification` (`Verified`) or the candidate
   opt-in (`Candidate`). Exactly one contract is verified: `cnf-v124-amd@3`,
   owner-approved on 2026-12-13 with its acceptance records
-  (`docs/v0.8.0-dev.4-m07-acceptance.md`,
-  `docs/v0.8.0-dev.5-m07-regression.md`). In every build, without any
+  (`docs/archive/v0.8.0-dev.4-m07-acceptance.md`,
+  `docs/archive/v0.8.0-dev.5-m07-regression.md`). In every build, without any
   environment variable, `cnf-v124-amd` is `Available { Verified }` while its
   executable, wrappers and protected inputs match. Every other runtime is
   `Undeclared`. No candidate is registered, so the candidate gate below

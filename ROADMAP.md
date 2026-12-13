@@ -70,6 +70,9 @@ visiting advanced settings. Plan: [docs/v0.9-SIMPLIFICATION-PLAN.md](docs/v0.9-S
 Gate: the core workflows above work end to end on a real installation and the
 automated suite passes. No silent data loss and no weakened security boundary.
 
+Status: S01–S10 are implemented on the `v0.9` branch and pass the automated
+suite. The end-to-end session on a real installation is still to be done.
+
 ## 0.10 — Distribution
 
 | ID | Priority | Deliverable |

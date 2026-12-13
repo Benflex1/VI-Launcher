@@ -3,7 +3,7 @@
 Status: the coordination checkpoint was approved on 12 December 2026. Phase 1
 (components that need no shared API) is implemented; Phase 2 waits for the
 shared runtime foundation and Phase 3 (M06 integration) for stable contracts.
-Research evidence is in [MOD-SUPPORT-RESEARCH.md](MOD-SUPPORT-RESEARCH.md).
+Research evidence is in [MOD-SUPPORT-RESEARCH.md](archive/MOD-SUPPORT-RESEARCH.md).
 Nothing is integrated into navigation, IPC, the adapter schema, sessions or the
 data-migration set yet.
 
@@ -437,18 +437,18 @@ the installation at a fixed sandbox path and does not cover this.
 
 **Result:** run on `0.8.0-dev.4` against `cnf-v124-amd@2`. Cases 0–11 pass and the
 production manifests match; see
-[v0.8.0-dev.4-m07-acceptance.md](v0.8.0-dev.4-m07-acceptance.md). The owner
+[v0.8.0-dev.4-m07-acceptance.md](archive/v0.8.0-dev.4-m07-acceptance.md). The owner
 approved that functional acceptance, including its deviations. Revision 3 adds
 only the protected runtime inputs (note f). Its focused regression
 (R0–R4 in `qa/mod-acceptance/README.md`) passed on `0.8.0-dev.5`
-([v0.8.0-dev.5-m07-regression.md](v0.8.0-dev.5-m07-regression.md)), which
+([v0.8.0-dev.5-m07-regression.md](archive/v0.8.0-dev.5-m07-regression.md)), which
 proposes the `ContractVerification` for revision 3. The owner approved that
 record exactly as proposed, and it is applied from `0.8.0-dev.6`:
 `cnf-v124-amd@3` is the only verified and reviewed contract, and no candidate
 remains. A focused production-mode acceptance (P1–P5 in
 `qa/mod-acceptance/README.md`) checked it without any developer variable
 and passed
-([v0.8.0-dev.6-production-acceptance.md](v0.8.0-dev.6-production-acceptance.md)).
+([v0.8.0-dev.6-production-acceptance.md](archive/v0.8.0-dev.6-production-acceptance.md)).
 
 Runs jointly with the runtime lifecycle session, with the owner at the
 machine for Play, once PR #3's final candidate is verified and the runtime
@@ -476,7 +476,7 @@ locks are free.
    launcher's CNF memory watchdog and its stop handling. Modded sessions
    therefore show no live telemetry, which is accepted as a limitation.
    Revision 2 passed an independent byte review as an acceptance candidate
-   ([MOD-WRAPPER-REVIEW.md](MOD-WRAPPER-REVIEW.md)). The owner accepted
+   ([MOD-WRAPPER-REVIEW.md](archive/MOD-WRAPPER-REVIEW.md)). The owner accepted
    notes c–e. Contract revision 3 resolves note f by pinning the
    runtime-local inputs (protected inputs, see
    [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md)).

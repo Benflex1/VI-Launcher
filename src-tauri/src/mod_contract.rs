@@ -402,7 +402,7 @@ impl ContractVerification {
 /// Successful real-runtime acceptances. An entry is added only with its
 /// acceptance record and the owner's approval, never because a build was
 /// attested. Exactly one: `cnf-v124-amd@3`, approved on 2026-12-13 as
-/// proposed in docs/v0.8.0-dev.5-m07-regression.md.
+/// proposed in docs/archive/v0.8.0-dev.5-m07-regression.md.
 pub fn verified_contracts() -> Vec<ContractVerification> {
     vec![ContractVerification {
         adapter_id: "cnf-v124-amd".into(),
@@ -413,7 +413,7 @@ pub fn verified_contracts() -> Vec<ContractVerification> {
             .into(),
         protected_inputs: "fcbb6f41183f3eeba88d8de39a729933406f9bb8d56e6240f40f54b71b7c4f42".into(),
         revision: 3,
-        acceptance: "docs/v0.8.0-dev.4-m07-acceptance.md, docs/v0.8.0-dev.5-m07-regression.md"
+        acceptance: "docs/archive/v0.8.0-dev.4-m07-acceptance.md, docs/archive/v0.8.0-dev.5-m07-regression.md"
             .into(),
     }]
 }
@@ -501,8 +501,8 @@ fn cnf_v124_contract() -> ModContract {
         },
         protected_inputs: cnf_v124_protected_inputs(),
         requires_consent: true,
-        review: "Revision 3, reviewed and verified: docs/MOD-WRAPPER-REVIEW.md, \
-                 docs/v0.8.0-dev.4-m07-acceptance.md and docs/v0.8.0-dev.5-m07-regression.md."
+        review: "Revision 3, reviewed and verified: docs/archive/MOD-WRAPPER-REVIEW.md, \
+                 docs/archive/v0.8.0-dev.4-m07-acceptance.md and docs/archive/v0.8.0-dev.5-m07-regression.md."
             .into(),
     }
 }
@@ -1043,7 +1043,7 @@ pub(crate) mod tests {
             protected_inputs: "fcbb6f41183f3eeba88d8de39a729933406f9bb8d56e6240f40f54b71b7c4f42"
                 .into(),
             revision: 3,
-            acceptance: "docs/v0.8.0-dev.4-m07-acceptance.md, docs/v0.8.0-dev.5-m07-regression.md"
+            acceptance: "docs/archive/v0.8.0-dev.4-m07-acceptance.md, docs/archive/v0.8.0-dev.5-m07-regression.md"
                 .into(),
         }
     }
@@ -1279,7 +1279,7 @@ pub(crate) mod tests {
         }
         assert_eq!(inputs.len(), 10);
         // The digest the proposed verification record for revision 3 names
-        // (docs/v0.8.0-dev.5-m07-regression.md).
+        // (docs/archive/v0.8.0-dev.5-m07-regression.md).
         assert_eq!(
             protected_inputs_digest(inputs),
             "fcbb6f41183f3eeba88d8de39a729933406f9bb8d56e6240f40f54b71b7c4f42"

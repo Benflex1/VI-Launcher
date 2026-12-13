@@ -6,6 +6,56 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+v0.9, the Simplicity & Usability update, in development on the `v0.9`
+branch. Fewer pages, fewer steps and less code, with the same visual
+identity and the same save, consent and sandbox protections. Launcher data
+from `v0.8.0` (dataset 4) is upgraded to dataset 5.
+
+### Added
+
+- One-screen first run: choose the game folder, and the launcher finds a
+  supported runtime in or around it, imports and selects it, and starts its
+  graphics from the hardware recommendation.
+- Mods On/Off switch on Play. With Mods on, Play prepares the active profile
+  first and refuses to start if a mod needs attention; it never falls back to
+  vanilla silently.
+- Modded save backups appear on the Saves page, tagged **Mods**, and can be
+  restored into their mod profile (#11).
+- A failed action offers a button to the page that fixes it (Mods, Manage
+  runtimes or Settings).
+- An accepted executable can be withdrawn in the runtime details (#12).
+
+### Changed
+
+- Five pages: Play, Graphics, Mods, Saves and Settings. Manage runtimes,
+  Updates and Diagnostics open from Settings.
+- Installing a mod is one step: the preview asks for code consent, a Default
+  profile is created if needed, and the mod is enabled. Deployment, its
+  verification and rollback are no longer user operations; Play rebuilds the
+  deployment when the profile changed or verification fails.
+- A build whose executable differs from the reviewed one is confirmed once
+  on Play (**Accept & Play**) and remembered for that digest.
+- Graphics changes are saved immediately.
+- Preferences, the active installation per runtime and the installation
+  records live in one `state.json`, replaced atomically on every change.
+  Importing a runtime no longer edits `host.json`.
+- The execution mode is no longer a Settings choice; it stays an advanced
+  `host.json` setting.
+- The launcher locks the session directory and its private data directory
+  only; the predictable `$TMPDIR` lock is gone.
+
+### Removed
+
+- Managed runtime installation, its download, repair, activation and
+  rollback, and the developer source build pipeline.
+- Runtime selection rollback, the import journal, the five unregistered
+  historical runtime descriptors and the mod candidate-contract opt-in.
+
+### Fixed
+
+- First run imports only a layout that matches a bundled descriptor, never a
+  `vi-runtime.json` found beside the game.
+
 ## [0.8.0] - 2026-12-13
 
 Tagged at `8c8ce7b`; the published artifacts are the attested bytes of

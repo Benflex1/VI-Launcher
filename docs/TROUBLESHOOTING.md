@@ -58,7 +58,7 @@ touched, and you can choose folders again in Settings.
 ## Launcher update checks
 
 - Automatic checks are **off by default**. Turn them on, or check manually, on
-  **Updates → VI Launcher**. Nothing is downloaded or installed; the page links
+  **Settings → Updates**. Nothing is downloaded or installed; the page links
   to the official release page.
 - *Cannot reach api.github.com*: check the connection, VPN or proxy. A manual
   check can be repeated at any time.
@@ -127,28 +127,25 @@ folder field.
 - Resolve the preflight warnings first. Missing game files, an unavailable
   runtime wrapper, a held coordination lock or a failed integrity check stop the
   launch.
-- If sandboxing is enabled, Bubblewrap must be installed and permitted. A
-  requested sandbox failure is reported; the launcher never retries unsandboxed
-  automatically.
-- If the systemd scope backend is enabled, a user systemd session is required.
-  Standard execution does not require systemd, Bubblewrap or Wayland.
+- A failed launch names where it is fixed; the message offers a button to
+  that page (Mods, Manage runtimes or Settings).
+- If `host.json` sets `"execution": "sandboxed"`, Bubblewrap must be installed
+  and permitted. A requested sandbox failure is reported; the launcher never
+  retries unsandboxed automatically.
+- If `host.json` sets `"execution": "managed"`, a user systemd session is
+  required. The default (standard) execution does not require systemd,
+  Bubblewrap or Wayland.
 - Close terminal gameplay or benchmark commands that hold the launcher's shared
   runtime coordination lock (under `XDG_RUNTIME_DIR`, usually
   `/run/user/<uid>/vi-runtime.lock`).
 - If "A guarded runtime operation is active" appears with no session running,
   a coordination lock is held or its directory is unusable. The launcher locks
-  `$XDG_RUNTIME_DIR/vi-runtime.lock`, `/run/user/<uid>/vi-runtime.lock` (when
-  present), `$TMPDIR/vi-launcher-<uid>/vi-runtime.lock` and
+  `$XDG_RUNTIME_DIR/vi-runtime.lock` (without a logind session directory,
+  `$XDG_DATA_HOME/vi-launcher/run/vi-runtime.lock`) and
   `$XDG_DATA_HOME/vi-launcher/coordination/vi-runtime.lock`. Each directory must
-  be a real directory owned by you and not writable by others. If the
-  predictable `$TMPDIR/vi-launcher-<uid>` directory was created by someone else
-  or has unsafe permissions, the launcher ignores it (it prints one notice to
-  stderr) and relies on the other locks, so it no longer blocks launching.
-  You can remove that directory when it is not a legitimate lock. Without a
-  logind session directory the launcher uses `$XDG_DATA_HOME/vi-launcher/run`
-  instead of a path in `$TMPDIR`. An unsafe
-  session or logind directory still fails closed. Otherwise close any terminal
-  gameplay or benchmark command that holds the lock.
+  be a real directory owned by you and not writable by others; an unsafe
+  directory fails closed. Otherwise close any terminal gameplay or benchmark
+  command that holds the lock.
 - "Cannot acquire the launcher instance lock" means another VI Launcher process
   is still running (its lock lives at
   `$XDG_DATA_HOME/vi-launcher/instance.lock`). Close it and retry. Do not delete
@@ -182,7 +179,7 @@ still active. Report a reproducible orphan with the session log and the output o
   samples."** The launcher's own watchdog, for runtimes that support it, saw two
   critical readings at least five seconds apart. It requests the same graceful
   stop as the Stop button and escalates after the grace period. Turn it off under
-  **Settings → Launcher memory watchdog** if the runtime wrapper should own all
+  **Settings → Advanced → Launcher memory watchdog** if the runtime wrapper should own all
   stop decisions; the setting applies from the next session.
 - **"The operating system killed a process in the session after it ran out of
   memory."** Free memory or reduce the runtime's memory use before retrying.
@@ -202,6 +199,9 @@ still active. Report a reproducible orphan with the session log and the output o
 - Restore is refused while a session is active and rejects cross-profile or
   tampered backups. A backup without an integrity digest (from a much older
   launcher) cannot be verified and is refused instead of replacing live saves.
+- Modded saves are listed separately, tagged **Mods**. A modded backup is
+  restored into its mod profile's saves, never into vanilla saves, and modded
+  saves are never offered as a source for **Add latest saves**.
 - Never test restore or delete on the only copy of your progress. Use a
   disposable profile.
 - If a restore is interrupted or the live profile changes while it is prepared,
@@ -227,21 +227,25 @@ Reports are saved as `reports/session-<id>.json` under
 preview to attach the redacted text to an issue. Do not attach raw logs or
 unredacted reports to a public issue.
 
-## Upstream releases show Import-only
+## Mods do not load
 
-That is expected unless the runtime declares a verified native install contract.
-The UI shows the upstream release for reference and disables automatic install;
-use an existing imported build instead. A checksum published upstream proves
-transport integrity, not that the runtime is safe.
+- Mods load only on a runtime with a verified mod contract (today CNF
+  v1.2.4-amd, `cnf-v124-amd@3`) and only while its executable, wrappers and
+  protected files are the reviewed ones. Elsewhere Play shows that mods are
+  unavailable and starts without them.
+- With **Mods** set to On, Play prepares the active profile first. If a mod
+  needs attention (missing consent, a conflict, a missing dependency), Play
+  stops with a message that opens the Mods page. It never starts vanilla
+  instead. Fix the problem, or set **Mods** to Off on Play.
+- "No mods are enabled" means the active profile has nothing to load. Enable a
+  mod on the Mods page, or switch Mods off.
 
-## Source build controls are missing
+## Research tools are missing
 
-Downloading source revisions, the offline build, candidate validation and the
-development benchmark/recording inventory are developer tooling. They are
-hidden in release builds. Upstream release and commit information remains
-visible. Set `VI_LAUNCHER_DEV=1` before starting the launcher only if you are
-working on descriptor development; imported runtimes are still launched with
-their reviewed pins.
+Research benchmarks and the development recording inventory are developer
+tooling, hidden in release builds. Set `VI_LAUNCHER_DEV=1` before starting the
+launcher only if you are working on runtime development; imported runtimes are
+still launched with their reviewed pins.
 
 ## The tray icon is missing, or the launcher exits at start
 
@@ -253,7 +257,7 @@ from the application menu.
 
 ## Where to find logs
 
-Use **Diagnostics → Sessions → Log** for a completed session's runtime log, and
+Use **Settings → Diagnostics → Sessions → Log** for a completed session's runtime log, and
 **Export report** for the redacted report preview. Saved reports are written to
 `${XDG_DATA_HOME:-~/.local/share}/vi-launcher/reports/session-<id>.json`. The
 launcher does not send telemetry. Application data lives under

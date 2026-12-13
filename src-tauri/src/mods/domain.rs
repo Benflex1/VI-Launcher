@@ -2,7 +2,7 @@
 //! inspection and package scanning.
 //!
 //! The only supported mechanism is CNF's native plugin loader (`.dll`/`.asi`
-//! from a `mods` folder, see `docs/MOD-SUPPORT-RESEARCH.md`). The reviewed
+//! from a `mods` folder, see `docs/archive/MOD-SUPPORT-RESEARCH.md`). The reviewed
 //! wrappers disable it with `LARP_NO_MODS=1`, so [`assess`] reports every
 //! current runtime as unavailable; it never infers support and takes
 //! availability only from the shared [`crate::mod_contract::ModSupport`].
