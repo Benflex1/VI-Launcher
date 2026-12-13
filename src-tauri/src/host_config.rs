@@ -168,6 +168,24 @@ impl HostConfig {
         Self::persist(config_path, runtime_roots, game_directory, execution)
     }
 
+    /// Changes only the game directory, keeping every other setting.
+    pub fn set_game_directory(config_path: &Path, game: &Path) -> Result<HostConfig, String> {
+        if !game.is_absolute() || !game.is_dir() {
+            return Err(format!(
+                "{} is not an existing game directory.",
+                game.display()
+            ));
+        }
+        let mut config = HostConfig::load(config_path)?;
+        config.version = HOST_VERSION;
+        config.game_directory = Some(game.to_path_buf());
+        if let Some(parent) = config_path.parent() {
+            crate::storage::private_dir(parent).map_err(|error| error.to_string())?;
+        }
+        crate::storage::write_json(config_path, &config).map_err(|error| error.to_string())?;
+        Ok(config)
+    }
+
     /// Persists overrides without requiring every existing root to be readable
     /// right now. Runtime import uses this so an absent default `~/Games` or a
     /// temporarily unmounted configured root cannot block registering a folder

@@ -451,6 +451,80 @@ impl Engine {
         Ok((adapters, registry))
     }
 
+    /// First run: the user points at their game. The game directory is the
+    /// chosen folder or the nearest parent with a runtime's game files. A
+    /// runtime is taken from the configured folders when one is already
+    /// known, otherwise looked for near the game and imported; it is selected
+    /// and starts from the hardware recommendation. Nothing in either folder
+    /// is executed or changed.
+    fn first_run(&mut self, folder: &Path) -> Result<FirstRun> {
+        if self.active.is_some() {
+            return Err("Stop the session before changing the game folder".into());
+        }
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err("Choose the folder that contains your game.".into());
+        }
+        let templates = adapters::roster(false);
+        let found_game = layout::game_directory(folder, &templates);
+        let game = match &found_game {
+            Some(game) => game.clone(),
+            None => fs::canonicalize(folder).map_err(err)?,
+        };
+        let config =
+            HostConfig::set_game_directory(&self.config.join(crate::paths::HOST_CONFIG), &game)?;
+        self.game_directory = config.game_directory(&self.home);
+
+        let mut imported = None;
+        if self.adapters.is_empty()
+            && let Some(found) = layout::find_near(&game, &templates, Some(&self.home))
+        {
+            imported = Some(self.import_runtime(&found.root, None)?);
+        }
+        let runtime = imported.clone().or_else(|| {
+            self.adapters
+                .iter()
+                .find(|adapter| adapter.id == self.prefs.selected)
+                .map(|adapter| adapter.id.clone())
+        });
+        if let Some(id) = &runtime {
+            self.select(id.clone())?;
+            if imported.is_some() {
+                self.apply_recommendation(id)?;
+            }
+        }
+        Ok(FirstRun {
+            game_directory: self.game_directory.display().to_string(),
+            game_files_found: found_game.is_some(),
+            runtime,
+            imported: imported.is_some(),
+        })
+    }
+
+    /// Starts a runtime's settings from the hardware recommendation.
+    fn apply_recommendation(&mut self, id: &str) -> Result<()> {
+        let runtime = self.adapter(id)?.clone();
+        let recommendation = recommend::recommend(&runtime.adapter, self.gpu.as_ref());
+        use adapters::Preset;
+        let settings = [
+            Preset::Recommended,
+            Preset::Quality,
+            Preset::Balanced,
+            Preset::Performance,
+        ]
+        .into_iter()
+        .filter_map(|preset| runtime.named_settings(preset))
+        .find(|settings| settings.mode == recommendation.mode_id)
+        .unwrap_or_else(|| Settings {
+            preset: Preset::Custom,
+            mode: recommendation.mode_id.clone(),
+            ..runtime.defaults()
+        });
+        if runtime.validate(&settings).is_err() {
+            return Ok(());
+        }
+        self.save_settings(id, settings)
+    }
+
     /// Imports a folder that has no descriptor of its own by registering the
     /// nearest installation root of a bundled reviewed layout. The applied
     /// adapter and its integrity pins stay unchanged: importing never accepts a
@@ -1588,6 +1662,24 @@ fn complete_setup(app: State<'_, App>) -> Result<()> {
     state
         .save_preferences(previous)
         .map_err(|error| format!("Cannot save setup choice: {error}"))
+}
+
+/// What first-run setup found for the game folder the user chose.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FirstRun {
+    game_directory: String,
+    /// The game files a runtime requires were found.
+    game_files_found: bool,
+    /// The selected runtime, if any.
+    runtime: Option<String>,
+    /// The runtime was found near the game and imported now.
+    imported: bool,
+}
+
+#[tauri::command]
+fn first_run(app: State<'_, App>, folder: String) -> Result<FirstRun> {
+    engine(&app)?.first_run(Path::new(&folder))
 }
 
 #[tauri::command]
@@ -3102,6 +3194,7 @@ fn main() -> Result<()> {
             select_runtime,
             rollback_runtime,
             accept_runtime,
+            first_run,
             revoke_runtime_acceptance,
             import_runtime,
             select_installation,
@@ -4197,6 +4290,49 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"fixture").unwrap();
         }
+    }
+
+    #[test]
+    fn first_run_finds_the_game_and_the_runtime_beside_it() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let adapter = adapters::roster(false)
+            .into_iter()
+            .find(|adapter| !adapter.opt_in)
+            .unwrap();
+        assert!(!adapter.required_files.is_empty());
+        let game = root.path().join("Library/Game");
+        for file in &adapter.required_files {
+            let path = game.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"game").unwrap();
+        }
+        let runtime = root.path().join("Library/Runtime");
+        install_layout(&runtime, &adapter);
+        let mut state = test_engine(&home, root.path().join("data"), false).unwrap();
+        assert!(state.adapters.is_empty());
+
+        // The user picks a folder inside the game.
+        let picked = game.join(&adapter.required_files[0]);
+        let result = state.first_run(picked.parent().unwrap()).unwrap();
+        assert!(result.game_files_found && result.imported);
+        assert_eq!(result.runtime.as_deref(), Some(adapter.id.as_str()));
+        assert_eq!(state.game_directory, fs::canonicalize(&game).unwrap());
+        assert_eq!(state.prefs.selected, adapter.id);
+        assert_eq!(
+            state.adapter(&adapter.id).unwrap().root,
+            fs::canonicalize(&runtime).unwrap()
+        );
+        // Only the game folder was written to host.json.
+        let host = HostConfig::load(&home.join("config/host.json")).unwrap();
+        assert_eq!(host.game_directory, Some(fs::canonicalize(&game).unwrap()));
+        assert!(host.runtime_roots.is_empty());
+
+        // A second run keeps the known runtime and imports nothing.
+        let again = state.first_run(&game).unwrap();
+        assert!(!again.imported);
+        assert_eq!(again.runtime.as_deref(), Some(adapter.id.as_str()));
     }
 
     #[test]

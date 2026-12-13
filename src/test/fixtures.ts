@@ -101,6 +101,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     missingActive: [],
     health: [{ id: 'wayland', label: 'Wayland', available: true, detail: 'Wayland socket available', hint: '' }],
     gpuName: 'Fixture GPU',
+    recommendation: { modeId: 'native', preset: 'Recommended', hardwareAware: false, reason: 'The runtime recommends it.' },
     runtimeRoot: '/srv/Games',
     runtimeRoots: ['/srv/Games'],
     gameDirectory: '/srv/Games',

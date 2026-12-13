@@ -57,6 +57,14 @@ export type RuntimeContract = {
   }
   paths: { protected: string[]; state: string[]; conflicts: [string, string][] }
 }
+/** What first-run setup found for the folder the user chose. */
+export type FirstRun = {
+  gameDirectory: string
+  gameFilesFound: boolean
+  runtime: string | null
+  imported: boolean
+}
+
 export type LegacyReport = {
   source: string; target: string; alreadyImported: boolean
   preferences: boolean; sessions: boolean; registry: boolean; hostConfig: boolean
@@ -116,6 +124,8 @@ export type Setup = {
   missingActive: MissingActive[]
   health: Capability[]
   gpuName: string | null
+  /** Graphics recommendation for the selected runtime on this hardware. */
+  recommendation: { modeId: string; preset: string; hardwareAware: boolean; reason: string }
   runtimeRoot: string
   runtimeRoots: string[]
   gameDirectory: string
@@ -319,6 +329,7 @@ export const api = {
   accept: (id: string, digest: string, wrapper = false) => invoke<void>('accept_runtime', { id, digest, wrapper }),
   revokeAcceptance: (id: string) => invoke<void>('revoke_runtime_acceptance', { id }),
   completeSetup: () => invoke<void>('complete_setup'),
+  firstRun: (folder: string) => invoke<FirstRun>('first_run', { folder }),
   saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null, execution: 'standard' | 'managed' | 'sandboxed') =>
     invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory, execution }),
   validateDirectory: (path: string, kind: 'runtime' | 'game') =>
