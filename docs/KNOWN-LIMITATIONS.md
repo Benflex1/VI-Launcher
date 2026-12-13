@@ -123,6 +123,13 @@ shipped in `v0.5.0-alpha.3` and are included in this release.
   can leave that scope running after an immediate Stop. This needs a real-runtime
   acceptance run and a wrapper that changes process group or session.
 
+## Packaging
+
+- The Arch package lists `libayatana-appindicator` as optional, but the
+  launcher exits at start without it
+  ([#16](https://github.com/Benflex1/VI-Launcher/issues/16); also in earlier
+  releases). Install it with `sudo pacman -S libayatana-appindicator`.
+
 ## Release pipeline
 
 - The AppImage job runs on `ubuntu-24.04` inside a digest-pinned `ubuntu:22.04`

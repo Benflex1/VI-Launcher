@@ -8,6 +8,9 @@ Semantic Versioning once it reaches a public release.
 
 ## [0.8.0] - 2026-12-13
 
+Tagged at `8c8ce7b`; the published artifacts are the attested bytes of
+release workflow run `49055806914`.
+
 First release with mod management, completing the v0.8 milestone. The Mods
 page keeps a local mod library with per-installation profiles, conflict and
 dependency checks, consent and transactional deployment. Mods are loaded only
@@ -84,6 +87,9 @@ runtime files. Every other runtime is organize-only. Launcher data from
   deployments and clears its consent once the file is readable again.
 
 ## [0.7.0] - 2026-12-13
+
+Tagged at `2a61466` on `release/0.7`; the published artifacts are the
+attested bytes of release workflow run `49055471677`.
 
 First regular release, completing the v0.7 runtime lifecycle milestone. It
 records each runtime installation separately, so several installations of one

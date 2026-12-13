@@ -2,7 +2,8 @@
 
 **Release:** 2026-12-13, a regular Linux release. Tagged `v0.8.0` on
 `master`. The published artifacts are the exact bytes built, attested and
-retained by the release workflow run for the tag.
+retained by release workflow run
+[`49055806914`](https://github.com/Benflex1/VI-Launcher/actions/runs/49055806914).
 
 v0.8.0 completes the mod management milestone on top of
 [v0.7.0](RELEASE-NOTES-v0.7.0.md). It adds a Mods page with a local mod
@@ -51,6 +52,21 @@ sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify vi-launcher-0.8.0-x86_64.AppImage --repo Benflex1/VI-Launcher
 ```
 
+## Release checks
+
+- `sha256sum --check --strict SHA256SUMS` and `gh attestation verify` passed for
+  all three artifacts (tag `v0.8.0`, commit `8c8ce7b`, `release.yml`). The
+  source tarball matches the pinned Arch checksum.
+- The AppImage passed `--mock-smoke` from a clean HOME.
+- Upgrades on copies of real launcher data: `v0.7.0` data (dataset 3) to
+  dataset 4, and `v0.5.0-alpha.5` data (dataset 2) directly to dataset 4. Each
+  wrote a byte-identical backup in `migrations/`, and the second start changed
+  nothing.
+- In an `archlinux:latest` container, the `v0.7.0` package was upgraded in
+  place to `v0.8.0`. Both passed `--mock-smoke` and started from a clean HOME
+  with `libayatana-appindicator` installed. Launcher data written by
+  `v0.7.0` was upgraded to dataset 4.
+
 ## Upgrading
 
 Launcher data from `v0.7.0` (dataset 3) is upgraded to dataset 4, which adds
@@ -98,6 +114,11 @@ The released tree differs from `0.8.0-dev.6` only in documentation and the
 version.
 
 ## Known limitations
+
+**Arch package: install `libayatana-appindicator`.** It is listed as an
+optional dependency, but the launcher exits at start without it
+([#16](https://github.com/Benflex1/VI-Launcher/issues/16); also affects
+earlier releases). Run `sudo pacman -S libayatana-appindicator`.
 
 See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md). Accepted limitations of
 modded sessions, planned for v0.9:

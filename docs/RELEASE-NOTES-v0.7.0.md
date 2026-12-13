@@ -3,7 +3,8 @@
 **Release:** 2026-12-13, a regular Linux release. Tagged `v0.7.0` on the
 `release/0.7` branch, on top of `33aeea2` (the completed v0.7 runtime
 lifecycle milestone, including PR #9). The published artifacts are the exact
-bytes built, attested and retained by the release workflow run for the tag.
+bytes built, attested and retained by release workflow run
+[`49055471677`](https://github.com/Benflex1/VI-Launcher/actions/runs/49055471677).
 
 v0.7.0 completes the runtime lifecycle milestone. The launcher now keeps a
 record of every runtime installation, so several installations of one runtime
@@ -34,6 +35,19 @@ SHA-256 to check them:
 sha256sum --check --ignore-missing SHA256SUMS
 gh attestation verify vi-launcher-0.7.0-x86_64.AppImage --repo Benflex1/VI-Launcher
 ```
+
+## Release checks
+
+- `sha256sum --check --strict SHA256SUMS` and `gh attestation verify` passed for
+  all three artifacts (tag `v0.7.0`, commit `2a61466`, `release.yml`). The
+  source tarball matches the pinned Arch checksum.
+- The AppImage passed `--mock-smoke` from a clean HOME.
+- Upgrade: a copy of `v0.5.0-alpha.5` launcher data (dataset 2) was upgraded to
+  dataset 3 on first start, with a byte-identical backup in `migrations/`. The
+  second start changed nothing.
+- The Arch package installed and passed `--mock-smoke` in an
+  `archlinux:latest` container, and started from a clean HOME with
+  `libayatana-appindicator` installed.
 
 ## Upgrading
 
@@ -99,6 +113,11 @@ a restore check. The released tree adds only the PR #9 game-directory fix and
 the version change.
 
 ## Known limitations
+
+**Arch package: install `libayatana-appindicator`.** It is listed as an
+optional dependency, but the launcher exits at start without it
+([#16](https://github.com/Benflex1/VI-Launcher/issues/16); also affects
+earlier releases). Run `sudo pacman -S libayatana-appindicator`.
 
 See [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md). In short: managed runtime
 installation, mod management and launcher self-update are not included; Linux
