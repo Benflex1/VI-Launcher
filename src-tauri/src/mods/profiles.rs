@@ -10,8 +10,9 @@
 //!   unchanged, shown, never deleted automatically. It moves to a new
 //!   installation only through [`ModProfiles::relocate`], which the shared
 //!   explicit relocation mechanism will call.
-//! - Each modded profile maps to its own mutable-state slot
-//!   ([`modded_state_slot`]) so a modded session never writes vanilla saves.
+//! - Each modded profile has its own mutable state below
+//!   `<data>/mod-state/<installation>/<profile>`, so a modded session never
+//!   writes vanilla saves.
 //! - Consent grants live per installation ([`ConsentLedger`]).
 //!
 //! Persistence follows DATA-MIGRATION.md: explicit `version`, newer and
@@ -42,12 +43,6 @@ pub const VANILLA: &str = "vanilla";
 /// ([`crate::contract::InstallationId::parse`]); there is no second format.
 pub fn valid_installation_key(value: &str) -> bool {
     crate::contract::InstallationId::parse(value).is_ok()
-}
-
-/// The mutable-state slot a modded session of this profile uses. Distinct
-/// from vanilla (which has no slot) and from every other profile.
-pub fn modded_state_slot(installation: &str, profile: &str) -> String {
-    format!("{installation}/mods-{profile}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,15 +117,6 @@ impl Default for ModProfiles {
             extra: BTreeMap::new(),
         }
     }
-}
-
-/// Attached or detached view of one installation's profiles.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct InstallationStatus {
-    pub installation: String,
-    pub detached: bool,
-    pub profiles: usize,
 }
 
 fn name_problem(name: &str) -> Option<String> {
@@ -279,18 +265,6 @@ impl ModProfiles {
             .values()
             .flat_map(|entry| entry.profiles.values())
             .flat_map(|profile| profile.mods.iter().map(|item| item.digest.clone()))
-            .collect()
-    }
-
-    /// Attached/detached status against the installations discovered now.
-    pub fn status(&self, discovered: &BTreeSet<String>) -> Vec<InstallationStatus> {
-        self.installations
-            .iter()
-            .map(|(installation, entry)| InstallationStatus {
-                installation: installation.clone(),
-                detached: !discovered.contains(installation),
-                profiles: entry.profiles.len(),
-            })
             .collect()
     }
 
@@ -612,14 +586,6 @@ mod tests {
         assert!(doc.select(A, Some("missing")).is_err());
         doc.delete_profile(A, "default").unwrap();
         assert_eq!(doc.installations[A].selected, None);
-        assert_ne!(
-            modded_state_slot(A, "default"),
-            modded_state_slot(A, "other")
-        );
-        assert_ne!(
-            modded_state_slot(A, "default"),
-            modded_state_slot(B, "default")
-        );
     }
 
     #[test]
@@ -654,10 +620,6 @@ mod tests {
     fn detached_profiles_are_kept_and_moved_only_by_explicit_relocation() {
         let mut doc = ModProfiles::default();
         doc.create_profile(A, "p", "P", 1).unwrap();
-        let discovered = BTreeSet::from([B.to_owned()]);
-        let status = doc.status(&discovered);
-        assert_eq!(status.len(), 1);
-        assert!(status[0].detached);
         assert!(doc.installations.contains_key(A));
 
         doc.create_profile(B, "q", "Q", 1).unwrap();

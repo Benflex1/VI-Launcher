@@ -604,6 +604,7 @@ impl PackageScan {
         self.problems.is_empty()
     }
 
+    #[cfg(test)]
     pub fn plugins(&self) -> impl Iterator<Item = &ScannedFile> {
         self.files
             .iter()

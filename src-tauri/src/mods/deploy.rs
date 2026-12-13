@@ -120,6 +120,7 @@ impl Deployments {
 
     /// `<data>/mod-state`: modded saves, caches and other mutable state live
     /// in `<installation>/<mod profile>` below it, never in vanilla state.
+    #[cfg(test)]
     pub fn state_base(&self) -> PathBuf {
         self.data.join(MOD_STATE)
     }

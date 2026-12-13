@@ -672,7 +672,6 @@ fn installation_changes_never_transfer_enabled_mods_or_consent() {
     let a = InstallationId::parse(A).unwrap();
     let b = InstallationId::parse(B).unwrap();
     events.after_change(&a, &b, InstallationChange::Activate);
-    events.after_change(&a, &a, InstallationChange::Remove);
     events.after_change(
         &a,
         &a,
@@ -823,14 +822,10 @@ fn forget_is_refused_while_profiles_remain_and_reimport_starts_clean() {
         service: ModService::new(&f.data),
     };
     let a = InstallationId::parse(A).unwrap();
-    // Only Forget can be refused; the other changes leave profiles detached.
-    for change in [
-        InstallationChange::Activate,
-        InstallationChange::Repair,
-        InstallationChange::Remove,
-    ] {
-        events.before_change(&a, change).unwrap();
-    }
+    // Only Forget can be refused; activation leaves profiles detached.
+    events
+        .before_change(&a, InstallationChange::Activate)
+        .unwrap();
     assert_eq!(
         events.before_change(&a, InstallationChange::Forget),
         Err(FORGET_HAS_PROFILES.to_string())

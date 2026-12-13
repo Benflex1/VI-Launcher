@@ -1,11 +1,5 @@
 mod adapters;
-// Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
-// only by tests until C02a and M02-M05 consume them.
-#[cfg_attr(not(test), allow(dead_code))]
 mod archive;
-// Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
-// only by tests until C02a and M02-M05 consume them.
-#[cfg_attr(not(test), allow(dead_code))]
 mod cancel;
 mod capabilities;
 mod commands;
@@ -24,13 +18,7 @@ mod installations;
 mod launcher_update;
 mod layout;
 mod migration;
-// Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
-// only by tests until C02a and M02-M05 consume them.
-#[cfg_attr(not(test), allow(dead_code))]
 mod mod_contract;
-// v0.8 mod management (docs/MOD-MANAGEMENT-DESIGN.md). Reachable only from the
-// Mods page commands; never from session start or launch.
-#[cfg_attr(not(test), allow(dead_code))]
 mod mods;
 mod paths;
 mod platform;
@@ -41,16 +29,10 @@ mod research;
 mod runtime_profile;
 mod session;
 mod sidecar;
-// Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
-// only by tests until C02a and M02-M05 consume them.
-#[cfg_attr(not(test), allow(dead_code))]
 mod staging;
 mod storage;
 mod telemetry;
 mod tools;
-// Shared foundation (docs/RUNTIME-MOD-CONTRACT.md); some interfaces are used
-// only by tests until C02a and M02-M05 consume them.
-#[cfg_attr(not(test), allow(dead_code))]
 mod transaction;
 mod tray;
 

@@ -55,6 +55,8 @@ pub enum LoadOrder {
 /// What a writable location holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+// Reviewed-contract vocabulary; the one verified contract uses part of it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum StateKind {
     Saves,
     Cache,
@@ -83,6 +85,8 @@ impl StateKind {
 /// What a writable path is relative to inside the session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+// Reviewed-contract vocabulary; the one verified contract uses part of it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum StateAnchor {
     /// The installation root.
     Installation,
@@ -106,6 +110,8 @@ pub struct StateSlot {
 /// be stated either way, so a prefix can never be left shared by omission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
+// Reviewed-contract vocabulary; the one verified contract uses part of it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub enum WinePrefix {
     /// Reviewed: the runtime runs without a Wine prefix.
     NotUsed,
@@ -656,7 +662,8 @@ fn is_sha256(value: &str) -> bool {
 }
 
 impl ModContract {
-    /// `<adapter>@<revision>`, the name an acceptance opt-in uses.
+    /// `<adapter>@<revision>`, the name an acceptance record uses.
+    #[cfg(test)]
     pub fn key(&self) -> String {
         format!("{}@{}", self.adapter_id, self.revision)
     }
@@ -916,18 +923,12 @@ pub enum InstallationChange {
     /// A different installation of the runtime became active. Each
     /// installation keeps its own state; nothing moves between them.
     Activate,
-    /// A managed installation was replaced by a verified new generation of
-    /// the same release.
-    Repair,
     /// A detached installation was re-attached at a new root under its
     /// original identity. `executable_identical` is true only when the new
     /// executable matches a digest recorded for this installation (its
     /// acceptance or, without one, the reviewed pin). Unknown is `false`, so
     /// consent tied to an executable never carries over silently.
     Relocate { executable_identical: bool },
-    /// A managed installation's files were removed. Its records stay and it
-    /// is shown as detached.
-    Remove,
     /// The record of a detached installation was removed at the user's
     /// request. Its backups stay without an owner; no file changes.
     Forget,
@@ -936,7 +937,7 @@ pub enum InstallationChange {
 /// Implemented by mod management; called by the lifecycle under the
 /// operation lease, after the session check and before any file or record
 /// changes. `before_change` may refuse and the operation then changes
-/// nothing. It is called for `Activate`, `Repair`, `Remove` and `Forget`; relocation is
+/// nothing. It is called for `Activate` and `Forget`; relocation is
 /// reported only through `after_change`, because its outcome is known only
 /// once the new executable has been hashed. `after_change` is called once the
 /// change and its records are saved.
@@ -1502,14 +1503,14 @@ pub(crate) mod tests {
                 Ok(ModLaunch::Vanilla)
             }
         }
-        struct RefuseRemoval;
-        impl InstallationEvents for RefuseRemoval {
+        struct RefuseForget;
+        impl InstallationEvents for RefuseForget {
             fn before_change(
                 &self,
                 _: &InstallationId,
                 change: InstallationChange,
             ) -> Result<(), String> {
-                if change == InstallationChange::Remove {
+                if change == InstallationChange::Forget {
                     Err("mods deployed".into())
                 } else {
                     Ok(())
@@ -1520,15 +1521,15 @@ pub(crate) mod tests {
         let id = InstallationId::parse("cnf-v124-amd.0123456789abcdef").unwrap();
         let contribution: &dyn LaunchContribution = &Vanilla;
         assert_eq!(contribution.for_launch(&id), Ok(ModLaunch::Vanilla));
-        let events: &dyn InstallationEvents = &RefuseRemoval;
+        let events: &dyn InstallationEvents = &RefuseForget;
         assert!(
             events
-                .before_change(&id, InstallationChange::Remove)
+                .before_change(&id, InstallationChange::Forget)
                 .is_err()
         );
         assert!(
             events
-                .before_change(&id, InstallationChange::Repair)
+                .before_change(&id, InstallationChange::Activate)
                 .is_ok()
         );
         for change in [
