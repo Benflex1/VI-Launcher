@@ -26,7 +26,7 @@ pkgbase = vi-launcher
 	optdepends = libarchive: offline source build support
 	options = !debug
 	options = !lto
-	source = vi-launcher-0.7.0_dev.3.tar.gz
-	sha256sums = bea39269584c2b4293080142039d7b54829b7eba3a558381dc85d479986cd38d
+	source = vi-launcher-0.7.0.tar.gz
+	sha256sums = 5cf0ba4edf7c9e324ed56aedd07f1c8960494354c4f8c0f70acf46edf22ba8b4
 
 pkgname = vi-launcher
