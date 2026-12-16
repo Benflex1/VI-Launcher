@@ -190,28 +190,59 @@ async fn install_or_build(app: &State<'_, App>, id: &str, build: bool) -> Result
         let release = runtime_install::fetch_release(&tools, entry)?;
         let root = runtime_install::root(&data, entry.id);
         let installed = runtime_install::installed(&data, entry.id);
-        if build || installed.as_ref().is_some_and(|had| had.built.is_some()) {
-            return runtime_build::build_and_stage(
-                &tools,
-                &data,
-                entry,
-                release,
-                installed.as_ref(),
-                &cancel,
-            );
+        let (mut release, staged) =
+            if build || installed.as_ref().is_some_and(|had| had.built.is_some()) {
+                runtime_build::build_and_stage(
+                    &tools,
+                    &data,
+                    entry,
+                    release,
+                    installed.as_ref(),
+                    &cancel,
+                )?
+            } else if runtime_install::current(installed.as_ref(), &release)
+                && root.join(runtime_install::DESCRIPTOR).is_file()
+            {
+                (release, None)
+            } else {
+                let staged = runtime_install::download_and_stage(&tools, &data, entry, &release)?;
+                (release, Some(staged))
+            };
+        // Files the package lacks (VODKA's FSR) are fetched into a cache
+        // kept across updates, then put into a new package here, or into
+        // the installed one below, under the launcher state.
+        let package = staged
+            .as_ref()
+            .map_or_else(|| root.join("app"), runtime_install::Staged::package);
+        if !runtime_build::extras_in_place(entry.extras, &package) {
+            runtime_install::report(entry.id, "Fetching FSR", 0, 0);
+            runtime_build::fetch_pins(entry.extras, &root.join("pins"), &cancel, |pin, path| {
+                runtime_build::download_pin(&tools, pin, path)
+            })?;
         }
-        if runtime_install::current(installed.as_ref(), &release)
-            && root.join(runtime_install::DESCRIPTOR).is_file()
-        {
-            return Ok::<_, String>((release, None));
+        if staged.is_some() {
+            runtime_build::place_extras(entry.extras, &package, &root.join("pins"), true)?;
         }
-        let staged = runtime_install::download_and_stage(&tools, &data, entry, &release)?;
-        Ok((release, Some(staged)))
+        // Checked on every update, so a tag that could not be looked up
+        // once is looked up again.
+        release.source_warning = runtime_install::check_source(entry, &release, &package, |tag| {
+            runtime_install::tag_commit(&tools, entry, tag)
+        });
+        Ok::<_, String>((release, staged))
     })
     .await
     .map_err(err)??;
     let unchanged = staged.is_none();
-    engine(app)?.install_runtime(entry, &release, staged)?;
+    let mut state = engine(app)?;
+    if unchanged {
+        // The installed package itself changes only while no game runs.
+        if state.active.is_some() {
+            return Err("Stop the session before updating a runtime".into());
+        }
+        let root = runtime_install::root(&state.data, entry.id);
+        runtime_build::place_extras(entry.extras, &root.join("app"), &root.join("pins"), false)?;
+    }
+    state.install_runtime(entry, &release, staged)?;
     Ok(InstallOutcome {
         id: entry.id.into(),
         tag: release.tag,

@@ -322,7 +322,12 @@ export type CatalogRuntime = {
   url: string
   summary: string
   note: string | null
-  installed: { tag: string; asset: string; sha256: string; installedAt: number; built?: { gitRef: string; commit: string } | null } | null
+  installed: {
+    tag: string; asset: string; sha256: string; installedAt: number
+    built?: { gitRef: string; commit: string } | null
+    /** Why the installed package cannot be traced to its tag, if it cannot. */
+    sourceWarning?: string | null
+  } | null
   /** Something of an install is left to delete. */
   present?: boolean
   /** It can be built from source instead of downloaded. */

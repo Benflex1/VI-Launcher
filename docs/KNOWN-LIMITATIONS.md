@@ -28,6 +28,15 @@ items are recorded in the [changelog](../CHANGELOG.md).
     install. VIctory Bogdy also needs a processor with AVX2, and `curl` and
     `cabextract` for the shader compiler it fetches on first Play; its Linux
     support is experimental upstream;
+  - the game plays without network unless **Network access** on the Graphics
+    page allows it. Blocking it needs bubblewrap with unprivileged user
+    namespaces (off by default on Ubuntu 24.04); otherwise the game keeps
+    network access and the session log says so. The game has its own crash
+    reporter, which uploads memory dumps when it can reach the network. A
+    first Play before umu-launcher has its runtime also keeps the network;
+  - a package's `build-info.json` is only compared with its tag. A mismatch
+    is reported on the Runtimes card but does not stop the install, and a
+    package without one is not checked;
   - a new upstream package layout can break an install until the launcher
     is updated. The install then stops with a message and changes nothing;
   - the Graphics page offers the game settings of LarpCity, VODKA and

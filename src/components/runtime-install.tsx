@@ -112,6 +112,9 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
         <div>
           <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}{runtime.installed.built ? ' · built' : ''}</span>}</strong>
           <p>{runtime.summary}{runtime.note ? ` ${runtime.note}` : ''}</p>
+          {runtime.installed?.sourceWarning && <p className="source-warning" role="note" aria-label={`Source of ${runtime.name}`}>
+            <ShieldAlert size={14} aria-hidden /> {runtime.installed.sourceWarning}
+          </p>}
           <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
             {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
           </WebLink>

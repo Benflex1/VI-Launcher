@@ -87,6 +87,18 @@ describe('Runtime installs', () => {
     expect(await screen.findByText(/VODKA v0.7.0 is installed and selected/)).toBeInTheDocument()
   })
 
+  it('warns on the card when a package cannot be traced to its tag', async () => {
+    const warning = 'This VIctory Bogdy v2.4.0 package says it was built from commit d188cf0a, but the v2.4.0 tag is commit c04aca807b4d.'
+    const bogdy: CatalogRuntime = {
+      id: 'victory-bogdy', name: 'VIctory Bogdy', url: 'https://git.gtahub.st/ByBogdy/victory-bogdy', summary: 'AMD runtime.', note: null, buildable: false,
+      installed: { tag: 'v2.4.0', asset: 'victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip', sha256: 'a'.repeat(64), installedAt: 1, sourceWarning: warning },
+    }
+    render(runtimesPage({ catalog: [bogdy, larpcity] }))
+    const alert = await screen.findByRole('note', { name: 'Source of VIctory Bogdy' })
+    expect(alert).toHaveTextContent(warning)
+    expect(screen.queryByRole('note', { name: 'Source of LarpCity' })).not.toBeInTheDocument()
+  })
+
   it('updates an installed runtime without asking again', async () => {
     const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })

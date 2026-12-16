@@ -18,7 +18,7 @@ const ARCH_TOOLS: &str =
     "On Arch Linux: sudo pacman -S rustup clang lld llvm cargo-xwin directx-shader-compiler";
 
 /// A third-party file of a package, from its publisher.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Pin {
     /// Where it goes, relative to the package (`app/`).
     pub path: &'static str,
@@ -91,6 +91,37 @@ macro_rules! fsr {
         )
     };
 }
+
+/// AMD FidelityFX SDK 2.4.0 for VODKA, whose package ships none: the same
+/// files LarpCity ships and VODKA's own `scripts/get-runtimes.ps1` pins, in
+/// the `fsr/` folder its `linux/run.sh` looks in beside `vodka.exe`.
+pub const VODKA_FSR: &[Pin] = &[
+    Pin {
+        path: "fsr/LICENSE.md",
+        url: "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/docs/license.md",
+        sha256: "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb",
+        size: 65_770,
+    },
+    Pin {
+        path: "fsr/amd_fidelityfx_upscaler_dx12.dll",
+        url: fsr!("amd_fidelityfx_upscaler_dx12.dll"),
+        sha256: "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+        size: 57_664_272,
+    },
+    Pin {
+        path: "fsr/amd_fidelityfx_framegeneration_dx12.dll",
+        url: fsr!("amd_fidelityfx_framegeneration_dx12.dll"),
+        sha256: "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6",
+        size: 29_679_376,
+    },
+    // Last: VODKA's run.sh turns FSR on once the loader exists.
+    Pin {
+        path: "fsr/amd_fidelityfx_loader_dx12.dll",
+        url: fsr!("amd_fidelityfx_loader_dx12.dll"),
+        sha256: "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+        size: 39_184,
+    },
+];
 
 /// LarpCity's Linux package. DLSS 310.9.16 and FidelityFX SDK 2.4.0 are the
 /// versions its v1.3.1 package ships, byte for byte.
@@ -467,12 +498,12 @@ fn pin_matches(path: &Path, pin: &Pin) -> bool {
 /// that still matches is kept; anything else is fetched with `fetch` and
 /// must match its digest, or it is removed and nothing is installed.
 pub fn fetch_pins(
-    recipe: &Recipe,
+    pins: &[Pin],
     cache: &Path,
     cancel: &CancelToken,
     fetch: impl Fn(&Pin, &Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    for pin in recipe.pins {
+    for pin in pins {
         cancel.check()?;
         let path = cache.join(pin.path);
         if pin_matches(&path, pin) {
@@ -507,8 +538,56 @@ pub fn fetch_pins(
 }
 
 /// Downloads one pinned file from its publisher to `path`.
+/// Puts pinned files from `cache` (see `fetch_pins`) into a package. A file
+/// already there that matches its pin stays; any other is replaced, unless
+/// `keep_own` says the package is a new download whose own file it is. Each
+/// file is copied beside its place and renamed in, so a reader never sees
+/// half of it, in the order `pins` lists them.
+pub fn place_extras(
+    pins: &[Pin],
+    package: &Path,
+    cache: &Path,
+    keep_own: bool,
+) -> Result<(), String> {
+    for pin in pins {
+        let to = package.join(pin.path);
+        if pin_matches(&to, pin) || (keep_own && fs::symlink_metadata(&to).is_ok()) {
+            continue;
+        }
+        let from = cache.join(pin.path);
+        if !pin_matches(&from, pin) {
+            return Err(format!("{} is missing from the download cache", pin.path));
+        }
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let part = to.with_file_name(format!(
+            "{}.part",
+            to.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        let _ = fs::remove_file(&part);
+        copy_file(&from, &part).map_err(|error| match error {
+            Copy::Failed(error) => error,
+            Copy::Missing | Copy::Link(_) => {
+                format!("{} is missing from the download cache", pin.path)
+            }
+        })?;
+        if let Err(error) = fs::rename(&part, &to) {
+            let _ = fs::remove_file(&part);
+            return Err(format!("Could not put {} in place: {error}", pin.path));
+        }
+    }
+    Ok(())
+}
+
+/// True when `package` has every pinned file, exactly.
+pub fn extras_in_place(pins: &[Pin], package: &Path) -> bool {
+    pins.iter()
+        .all(|pin| pin_matches(&package.join(pin.path), pin))
+}
+
 pub fn download_pin(tools: &Tools, pin: &Pin, path: &Path) -> Result<(), String> {
-    let output = runtime_install::curl(tools, "Building runtimes from source")?
+    let output = runtime_install::curl(tools, "Downloading pinned runtime files")?
         .args(["--retry", "2", "--max-time", "1800", "--max-filesize"])
         .arg(pin.size.to_string())
         .arg("--output")
@@ -697,7 +776,7 @@ fn build_and_stage_from(
         runtime_install::report(entry.id, "Fetching DLSS and FSR", 0, 0);
     }
     let pins = build_dir.join("pins");
-    fetch_pins(recipe, &pins, cancel, fetch)?;
+    fetch_pins(recipe.pins, &pins, cancel, fetch)?;
     cancel.check()?;
     let staged = assemble(data, entry, recipe, &src, &pins)?;
     Ok((release, Some(staged)))
@@ -995,6 +1074,7 @@ mod tests {
                 git_ref: "release/linux-v1.3.1".into(),
                 commit: "616b4395f154fcd0c8fc456225a0d1020d921add".into(),
             }),
+            source_warning: None,
         }
     }
 
@@ -1067,7 +1147,7 @@ mod tests {
 
         // A download that does not match its pin is removed, not kept.
         let cache = root.path().join("pins");
-        let error = fetch_pins(&LARPCITY, &cache, &CancelToken::new(), |_, path| {
+        let error = fetch_pins(LARPCITY.pins, &cache, &CancelToken::new(), |_, path| {
             fs::write(path, b"tampered").map_err(|error| error.to_string())
         })
         .unwrap_err();
@@ -1125,6 +1205,44 @@ mod tests {
         }
     }
 
+    /// Extra pinned files are fetched once into a cache and put into a
+    /// package whole: a file that does not match its pin is replaced, unless
+    /// it is a new package's own, and nothing half-copied is left behind.
+    #[test]
+    fn extras_are_placed_whole_from_the_cache() {
+        let root = tempfile::tempdir().unwrap();
+        let package = root.path().join("app");
+        let cache = root.path().join("pins");
+        fs::create_dir_all(package.join("fsr")).unwrap();
+        let pins = [Pin {
+            path: "fsr/x.dll",
+            url: "https://example.invalid/x.dll",
+            sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+            size: 5,
+        }];
+        let fetched = std::cell::Cell::new(0);
+        let fetch = |_: &Pin, path: &Path| {
+            fetched.set(fetched.get() + 1);
+            fs::write(path, b"hello").map_err(|error| error.to_string())
+        };
+        fetch_pins(&pins, &cache, &CancelToken::new(), fetch).unwrap();
+        fetch_pins(&pins, &cache, &CancelToken::new(), fetch).unwrap();
+        assert_eq!(fetched.get(), 1);
+        // A copy cut short by a crash is replaced.
+        fs::write(package.join("fsr/x.dll"), b"hel").unwrap();
+        place_extras(&pins, &package, &cache, false).unwrap();
+        assert_eq!(fs::read(package.join("fsr/x.dll")).unwrap(), b"hello");
+        // A new package's own file of that name is left as it is.
+        fs::write(package.join("fsr/x.dll"), b"theirs").unwrap();
+        place_extras(&pins, &package, &cache, true).unwrap();
+        assert_eq!(fs::read(package.join("fsr/x.dll")).unwrap(), b"theirs");
+        let names: Vec<_> = fs::read_dir(package.join("fsr"))
+            .unwrap()
+            .map(|item| item.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["x.dll"]);
+    }
+
     #[test]
     fn a_cached_pin_that_matches_is_not_fetched_again() {
         let root = tempfile::tempdir().unwrap();
@@ -1143,8 +1261,8 @@ mod tests {
             fetched.set(fetched.get() + 1);
             fs::write(path, b"hello").map_err(|error| error.to_string())
         };
-        fetch_pins(&recipe, &cache, &CancelToken::new(), fetch).unwrap();
-        fetch_pins(&recipe, &cache, &CancelToken::new(), fetch).unwrap();
+        fetch_pins(recipe.pins, &cache, &CancelToken::new(), fetch).unwrap();
+        fetch_pins(recipe.pins, &cache, &CancelToken::new(), fetch).unwrap();
         assert_eq!(fetched.get(), 1);
         assert_eq!(fs::read(cache.join("bin/x.dll")).unwrap(), b"hello");
     }

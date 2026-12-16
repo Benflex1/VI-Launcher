@@ -159,6 +159,9 @@ pub struct Entry {
     pub(crate) source: Source,
     /// How to build it from source, for the runtimes that can be.
     pub build: Option<&'static crate::runtime_build::Recipe>,
+    /// Files its package lacks, fetched from their publishers and checked
+    /// against pinned digests, for downloads and builds alike.
+    pub extras: &'static [crate::runtime_build::Pin],
 }
 
 impl Entry {
@@ -180,6 +183,7 @@ pub const CATALOG: [Entry; 3] = [
         launch: Launch::Vodka,
         source: Source::GitHub,
         build: Some(&crate::runtime_build::VODKA),
+        extras: crate::runtime_build::VODKA_FSR,
     },
     Entry {
         id: "larpcity",
@@ -197,6 +201,7 @@ pub const CATALOG: [Entry; 3] = [
         launch: Launch::LarpLinux,
         source: Source::LarpCity,
         build: Some(&crate::runtime_build::LARPCITY),
+        extras: &[],
     },
     Entry {
         id: "victory-bogdy",
@@ -214,6 +219,7 @@ pub const CATALOG: [Entry; 3] = [
         launch: Launch::Bogdy,
         source: Source::Gtahub,
         build: None,
+        extras: &[],
     },
 ];
 
@@ -255,6 +261,9 @@ pub struct Release {
     pub parts: Vec<(String, u64)>,
     /// Set when this release is built from source rather than downloaded.
     pub built: Option<Built>,
+    /// Why the package cannot be traced to its tag, when its build-info.json
+    /// says so (see `check_source`).
+    pub source_warning: Option<String>,
 }
 
 /// The source a runtime was built from.
@@ -289,6 +298,9 @@ pub struct Installed {
     pub installed_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub built: Option<Built>,
+    /// Why the installed package cannot be traced to its tag, if it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_warning: Option<String>,
 }
 
 /// A catalogue entry as the Runtimes page shows it.
@@ -548,6 +560,7 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         updated: asset["updated_at"].as_str().unwrap_or_default().into(),
         parts: vec![],
         built: None,
+        source_warning: None,
     })
 }
 
@@ -688,6 +701,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         updated: release["published_at"].as_str().unwrap_or_default().into(),
         parts,
         built: None,
+        source_warning: None,
     })
 }
 
@@ -889,6 +903,104 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
+/// The commit a release tag points at, from the project's host.
+pub fn tag_commit(tools: &Tools, entry: &Entry, tag: &str) -> Result<String, String> {
+    if !safe_name(tag) {
+        return Err(format!("{tag} is not a tag name VI Launcher accepts"));
+    }
+    let (url, accept) = match entry.source {
+        Source::GitHub => (
+            format!(
+                "https://api.github.com/repos/{}/commits/refs/tags/{tag}",
+                entry.repo
+            ),
+            "Accept: application/vnd.github+json",
+        ),
+        Source::Gtahub | Source::LarpCity => (
+            format!(
+                "{}/api/v1/repos/{}/tags/{tag}",
+                entry.source.web(),
+                entry.repo
+            ),
+            "Accept: application/json",
+        ),
+    };
+    let body: Value = serde_json::from_slice(&fetch_text(tools, entry, &url, accept)?)
+        .map_err(|error| format!("The tag answer is not JSON: {error}"))?;
+    let sha = match entry.source {
+        Source::GitHub => &body["sha"],
+        Source::Gtahub | Source::LarpCity => &body["commit"]["sha"],
+    };
+    sha.as_str()
+        .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| "The answer names no commit for the tag".to_owned())
+}
+
+/// Checks the `build-info.json` a package carries (VIctory Bogdy's) against
+/// the release: the commit it names must be the tag's commit, it must not
+/// be built from uncommitted changes, and the SHA-256 it records must be the
+/// program's. Returns why the package cannot be traced to its tag, or
+/// `None` when it can or carries no build info. `tag_commit` looks the tag
+/// up.
+pub fn check_source(
+    entry: &Entry,
+    release: &Release,
+    package: &Path,
+    tag_commit: impl FnOnce(&str) -> Result<String, String>,
+) -> Option<String> {
+    let path = package.join("build-info.json");
+    // A build record is a few hundred bytes.
+    if fs::symlink_metadata(&path).ok()?.len() > 64 * 1024 {
+        return Some(format!(
+            "The {} {} build-info.json is too large to read.",
+            entry.name, release.tag
+        ));
+    }
+    let text = fs::read_to_string(path).ok()?;
+    let lead = format!("This {} {} package", entry.name, release.tag);
+    let info: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
+    let commit = info["commit"]
+        .as_str()
+        .filter(|commit| {
+            (7..=40).contains(&commit.len()) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+        .map(str::to_ascii_lowercase);
+    let Some(commit) = commit else {
+        return Some(format!(
+            "{lead} names no commit it was built from in its build-info.json, so it cannot be traced to the published source."
+        ));
+    };
+    let mut found = vec![];
+    match tag_commit(&release.tag) {
+        Ok(tagged) if tagged.starts_with(&commit) => {}
+        Ok(tagged) => found.push(format!(
+            "{lead} says it was built from commit {commit}, but the {} tag is commit {}. The program cannot be traced to the published source.",
+            release.tag,
+            &tagged[..12.min(tagged.len())]
+        )),
+        Err(error) => found.push(format!(
+            "VI Launcher could not look up the {} tag to check which source this package was built from: {error}",
+            release.tag
+        )),
+    }
+    if info["dirty"].as_bool() == Some(true) {
+        found.push(format!(
+            "{lead} was built from uncommitted changes, which no published source holds."
+        ));
+    }
+    if let Some(recorded) = info["sha256"].as_str() {
+        let program = binary(entry);
+        let actual = sha256_file(&package.join(&program)).unwrap_or_default();
+        if !recorded.eq_ignore_ascii_case(&actual) {
+            found.push(format!(
+                "Its {program} does not match the SHA-256 in its build-info.json."
+            ));
+        }
+    }
+    (!found.is_empty()).then(|| found.join(" "))
+}
+
 /// Downloads `release` into a staging folder and verifies and unpacks it.
 /// Nothing downloaded runs.
 pub fn download_and_stage(
@@ -907,6 +1019,13 @@ pub struct Staged {
     dir: crate::staging::StagingDir,
     /// The package root below the staging folder, `app` or `app/<top folder>`.
     package: String,
+}
+
+impl Staged {
+    /// The package root, as it will be the installed `app/`.
+    pub fn package(&self) -> PathBuf {
+        self.dir.path().join(&self.package)
+    }
 }
 
 /// A new staging folder below `<data>/runtimes/.staging`, removed unless
@@ -1073,6 +1192,7 @@ pub fn place(
             updated: release.updated.clone(),
             installed_at: storage::now(),
             built: release.built.clone(),
+            source_warning: release.source_warning.clone(),
         },
     )
     .map_err(|error| error.to_string())?;
@@ -1107,6 +1227,7 @@ impl Installed {
             updated: self.updated.clone(),
             parts: vec![],
             built: self.built.clone(),
+            source_warning: self.source_warning.clone(),
         }
     }
 }
@@ -1561,6 +1682,19 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
             }
         ]);
     }
+    // The wrapper keeps the game offline unless this allows the network.
+    options.push(json!({
+        "id": "network",
+        "label": "Network access",
+        "description": "Blocked runs the game without network, so its own crash reporter cannot upload memory dumps. The game does not need the network to play. The one-time setup on first Play still downloads what it needs. Blocking needs bubblewrap.",
+        "env": "RUNTIME_NETWORK",
+        "default": "blocked",
+        "values": { "blocked": "Blocked", "allowed": "Allowed" },
+        "advanced": false
+    }));
+    if let Some(groups) = groups.as_array_mut() {
+        groups.push(json!({ "id": "network", "label": "Network", "options": ["network"] }));
+    }
     // The larp-based runtimes keep the game's own data folder in state/data:
     // versioned saves in `7952987A/saves`, as the CNF builds do, so Saves can
     // add saves from another profile.
@@ -1699,6 +1833,40 @@ need_umu() {
     fi
 }
 
+# Starts the game without network unless "Network access" on the Graphics
+# page allows it: the game does not need the network to play, and its own
+# crash reporter uploads memory dumps. The one-time setup before this keeps
+# the network, and so does a Play before umu-launcher has downloaded its
+# runtime. Where bubblewrap is missing or cannot make a network namespace,
+# the game starts with network and the session log says so.
+offline() {
+    if [[ "${RUNTIME_NETWORK:-blocked}" == allowed ]]; then
+        exec "$@"
+    fi
+    local umu="${XDG_DATA_HOME:-$HOME/.local/share}/umu" entry
+    local ready=""
+    for entry in "$umu"/steamrt*/_v2-entry-point; do
+        if [[ -f "$entry" ]]; then ready=1; fi
+    done
+    if [[ -z "$ready" ]]; then
+        echo "VI Launcher: the game keeps network access this time so umu-launcher can download its runtime. The next Play blocks it." >&2
+        exec "$@"
+    fi
+    if ! command -v bwrap >/dev/null 2>&1; then
+        echo "warning: bubblewrap (bwrap) is not installed, so the game has network access. Install bubblewrap to block it." >&2
+        exec "$@"
+    fi
+    local cage=(bwrap --dev-bind / / --unshare-net --) said
+    # umu-launcher runs its own bubblewrap container inside this one, so
+    # the check nests one too.
+    if ! said="$("${cage[@]}" bwrap --dev-bind / / -- true 2>&1)"; then
+        echo "warning: bubblewrap cannot make a network namespace for the game on this system, so the game has network access. bubblewrap said: $said" >&2
+        exec "$@"
+    fi
+    echo "VI Launcher: the game runs without network access." >&2
+    exec "${cage[@]}" "$@"
+}
+
 # Runs a one-time setup step and remembers that it succeeded, per prefix.
 once() {
     local marker="$marks/.$1"
@@ -1774,7 +1942,7 @@ if [[ -n "$modded" ]]; then
 fi
 args=()
 if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
-exec bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
+offline bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
 "#;
 
 /// The Graphics page choices of VODKA ([`GameSettings`]) as the
@@ -1827,7 +1995,7 @@ need_umu
 once compiler-installed bash "$app/linux/setup.sh" --install-compiler
 args=()
 if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
-exec bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
+offline bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
 "#;
 
 const BOGDY: &str = r#"
@@ -1885,7 +2053,7 @@ case "${RUNTIME_FRAME_GENERATION:-}" in
 esac
 export VICTORY_LAUNCHER_SWITCHES="$switches"
 if [[ -n "$f10" ]]; then export VICTORY_F10_START="$f10"; fi
-exec bash "$app/linux/play.sh" --console "$console" "$exe"
+offline bash "$app/linux/play.sh" --console "$console" "$exe"
 "#;
 
 fn wrapper_script(entry: &Entry, release: &Release) -> String {
@@ -1985,6 +2153,200 @@ mod tests {
         assert!(api_url(vodka).ends_with("/releases/latest"));
     }
 
+    /// The game itself runs in a network namespace unless the Graphics page
+    /// allows the network; the one-time setup before it keeps the network,
+    /// and so does Play where bubblewrap is missing or cannot make one, or
+    /// before umu-launcher has downloaded its runtime.
+    #[test]
+    fn the_game_runs_without_network_unless_it_is_allowed() {
+        use std::os::unix::fs::PermissionsExt;
+        let vodka = entry("vodka").unwrap();
+        let release = sample("vodka-win64.zip", b"x");
+        let run = |env: &[(&str, &str)], umu: bool, probe_fails: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("vodka");
+            let log = dir.path().join("log");
+            let linux = root.join("app/linux");
+            fs::create_dir_all(&linux).unwrap();
+            fs::write(
+                linux.join("setup.sh"),
+                format!("echo \"setup ${{NETNS:-host}}\" >>{}\n", log.display()),
+            )
+            .unwrap();
+            fs::write(
+                linux.join("run.sh"),
+                format!("echo \"run ${{NETNS:-host}}\" >>{}\n", log.display()),
+            )
+            .unwrap();
+            fs::write(root.join(WRAPPER), wrapper_script(vodka, &release)).unwrap();
+            let game = dir.path().join("game");
+            fs::create_dir_all(&game).unwrap();
+            fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
+            let bin = dir.path().join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            let fail = if probe_fails { "exit 1" } else { ":" };
+            let tools = [
+                ("umu-run", "#!/usr/bin/env bash\n".to_owned()),
+                (
+                    "bwrap",
+                    format!(
+                        "#!/usr/bin/env bash\nwhile [[ $1 != -- ]]; do args+=\"$1 \"; shift; done\nshift\nif [[ $* == \"bwrap --dev-bind / / -- true\" ]]; then {fail}; exit 0; fi\necho \"bwrap $args\" >>{}\nNETNS=private exec \"$@\"\n",
+                        log.display()
+                    ),
+                ),
+            ];
+            for (name, script) in tools {
+                fs::write(bin.join(name), script).unwrap();
+                fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            if umu {
+                let runtime = dir.path().join(".local/share/umu/steamrt4");
+                fs::create_dir_all(&runtime).unwrap();
+                fs::write(runtime.join("_v2-entry-point"), "").unwrap();
+            }
+            let output = std::process::Command::new("bash")
+                .arg(root.join(WRAPPER))
+                .arg("play")
+                .arg(&game)
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("HOME", dir.path())
+                .env("VI_INSTALLATION_ROOT", &root)
+                .envs(env.iter().copied())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            (
+                fs::read_to_string(&log).unwrap(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            )
+        };
+        let (log, _) = run(&[], true, false);
+        assert_eq!(
+            log,
+            "setup host\nbwrap --dev-bind / / --unshare-net \nrun private\n"
+        );
+        let (log, _) = run(&[("RUNTIME_NETWORK", "allowed")], true, false);
+        assert_eq!(log, "setup host\nrun host\n");
+        let (log, said) = run(&[], false, false);
+        assert_eq!(log, "setup host\nrun host\n");
+        assert!(said.contains("umu-launcher"), "{said}");
+        let (log, said) = run(&[], true, true);
+        assert_eq!(log, "setup host\nrun host\n");
+        assert!(said.contains("has network access"), "{said}");
+    }
+
+    #[test]
+    fn every_installed_runtime_offers_network_access_blocked_by_default() {
+        for entry in &CATALOG {
+            let release = sample("x.zip", b"x");
+            let options = descriptor(entry, &release)["options"].clone();
+            let network = options
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|option| option["id"] == "network")
+                .unwrap_or_else(|| panic!("{} offers no network option", entry.id))
+                .clone();
+            assert_eq!(network["env"], "RUNTIME_NETWORK");
+            assert_eq!(network["default"], "blocked");
+            assert_eq!(
+                network["values"],
+                json!({ "blocked": "Blocked", "allowed": "Allowed" })
+            );
+            assert!(wrapper_script(entry, &release).contains("\noffline bash \"$app/linux/"));
+        }
+    }
+
+    /// VODKA's package ships no FidelityFX: an install adds AMD's FSR 2.4.0
+    /// files where its run.sh looks, the same bytes LarpCity ships.
+    #[test]
+    fn vodka_gets_amd_fsr_beside_its_program() {
+        let vodka = entry("vodka").unwrap();
+        let paths: Vec<_> = vodka.extras.iter().map(|pin| pin.path).collect();
+        assert_eq!(
+            paths,
+            [
+                "fsr/LICENSE.md",
+                "fsr/amd_fidelityfx_upscaler_dx12.dll",
+                "fsr/amd_fidelityfx_framegeneration_dx12.dll",
+                // Last: VODKA's run.sh turns FSR on once the loader exists.
+                "fsr/amd_fidelityfx_loader_dx12.dll",
+            ]
+        );
+        for pin in &vodka.extras[1..] {
+            let name = pin.path.trim_start_matches("fsr/");
+            let larp = crate::runtime_build::LARPCITY
+                .pins
+                .iter()
+                .find(|other| other.path.ends_with(name))
+                .unwrap();
+            assert_eq!(
+                (pin.url, pin.sha256, pin.size),
+                (larp.url, larp.sha256, larp.size)
+            );
+        }
+        assert!(entry("larpcity").unwrap().extras.is_empty());
+        assert!(entry("victory-bogdy").unwrap().extras.is_empty());
+    }
+
+    /// A package's build-info.json names the commit it was built from; one
+    /// that is not the release tag's commit, was built from uncommitted
+    /// changes or names another program is reported, as is a tag that could
+    /// not be looked up. A package without one says nothing.
+    #[test]
+    fn a_package_built_from_another_commit_than_its_tag_is_reported() {
+        let bogdy = entry("victory-bogdy").unwrap();
+        let mut release = sample("victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip", b"x");
+        release.tag = "v2.4.0".into();
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("victory-amd.exe"), b"MZ").unwrap();
+        let exe = format!("{:x}", Sha256::digest(b"MZ"));
+        let tag = "c04aca807b4d06e7c4804273bcea3725d55d1eba";
+        let check = |info: Option<String>, lookup: Result<String, String>| {
+            let path = dir.path().join("build-info.json");
+            match info {
+                Some(text) => fs::write(&path, text).unwrap(),
+                None => {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+            check_source(bogdy, &release, dir.path(), |asked| {
+                assert_eq!(asked, "v2.4.0");
+                lookup.clone()
+            })
+        };
+        let info = |commit: &str, dirty: bool, sha: &str| {
+            // PowerShell writes a byte order mark.
+            Some(format!(
+                "\u{feff}{{\"commit\": \"{commit}\", \"dirty\": {dirty}, \"profile\": \"amd\", \"sha256\": \"{sha}\"}}"
+            ))
+        };
+        assert_eq!(check(info("c04aca80", false, &exe), Ok(tag.into())), None);
+        assert_eq!(check(None, Ok(tag.into())), None);
+        let other = check(info("d188cf0a", false, &exe), Ok(tag.into())).unwrap();
+        assert!(other.contains("d188cf0a"), "{other}");
+        assert!(
+            other.contains("v2.4.0 tag is commit c04aca807b4d"),
+            "{other}"
+        );
+        let dirty = check(info("c04aca80", true, &exe), Ok(tag.into())).unwrap();
+        assert!(dirty.contains("uncommitted changes"), "{dirty}");
+        let swapped = check(info("c04aca80", false, &"0".repeat(64)), Ok(tag.into())).unwrap();
+        assert!(swapped.contains("does not match the SHA-256"), "{swapped}");
+        let unknown = check(info("c04aca80", false, &exe), Err("offline".into())).unwrap();
+        assert!(
+            unknown.contains("could not look up the v2.4.0 tag"),
+            "{unknown}"
+        );
+        let garbage = check(Some("{\"commit\": \"$(rm)\"}".into()), Ok(tag.into())).unwrap();
+        assert!(garbage.contains("names no commit"), "{garbage}");
+    }
+
     fn sample(asset: &str, bytes: &[u8]) -> Release {
         Release {
             tag: "v1.0.0".into(),
@@ -1994,6 +2356,7 @@ mod tests {
             updated: String::new(),
             parts: vec![],
             built: None,
+            source_warning: None,
         }
     }
 
@@ -2105,6 +2468,7 @@ mod tests {
                 updated: String::new(),
                 parts: vec![],
                 built: None,
+                source_warning: None,
             };
             let script = wrapper_script(entry, &release);
             assert!(script.contains("VI_INSTALLATION_ROOT"), "{}", entry.id);
@@ -2151,7 +2515,10 @@ mod tests {
             .iter()
             .map(|option| option["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["console", "upscaler", "upscaler-mode", "fps"]);
+        assert_eq!(
+            ids,
+            ["console", "upscaler", "upscaler-mode", "fps", "network"]
+        );
         let cases = [
             (
                 [
@@ -2443,9 +2810,12 @@ mod tests {
             ("RUNTIME_ANTILAG", "on"),
             ("RUNTIME_REFLEX", "boost"),
         ];
-        // Every option the descriptor offers is one of these variables.
+        // Every game option the descriptor offers is one of these variables.
         for option in options.as_array().unwrap() {
             let env = option["env"].as_str().unwrap();
+            if env == "RUNTIME_NETWORK" {
+                continue;
+            }
             assert!(chosen.iter().any(|(name, _)| *name == env), "{env}");
         }
         let game: Vec<(&str, &str)> = chosen[1..]
@@ -2567,7 +2937,8 @@ mod tests {
             let descriptor = descriptor(entry, &release);
             let options = descriptor["options"].as_array().unwrap();
             // Every new option leaves the game in charge until it is changed.
-            for option in options.iter().filter(|option| option["id"] != "console") {
+            let game = |option: &&Value| option["id"] != "console" && option["id"] != "network";
+            for option in options.iter().filter(game) {
                 assert_eq!(option["default"], IN_GAME, "{id} {}", option["id"]);
                 assert!(option["values"][IN_GAME].is_string());
             }
