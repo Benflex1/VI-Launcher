@@ -696,6 +696,19 @@ impl Adapter {
         }
     }
 
+    /// True when the Saves page may add saves to this runtime's save profile.
+    /// The saves must be versioned, so a newer save can be added beside the
+    /// existing ones, and the profile must be one nobody else plays from: an
+    /// experimental candidate's isolated profile, or the private save folder
+    /// of a runtime this launcher installed. The stable profile never is.
+    pub fn receives_saves(&self) -> bool {
+        self.save_layout.numbered()
+            && (self.opt_in
+                || self
+                    .provenance
+                    .starts_with(crate::runtime_install::PROVENANCE))
+    }
+
     /// Every runtime-relative path this adapter reads or writes.
     pub fn paths(&self) -> Vec<&str> {
         let mut paths = vec![

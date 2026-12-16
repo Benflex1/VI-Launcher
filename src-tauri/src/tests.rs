@@ -2874,3 +2874,109 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
         theirs
     );
 }
+
+fn install_vodka(home: &Path) -> (Engine, PathBuf, PathBuf) {
+    fs::create_dir_all(home.join("Games")).unwrap();
+    let data = home.join("data");
+    let mut state = test_engine(home, data.clone(), false).unwrap();
+    let vodka = runtime_install::entry("vodka").unwrap();
+    let zip = crate::archive::tests::zip_bytes(&[
+        ("vodka.exe", Some(b"MZ")),
+        ("linux/run.sh", Some(b"#!/bin/bash\n")),
+    ]);
+    let release = release_of("vodka-win64.zip", "v0.7.6", &zip);
+    let staged = runtime_install::stage_bytes(&data, vodka, &release, &zip).unwrap();
+    state
+        .install_runtime(vodka, &release, Some(staged))
+        .unwrap();
+    let root = runtime_install::root(&data, "vodka");
+    (state, data, root)
+}
+
+/// Saves from another profile can be added to an installed runtime's own save
+/// folder, never to the stable profile, and only newer saves are added.
+#[test]
+fn saves_can_be_added_to_an_installed_runtime() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, data, root) = install_vodka(dir.path());
+    let vodka = state.adapter("vodka").unwrap();
+    assert!(vodka.receives_saves());
+    assert!(
+        state
+            .adapters
+            .iter()
+            .filter(|runtime| !runtime.opt_in && runtime.trust == Trust::Official)
+            .all(|runtime| !runtime.receives_saves()),
+        "a stable profile never receives saves"
+    );
+
+    let source = dir.path().join("cnf-saves");
+    let container = "7952987A/saves/0009000000000001/user/Player~1";
+    let version = source.join(container).join("v4");
+    fs::create_dir_all(&version).unwrap();
+    fs::write(version.join("0"), b"progress").unwrap();
+    fs::write(version.join("manifest"), b"manifest 4").unwrap();
+    let target = root.join("state/data");
+    let outcome = migration::migrate(&data, &source, &target, "vodka", &vodka.save_layout).unwrap();
+    assert_eq!(outcome.copied, 1);
+    assert_eq!(
+        fs::read(target.join(container).join("v4/0")).unwrap(),
+        b"progress"
+    );
+    assert!(outcome.backup.is_some(), "the target is backed up first");
+}
+
+/// Launch files an older launcher generated are rewritten at start, without a
+/// download, while the install is the one the user trusted; a changed
+/// executable is left for the user to review on Play.
+#[test]
+fn older_launch_files_are_refreshed_only_while_the_install_is_trusted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, _data, root) = install_vodka(dir.path());
+    let wrapper = root.join(runtime_install::WRAPPER);
+    let descriptor = root.join(runtime_install::DESCRIPTOR);
+    let generated = (fs::read(&wrapper).unwrap(), fs::read(&descriptor).unwrap());
+    let older = |state: &mut Engine| {
+        fs::write(
+            &wrapper,
+            b"#!/usr/bin/env bash\n# an older launcher's wrapper\n",
+        )
+        .unwrap();
+        let mut value: serde_json::Value = storage::json(&descriptor).unwrap();
+        value.as_object_mut().unwrap().remove("saveLayout");
+        fs::write(&descriptor, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+        state.trust_runtime("vodka").unwrap();
+    };
+
+    older(&mut state);
+    assert_eq!(
+        state.refresh_installed_runtimes(),
+        (vec!["VODKA".to_owned()], vec![])
+    );
+    assert_eq!(
+        (fs::read(&wrapper).unwrap(), fs::read(&descriptor).unwrap()),
+        generated
+    );
+    let runtime = state.adapter("vodka").unwrap().clone();
+    assert!(
+        runtime.receives_saves(),
+        "the refreshed descriptor is imported"
+    );
+    let active = state
+        .registry
+        .active()
+        .into_iter()
+        .find(|runtime| runtime.id == "vodka")
+        .unwrap();
+    let view = runtime.view(&root, &state.acceptance(&active));
+    assert_eq!(view.launch_issue, None, "the refreshed wrapper is trusted");
+    assert_eq!(state.refresh_installed_runtimes(), (vec![], vec![]));
+
+    older(&mut state);
+    fs::write(root.join("app/vodka.exe"), b"MZ changed").unwrap();
+    assert_eq!(state.refresh_installed_runtimes(), (vec![], vec![]));
+    assert_eq!(
+        fs::read(&wrapper).unwrap(),
+        b"#!/usr/bin/env bash\n# an older launcher's wrapper\n"
+    );
+}

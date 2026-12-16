@@ -494,6 +494,57 @@ impl Engine {
         })
     }
 
+    /// Brings the generated wrapper and descriptor of every installed
+    /// catalogue runtime up to this launcher's version, without a download, so
+    /// new settings and fixes reach installs whose project can no longer be
+    /// fetched. Only an install whose executable and wrapper are still the
+    /// ones the user trusted is refreshed; anything else is left for the user
+    /// to review on Play. Returns the runtimes refreshed and the problems met.
+    pub(crate) fn refresh_installed_runtimes(&mut self) -> (Vec<String>, Vec<String>) {
+        let (mut refreshed, mut problems) = (vec![], vec![]);
+        if self.mock || self.active.is_some() {
+            return (refreshed, problems);
+        }
+        for entry in &runtime_install::CATALOG {
+            let Some(installed) = runtime_install::installed(&self.data, entry.id) else {
+                continue;
+            };
+            let root = runtime_install::root(&self.data, entry.id);
+            let release = installed.release();
+            if runtime_install::launch_files_current(&root, entry, &release) {
+                continue;
+            }
+            let Some(runtime) = self
+                .adapters
+                .iter()
+                .find(|runtime| runtime.id == entry.id && runtime.root == root)
+            else {
+                continue;
+            };
+            let Some(accepted) = self.registry.accepted(runtime) else {
+                continue;
+            };
+            let unchanged = |path: &Path, digest: Option<&str>| {
+                digest.is_some_and(|digest| {
+                    adapters::hash_file(path).is_ok_and(|now| now.eq_ignore_ascii_case(digest))
+                })
+            };
+            if !unchanged(&runtime.path(&runtime.binary), Some(&accepted.sha256))
+                || !unchanged(
+                    &runtime.path(&runtime.wrapper),
+                    accepted.wrapper_sha256.as_deref(),
+                )
+            {
+                continue;
+            }
+            match self.install_runtime(entry, &release, None) {
+                Ok(_) => refreshed.push(entry.name.to_owned()),
+                Err(error) => problems.push(format!("{}: {error}", entry.name)),
+            }
+        }
+        (refreshed, problems)
+    }
+
     /// Runs one import under the operation lease and reports the selection.
     pub(crate) fn importing(
         &mut self,

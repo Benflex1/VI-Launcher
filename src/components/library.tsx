@@ -146,7 +146,7 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
           <p>{profile.inventory ? `${profile.inventory.files} ${profile.inventory.files === 1 ? 'file' : 'files'} · ${formatBytes(profile.inventory.bytes)}` : profile.available ? 'Inventory unavailable' : 'Profile has not been initialized'}</p>
         </div>
         <div className="actions">
-          {profile.isolated && profile.available && profiles.length > 1 && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
+          {profile.acceptsSaves && profile.available && profiles.length > 1 && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
           <Button size="sm" variant="outline" disabled={pending || running || !profile.available} onClick={() => void run(async () => {
             await api.backup(profile.id)
             await refresh()
@@ -210,7 +210,7 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
       </>}
       {action?.kind === 'migrate' && <>
         <h2>Add latest saves to {action.target}?</h2>
-        <p>Copies newer saves into this isolated profile. Existing saves, settings and caches are never replaced or deleted, and VI Launcher backs up {action.target} first.</p>
+        <p>Copies newer saves into this profile. Existing saves, settings and caches are never replaced or deleted, and VI Launcher backs up {action.target} first.</p>
         <Row title="Copy from" description="Defaults to the profile with the most recent save.">
           <Select aria-label="Source profile" value={source} onChange={event => setSource(event.target.value)}>
             {sources.map(profile => <option key={profile.id} value={profile.id}>{profile.id}{profile.newestSave ? ` · saved ${formatDate(profile.newestSave)}` : ''}</option>)}

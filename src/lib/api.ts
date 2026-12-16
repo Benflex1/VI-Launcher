@@ -244,7 +244,7 @@ export type Session = {
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
 /** `modded`: the saves of one mod profile, kept apart from vanilla saves. */
-export type Profile = { id: string; runtime: string[]; isolated: boolean; modded: boolean; available: boolean; inventory: Inventory | null; newestSave: number | null }
+export type Profile = { id: string; runtime: string[]; isolated: boolean; acceptsSaves: boolean; modded: boolean; available: boolean; inventory: Inventory | null; newestSave: number | null }
 export type Backup = {
   id: string; profile: string; created: number; reason: string; inventory: Inventory
   /** The installation this backup belongs to; null for shared or legacy backups. */

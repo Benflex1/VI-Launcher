@@ -6,6 +6,30 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- **Add latest saves** works for installed runtimes: copy your newest saves
+  from another profile into VODKA, LarpCity, larp-amd or MiniXS to try it
+  without starting over. The target is backed up first and nothing is
+  replaced.
+- Graphics settings for VODKA (output resolution, window mode, frame rate,
+  upscaler, upscaler mode, sharpening, frame generation, frame generator and
+  NVIDIA Reflex) and larp-amd (the same without window mode). Each starts at
+  **Set in the game (F10)**, which leaves the setting to the game.
+
+### Changed
+
+- At start, the generated launch files of installed runtimes are brought up
+  to date without a download while the install is still the one you trusted.
+- The Graphics page lists each option's default first.
+
+### Fixed
+
+- Adding saves to a profile that was never played no longer fails because
+  its save folder does not exist yet.
+- victory-hwrt no longer offers **Add latest saves**, which it could not
+  complete.
+
 ## [0.9.0] - 2026-12-13
 
 Tagged at `4c2d0ab`; the published artifacts are the attested bytes of

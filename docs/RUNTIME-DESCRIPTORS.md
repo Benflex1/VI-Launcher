@@ -182,7 +182,7 @@ LarpCity, larp-amd, MiniXS and VIctory-xmem) into
 | `app/` | The release package. Replaced on every update. |
 | `state/` | Wine prefix, `data/` (saves and settings, backed up by the Saves page) and `cache/`. Kept across updates. |
 | `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script, or `umu-run` for Windows-only packages. |
-| `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins and a Console profile option. |
+| `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and, for the larp-based runtimes, the save layout `7952987A/saves` with numbered versions. |
 | `vi-install.json` | The installed tag, file name and SHA-256. |
 
 The descriptor is imported like any other. Confirming the safety warning
@@ -196,12 +196,38 @@ rewrites `vi-launch.sh` and `vi-runtime.json` even when the newest release
 is already installed, so wrapper fixes in a newer launcher reach the install
 without a download.
 
+At start the launcher also rewrites generated files that an older launcher
+wrote, from the release recorded in `vi-install.json`, so new settings and
+fixes reach an install whose project can no longer be downloaded. It does so
+only while the executable and wrapper are still the ones you trusted; a
+changed executable or wrapper is left alone and Play asks about it as usual.
+
+Because the descriptor of VODKA, LarpCity, larp-amd and MiniXS declares
+versioned saves, **Add latest saves** on the Saves page can copy your newest
+saves from another profile into the runtime's `state/data`, for example to
+try a runtime without starting over. VIctory-xmem keeps its saves in
+Xmemlauncher and receives none.
+
 LarpCity's `run.sh` sets the upscaler, its mode and the frame rate through
 the environment, which locks them in the game's settings menu (F10). Its
 descriptor offers them on the Graphics page (Upscaler, Upscaler mode, Frame
 rate), and the wrapper passes the choice as `LARP_UPSCALER`,
 `LARP_UPSCALER_SCALE` and `LARP_FRAME_RATE`. Automatic leaves the upscaler to
 `run.sh`.
+
+VODKA and larp-amd read their game settings from the same kind of variables.
+Their descriptors offer Output resolution, Frame rate, Upscaler, Upscaler
+mode, Upscaler sharpening, Frame generation, Frame generator and NVIDIA
+Reflex, and VODKA also Window mode. Each option lists only the values that
+runtime's own settings table accepts. Every option starts at **Set in the
+game (F10)**: the wrapper then sets no variable and the setting stays in the
+game's menu. Any other choice is passed as `LARP_RESOLUTION`,
+`LARP_DISPLAY_MODE`, `LARP_FRAME_RATE`, `LARP_UPSCALER`,
+`LARP_UPSCALER_SCALE` (as the render scale, such as `0.58` for Balanced),
+`LARP_SHARPENING`, `LARP_FRAME_GENERATION`, `LARP_FRAME_GENERATOR` or
+`LARP_REFLEX`, which fixes it for the session and locks it in F10. MiniXS
+offers only the Console profile: its settings could not be checked.
+VIctory-xmem's are in Xmemlauncher.
 
 LarpCity and VODKA load mods themselves, so their descriptors declare
 `"mods"`. With mods on Play, the wrapper uses the launcher's folders: the

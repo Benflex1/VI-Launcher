@@ -25,7 +25,10 @@ items are recorded in the [changelog](../CHANGELOG.md).
     Play opens its own Xmemlauncher, which builds a patched graphics driver
     and keeps its own settings and saves outside the launcher's backups;
   - a new upstream package layout can break an install until the launcher
-    is updated. The install then stops with a message and changes nothing.
+    is updated. The install then stops with a message and changes nothing;
+  - the Graphics page offers the game settings of LarpCity, VODKA and
+    larp-amd. MiniXS offers only the Console profile, and VIctory-xmem's
+    settings are in Xmemlauncher.
 - **Mods: one verified runtime, plus runtimes that load mods themselves.**
   The Mods page keeps a mod library, profiles, conflicts, load order and code
   consent per installation. Reviewed modded Play is available only on CNF
@@ -47,7 +50,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
   crash report does not imply the runtime is supported.
 - Save migration is additive only: it adds a newer committed save beside the
   target's existing saves, backs the target up first and never deletes or
-  rewrites existing files. Downgrades are not automatic.
+  rewrites existing files. Downgrades are not automatic. Saves can be added
+  to an experimental CNF candidate or to an installed VODKA, LarpCity,
+  larp-amd or MiniXS, never to a stable profile or VIctory-xmem.
 
 ## Security and trust
 

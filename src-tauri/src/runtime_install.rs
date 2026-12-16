@@ -715,10 +715,251 @@ pub fn write_launch_files(root: &Path, entry: &Entry, release: &Release) -> Resu
         .map_err(|error| error.to_string())
 }
 
+impl Installed {
+    /// The release this record describes, as far as the generated launch
+    /// files need it.
+    pub fn release(&self) -> Release {
+        Release {
+            tag: self.tag.clone(),
+            asset: self.asset.clone(),
+            size: 0,
+            sha256: self.sha256.clone(),
+            updated: self.updated.clone(),
+        }
+    }
+}
+
+/// True when the wrapper and descriptor in `root` are exactly the ones this
+/// launcher generates for `release`.
+pub fn launch_files_current(root: &Path, entry: &Entry, release: &Release) -> bool {
+    let Ok(descriptor) = serde_json::to_string_pretty(&descriptor(entry, release)) else {
+        return false;
+    };
+    fs::read_to_string(root.join(WRAPPER)).is_ok_and(|text| text == wrapper_script(entry, release))
+        && fs::read_to_string(root.join(DESCRIPTOR))
+            .is_ok_and(|text| text == format!("{descriptor}\n"))
+}
+
 /// True when `installed` already is `release`.
 pub fn current(installed: Option<&Installed>, release: &Release) -> bool {
     installed
         .is_some_and(|installed| installed.tag == release.tag && installed.sha256 == release.sha256)
+}
+
+/// The value of every game setting below that leaves it to the game: the
+/// wrapper then sets no variable, and the setting stays in the game's own menu
+/// (F10). A variable fixes the setting for the session and locks it there.
+const IN_GAME: &str = "game";
+const IN_GAME_LABEL: &str = "Set in the game (F10)";
+
+/// The game settings that a larp-based runtime takes from `LARP_*` variables,
+/// as its own settings table (`crates/larp-game/src/settings.rs`) declares
+/// them. Each runtime's list holds only the values that runtime accepts.
+/// LarpCity's run.sh sets its own defaults, so it keeps its own options above.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GameSettings {
+    resolutions: &'static [&'static str],
+    frame_rates: &'static [&'static str],
+    /// `LARP_DISPLAY_MODE` (borderless or windowed).
+    window_mode: bool,
+    /// XeSS as an upscaler and a frame generator.
+    xess: bool,
+    /// The `ultra quality` upscaler mode.
+    ultra_quality: bool,
+}
+
+impl GameSettings {
+    fn of(launch: Launch) -> Option<Self> {
+        match launch {
+            // skuza-oss/vodka v0.7.6.
+            Launch::Vodka => Some(Self {
+                resolutions: &[
+                    "3840x2400",
+                    "3840x2160",
+                    "3440x1440",
+                    "2560x1600",
+                    "2560x1440",
+                    "1920x1200",
+                    "1920x1080",
+                    "1680x1050",
+                    "1664x936",
+                    "1280x800",
+                    "1280x720",
+                ],
+                frame_rates: &["20", "30", "40", "60"],
+                window_mode: true,
+                xess: true,
+                ultra_quality: true,
+            }),
+            // iceboerg00/larp-amd as of 2026-12-07.
+            Launch::LarpWindows => Some(Self {
+                resolutions: &[
+                    "3840x2160",
+                    "5120x1440",
+                    "3840x1600",
+                    "3440x1440",
+                    "2560x1440",
+                    "2560x1080",
+                    "1920x1080",
+                    "1664x936",
+                    "1280x720",
+                ],
+                frame_rates: &["30", "40", "60"],
+                window_mode: false,
+                xess: false,
+                ultra_quality: false,
+            }),
+            // LarpCity has its own options, MiniXS's settings could not be
+            // checked, and Xmemlauncher keeps its own.
+            Launch::LarpLinux | Launch::MiniXs | Launch::Xmemlauncher => None,
+        }
+    }
+
+    fn options(self) -> Vec<Value> {
+        let choice =
+            |id: &str, label: &str, description: &str, env: &str, values: Vec<(String, String)>| {
+                let mut all = serde_json::Map::new();
+                all.insert(IN_GAME.into(), IN_GAME_LABEL.into());
+                for (value, name) in values {
+                    all.insert(value, name.into());
+                }
+                json!({
+                    "id": id,
+                    "label": label,
+                    "description": description,
+                    "env": env,
+                    "default": IN_GAME,
+                    "values": all,
+                    "advanced": false
+                })
+            };
+        let own = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(value, name)| ((*value).to_owned(), (*name).to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let mut upscalers = vec![
+            ("off", "The game's own"),
+            ("dlss", "NVIDIA DLSS"),
+            ("fsr", "AMD FSR"),
+        ];
+        let mut generators = vec![("dlss", "NVIDIA DLSS"), ("fsr", "AMD FSR")];
+        if self.xess {
+            upscalers.push(("xess", "Intel XeSS"));
+            generators.push(("xess", "Intel XeSS"));
+        }
+        let mut modes = vec![("native", "Native (anti-aliasing only)")];
+        if self.ultra_quality {
+            modes.push(("ultra-quality", "Ultra quality"));
+        }
+        modes.extend([
+            ("quality", "Quality"),
+            ("balanced", "Balanced"),
+            ("performance", "Performance"),
+            ("ultra-performance", "Ultra performance"),
+        ]);
+        let mut options = vec![choice(
+            "resolution",
+            "Output resolution",
+            "The size of the game's window and picture. It is set once, at start.",
+            "RUNTIME_RESOLUTION",
+            self.resolutions
+                .iter()
+                .map(|size| ((*size).to_owned(), size.replace('x', " × ")))
+                .collect(),
+        )];
+        if self.window_mode {
+            options.push(choice(
+                "window-mode",
+                "Window mode",
+                "Borderless fills the monitor. Alt+Enter switches while playing.",
+                "RUNTIME_DISPLAY_MODE",
+                own(&[("borderless", "Borderless"), ("windowed", "Windowed")]),
+            ));
+        }
+        options.extend([
+            choice(
+                "fps",
+                "Frame rate",
+                "Frames a second the game aims for.",
+                "RUNTIME_FRAME_RATE",
+                self.frame_rates
+                    .iter()
+                    .map(|rate| ((*rate).to_owned(), format!("{rate} FPS")))
+                    .collect(),
+            ),
+            choice(
+                "upscaler",
+                "Upscaler",
+                "What upscales the picture in place of the game's own.",
+                "RUNTIME_UPSCALER",
+                own(&upscalers),
+            ),
+            choice(
+                "upscaler-mode",
+                "Upscaler mode",
+                "Render size while an upscaler runs. Lower sizes are faster and less sharp.",
+                "RUNTIME_UPSCALER_MODE",
+                own(&modes),
+            ),
+            choice(
+                "sharpening",
+                "Upscaler sharpening",
+                "Sharpening of the upscaled picture. None with the game's own upscaler.",
+                "RUNTIME_SHARPENING",
+                own(&[
+                    ("off", "Off"),
+                    ("0.2", "0.2"),
+                    ("0.4", "0.4"),
+                    ("0.6", "0.6"),
+                    ("0.8", "0.8"),
+                    ("1", "1.0"),
+                ]),
+            ),
+            choice(
+                "frame-generation",
+                "Frame generation",
+                "Pictures generated between the game's frames. Needs an upscaler other than the game's own.",
+                "RUNTIME_FRAME_GENERATION",
+                own(&[("off", "Off"), ("2x", "2×"), ("3x", "3×"), ("4x", "4×")]),
+            ),
+            choice(
+                "frame-generator",
+                "Frame generator",
+                "What generates the extra pictures. FSR makes one between each pair of frames.",
+                "RUNTIME_FRAME_GENERATOR",
+                own(&generators),
+            ),
+            choice(
+                "reflex",
+                "NVIDIA Reflex",
+                "Lowers input latency on NVIDIA cards. Boost also keeps the card at its highest clock.",
+                "RUNTIME_REFLEX",
+                own(&[("off", "Off"), ("on", "On"), ("boost", "On + Boost")]),
+            ),
+        ]);
+        options
+    }
+
+    fn groups(self) -> Value {
+        let display = if self.window_mode {
+            json!(["resolution", "window-mode", "fps"])
+        } else {
+            json!(["resolution", "fps"])
+        };
+        json!([
+            { "id": "display", "label": "Display", "options": display },
+            {
+                "id": "rendering",
+                "label": "Rendering",
+                "options": [
+                    "upscaler", "upscaler-mode", "sharpening",
+                    "frame-generation", "frame-generator", "reflex", "console"
+                ]
+            }
+        ])
+    }
 }
 
 /// The user-supplied descriptor for an installed release.
@@ -783,7 +1024,18 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
             { "id": "display", "label": "Display", "options": ["fps"] },
             { "id": "rendering", "label": "Rendering", "options": ["upscaler", "upscaler-mode", "console"] }
         ]);
+    } else if let Some(game) = GameSettings::of(entry.launch) {
+        options.extend(game.options());
+        groups = game.groups();
     }
+    // The larp-based runtimes keep the game's own data folder in state/data:
+    // versioned saves in `7952987A/saves`, as the CNF builds do, so Saves can
+    // add saves from another profile. Xmemlauncher keeps its saves elsewhere.
+    let save_layout = if xmem {
+        json!({ "versioning": "plain" })
+    } else {
+        json!({ "namespace": "7952987A/saves", "versioning": "numbered" })
+    };
     let mut descriptor = json!({
         "version": 2,
         "id": entry.id,
@@ -805,6 +1057,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
         "cacheCompatibility": format!("{} {}", entry.name, release.tag),
         "profile": entry.id,
         "savePath": "state/data",
+        "saveLayout": save_layout,
         "modes": [{
             "id": "default",
             "output": "Set in the game",
@@ -986,6 +1239,42 @@ if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
 exec bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
 "#;
 
+/// The Graphics page choices of VODKA and larp-amd ([`GameSettings`]) as the
+/// runtime's own variables. `game`, or any value the runtime does not take,
+/// sets nothing, which leaves that setting to the game's menu.
+const GAME_SETTINGS: &str = r#"
+# The choices on the Graphics page. "game" leaves a setting to the game (F10).
+game_setting() {
+    local name="$1" value="$2" allowed
+    shift 2
+    for allowed in "$@"; do
+        if [[ "$value" == "$allowed" ]]; then
+            export "$name=$value"
+            return
+        fi
+    done
+}
+game_setting LARP_RESOLUTION "${RUNTIME_RESOLUTION:-}" \
+    3840x2400 3840x2160 5120x1440 3840x1600 3440x1440 2560x1600 2560x1440 \
+    2560x1080 1920x1200 1920x1080 1680x1050 1664x936 1280x800 1280x720
+game_setting LARP_DISPLAY_MODE "${RUNTIME_DISPLAY_MODE:-}" borderless windowed
+game_setting LARP_FRAME_RATE "${RUNTIME_FRAME_RATE:-}" 20 30 40 60
+game_setting LARP_UPSCALER "${RUNTIME_UPSCALER:-}" off dlss fsr xess
+# The runtime takes the render scale as a number.
+case "${RUNTIME_UPSCALER_MODE:-}" in
+    native) export LARP_UPSCALER_SCALE=1 ;;
+    ultra-quality) export LARP_UPSCALER_SCALE=0.77 ;;
+    quality) export LARP_UPSCALER_SCALE=0.667 ;;
+    balanced) export LARP_UPSCALER_SCALE=0.58 ;;
+    performance) export LARP_UPSCALER_SCALE=0.5 ;;
+    ultra-performance) export LARP_UPSCALER_SCALE=0.334 ;;
+esac
+game_setting LARP_SHARPENING "${RUNTIME_SHARPENING:-}" off 0.2 0.4 0.6 0.8 1
+game_setting LARP_FRAME_GENERATION "${RUNTIME_FRAME_GENERATION:-}" off 2x 3x 4x
+game_setting LARP_FRAME_GENERATOR "${RUNTIME_FRAME_GENERATOR:-}" dlss fsr xess
+game_setting LARP_REFLEX "${RUNTIME_REFLEX:-}" off on boost
+"#;
+
 const VODKA: &str = r#"
 exe="$(game_exe "${2:-}")"
 export LARP_LINUX_CACHE="$state/cache"
@@ -1064,7 +1353,12 @@ fn wrapper_script(entry: &Entry, release: &Release) -> String {
         Launch::MiniXs => MINIXS,
         Launch::Xmemlauncher => XMEMLAUNCHER,
     };
-    format!("{PRELUDE}{body}")
+    let settings = if GameSettings::of(entry.launch).is_some() {
+        GAME_SETTINGS
+    } else {
+        ""
+    };
+    format!("{PRELUDE}{settings}{body}")
         .replace("@NAME@", entry.name)
         .replace("@TAG@", &release.tag)
         .replace("@REPO@", entry.repo)
@@ -1405,6 +1699,157 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
             assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
+        }
+    }
+
+    /// VODKA and larp-amd take their game settings from `LARP_*` variables.
+    /// "Set in the game" and values the runtime does not take set nothing,
+    /// and the upscaler mode reaches it as the number it parses.
+    #[test]
+    fn game_settings_become_the_runtime_variables_and_in_game_sets_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        const VARS: [&str; 9] = [
+            "LARP_RESOLUTION",
+            "LARP_DISPLAY_MODE",
+            "LARP_FRAME_RATE",
+            "LARP_UPSCALER",
+            "LARP_UPSCALER_SCALE",
+            "LARP_SHARPENING",
+            "LARP_FRAME_GENERATION",
+            "LARP_FRAME_GENERATOR",
+            "LARP_REFLEX",
+        ];
+        let chosen = [
+            ("RUNTIME_RESOLUTION", "2560x1440"),
+            ("RUNTIME_DISPLAY_MODE", "windowed"),
+            ("RUNTIME_FRAME_RATE", "40"),
+            ("RUNTIME_UPSCALER", "fsr"),
+            ("RUNTIME_UPSCALER_MODE", "ultra-performance"),
+            ("RUNTIME_SHARPENING", "0.4"),
+            ("RUNTIME_FRAME_GENERATION", "2x"),
+            ("RUNTIME_FRAME_GENERATOR", "fsr"),
+            ("RUNTIME_REFLEX", "off"),
+        ];
+        let release = sample("v1.0.0.zip", b"zip");
+        for id in ["vodka", "larp-amd"] {
+            let entry = entry(id).unwrap();
+            let descriptor = descriptor(entry, &release);
+            let options = descriptor["options"].as_array().unwrap();
+            // Every new option leaves the game in charge until it is changed.
+            for option in options.iter().filter(|option| option["id"] != "console") {
+                assert_eq!(option["default"], IN_GAME, "{id} {}", option["id"]);
+                assert!(option["values"][IN_GAME].is_string());
+            }
+            let grouped: Vec<&str> = descriptor["optionGroups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|group| group["options"].as_array().unwrap())
+                .map(|option| option.as_str().unwrap())
+                .collect();
+            for option in options {
+                assert!(grouped.contains(&option["id"].as_str().unwrap()), "{id}");
+            }
+            // Each value offered is one the wrapper passes on.
+            let script = wrapper_script(entry, &release);
+            for option in options.iter().filter(|option| option["id"] != "console") {
+                for value in option["values"].as_object().unwrap().keys() {
+                    if value != IN_GAME {
+                        assert!(script.contains(value.as_str()), "{id}: {value}");
+                    }
+                }
+            }
+            let all_game: Vec<(&str, &str)> =
+                chosen.iter().map(|(name, _)| (*name, IN_GAME)).collect();
+            let unknown: Vec<(&str, &str)> =
+                chosen.iter().map(|(name, _)| (*name, "x;y")).collect();
+            let cases = [
+                (
+                    chosen.to_vec(),
+                    "2560x1440|windowed|40|fsr|0.334|0.4|2x|fsr|off",
+                ),
+                (
+                    all_game,
+                    "unset|unset|unset|unset|unset|unset|unset|unset|unset",
+                ),
+                (
+                    unknown,
+                    "unset|unset|unset|unset|unset|unset|unset|unset|unset",
+                ),
+            ];
+            for (env, expected) in cases {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path().join(id);
+                let log = dir.path().join("env");
+                let report = format!(
+                    "echo \"{}\" >{}\n",
+                    VARS.map(|var| format!("${{{var}-unset}}")).join("|"),
+                    log.display()
+                );
+                for script in ["app/linux/setup.sh", "app/linux/run.sh"] {
+                    let path = root.join(script);
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(&path, &report).unwrap();
+                }
+                fs::write(root.join(WRAPPER), wrapper_script(entry, &release)).unwrap();
+                fs::create_dir_all(root.join("state")).unwrap();
+                fs::write(root.join("state/.compiler-installed"), b"").unwrap();
+                let game = dir.path().join("game");
+                fs::create_dir_all(&game).unwrap();
+                fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
+                let bin = dir.path().join("bin");
+                fs::create_dir_all(&bin).unwrap();
+                // larp-amd starts larp.exe through umu-run, which reports here.
+                fs::write(
+                    bin.join("umu-run"),
+                    format!("#!/usr/bin/env bash\n{report}"),
+                )
+                .unwrap();
+                fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755))
+                    .unwrap();
+                let output = std::process::Command::new("bash")
+                    .arg(root.join(WRAPPER))
+                    .arg("play")
+                    .arg(&game)
+                    .env_clear()
+                    .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                    .env("HOME", dir.path())
+                    .env("VI_INSTALLATION_ROOT", &root)
+                    .envs(env)
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{id}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected, "{id}");
+            }
+        }
+    }
+
+    /// The larp-based runtimes keep versioned saves, so Saves can add saves
+    /// to them; Xmemlauncher keeps its own and receives none.
+    #[test]
+    fn installed_larp_runtimes_receive_saves_and_their_launch_files_are_recognised() {
+        let release = sample("v1.0.0.zip", b"zip");
+        for entry in &CATALOG {
+            let mut adapter: crate::adapters::Adapter =
+                serde_json::from_value(descriptor(entry, &release)).unwrap();
+            adapter.normalize();
+            assert_eq!(
+                adapter.receives_saves(),
+                entry.launch != Launch::Xmemlauncher,
+                "{}",
+                entry.id
+            );
+            let dir = tempfile::tempdir().unwrap();
+            assert!(!launch_files_current(dir.path(), entry, &release));
+            write_launch_files(dir.path(), entry, &release).unwrap();
+            assert!(launch_files_current(dir.path(), entry, &release));
+            let mut newer = release.clone();
+            newer.tag = "v2.0.0".into();
+            assert!(!launch_files_current(dir.path(), entry, &newer));
         }
     }
 

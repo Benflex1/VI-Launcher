@@ -224,6 +224,11 @@ still active. Report a reproducible orphan with the session log and the output o
 - Restore is refused while a session is active and rejects cross-profile or
   tampered backups. A backup without an integrity digest (from a much older
   launcher) cannot be verified and is refused instead of replacing live saves.
+- To try another runtime without starting over, use **Add latest saves** on
+  its profile. It is offered on experimental CNF candidates and on installed
+  VODKA, LarpCity, larp-amd and MiniXS. An install from an older launcher
+  gets it at the next start, unless its executable or wrapper changed since
+  you trusted it; choose Update on the Runtimes page then.
 - Modded saves are listed separately, tagged **Mods**. A modded backup is
   restored into its mod profile's saves, never into vanilla saves, and modded
   saves are never offered as a source for **Add latest saves**.

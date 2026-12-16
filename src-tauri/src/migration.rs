@@ -393,7 +393,6 @@ pub fn migrate(
     }
     let backup = storage::backup(app, target, target_profile, REASON)?;
     let source_saves = saves_root(source, layout);
-    let target_saves = saves_root(target, layout);
     let mut copied = 0;
     for item in plan.items.iter().filter(|item| item.action == Action::Add) {
         let relative = Path::new(&item.container);
@@ -401,7 +400,9 @@ pub fn migrate(
             .0
             .filter(|version| version.number == item.from_version)
             .ok_or_else(|| io::Error::other("The source save changed during migration"))?;
-        let container = ensure_container(&target_saves, relative)?;
+        // A runtime that was never played has no save namespace yet: create
+        // it from the profile root, one checked level at a time.
+        let container = ensure_container(target, &Path::new(layout.namespace()).join(relative))?;
         let name = format!("v{}", item.from_version);
         let committed = container.join(&name);
         let staging = container.join(format!("{name}.new"));
