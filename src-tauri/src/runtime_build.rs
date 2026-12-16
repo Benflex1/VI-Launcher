@@ -273,8 +273,43 @@ fn tail(log: &Path, count: usize) -> String {
     lines[lines.len().saturating_sub(count)..].join("\n")
 }
 
+/// Variables that would point git at another repository, or load other
+/// libraries into the compilers, such as the ones an AppImage sets.
+const SCRUBBED: &[&str] = &[
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_CEILING_DIRECTORIES",
+    "GIT_NAMESPACE",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "APPDIR",
+    "APPIMAGE",
+    "APPRUN_RUNTIME",
+    "GIO_MODULE_DIR",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GTK_PATH",
+    "GTK_EXE_PREFIX",
+    "GTK_DATA_PREFIX",
+    "PYTHONHOME",
+    "PYTHONPATH",
+];
+
+/// Keeps the launcher's own environment overrides out of a build command.
+fn scrub(command: &mut Command) {
+    for key in SCRUBBED {
+        command.env_remove(key);
+    }
+}
+
 fn git(tools: &Tools, dir: &Path) -> Result<Command, String> {
     let mut command = tools.command("git", "Building runtimes from source")?;
+    scrub(&mut command);
     command
         .arg("-C")
         .arg(dir)
@@ -363,8 +398,9 @@ pub fn checkout(
 
 /// Runs the project's own tool check, `linux/build.sh --check-deps`.
 pub fn check_tools(tools: &Tools, src: &Path) -> Result<(), String> {
-    let output = tools
-        .command("bash", "Building runtimes from source")?
+    let mut command = tools.command("bash", "Building runtimes from source")?;
+    scrub(&mut command);
+    let output = command
         .args(["linux/build.sh", "--check-deps"])
         .current_dir(src)
         .stdin(Stdio::null())
@@ -394,6 +430,7 @@ pub fn build(
     cancel: &CancelToken,
 ) -> Result<(), String> {
     let mut command = tools.command("bash", "Building runtimes from source")?;
+    scrub(&mut command);
     command
         .arg("linux/build.sh")
         .current_dir(src)
@@ -653,6 +690,7 @@ fn build_and_stage_from(
     }
     runtime_install::report(entry.id, "Checking build tools", 0, 0);
     check_tools(tools, &src)?;
+    clear_outputs(recipe, &src)?;
     runtime_install::report(entry.id, "Building", 0, 0);
     build(tools, entry, &src, &build_dir.join("build.log"), cancel)?;
     if !recipe.pins.is_empty() {
@@ -663,6 +701,26 @@ fn build_and_stage_from(
     cancel.check()?;
     let staged = assemble(data, entry, recipe, &src, &pins)?;
     Ok((release, Some(staged)))
+}
+
+/// Removes what an earlier build left as the outputs a package takes, so
+/// git's ignored `target/` cannot hand an old program or a shader the new
+/// release no longer makes to this install. Cargo relinks a missing
+/// program and the build scripts rerun for a missing output folder.
+fn clear_outputs(recipe: &Recipe, src: &Path) -> Result<(), String> {
+    let outputs = std::iter::once(recipe.exe.0).chain(recipe.dirs.iter().map(|(from, _)| *from));
+    // Folders the package copies from the source itself, such as `linux/`,
+    // are tracked files and stay.
+    for output in outputs.filter(|output| output.starts_with("target/")) {
+        let path = src.join(output);
+        let result = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path),
+            Ok(_) => fs::remove_file(&path),
+            Err(_) => continue,
+        };
+        result.map_err(|error| format!("Could not clear {}: {error}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Deletes an install's checkout, build output and pin cache, and returns
@@ -1022,6 +1080,52 @@ mod tests {
     }
 
     #[test]
+    fn only_build_output_is_cleared_before_a_build() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path();
+        for path in [
+            "linux/build.sh",
+            "target/shader-replace/old.dxil",
+            "target/x86_64-pc-windows-msvc/release/larp.exe",
+            "target/x86_64-pc-windows-msvc/release/deps/kept",
+        ] {
+            fs::create_dir_all(src.join(path).parent().unwrap()).unwrap();
+            fs::write(src.join(path), "x").unwrap();
+        }
+        clear_outputs(&LARPCITY, src).unwrap();
+        assert!(src.join("linux/build.sh").is_file());
+        assert!(
+            src.join("target/x86_64-pc-windows-msvc/release/deps/kept")
+                .is_file()
+        );
+        assert!(!src.join("target/shader-replace").exists());
+        assert!(
+            !src.join("target/x86_64-pc-windows-msvc/release/larp.exe")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn build_commands_do_not_inherit_git_or_loader_overrides() {
+        let mut command = Command::new("true");
+        scrub(&mut command);
+        let removed: Vec<_> = command
+            .get_envs()
+            .filter(|(_, value)| value.is_none())
+            .map(|(key, _)| key.to_string_lossy().into_owned())
+            .collect();
+        for key in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "LD_PRELOAD",
+            "LD_LIBRARY_PATH",
+            "APPDIR",
+        ] {
+            assert!(removed.iter().any(|k| k == key), "{key} in {removed:?}");
+        }
+    }
+
+    #[test]
     fn a_cached_pin_that_matches_is_not_fetched_again() {
         let root = tempfile::tempdir().unwrap();
         let cache = root.path().join("pins");
@@ -1129,6 +1233,42 @@ mod tests {
         assert!(again.is_none());
         let builds = fs::read_to_string(installed.join("build/builds")).unwrap();
         assert_eq!(builds.lines().count(), 1, "built once");
+
+        // A later release builds from a clean output: a shader it no longer
+        // makes is not shipped, and a build that makes no program fails
+        // instead of installing the previous one.
+        let update = |script: &str, tag: &str| {
+            fs::write(repo.join("linux/build.sh"), script).unwrap();
+            git(&repo, &["commit", "-qam", tag]);
+            git(&repo, &["tag", "-f", tag]);
+            let mut next = built_release();
+            next.tag = tag.into();
+            next.built = None;
+            let record = runtime_install::installed(&data, "vodka");
+            build_and_stage_from(
+                &tools,
+                repo.to_str().unwrap(),
+                "",
+                &data,
+                vodka,
+                next,
+                record.as_ref(),
+                &token,
+                |_, _| unreachable!(),
+            )
+        };
+        let (built3, staged) = update(
+            "#!/bin/bash\nset -e\nif [[ ${1:-} == --check-deps ]]; then exit 0; fi\nmkdir -p target/x86_64-pc-windows-msvc/release target/shader-replace\necho MZ3 > target/x86_64-pc-windows-msvc/release/vodka.exe\necho dxil > target/shader-replace/b.compute.dxil\n",
+            "v3",
+        )
+        .unwrap();
+        runtime_install::place(&data, vodka, &built3, staged.unwrap()).unwrap();
+        let app = installed.join("app");
+        assert_eq!(fs::read(app.join("vodka.exe")).unwrap(), b"MZ3\n");
+        assert!(app.join("shader-replace/b.compute.dxil").is_file());
+        assert!(!app.join("shader-replace/a.compute.dxil").exists());
+        let error = update("#!/bin/bash\nexit 0\n", "v4").err().unwrap();
+        assert!(error.contains("did not produce"), "{error}");
 
         assert!(remove_build_files(&data, "vodka").unwrap() > 0);
         assert!(!installed.join("build").exists());

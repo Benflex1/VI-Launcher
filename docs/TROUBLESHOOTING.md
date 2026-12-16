@@ -188,8 +188,8 @@ folder field.
   are in `build/git.log`. Nothing was installed and the earlier install, if
   any, still plays.
 - **The branch is now at …** means LarpCity's Linux branch moved past the
-  commit its release notes name. Wait for the next release or install the
-  download.
+  commit its release notes name. The installed build keeps working; build
+  again once the project publishes its next release.
 - **Does not match its pinned SHA-256** means a DLSS or FSR file from NVIDIA
   or AMD changed. Nothing was installed; report it.
 - If a build keeps failing on a stale checkout, choose **Remove build files**
