@@ -6,6 +6,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-16
+
+See the [release notes](docs/RELEASE-NOTES-v0.9.2.md).
+
 ### Added
 
 - **Installed runtimes play without network.** The game itself starts in a
