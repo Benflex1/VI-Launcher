@@ -189,3 +189,20 @@ pub(crate) async fn install_runtime(app: State<'_, App>, id: String) -> Result<I
         unchanged,
     })
 }
+
+/// Deletes an installed catalogue runtime and everything in its folder,
+/// including its saves. The confirmation names the runtime the user agreed
+/// to delete.
+#[tauri::command]
+pub(crate) fn delete_runtime(app: State<'_, App>, id: String, confirmation: String) -> Result<()> {
+    let entry = runtime_install::entry(&id)?;
+    if confirmation != entry.name {
+        return Err(format!("Type {} to confirm the deletion", entry.name));
+    }
+    let _slot = runtime_install::Slot::claim(entry.id)?;
+    let mut state = engine(&app)?;
+    if state.mock {
+        return Err("Runtime installs are disabled in synthetic mode.".into());
+    }
+    state.delete_runtime(entry)
+}

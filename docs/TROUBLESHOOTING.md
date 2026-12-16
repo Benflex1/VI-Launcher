@@ -152,7 +152,7 @@ folder field.
 ## An installed runtime does not start
 
 - Read the session log (Diagnostics). The launcher-written wrapper says what is
-  missing: `umu-run` (install umu-launcher), Flatpak (VIctory-xmem) or the game
+  missing: `umu-run` (install umu-launcher) or the game
   executable in the game folder chosen in Settings.
 - The runtime chooses its Proton. LarpCity on an AMD card skips GE-Proton
   before 11-16 and proton-cachyos 11.0 builds before 20261120, which end the
@@ -161,7 +161,8 @@ folder field.
 - To use a specific Proton, write its folder to
   `~/.local/share/vi-launcher/runtimes/<id>/state/proton-path`.
 - The first Play runs the runtime's one-time setup (for VODKA and LarpCity the
-  Microsoft shader compiler, for MiniXS the D3D12 Agility SDK). It needs the
+  Microsoft shader compiler, for VIctory Bogdy the same through `curl` and
+  `cabextract`). It needs the
   network; a failed step is retried on the next Play.
 - LarpCity starts in a window: choose borderless in its settings menu (F10)
   or press Alt+Enter; the game remembers the choice. Settings the menu marks
@@ -224,6 +225,16 @@ still active. Report a reproducible orphan with the session log and the output o
 - Restore is refused while a session is active and rejects cross-profile or
   tampered backups. A backup without an integrity digest (from a much older
   launcher) cannot be verified and is refused instead of replacing live saves.
+- To try another runtime without starting over, use **Add latest saves** on
+  its profile. It is offered on experimental CNF candidates and on installed
+  VODKA, LarpCity and VIctory Bogdy. An install from an older launcher
+  gets it at the next start, unless its executable or wrapper changed since
+  you trusted it; choose Update on the Runtimes page then.
+- If **Add latest saves** says it has nothing to add and lists the saves as
+  kept, the runtime already has newer saves, usually because you started a new
+  game in it. Tick **Use these saves anyway** to load your saves there
+  instead. The runtime's own progress stops loading; restore the backup taken
+  first ("Before save migration") to get it back.
 - Modded saves are listed separately, tagged **Mods**. A modded backup is
   restored into its mod profile's saves, never into vanilla saves, and modded
   saves are never offered as a source for **Add latest saves**.

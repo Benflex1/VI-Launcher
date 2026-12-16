@@ -38,7 +38,7 @@ describe('Destructive save confirmations', () => {
 describe('Modded saves', () => {
   it('restores a modded backup into its mod profile and never copies modded saves', async () => {
     const modded = makeProfile({ id: 'cnf-v124-modded-default', runtime: ['CNF with mods · Default'], modded: true })
-    const candidate = makeProfile({ id: 'cnf-candidate', isolated: true })
+    const candidate = makeProfile({ id: 'cnf-candidate', isolated: true, acceptsSaves: true })
     vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), candidate, modded], [
       makeBackup({ id: '7-modded', profile: 'cnf-v124-modded-default' }),
     ]])
@@ -50,10 +50,50 @@ describe('Modded saves', () => {
     await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf-v124-modded-default', '7-modded'))
 
     // Adding the latest saves to a candidate offers vanilla profiles only.
-    vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0 })
+    vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0, overridable: 0 })
     await userEvent.click(screen.getByRole('button', { name: /Add latest saves/ }))
     const source = await screen.findByRole('combobox', { name: 'Source profile', hidden: true })
     expect(within(source).getAllByRole('option', { hidden: true }).map(option => option.getAttribute('value'))).toEqual(['cnf'])
+  })
+})
+
+describe('Adding saves', () => {
+  it('offers to add saves only to a profile that receives them', async () => {
+    const installed = makeProfile({ id: 'vodka', runtime: ['VODKA'], isolated: true, acceptsSaves: true, newestSave: 1 })
+    const plainIsolated = makeProfile({ id: 'victory-hwrt', runtime: ['Victory HWRT'], isolated: true })
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), installed, plainIsolated], []])
+    const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({
+      items: [{ container: '0009/user/Player~1', action: 'Add', fromVersion: 4, toVersion: null, writeVersion: 4, overridable: false, bytes: 10, reason: 'The target has no save in this container' }],
+      additions: 1, overridable: 0,
+    })
+    const migrate = vi.spyOn(api, 'migrateSaves').mockResolvedValue({ plan: { items: [], additions: 1, overridable: 0 }, backup: null, copied: 1 })
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    const buttons = await screen.findAllByRole('button', { name: /Add latest saves/ })
+    expect(buttons).toHaveLength(1)
+    await userEvent.click(buttons[0])
+    await waitFor(() => expect(plan).toHaveBeenCalledWith('cnf', 'vodka', false))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add 1 save', hidden: true }))
+    await waitFor(() => expect(migrate).toHaveBeenCalledWith('cnf', 'vodka', false))
+  })
+
+  it('adds saves the target holds in a newer state only when asked, with a warning', async () => {
+    const installed = makeProfile({ id: 'bogdy', runtime: ['VIctory Bogdy'], isolated: true, acceptsSaves: true, newestSave: 1 })
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), installed], []])
+    const kept = { container: '0009/user/Player~1', action: 'Skip' as const, fromVersion: 10, toVersion: 15, writeVersion: null, overridable: true, bytes: 10, reason: 'The target has a higher version (v15)' }
+    const plan = vi.spyOn(api, 'planMigration').mockImplementation(async (_source, _target, anyway) => anyway
+      ? { items: [{ ...kept, action: 'Add', writeVersion: 16, reason: 'Added as v16' }], additions: 1, overridable: 1 }
+      : { items: [kept], additions: 0, overridable: 1 })
+    const migrate = vi.spyOn(api, 'migrateSaves').mockResolvedValue({ plan: { items: [], additions: 1, overridable: 1 }, backup: null, copied: 1 })
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Add latest saves/ }))
+    expect(await screen.findByRole('button', { name: 'Nothing to add', hidden: true })).toBeDisabled()
+    expect(screen.queryByRole('alert', { hidden: true })).toBeNull()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use these saves anyway', hidden: true }))
+    await waitFor(() => expect(plan).toHaveBeenCalledWith('cnf', 'bogdy', true))
+    expect(await screen.findByText(/add v10 as v16/)).toBeInTheDocument()
+    expect(screen.getByRole('alert', { hidden: true })).toHaveTextContent(/restore that backup/)
+    await userEvent.click(screen.getByRole('button', { name: 'Add 1 save', hidden: true }))
+    await waitFor(() => expect(migrate).toHaveBeenCalledWith('cnf', 'bogdy', true))
   })
 })
 

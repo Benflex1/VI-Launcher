@@ -41,7 +41,7 @@ export function RuntimesPage({ setup, pending, active, select, refresh, installa
         select={select} installation={installation} open={open} />)}
     </div>}
 
-    {!setup.mock && <InstallRuntimes disabled={locked} onInstalled={onInstalled} />}
+    {!setup.mock && <InstallRuntimes disabled={locked} onInstalled={onInstalled} onDeleted={refresh} />}
 
     <section className="panel padded" aria-label="Use a runtime you already have">
       <div className="setting-list">

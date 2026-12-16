@@ -494,6 +494,100 @@ impl Engine {
         })
     }
 
+    /// Deletes everything of an installed catalogue runtime: its folder (the
+    /// package, saves, settings, Proton prefix, caches and logs), the
+    /// descriptor an install wrote, its trust and its installation records.
+    /// Save backups stay on the Saves page. A descriptor with the same ID that
+    /// the user imported is left alone.
+    pub(crate) fn delete_runtime(&mut self, entry: &runtime_install::Entry) -> Result<()> {
+        if self.active.is_some() {
+            return Err("Stop the session before deleting a runtime".into());
+        }
+        let _lease = self.exclusive()?;
+        let descriptor = self
+            .config
+            .join("runtimes")
+            .join(format!("{}.json", entry.id));
+        let ours = storage::json::<serde_json::Value>(&descriptor)
+            .ok()
+            .and_then(|value| {
+                value["provenance"]
+                    .as_str()
+                    .map(|text| text.starts_with(runtime_install::PROVENANCE))
+            })
+            .unwrap_or(false);
+        runtime_install::remove(&self.data, entry.id)?;
+        if ours {
+            fs::remove_file(&descriptor).map_err(err)?;
+        }
+        self.registry.forget(entry.id)?;
+        self.refresh()?;
+        let records: Vec<_> = self
+            .registry
+            .detached()
+            .into_iter()
+            .filter(|item| item.runtime_id == entry.id)
+            .map(|item| item.installation_id)
+            .collect();
+        for id in records {
+            self.before_installation_change(&id, mod_contract::InstallationChange::Forget)?;
+            self.registry.forget_installation(&id)?;
+            self.after_installation_change(&id, &id, mod_contract::InstallationChange::Forget);
+        }
+        self.refresh()
+    }
+
+    /// Brings the generated wrapper and descriptor of every installed
+    /// catalogue runtime up to this launcher's version, without a download, so
+    /// new settings and fixes reach installs whose project can no longer be
+    /// fetched. Only an install whose executable and wrapper are still the
+    /// ones the user trusted is refreshed; anything else is left for the user
+    /// to review on Play. Returns the runtimes refreshed and the problems met.
+    pub(crate) fn refresh_installed_runtimes(&mut self) -> (Vec<String>, Vec<String>) {
+        let (mut refreshed, mut problems) = (vec![], vec![]);
+        if self.mock || self.active.is_some() {
+            return (refreshed, problems);
+        }
+        for entry in &runtime_install::CATALOG {
+            let Some(installed) = runtime_install::installed(&self.data, entry.id) else {
+                continue;
+            };
+            let root = runtime_install::root(&self.data, entry.id);
+            let release = installed.release();
+            if runtime_install::launch_files_current(&root, entry, &release) {
+                continue;
+            }
+            let Some(runtime) = self
+                .adapters
+                .iter()
+                .find(|runtime| runtime.id == entry.id && runtime.root == root)
+            else {
+                continue;
+            };
+            let Some(accepted) = self.registry.accepted(runtime) else {
+                continue;
+            };
+            let unchanged = |path: &Path, digest: Option<&str>| {
+                digest.is_some_and(|digest| {
+                    adapters::hash_file(path).is_ok_and(|now| now.eq_ignore_ascii_case(digest))
+                })
+            };
+            if !unchanged(&runtime.path(&runtime.binary), Some(&accepted.sha256))
+                || !unchanged(
+                    &runtime.path(&runtime.wrapper),
+                    accepted.wrapper_sha256.as_deref(),
+                )
+            {
+                continue;
+            }
+            match self.install_runtime(entry, &release, None) {
+                Ok(_) => refreshed.push(entry.name.to_owned()),
+                Err(error) => problems.push(format!("{}: {error}", entry.name)),
+            }
+        }
+        (refreshed, problems)
+    }
+
     /// Runs one import under the operation lease and reports the selection.
     pub(crate) fn importing(
         &mut self,

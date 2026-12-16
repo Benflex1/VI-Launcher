@@ -11,6 +11,11 @@ const modeFields = [
   ['frameGeneration', 'Frame generation', 'Inserts intermediate frames. Diagnostics reports these separately.'],
 ] as const
 
+/** An option's values with its default first: for an installed runtime that
+ * is the choice that leaves the setting to the game. */
+const byDefault = (option: Option) => Object.entries(option.values)
+  .sort(([a], [b]) => Number(b === option.default) - Number(a === option.default))
+
 /** Every change is saved right away by `change`. */
 export function GraphicsPage({ runtime, running, draft, change, pending }: {
   runtime?: Runtime
@@ -27,7 +32,7 @@ export function GraphicsPage({ runtime, running, draft, change, pending }: {
         ? <span className="row-value">Unavailable · frame generation off</span>
         : <Select aria-label={option.label} value={draft.options[option.id] ?? option.default} disabled={pending}
         onChange={event => change({ ...draft, preset: 'Custom', options: { ...draft.options, [option.id]: event.target.value } })}>
-        {Object.entries(option.values).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+        {byDefault(option).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
       </Select>}
     </Row>
   }

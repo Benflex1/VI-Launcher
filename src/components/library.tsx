@@ -94,6 +94,8 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
   const [files, setFiles] = useState<Record<string, BackupFile[]>>({})
   const [source, setSource] = useState('')
   const [plan, setPlan] = useState<MigrationPlan | null>(null)
+  // "Use these saves anyway": also add saves the target holds in a newer state.
+  const [anyway, setAnyway] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
   const refresh = async () => {
     const [profiles, backups] = await api.saves()
@@ -105,7 +107,7 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
   useEffect(() => {
     if (action && !dialog.current?.open) dialog.current?.showModal()
   }, [action])
-  const close = () => { dialog.current?.close(); setAction(null); setPlan(null) }
+  const close = () => { dialog.current?.close(); setAction(null); setPlan(null); setAnyway(false) }
   const migrationTarget = action?.kind === 'migrate' ? action.target : null
   // Saves are only copied between vanilla profiles; modded saves stay apart.
   const sources = profiles.filter(profile => profile.available && !profile.modded && profile.id !== migrationTarget)
@@ -114,9 +116,9 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
     setPlan(null)
     if (!migrationTarget || !source) return
     let canceled = false
-    api.planMigration(source, migrationTarget).then(next => { if (!canceled) setPlan(next) }, error => { if (!canceled) setProblem(String(error)) })
+    api.planMigration(source, migrationTarget, anyway).then(next => { if (!canceled) setPlan(next) }, error => { if (!canceled) setProblem(String(error)) })
     return () => { canceled = true }
-  }, [migrationTarget, source])
+  }, [migrationTarget, source, anyway])
   const startMigration = (target: string) => {
     const latest = profiles.filter(profile => profile.available && !profile.modded && profile.id !== target)
       .sort((a, b) => (b.newestSave ?? 0) - (a.newestSave ?? 0))[0]
@@ -146,7 +148,7 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
           <p>{profile.inventory ? `${profile.inventory.files} ${profile.inventory.files === 1 ? 'file' : 'files'} · ${formatBytes(profile.inventory.bytes)}` : profile.available ? 'Inventory unavailable' : 'Profile has not been initialized'}</p>
         </div>
         <div className="actions">
-          {profile.isolated && profile.available && profiles.length > 1 && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
+          {profile.acceptsSaves && profile.available && profiles.length > 1 && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
           <Button size="sm" variant="outline" disabled={pending || running || !profile.available} onClick={() => void run(async () => {
             await api.backup(profile.id)
             await refresh()
@@ -210,24 +212,30 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
       </>}
       {action?.kind === 'migrate' && <>
         <h2>Add latest saves to {action.target}?</h2>
-        <p>Copies newer saves into this isolated profile. Existing saves, settings and caches are never replaced or deleted, and VI Launcher backs up {action.target} first.</p>
+        <p>Copies newer saves into this profile. Existing saves, settings and caches are never replaced or deleted, and VI Launcher backs up {action.target} first.</p>
         <Row title="Copy from" description="Defaults to the profile with the most recent save.">
-          <Select aria-label="Source profile" value={source} onChange={event => setSource(event.target.value)}>
+          <Select aria-label="Source profile" value={source} onChange={event => { setAnyway(false); setSource(event.target.value) }}>
             {sources.map(profile => <option key={profile.id} value={profile.id}>{profile.id}{profile.newestSave ? ` · saved ${formatDate(profile.newestSave)}` : ''}</option>)}
           </Select>
         </Row>
         {!plan && source && <Empty title="Comparing saves…" />}
         {plan && <ul className="backup-files" aria-label="Planned changes">
           {plan.items.map(item => <li key={item.container}>
-            <span>{item.container.split('/').pop()} · {item.action === 'Add' ? `add v${item.fromVersion}` : item.action === 'Identical' ? 'already present' : 'kept'}</span>
+            <span>{item.container.split('/').pop()} · {item.action === 'Add' ? `add v${item.fromVersion}${item.writeVersion !== null && item.writeVersion !== item.fromVersion ? ` as v${item.writeVersion}` : ''}` : item.action === 'Identical' ? 'already present' : 'kept'}</span>
             <span title={item.reason}>{item.reason}</span>
           </li>)}
           {!plan.items.length && <li>No save containers found in the source</li>}
         </ul>}
+        {plan && (plan.overridable > 0 || anyway) && <>
+          <label className="check"><input type="checkbox" checked={anyway} disabled={pending || running} onChange={event => setAnyway(event.target.checked)} /> Use these saves anyway</label>
+          {anyway
+            ? <Notice error>The game will load the copied saves instead of {action.target}'s own, so progress made in {action.target} stops loading and the game may delete it later. VI Launcher backs up {action.target} first: restore that backup on this page to get it back.</Notice>
+            : <Notice>{action.target} already has newer saves, probably from a new game. They were kept.</Notice>}
+        </>}
         <div className="actions">
           <Button variant="outline" onClick={close} autoFocus>Cancel</Button>
           <Button disabled={pending || running || !plan?.additions} onClick={() => void run(async () => {
-            const outcome = await api.migrateSaves(source, action.target)
+            const outcome = await api.migrateSaves(source, action.target, anyway)
             close()
             await refresh()
             setProblem('')

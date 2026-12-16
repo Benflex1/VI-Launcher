@@ -21,7 +21,11 @@ pub(crate) fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView
                     .filter(|build| build.profile == a.profile)
                     .map(|build| build.name.clone())
                     .collect(),
-                isolated: a.profile == "victory-hwrt" || a.opt_in || state.mock,
+                isolated: a.profile == "victory-hwrt"
+                    || a.opt_in
+                    || a.receives_saves()
+                    || state.mock,
+                accepts_saves: a.receives_saves(),
                 modded: false,
                 available: path.is_some(),
                 newest_save: path
@@ -46,6 +50,7 @@ pub(crate) fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView
         profiles.push(Profile {
             runtime: vec![format!("{} with mods · {name}", saves.runtime.name)],
             isolated: false,
+            accepts_saves: false,
             modded: true,
             available: true,
             newest_save: migration::newest_save(&saves.path, &saves.runtime.save_layout),
@@ -84,8 +89,9 @@ pub(crate) async fn create_backup(app: State<'_, App>, profile: String) -> Resul
         .map_err(err)?
 }
 
-/// Resolves a migration's two profiles. Only an isolated candidate may receive saves, so the
-/// stable profile can never be a migration target.
+/// Resolves a migration's two profiles. Only a profile that receives saves (an isolated
+/// candidate or a runtime this launcher installed) may be the target, so the stable profile
+/// can never be one.
 fn migration_profiles(
     state: &Engine,
     source: &str,
@@ -94,10 +100,10 @@ fn migration_profiles(
     let receiver = state
         .adapters
         .iter()
-        .find(|adapter| adapter.profile == target && adapter.opt_in)
-        .ok_or("Saves can only be added to a different, isolated candidate profile")?;
+        .find(|adapter| adapter.profile == target && adapter.receives_saves())
+        .ok_or("Saves can only be added to a different, isolated profile")?;
     if source == target {
-        return Err("Saves can only be added to a different, isolated candidate profile".into());
+        return Err("Saves can only be added to a different, isolated profile".into());
     }
     Ok((
         state.profile(source)?,
@@ -111,11 +117,15 @@ pub(crate) async fn plan_save_migration(
     app: State<'_, App>,
     source: String,
     target: String,
+    anyway: Option<bool>,
 ) -> Result<migration::Plan> {
     let (from, to, layout) = migration_profiles(&*engine(app.inner())?, &source, &target)?;
-    tauri::async_runtime::spawn_blocking(move || migration::plan(&from, &to, &layout).map_err(err))
-        .await
-        .map_err(err)?
+    let anyway = anyway.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        migration::plan(&from, &to, &layout, anyway).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -124,10 +134,12 @@ pub(crate) async fn migrate_saves(
     source: String,
     target: String,
     confirmation: String,
+    anyway: Option<bool>,
 ) -> Result<migration::Outcome> {
     if confirmation != target {
         return Err("Confirm the target profile before migrating".into());
     }
+    let anyway = anyway.unwrap_or(false);
     let (data, from, to, layout, locks) = {
         let state = engine(app.inner())?;
         let (from, to, layout) = migration_profiles(&state, &source, &target)?;
@@ -135,7 +147,7 @@ pub(crate) async fn migrate_saves(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _locks = locks;
-        migration::migrate(&data, &from, &to, &target, &layout).map_err(err)
+        migration::migrate(&data, &from, &to, &target, &layout, anyway).map_err(err)
     })
     .await
     .map_err(err)?

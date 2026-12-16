@@ -1,4 +1,4 @@
-import { Download, ExternalLink, RefreshCw, ShieldAlert } from 'lucide-react'
+import { Download, ExternalLink, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type CatalogRuntime, type InstallOutcome, type InstallProgress } from '@/lib/api'
 import { Button } from './ui/button'
@@ -6,14 +6,17 @@ import { BusyButton, formatBytes, Notice, WebLink } from './shared'
 
 /**
  * One-click installs of community runtimes. Each install takes the project's
- * newest GitHub release; the user confirms that they trust the project first.
+ * newest release; the user confirms that they trust the project first.
+ * Delete removes an install and everything in its folder.
  */
-export function InstallRuntimes({ disabled, onInstalled }: {
+export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   disabled: boolean
   onInstalled: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
+  onDeleted?: () => Promise<void> | void
 }) {
   const [catalog, setCatalog] = useState<CatalogRuntime[] | null>(null)
   const [confirming, setConfirming] = useState<CatalogRuntime | null>(null)
+  const [deleting, setDeleting] = useState<CatalogRuntime | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
   const [progress, setProgress] = useState<InstallProgress | null>(null)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
@@ -51,12 +54,29 @@ export function InstallRuntimes({ disabled, onInstalled }: {
     }
   }
 
+  const remove = async (runtime: CatalogRuntime) => {
+    setDeleting(null)
+    setMessage(null)
+    setInstalling(runtime.id)
+    try {
+      await api.deleteRuntime(runtime.id, runtime.name)
+      await onDeleted?.()
+      setMessage({ error: false, text: `${runtime.name} was deleted.` })
+    } catch (error) {
+      setMessage({ text: String(error), error: true })
+    } finally {
+      setInstalling(null)
+      void load()
+    }
+  }
+
   const busy = Boolean(installing) || disabled
   return <section className="panel padded" aria-label="Install a runtime">
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
-      One click downloads the newest release of a community runtime from GitHub, checks it against the SHA-256
-      GitHub records for the file, and sets it up. VI Launcher does not review these projects.
+      One click downloads the newest release of a community runtime, checks it against the SHA-256 that GitHub
+      records for the file (or, on the project's own forge, that the project publishes with it), and sets it up. VI Launcher does
+      not review these projects.
     </p>
     {message && <Notice error={message.error}>{message.text}</Notice>}
     {!catalog && !message && <p className="panel-note">Reading the runtime list…</p>}
@@ -72,15 +92,33 @@ export function InstallRuntimes({ disabled, onInstalled }: {
         </div>
         <span className="actions">
           <BusyButton size="sm" variant={runtime.installed ? 'outline' : 'default'} busy={installing === runtime.id}
-            disabled={busy || confirming !== null} aria-label={`${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
+            disabled={busy || confirming !== null || deleting !== null} aria-label={`${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
             onClick={() => runtime.installed ? void install(runtime) : setConfirming(runtime)}>
             {runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
           </BusyButton>
+          {(runtime.installed || runtime.present) && <Button size="sm" variant="ghost" aria-label={`Delete ${runtime.name}`}
+            disabled={busy || confirming !== null || deleting !== null} onClick={() => setDeleting(runtime)}>
+            <Trash2 /> Delete
+          </Button>}
         </span>
       </div>)}
     </div>
     {confirming && <TrustWarning name={confirming.name} url={confirming.url} confirm="I trust it, install"
       onConfirm={() => void install(confirming)} onCancel={() => setConfirming(null)} />}
+    {deleting && <div className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
+      <Trash2 size={20} aria-hidden />
+      <div>
+        <strong>Delete {deleting.name} and everything in its folder?</strong>
+        <p>
+          This removes the runtime with its saves, settings, Proton prefix and caches. It cannot be undone.
+          Backups of its saves stay on the Saves page until you delete them there.
+        </p>
+        <div className="actions">
+          <Button size="sm" variant="danger" onClick={() => void remove(deleting)}>Delete {deleting.name}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setDeleting(null)}>Cancel</Button>
+        </div>
+      </div>
+    </div>}
   </section>
 }
 

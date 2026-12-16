@@ -8,24 +8,30 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 ## Product scope
 
-- **Runtime installs: five projects, newest release only.** The Runtimes page
-  installs the newest release of VODKA, LarpCity, larp-amd, MiniXS or
-  VIctory-xmem in one click, or imports a runtime folder you already have.
-  Accepted limitations:
-  - nobody reviews these projects. The download must match the SHA-256 that
-    GitHub records for the release file. That proves the file arrived intact,
-    not that it is safe; the launcher asks you to make sure first;
+- **Runtime installs: three projects, newest release only.** The Runtimes
+  page installs the newest release of VODKA, LarpCity or VIctory Bogdy in one
+  click, or imports a runtime folder you already have. Accepted
+  limitations:
+  - nobody reviews these projects. A GitHub download must match the SHA-256
+    that GitHub records for the release file. LarpCity comes from its own
+    forge (`git.larpcity.xyz`) and VIctory Bogdy from GTAHub. Neither
+    records digests: each package is checked against the `SHA256SUMS.txt`
+    the project publishes beside it, which proves the parts arrived intact
+    and match what the project announced, not that it is safe. The launcher
+    asks you to make sure first;
   - an installed runtime is user-supplied: the safety warning is the only
     confirmation, and mods are organize-only on it;
-  - there is no version choice, rollback or uninstall in the launcher. To
-    remove one, delete `~/.local/share/vi-launcher/runtimes/<id>` and
-    `~/.config/vi-launcher/runtimes/<id>.json`, then rescan;
+  - there is no version choice or rollback. **Delete** on the Runtimes page
+    removes an install with its saves, settings, Proton prefix and caches;
+    backups of its saves stay on the Saves page;
   - the generated wrappers need `umu-run` (umu-launcher) and a Proton
-    install. VIctory-xmem needs Flatpak and an AMD RDNA 2 or newer card:
-    Play opens its own Xmemlauncher, which builds a patched graphics driver
-    and keeps its own settings and saves outside the launcher's backups;
+    install. VIctory Bogdy also needs a processor with AVX2, and `curl` and
+    `cabextract` for the shader compiler it fetches on first Play; its Linux
+    support is experimental upstream;
   - a new upstream package layout can break an install until the launcher
-    is updated. The install then stops with a message and changes nothing.
+    is updated. The install then stops with a message and changes nothing;
+  - the Graphics page offers the game settings of LarpCity, VODKA and
+    VIctory Bogdy.
 - **Mods: one verified runtime, plus runtimes that load mods themselves.**
   The Mods page keeps a mod library, profiles, conflicts, load order and code
   consent per installation. Reviewed modded Play is available only on CNF
@@ -41,13 +47,19 @@ items are recorded in the [changelog](../CHANGELOG.md).
 - A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows
   program is refused at import.
 - No shader compilation UI.
-- No launcher self-update and no remote catalogue: the five installable runtimes are compiled in. The launcher shows update *notifications* for itself only: it never downloads, installs or runs a launcher update.
+- No launcher self-update and no remote catalogue: the installable runtimes are compiled in, so a project that moves or disappears needs a launcher update. The launcher shows update *notifications* for itself only: it never downloads, installs or runs a launcher update.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope.
 - Runtime and game stability is outside the launcher's control. A launcher
   crash report does not imply the runtime is supported.
 - Save migration is additive only: it adds a newer committed save beside the
   target's existing saves, backs the target up first and never deletes or
-  rewrites existing files. Downgrades are not automatic.
+  rewrites existing files. A target that already holds newer saves, such as a
+  new game started there, keeps them unless you tick **Use these saves
+  anyway**. That adds your saves above the target's numbers so the game loads
+  them; the game may then delete the target's own saves, and only the backup
+  taken first brings them back. Saves can be added
+  to an experimental CNF candidate or to an installed VODKA, LarpCity,
+  or VIctory Bogdy, never to a stable profile.
 
 ## Security and trust
 

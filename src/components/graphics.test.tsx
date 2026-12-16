@@ -50,6 +50,17 @@ describe('Graphics settings', () => {
     expect(change).toHaveBeenCalledWith(expect.objectContaining({ preset: 'Custom', options: { upscaler: 'fsr' } }))
   })
 
+  it('lists an option\'s default first, such as leaving a setting to the game', () => {
+    const installed = {
+      ...runtime,
+      options: [{ id: 'fps', label: 'Frame rate', description: 'Frames a second.', default: 'game', values: { '30': '30 FPS', '60': '60 FPS', game: 'Set in the game (F10)' }, advanced: false, requiresFrameGeneration: false }],
+      optionGroups: [{ id: 'display', label: 'Display', options: ['fps'] }],
+    }
+    render(<GraphicsPage runtime={installed} running={false} draft={makeSettings({ options: {} })} change={vi.fn()} pending={false} />)
+    const values = Array.from((screen.getByLabelText('Frame rate') as HTMLSelectElement).options).map(option => option.value)
+    expect(values).toEqual(['game', '30', '60'])
+  })
+
   it('adds and removes the user\'s own environment variables without leaving the preset', async () => {
     render(<Harness />)
     expect(screen.getByRole('button', { name: /Add/ })).toBeDisabled()

@@ -150,6 +150,9 @@ struct Profile {
     id: String,
     runtime: Vec<String>,
     isolated: bool,
+    /// Saves from another profile can be added here (see
+    /// [`adapters::Adapter::receives_saves`]).
+    accepts_saves: bool,
     /// The saves of a mod profile, kept apart from vanilla saves.
     modded: bool,
     available: bool,
@@ -534,7 +537,13 @@ fn main() -> Result<()> {
             let paths = AppPaths::resolve(&home, mock);
             let data_root = paths.data.clone();
             let engine = match Engine::new(home, paths, mock) {
-                Ok(engine) => engine,
+                Ok(mut engine) => {
+                    let (_, problems) = engine.refresh_installed_runtimes();
+                    for problem in problems {
+                        eprintln!("Could not refresh the launch files of {problem}");
+                    }
+                    engine
+                }
                 Err(error) => {
                     let message = startup_failure_message(&error, &data_root);
                     eprintln!("{message}");
@@ -632,6 +641,7 @@ fn main() -> Result<()> {
             commands::runtimes::open_web_link,
             commands::runtimes::runtime_install_progress,
             commands::runtimes::install_runtime,
+            commands::runtimes::delete_runtime,
             commands::runtimes::select_installation,
             commands::runtimes::forget_installation,
             commands::runtimes::forget_missing_installation,

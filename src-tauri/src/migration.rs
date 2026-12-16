@@ -6,6 +6,11 @@
 //! or edits an existing file, skips every container the target already holds in a newer or
 //! conflicting state, and leaves `settings.ini`, caches and every other file alone. The game
 //! prunes the superseded version itself after it reads the new one.
+//!
+//! When the owner asks for it ("Use these saves anyway"), a container the target holds in
+//! a newer or conflicting state is added too, as the version above every number the target
+//! uses so the game loads it. The target's own versions are still never touched, and the
+//! backup taken first is the way back if the game later prunes them.
 
 use crate::adapters::SaveLayout;
 use crate::storage::{self, Backup};
@@ -38,6 +43,11 @@ pub struct Item {
     pub action: Action,
     pub from_version: u64,
     pub to_version: Option<u64>,
+    /// The version number an addition is written as.
+    pub write_version: Option<u64>,
+    /// Kept back because the target is newer or conflicts, and would be added by
+    /// "Use these saves anyway".
+    pub overridable: bool,
     pub bytes: u64,
     pub reason: String,
 }
@@ -47,6 +57,8 @@ pub struct Item {
 pub struct Plan {
     pub items: Vec<Item>,
     pub additions: usize,
+    /// Containers kept back only because the target is newer or conflicts.
+    pub overridable: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -204,12 +216,13 @@ fn lone_skip(container: &Path, from: u64, to: Option<u64>, bytes: u64, reason: &
         action: Action::Skip,
         from_version: from,
         to_version: to,
+        write_version: None,
+        overridable: false,
         bytes,
         reason: reason.into(),
     }
 }
 
-/// Decides, per container, what a migration would do. Reads only.
 fn saves_root(profile: &Path, layout: &SaveLayout) -> PathBuf {
     if layout.namespace().is_empty() {
         profile.to_path_buf()
@@ -218,7 +231,21 @@ fn saves_root(profile: &Path, layout: &SaveLayout) -> PathBuf {
     }
 }
 
-pub fn plan(source: &Path, target: &Path, layout: &SaveLayout) -> io::Result<Plan> {
+/// The version number above every one the target uses, including unreadable and
+/// half-written versions.
+fn next_free(occupied: &[String]) -> io::Result<u64> {
+    occupied
+        .iter()
+        .filter_map(|name| version_number(name.strip_suffix(".new").unwrap_or(name)))
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)
+        .ok_or_else(|| io::Error::other("The target's save version is too high"))
+}
+
+/// Decides, per container, what a migration would do. Reads only. With `anyway`, a
+/// container the target holds in a newer or conflicting state is added above it.
+pub fn plan(source: &Path, target: &Path, layout: &SaveLayout, anyway: bool) -> io::Result<Plan> {
     if !layout.numbered() {
         return Err(io::Error::other(
             "This runtime's save layout does not support versioned migration",
@@ -247,6 +274,8 @@ pub fn plan(source: &Path, target: &Path, layout: &SaveLayout) -> io::Result<Pla
             action: Action::Add,
             from_version: newest.number,
             to_version: None,
+            write_version: Some(newest.number),
+            overridable: false,
             bytes: newest.bytes,
             reason: "The target has no save in this container".into(),
         };
@@ -297,11 +326,37 @@ pub fn plan(source: &Path, target: &Path, layout: &SaveLayout) -> io::Result<Pla
                                 held.number
                             );
                         }
+                        // A save copied in earlier under the next free number keeps its
+                        // bytes, so it is the same save whatever number it carries.
+                        if item.action == Action::Skip && digest(&held.dir)? == digest(&newest.dir)?
+                        {
+                            item.action = Action::Identical;
+                            item.reason = format!(
+                                "The target's v{} already holds this exact save",
+                                held.number
+                            );
+                        }
+                        if item.action == Action::Skip {
+                            item.overridable = true;
+                            if anyway {
+                                let number = next_free(&occupied)?;
+                                item.action = Action::Add;
+                                item.write_version = Some(number);
+                                item.reason = format!(
+                                    "Added as v{number} above the target's v{}. The game loads it instead of the target's own save.",
+                                    held.number
+                                );
+                            }
+                        }
                     }
                 }
             }
         }
+        if item.action != Action::Add {
+            item.write_version = None;
+        }
         plan.additions += usize::from(item.action == Action::Add);
+        plan.overridable += usize::from(item.overridable);
         plan.items.push(item);
     }
     Ok(plan)
@@ -382,8 +437,9 @@ pub fn migrate(
     target: &Path,
     target_profile: &str,
     layout: &SaveLayout,
+    anyway: bool,
 ) -> io::Result<Outcome> {
-    let plan = plan(source, target, layout)?;
+    let plan = plan(source, target, layout, anyway)?;
     if plan.additions == 0 {
         return Ok(Outcome {
             plan,
@@ -393,7 +449,6 @@ pub fn migrate(
     }
     let backup = storage::backup(app, target, target_profile, REASON)?;
     let source_saves = saves_root(source, layout);
-    let target_saves = saves_root(target, layout);
     let mut copied = 0;
     for item in plan.items.iter().filter(|item| item.action == Action::Add) {
         let relative = Path::new(&item.container);
@@ -401,8 +456,13 @@ pub fn migrate(
             .0
             .filter(|version| version.number == item.from_version)
             .ok_or_else(|| io::Error::other("The source save changed during migration"))?;
-        let container = ensure_container(&target_saves, relative)?;
-        let name = format!("v{}", item.from_version);
+        // A runtime that was never played has no save namespace yet: create
+        // it from the profile root, one checked level at a time.
+        let container = ensure_container(target, &Path::new(layout.namespace()).join(relative))?;
+        let number = item
+            .write_version
+            .ok_or_else(|| io::Error::other("A planned save has no version number"))?;
+        let name = format!("v{number}");
         let committed = container.join(&name);
         let staging = container.join(format!("{name}.new"));
         if fs::symlink_metadata(&committed).is_ok() || fs::symlink_metadata(&staging).is_ok() {
@@ -529,7 +589,7 @@ mod tests {
             b"fresh",
         );
         let before = tree(&target);
-        let outcome = migrate(&app, &source, &target, "cnf-v123", &layout()).unwrap();
+        let outcome = migrate(&app, &source, &target, "cnf-v123", &layout(), false).unwrap();
         assert_eq!(outcome.copied, 2);
         assert_eq!(outcome.backup.as_ref().unwrap().reason, REASON);
         // The previous version and every other byte are untouched.
@@ -549,7 +609,7 @@ mod tests {
             .join("data");
         assert_eq!(tree(&saved), before);
         // Running again changes nothing.
-        let again = migrate(&app, &source, &target, "cnf-v123", &layout()).unwrap();
+        let again = migrate(&app, &source, &target, "cnf-v123", &layout(), false).unwrap();
         assert_eq!(again.copied, 0);
         assert!(again.backup.is_none());
         assert_eq!(tree(&target), after);
@@ -561,7 +621,7 @@ mod tests {
         // Same version number with different bytes: a conflict, not an overwrite.
         write_version(&source, CONTAINER, 5, b"source");
         write_version(&target, CONTAINER, 5, b"target");
-        let item = &plan(&source, &target, &layout()).unwrap().items[0];
+        let item = &plan(&source, &target, &layout(), false).unwrap().items[0];
         assert_eq!(item.action, Action::Skip);
         // The target is ahead.
         let other = "7952987A/saves/0009000000000001/user/Player~1";
@@ -571,7 +631,7 @@ mod tests {
         let same = "7952987A/saves/0009000000000001/user/Same~1";
         write_version(&source, same, 4, b"same");
         write_version(&target, same, 4, b"same");
-        let actions: Vec<_> = plan(&source, &target, &layout())
+        let actions: Vec<_> = plan(&source, &target, &layout(), false)
             .unwrap()
             .items
             .iter()
@@ -584,10 +644,13 @@ mod tests {
             .collect();
         assert!(actions.contains(&("Player~1".into(), Action::Skip)));
         assert!(actions.contains(&("Same~1".into(), Action::Identical)));
-        assert_eq!(plan(&source, &target, &layout()).unwrap().additions, 0);
+        assert_eq!(
+            plan(&source, &target, &layout(), false).unwrap().additions,
+            0
+        );
         let before = tree(&target);
         assert_eq!(
-            migrate(&app, &source, &target, "cnf-v123", &layout())
+            migrate(&app, &source, &target, "cnf-v123", &layout(), false)
                 .unwrap()
                 .copied,
             0
@@ -603,9 +666,63 @@ mod tests {
         write_version(&target, CONTAINER, 3, b"target");
         // Age the source version so the target's save is the more recent write.
         age_files(&source.join(CONTAINER).join("v13"), 1_000_000);
-        let plan = plan(&source, &target, &layout()).unwrap();
+        let plan = plan(&source, &target, &layout(), false).unwrap();
         assert_eq!(plan.items[0].action, Action::Skip);
         assert!(plan.items[0].reason.contains("more recently"));
+    }
+
+    #[test]
+    fn saves_used_anyway_are_added_above_the_target_after_a_backup() {
+        let (_root, source, target, app) = fixture();
+        // The target was played fresh: a higher version, a more recent write and a
+        // clashing number, the three cases an ordinary copy keeps back.
+        let player = "7952987A/saves/0009000000000001/user/Player~1";
+        write_version(&source, player, 10, b"real progress");
+        write_version(&target, player, 15, b"fresh game");
+        write_version(&source, CONTAINER, 13, b"source");
+        write_version(&target, CONTAINER, 3, b"target");
+        age_files(&source.join(CONTAINER).join("v13"), 1_000_000);
+        let settings = "7952987A/saves/0009000000000001/user/Settings~1";
+        write_version(&source, settings, 1, b"source");
+        write_version(&target, settings, 1, b"target");
+        // A half-written leftover above the held version is never collided with.
+        fs::create_dir_all(target.join(settings).join("v6.new")).unwrap();
+
+        let ordinary = plan(&source, &target, &layout(), false).unwrap();
+        assert_eq!((ordinary.additions, ordinary.overridable), (0, 3));
+        assert!(
+            ordinary
+                .items
+                .iter()
+                .all(|item| item.write_version.is_none())
+        );
+
+        let before = tree(&target);
+        let outcome = migrate(&app, &source, &target, "bogdy", &layout(), true).unwrap();
+        assert_eq!(outcome.copied, 3);
+        let saved = app
+            .join("backups")
+            .join(&outcome.backup.unwrap().id)
+            .join("data");
+        assert_eq!(tree(&saved), before, "the target was backed up first");
+        let after = tree(&target);
+        assert!(before.iter().all(|entry| after.contains(entry)));
+        assert_eq!(
+            fs::read(target.join(player).join("v16/0")).unwrap(),
+            b"real progress"
+        );
+        assert_eq!(
+            fs::read(target.join(CONTAINER).join("v4/0")).unwrap(),
+            b"source"
+        );
+        assert_eq!(
+            fs::read(target.join(settings).join("v7/0")).unwrap(),
+            b"source"
+        );
+
+        // The copied saves are now the target's newest, so nothing is left to add.
+        let again = plan(&source, &target, &layout(), true).unwrap();
+        assert_eq!(again.additions, 0);
     }
 
     fn age_files(dir: &Path, seconds: i64) {
@@ -636,7 +753,7 @@ mod tests {
         let linked = "7952987A/saves/0009000000000001/user/Linked~1";
         write_version(&source, linked, 4, b"data");
         symlink("/etc/passwd", source.join(linked).join("v4/1")).unwrap();
-        let outcome = migrate(&app, &source, &target, "cnf-v123", &layout()).unwrap();
+        let outcome = migrate(&app, &source, &target, "cnf-v123", &layout(), false).unwrap();
         assert_eq!(outcome.copied, 0);
         assert!(
             outcome
@@ -656,13 +773,13 @@ mod tests {
         fs::create_dir(&elsewhere).unwrap();
         fs::create_dir_all(target.join("7952987A")).unwrap();
         symlink(&elsewhere, target.join("7952987A/saves")).unwrap();
-        assert!(migrate(&app, &source, &target, "cnf-v123", &layout()).is_err());
+        assert!(migrate(&app, &source, &target, "cnf-v123", &layout(), false).is_err());
         assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
         fs::remove_file(target.join("7952987A/saves")).unwrap();
         // A half-written version from an interrupted run is left for the game to clean.
         fs::create_dir_all(target.join(CONTAINER).join("v7.new")).unwrap();
         write_version(&target, CONTAINER, 2, b"older");
-        let plan = plan(&source, &target, &layout()).unwrap();
+        let plan = plan(&source, &target, &layout(), false).unwrap();
         assert_eq!(plan.items[0].action, Action::Skip);
         assert_eq!(plan.additions, 0);
     }
@@ -716,8 +833,8 @@ mod tests {
         let app = work.path().join("app");
         let layout = layout();
         let before = tree(&target);
-        let initial = plan(&source, &target, &layout).unwrap().additions;
-        for item in &plan(&source, &target, &layout).unwrap().items {
+        let initial = plan(&source, &target, &layout, false).unwrap().additions;
+        for item in &plan(&source, &target, &layout, false).unwrap().items {
             println!(
                 "{:?} {} v{} -> {:?}: {}",
                 item.action,
@@ -751,9 +868,9 @@ mod tests {
         assert!(status.success());
         let donor_relative = donor.strip_prefix(&source).unwrap().to_path_buf();
 
-        let planned = plan(&source, &target, &layout).unwrap();
+        let planned = plan(&source, &target, &layout, false).unwrap();
         assert_eq!(planned.additions, initial + 1);
-        let outcome = migrate(&app, &source, &target, "cnf-v123", &layout).unwrap();
+        let outcome = migrate(&app, &source, &target, "cnf-v123", &layout, false).unwrap();
         assert_eq!(outcome.copied, planned.additions);
         assert!(outcome.backup.is_some(), "a pre-migration backup was taken");
 
@@ -775,7 +892,7 @@ mod tests {
         }
 
         // Adding the same save again changes nothing.
-        let again = migrate(&app, &source, &target, "cnf-v123", &layout).unwrap();
+        let again = migrate(&app, &source, &target, "cnf-v123", &layout, false).unwrap();
         assert_eq!(again.copied, 0);
         assert_eq!(tree(&target), after);
 
@@ -791,7 +908,7 @@ mod tests {
     fn a_profile_cannot_migrate_into_itself_and_the_latest_save_is_found() {
         let (_root, source, target, _app) = fixture();
         write_version(&source, CONTAINER, 1, b"data");
-        assert!(plan(&source, &source, &layout()).is_err());
+        assert!(plan(&source, &source, &layout(), false).is_err());
         assert!(newest_save(&target, &layout()).is_none());
         assert!(newest_save(&source, &layout()).is_some());
         assert_eq!(version_number("v13"), Some(13));

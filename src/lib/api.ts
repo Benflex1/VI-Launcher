@@ -244,14 +244,14 @@ export type Session = {
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
 /** `modded`: the saves of one mod profile, kept apart from vanilla saves. */
-export type Profile = { id: string; runtime: string[]; isolated: boolean; modded: boolean; available: boolean; inventory: Inventory | null; newestSave: number | null }
+export type Profile = { id: string; runtime: string[]; isolated: boolean; acceptsSaves: boolean; modded: boolean; available: boolean; inventory: Inventory | null; newestSave: number | null }
 export type Backup = {
   id: string; profile: string; created: number; reason: string; inventory: Inventory
   /** The installation this backup belongs to; null for shared or legacy backups. */
   installationId?: string | null
 }
-export type MigrationItem = { container: string; action: 'Add' | 'Identical' | 'Skip'; fromVersion: number; toVersion: number | null; bytes: number; reason: string }
-export type MigrationPlan = { items: MigrationItem[]; additions: number }
+export type MigrationItem = { container: string; action: 'Add' | 'Identical' | 'Skip'; fromVersion: number; toVersion: number | null; writeVersion: number | null; overridable: boolean; bytes: number; reason: string }
+export type MigrationPlan = { items: MigrationItem[]; additions: number; overridable: number }
 export type MigrationOutcome = { plan: MigrationPlan; backup: Backup | null; copied: number }
 export type BackupFile = { name: string; bytes: number }
 export type PreflightCheck = { id: 'game' | 'controller' | 'memory' | 'vram' | 'cache'; label: string; state: 'Ok' | 'Warn' | 'Fail'; detail: string }
@@ -323,6 +323,8 @@ export type CatalogRuntime = {
   summary: string
   note: string | null
   installed: { tag: string; asset: string; sha256: string; installedAt: number } | null
+  /** Something of an install is left to delete. */
+  present?: boolean
 }
 export type InstallProgress = { id: string; phase: string; received: number; total: number }
 export type InstallOutcome = { id: string; tag: string; unchanged: boolean }
@@ -372,6 +374,7 @@ export const api = {
   installProgress: () => invoke<InstallProgress | null>('runtime_install_progress'),
   /** Installs or updates a catalogue runtime to its project's newest release. */
   installRuntime: (id: string) => invoke<InstallOutcome>('install_runtime', { id }),
+  deleteRuntime: (id: string, name: string) => invoke<void>('delete_runtime', { id, confirmation: name }),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
   /** `session` defaults to vanilla. A modded session is refused unless the
    * runtime has a verified mod contract and a deployed, consented profile. */
@@ -380,8 +383,8 @@ export const api = {
   stop: () => invoke<void>('stop'),
   capture: () => invoke<void>('gpu_capture'),
   saves: () => invoke<[Profile[], Backup[]]>('saves'),
-  planMigration: (source: string, target: string) => invoke<MigrationPlan>('plan_save_migration', { source, target }),
-  migrateSaves: (source: string, target: string) => invoke<MigrationOutcome>('migrate_saves', { source, target, confirmation: target }),
+  planMigration: (source: string, target: string, anyway = false) => invoke<MigrationPlan>('plan_save_migration', { source, target, anyway }),
+  migrateSaves: (source: string, target: string, anyway = false) => invoke<MigrationOutcome>('migrate_saves', { source, target, confirmation: target, anyway }),
   inspect: (id: string) => invoke<BackupFile[]>('inspect_backup', { id }),
   backup: (profile: string) => invoke<Backup>('create_backup', { profile }),
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),
