@@ -376,6 +376,29 @@ pub(crate) fn report(id: &str, phase: &str, received: u64, total: u64) {
     }
 }
 
+/// The cancel token of the install that holds the slot.
+static CANCEL: Mutex<Option<CancelToken>> = Mutex::new(None);
+
+/// Cancels the build in progress, if any. Downloads do not watch it.
+pub fn cancel_install() {
+    if let Ok(cancel) = CANCEL.lock()
+        && let Some(token) = cancel.as_ref()
+    {
+        token.cancel();
+    }
+}
+
+/// The cancel token of the install in progress (a fresh one when none is).
+// Read by the build command that arrives in the next commit.
+#[allow(dead_code)]
+pub fn install_token() -> CancelToken {
+    CANCEL
+        .lock()
+        .ok()
+        .and_then(|cancel| cancel.clone())
+        .unwrap_or_default()
+}
+
 /// Claims the single install slot until dropped.
 #[derive(Debug)]
 pub struct Slot;
@@ -397,12 +420,18 @@ impl Slot {
             received: 0,
             total: 0,
         });
+        if let Ok(mut cancel) = CANCEL.lock() {
+            *cancel = Some(CancelToken::new());
+        }
         Ok(Self)
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
+        if let Ok(mut cancel) = CANCEL.lock() {
+            *cancel = None;
+        }
         if let Ok(mut progress) = PROGRESS.lock() {
             *progress = None;
         }
@@ -3053,5 +3082,18 @@ mod tests {
         drop(slot);
         assert!(progress().is_none());
         drop(Slot::claim("larpcity").unwrap());
+        // Cancel reaches the install that holds the slot, and only that one.
+        let slot = Slot::claim("vodka").unwrap();
+        let token = install_token();
+        cancel_install();
+        assert!(token.is_cancelled());
+        drop(slot);
+        cancel_install();
+        let slot = Slot::claim("vodka").unwrap();
+        assert!(
+            !install_token().is_cancelled(),
+            "a new install starts fresh"
+        );
+        drop(slot);
     }
 }

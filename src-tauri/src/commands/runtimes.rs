@@ -135,6 +135,12 @@ pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install
     Ok(runtime_install::catalog(&data))
 }
 
+/// Cancels the build in progress, if any. Downloads are not cancelled.
+#[tauri::command]
+pub(crate) fn cancel_runtime_install() {
+    runtime_install::cancel_install();
+}
+
 /// The install in progress, if any.
 #[tauri::command]
 pub(crate) fn runtime_install_progress() -> Option<runtime_install::Progress> {

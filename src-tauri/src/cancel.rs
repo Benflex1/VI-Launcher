@@ -17,9 +17,8 @@ impl CancelToken {
         Self::default()
     }
 
-    /// Requests cancellation. Idempotent. Nothing offers cancellation yet;
-    /// tests use it to prove extraction stops between entries.
-    #[cfg(test)]
+    /// Requests cancellation. Idempotent. A runtime build offers it; tests
+    /// also use it to prove extraction stops between entries.
     pub fn cancel(&self) {
         self.0.store(true, Ordering::SeqCst);
     }
