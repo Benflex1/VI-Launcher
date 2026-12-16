@@ -173,16 +173,26 @@ and modded state apart. A reviewed runtime never gets mod support this way.
 
 ## Installed runtimes
 
-The Runtimes page installs the newest release of five projects (VODKA,
-LarpCity, larp-amd, MiniXS and VIctory-xmem) into
-`~/.local/share/vi-launcher/runtimes/<id>`:
+The Runtimes page installs the newest release of VODKA and LarpCity from
+GitHub and of VIctory Bogdy from GTAHub (`git.gtahub.st`) into
+`~/.local/share/vi-launcher/runtimes/<id>`. A GitHub download must match the
+SHA-256 GitHub records for the file. GTAHub records none, so the launcher
+reads the `SHA256SUMS.txt` the project publishes in the same release, joins
+the numbered parts (`.zip.001`, `.zip.002`, …) and checks the joined package
+against it. Only runtime releases (tags such as `v2.4.0`) are considered,
+never the project's own launcher releases or prereleases.
+
+larp-amd, MiniXS and VIctory-xmem are retired: their projects are no longer
+available from their publishers. The page still lists them, and an existing
+install keeps working and is still refreshed at start, but the launcher no
+longer downloads them.
 
 | Path | Content |
 | --- | --- |
 | `app/` | The release package. Replaced on every update. |
 | `state/` | Wine prefix, `data/` (saves and settings, backed up by the Saves page) and `cache/`. Kept across updates. |
 | `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script, or `umu-run` for Windows-only packages. |
-| `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and, for the larp-based runtimes, the save layout `7952987A/saves` with numbered versions. |
+| `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and, for every runtime except VIctory-xmem, the save layout `7952987A/saves` with numbered versions. |
 | `vi-install.json` | The installed tag, file name and SHA-256. |
 
 The descriptor is imported like any other. Confirming the safety warning
@@ -202,7 +212,7 @@ fixes reach an install whose project can no longer be downloaded. It does so
 only while the executable and wrapper are still the ones you trusted; a
 changed executable or wrapper is left alone and Play asks about it as usual.
 
-Because the descriptor of VODKA, LarpCity, larp-amd and MiniXS declares
+Because the descriptor of VODKA, LarpCity, VIctory Bogdy, larp-amd and MiniXS declares
 versioned saves, **Add latest saves** on the Saves page can copy your newest
 saves from another profile into the runtime's `state/data`, for example to
 try a runtime without starting over. VIctory-xmem keeps its saves in
@@ -225,7 +235,21 @@ game's menu. Any other choice is passed as `LARP_RESOLUTION`,
 `LARP_DISPLAY_MODE`, `LARP_FRAME_RATE`, `LARP_UPSCALER`,
 `LARP_UPSCALER_SCALE` (as the render scale, such as `0.58` for Balanced),
 `LARP_SHARPENING`, `LARP_FRAME_GENERATION`, `LARP_FRAME_GENERATOR` or
-`LARP_REFLEX`, which fixes it for the session and locks it in F10. MiniXS
+`LARP_REFLEX`, which fixes it for the session and locks it in F10.
+
+VIctory Bogdy offers Output resolution, Window mode, V-Sync, Frame rate,
+Upscaler, Upscaler mode, Upscaler sharpening, FSR version, Frame generation,
+Ray tracing, AMD Anti-Lag 2 and NVIDIA Reflex, again starting at **Set in the
+game (F10)**. The wrapper hands them over the way the project's own launcher
+does: menu rows as start values in `VICTORY_F10_START` (still changeable in
+F10), and the output resolution and frame generation as
+`VICTORY_LAUNCHER_SWITCHES`. It points `linux/play.sh` at the install's
+`state/` through `VICTORY_LINUX_DATA`, `VICTORY_LINUX_PREFIX`,
+`VICTORY_LINUX_CACHE` and `VICTORY_LINUX_LOGS`, and runs
+`linux/setup.sh --install-compiler` first, which fetches Microsoft's shader
+compiler once.
+
+MiniXS
 offers only the Console profile: its settings could not be checked.
 VIctory-xmem's are in Xmemlauncher.
 
@@ -248,5 +272,5 @@ system one.
 The wrappers use the Proton path in `state/proton-path` when that file
 exists. Otherwise LarpCity's and VODKA's own scripts choose a Proton, and
 skip builds known to crash the game, and `umu-run` uses UMU-Proton for
-larp-amd and MiniXS, downloading it on first use.
+larp-amd, MiniXS and VIctory Bogdy, downloading it on first use.
 

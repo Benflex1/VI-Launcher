@@ -317,6 +317,8 @@ export type DirectoryCheck = {
 export type SessionKind = 'vanilla' | 'modded'
 /** A runtime VI Launcher can install from its project's newest GitHub release. */
 export type CatalogRuntime = {
+  /** Why it can no longer be installed or updated. */
+  retired?: string | null
   id: string
   name: string
   url: string

@@ -6,7 +6,8 @@ import { BusyButton, formatBytes, Notice, WebLink } from './shared'
 
 /**
  * One-click installs of community runtimes. Each install takes the project's
- * newest GitHub release; the user confirms that they trust the project first.
+ * newest release; the user confirms that they trust the project first. A
+ * retired runtime is listed with the reason and cannot be installed again.
  */
 export function InstallRuntimes({ disabled, onInstalled }: {
   disabled: boolean
@@ -55,8 +56,9 @@ export function InstallRuntimes({ disabled, onInstalled }: {
   return <section className="panel padded" aria-label="Install a runtime">
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
-      One click downloads the newest release of a community runtime from GitHub, checks it against the SHA-256
-      GitHub records for the file, and sets it up. VI Launcher does not review these projects.
+      One click downloads the newest release of a community runtime, checks it against the SHA-256 that GitHub
+      records for the file (or, on GTAHub, that the project publishes with it), and sets it up. VI Launcher does
+      not review these projects.
     </p>
     {message && <Notice error={message.error}>{message.text}</Notice>}
     {!catalog && !message && <p className="panel-note">Reading the runtime list…</p>}
@@ -64,18 +66,18 @@ export function InstallRuntimes({ disabled, onInstalled }: {
       {catalog?.map(runtime => <div className="setting-row" key={runtime.id}>
         <div>
           <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}</span>}</strong>
-          <p>{runtime.summary}{runtime.note ? ` ${runtime.note}` : ''}</p>
+          <p>{runtime.retired ?? `${runtime.summary}${runtime.note ? ` ${runtime.note}` : ''}`}</p>
           <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
             {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
           </WebLink>
           {installing === runtime.id && <InstallState progress={progress} />}
         </div>
         <span className="actions">
-          <BusyButton size="sm" variant={runtime.installed ? 'outline' : 'default'} busy={installing === runtime.id}
+          {runtime.retired ? <span className="row-value">{runtime.installed ? 'Installed · no updates' : 'No longer available'}</span> : <BusyButton size="sm" variant={runtime.installed ? 'outline' : 'default'} busy={installing === runtime.id}
             disabled={busy || confirming !== null} aria-label={`${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
             onClick={() => runtime.installed ? void install(runtime) : setConfirming(runtime)}>
             {runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
-          </BusyButton>
+          </BusyButton>}
         </span>
       </div>)}
     </div>

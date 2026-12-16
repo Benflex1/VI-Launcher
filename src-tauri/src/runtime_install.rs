@@ -58,17 +58,63 @@ enum Asset {
         prefix: &'static str,
         suffix: &'static str,
     },
+    /// An archive published in numbered parts (`<name>.001`, `<name>.002`,
+    /// ...) whose joined name matches the pattern; the parts are downloaded
+    /// in order and joined before the digest is checked.
+    Split {
+        prefix: &'static str,
+        suffix: &'static str,
+    },
 }
 
 impl Asset {
     fn matches(self, name: &str) -> bool {
         match self {
             Self::Exact(exact) => name == exact,
-            Self::Pattern { prefix, suffix } => {
+            Self::Pattern { prefix, suffix } | Self::Split { prefix, suffix } => {
                 name.len() > prefix.len() + suffix.len()
                     && name.starts_with(prefix)
                     && name.ends_with(suffix)
             }
+        }
+    }
+
+    /// For a split archive, the joined name and part number of `name`.
+    fn part(self, name: &str) -> Option<(&str, u32)> {
+        let Self::Split { .. } = self else {
+            return None;
+        };
+        let (joined, number) = name.rsplit_once('.')?;
+        if number.len() != 3 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let number: u32 = number.parse().ok()?;
+        (number > 0 && self.matches(joined)).then_some((joined, number))
+    }
+}
+
+/// Where a project publishes its releases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// GitHub, which records a SHA-256 for every release file.
+    GitHub,
+    /// The GTAHub forge (Gitea), which records none: the release must carry
+    /// the project's own `SHA256SUMS.txt` naming the package.
+    Gtahub,
+}
+
+impl Source {
+    fn web(self) -> &'static str {
+        match self {
+            Self::GitHub => "https://github.com",
+            Self::Gtahub => "https://git.gtahub.st",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub",
+            Self::Gtahub => "GTAHub",
         }
     }
 }
@@ -86,6 +132,8 @@ enum Launch {
     MiniXs,
     /// Flatpak bundle of the project's own launcher (VIctory-xmem).
     Xmemlauncher,
+    /// VIctory Bogdy's Windows package with its own `linux/play.sh`.
+    Bogdy,
 }
 
 /// One project in the catalogue.
@@ -101,9 +149,23 @@ pub struct Entry {
     tag: Option<&'static str>,
     asset: Asset,
     launch: Launch,
+    source: Source,
+    /// Why the runtime can no longer be installed or updated. Installs made
+    /// earlier keep working and keep receiving the generated launch files.
+    pub retired: Option<&'static str>,
 }
 
-pub const CATALOG: [Entry; 5] = [
+impl Entry {
+    /// The project's page.
+    pub fn web(&self) -> String {
+        format!("{}/{}", self.source.web(), self.repo)
+    }
+}
+
+/// Why larp-amd, MiniXS and VIctory-xmem were retired.
+const TAKEN_DOWN: &str = "Retired: the project is no longer available from its publisher, so VI Launcher no longer installs or updates it. An existing install keeps working.";
+
+pub const CATALOG: [Entry; 6] = [
     Entry {
         id: "vodka",
         name: "VODKA",
@@ -113,6 +175,8 @@ pub const CATALOG: [Entry; 5] = [
         tag: None,
         asset: Asset::Exact("vodka-win64.zip"),
         launch: Launch::Vodka,
+        source: Source::GitHub,
+        retired: None,
     },
     Entry {
         id: "larpcity",
@@ -126,6 +190,8 @@ pub const CATALOG: [Entry; 5] = [
             suffix: "-linux-linux-FULL.zip",
         },
         launch: Launch::LarpLinux,
+        source: Source::GitHub,
+        retired: None,
     },
     Entry {
         id: "larp-amd",
@@ -139,6 +205,8 @@ pub const CATALOG: [Entry; 5] = [
             suffix: ".zip",
         },
         launch: Launch::LarpWindows,
+        source: Source::GitHub,
+        retired: Some(TAKEN_DOWN),
     },
     Entry {
         id: "minixs",
@@ -151,6 +219,8 @@ pub const CATALOG: [Entry; 5] = [
         tag: None,
         asset: Asset::Exact("MiniXS.exe"),
         launch: Launch::MiniXs,
+        source: Source::GitHub,
+        retired: Some(TAKEN_DOWN),
     },
     Entry {
         id: "victory-xmem",
@@ -163,6 +233,25 @@ pub const CATALOG: [Entry; 5] = [
         tag: Some("xmemlauncher-latest"),
         asset: Asset::Exact("xmemlauncher-x86_64.flatpak"),
         launch: Launch::Xmemlauncher,
+        source: Source::GitHub,
+        retired: Some(TAKEN_DOWN),
+    },
+    Entry {
+        id: "victory-bogdy",
+        name: "VIctory Bogdy",
+        repo: "ByBogdy/victory-bogdy",
+        summary: "VIctory-based runtime tuned for AMD Radeon cards.",
+        note: Some(
+            "From GTAHub, checked against the SHA-256 the project publishes with each release. Needs a processor with AVX2, umu-run, and cabextract for the shader compiler it fetches on first Play. Linux support is experimental upstream.",
+        ),
+        tag: None,
+        asset: Asset::Split {
+            prefix: "victory-bogdy-",
+            suffix: "-windows-x64-x86-64-v3.zip",
+        },
+        launch: Launch::Bogdy,
+        source: Source::Gtahub,
+        retired: None,
     },
 ];
 
@@ -193,11 +282,25 @@ pub fn entry(id: &str) -> Result<&'static Entry, String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub tag: String,
+    /// The package's file name (for a split archive, the joined name).
     pub asset: String,
     pub size: u64,
     pub sha256: String,
     /// GitHub's update time, which tells a rolling release's versions apart.
     pub updated: String,
+    /// The files downloaded and joined into `asset`, in order, with their
+    /// sizes. Empty means `asset` itself.
+    pub parts: Vec<(String, u64)>,
+}
+
+impl Release {
+    fn files(&self) -> Vec<(String, u64)> {
+        if self.parts.is_empty() {
+            vec![(self.asset.clone(), self.size)]
+        } else {
+            self.parts.clone()
+        }
+    }
 }
 
 /// What `vi-install.json` records about the installed release.
@@ -221,6 +324,8 @@ pub struct CatalogView {
     pub url: String,
     pub summary: &'static str,
     pub note: Option<&'static str>,
+    /// Why it can no longer be installed or updated.
+    pub retired: Option<&'static str>,
     pub installed: Option<Installed>,
 }
 
@@ -238,9 +343,10 @@ pub fn catalog(data: &Path) -> Vec<CatalogView> {
         .map(|entry| CatalogView {
             id: entry.id,
             name: entry.name,
-            url: format!("https://github.com/{}", entry.repo),
+            url: entry.web(),
             summary: entry.summary,
             note: entry.note,
+            retired: entry.retired,
             installed: installed(data, entry.id),
         })
         .collect()
@@ -319,24 +425,39 @@ fn safe_name(name: &str) -> bool {
 }
 
 fn api_url(entry: &Entry) -> String {
-    match entry.tag {
-        Some(tag) => format!(
+    match (entry.source, entry.tag) {
+        (Source::GitHub, Some(tag)) => format!(
             "https://api.github.com/repos/{}/releases/tags/{tag}",
             entry.repo
         ),
-        None => format!(
+        (Source::GitHub, None) => format!(
             "https://api.github.com/repos/{}/releases/latest",
+            entry.repo
+        ),
+        // Gitea lists releases newest first; its "latest" may be a release
+        // of the project's own launcher, so the runtime's is picked from
+        // the list (`parse_gtahub`).
+        (Source::Gtahub, _) => format!(
+            "{}/api/v1/repos/{}/releases?limit=30",
+            Source::Gtahub.web(),
             entry.repo
         ),
     }
 }
 
-/// The download link, built from validated names only.
-pub fn download_url(entry: &Entry, release: &Release) -> String {
+/// The download link of one release file, built from validated names only.
+fn file_url(entry: &Entry, tag: &str, name: &str) -> String {
     format!(
-        "https://github.com/{}/releases/download/{}/{}",
-        entry.repo, release.tag, release.asset
+        "{}/{}/releases/download/{tag}/{name}",
+        entry.source.web(),
+        entry.repo
     )
+}
+
+/// The download link of the package, built from validated names only.
+#[cfg(test)]
+pub fn download_url(entry: &Entry, release: &Release) -> String {
+    file_url(entry, &release.tag, &release.asset)
 }
 
 /// Reads one release from the GitHub API response.
@@ -402,6 +523,145 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         size,
         sha256,
         updated: asset["updated_at"].as_str().unwrap_or_default().into(),
+        parts: vec![],
+    })
+}
+
+/// The project's checksum file a GTAHub release must carry.
+const SUMS: &str = "SHA256SUMS.txt";
+
+/// Picks the newest runtime release from a GTAHub (Gitea) release list:
+/// not a draft or prerelease, a version tag (`v2.4.0`, not the project's
+/// `launcher-v1.7.3`), with exactly one package, complete in numbered parts
+/// for a split archive, and the project's `SHA256SUMS.txt`. The digest is
+/// left empty for [`sum_for`] to fill in from that file.
+fn parse_gtahub(entry: &Entry, body: &[u8]) -> Result<Release, String> {
+    let value: Value = serde_json::from_slice(body).map_err(|_| {
+        format!(
+            "GTAHub returned an unreadable release list for {}",
+            entry.name
+        )
+    })?;
+    let releases = value.as_array().cloned().unwrap_or_default();
+    let release = releases
+        .iter()
+        .find(|release| {
+            release["draft"].as_bool() != Some(true)
+                && release["prerelease"].as_bool() != Some(true)
+                && release["tag_name"].as_str().is_some_and(|tag| {
+                    let mut chars = tag.chars();
+                    chars.next() == Some('v') && chars.next().is_some_and(|c| c.is_ascii_digit())
+                })
+        })
+        .ok_or_else(|| format!("{} has no runtime release on GTAHub", entry.name))?;
+    let tag = release["tag_name"].as_str().unwrap_or_default();
+    if !safe_name(tag) {
+        return Err(format!(
+            "The newest {} release has an unexpected tag",
+            entry.name
+        ));
+    }
+    let assets = release["assets"].as_array().cloned().unwrap_or_default();
+    let files: Vec<(String, u64)> = assets
+        .iter()
+        .filter_map(|asset| {
+            Some((
+                asset["name"].as_str()?.to_owned(),
+                asset["size"].as_u64().unwrap_or(0),
+            ))
+        })
+        .collect();
+    if !files.iter().any(|(name, _)| name == SUMS) {
+        return Err(format!(
+            "The newest {} release ({tag}) has no {SUMS}, so it cannot be verified. Nothing was installed.",
+            entry.name
+        ));
+    }
+    let (asset, parts) = if let Asset::Split { .. } = entry.asset {
+        let mut joined: Option<&str> = None;
+        let mut parts: Vec<(u32, &str, u64)> = vec![];
+        for (name, size) in &files {
+            let Some((whole, number)) = entry.asset.part(name) else {
+                continue;
+            };
+            if joined.is_some_and(|known| known != whole) {
+                return Err(format!(
+                    "The newest {} release ({tag}) has more than one matching package",
+                    entry.name
+                ));
+            }
+            joined = Some(whole);
+            parts.push((number, name, *size));
+        }
+        let joined = joined.ok_or_else(|| {
+            format!(
+                "The newest {} release ({tag}) has no package VI Launcher knows",
+                entry.name
+            )
+        })?;
+        parts.sort_unstable();
+        if parts
+            .iter()
+            .enumerate()
+            .any(|(index, (number, _, _))| *number as usize != index + 1)
+        {
+            return Err(format!(
+                "The newest {} release ({tag}) is missing a part of its package",
+                entry.name
+            ));
+        }
+        (
+            joined.to_owned(),
+            parts
+                .into_iter()
+                .map(|(_, name, size)| (name.to_owned(), size))
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        let mut matching = files.iter().filter(|(name, _)| entry.asset.matches(name));
+        let found = matching.next().cloned().ok_or_else(|| {
+            format!(
+                "The newest {} release ({tag}) has no package VI Launcher knows",
+                entry.name
+            )
+        })?;
+        if matching.next().is_some() {
+            return Err(format!(
+                "The newest {} release ({tag}) has more than one matching package",
+                entry.name
+            ));
+        }
+        (found.0.clone(), vec![found])
+    };
+    let size = parts.iter().map(|(_, size)| size).sum::<u64>();
+    if !safe_name(&asset)
+        || parts
+            .iter()
+            .any(|(name, size)| !safe_name(name) || *size == 0)
+        || size > MAX_ASSET
+    {
+        return Err(format!(
+            "The {} package has an unexpected file name or size",
+            entry.name
+        ));
+    }
+    Ok(Release {
+        tag: tag.into(),
+        asset,
+        size,
+        sha256: String::new(),
+        updated: release["published_at"].as_str().unwrap_or_default().into(),
+        parts,
+    })
+}
+
+/// The SHA-256 a `SHA256SUMS.txt` (`<hex>  <name>` lines) gives for `name`.
+fn sum_for(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (hex, file) = line.trim().split_once(char::is_whitespace)?;
+        let file = file.trim_start().trim_start_matches('*');
+        (file == name && hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| hex.to_ascii_lowercase())
     })
 }
 
@@ -429,8 +689,8 @@ fn curl(tools: &Tools, purpose: &str) -> Result<std::process::Command, String> {
     Ok(command)
 }
 
-/// Asks GitHub for the release an install of `entry` would take.
-pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
+/// Reads a small document (an API answer or a checksum file).
+fn fetch_text(tools: &Tools, entry: &Entry, url: &str, accept: &str) -> Result<Vec<u8>, String> {
     let output = curl(tools, "Installing runtimes")?
         .args([
             "--max-time",
@@ -438,9 +698,9 @@ pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
             "--max-filesize",
             "4194304",
             "--header",
-            "Accept: application/vnd.github+json",
+            accept,
         ])
-        .arg(api_url(entry))
+        .arg(url)
         .output()
         .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
     if !output.status.success() {
@@ -449,20 +709,59 @@ pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
             entry,
         ));
     }
-    parse_release(entry, &output.stdout)
+    Ok(output.stdout)
+}
+
+/// Asks the project's host for the release an install of `entry` would take.
+pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
+    if let Some(reason) = entry.retired {
+        return Err(format!("{}: {reason}", entry.name));
+    }
+    match entry.source {
+        Source::GitHub => {
+            let body = fetch_text(
+                tools,
+                entry,
+                &api_url(entry),
+                "Accept: application/vnd.github+json",
+            )?;
+            parse_release(entry, &body)
+        }
+        Source::Gtahub => {
+            let body = fetch_text(tools, entry, &api_url(entry), "Accept: application/json")?;
+            let mut release = parse_gtahub(entry, &body)?;
+            let sums = fetch_text(
+                tools,
+                entry,
+                &file_url(entry, &release.tag, SUMS),
+                "Accept: text/plain",
+            )?;
+            release.sha256 = sum_for(&String::from_utf8_lossy(&sums), &release.asset)
+                .ok_or_else(|| {
+                    format!(
+                        "The {} {SUMS} does not name {}, so it cannot be verified. Nothing was installed.",
+                        entry.name, release.asset
+                    )
+                })?;
+            Ok(release)
+        }
+    }
 }
 
 fn network_error(stderr: &str, entry: &Entry) -> String {
+    let host = entry.source.name();
     let reason = if stderr.contains("403") || stderr.contains("429") {
-        "GitHub refused the request because of its rate limit. Try again in an hour."
+        format!("{host} refused the request because of its rate limit. Try again in an hour.")
+    } else if stderr.contains("451") {
+        format!("{host} blocks the project.")
     } else if stderr.contains("404") {
-        "GitHub did not find the release."
+        format!("{host} did not find the release.")
     } else if stderr.contains("resolve host") || stderr.contains("connect") {
-        "GitHub could not be reached. Check the network connection."
+        format!("{host} could not be reached. Check the network connection.")
     } else if stderr.contains("timed out") {
-        "The connection timed out."
+        "The connection timed out.".to_owned()
     } else {
-        "The download failed."
+        "The download failed.".to_owned()
     };
     format!(
         "Could not get {}: {reason} Nothing was installed.",
@@ -470,45 +769,72 @@ fn network_error(stderr: &str, entry: &Entry) -> String {
     )
 }
 
-/// Downloads the release asset to `destination` and reports the bytes so far.
+/// Downloads the release's files and joins them into `destination`, which
+/// holds the package afterwards, and reports the bytes so far.
 fn download(
     tools: &Tools,
     entry: &Entry,
     release: &Release,
     destination: &Path,
 ) -> Result<(), String> {
-    let mut child = curl(tools, "Installing runtimes")?
-        .args([
-            "--retry",
-            "2",
-            "--max-time",
-            "3600",
-            "--max-filesize",
-            &release.size.to_string(),
-            "--output",
-        ])
-        .arg(destination)
-        .arg(download_url(entry, release))
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-            break status;
+    let files = release.files();
+    let single = files.len() == 1;
+    let mut done = 0;
+    for (name, size) in files {
+        let target = if single {
+            destination.to_path_buf()
+        } else {
+            destination.with_file_name(format!("{name}.part"))
+        };
+        let mut child = curl(tools, "Installing runtimes")?
+            .args([
+                "--retry",
+                "2",
+                "--max-time",
+                "3600",
+                "--max-filesize",
+                &size.to_string(),
+                "--output",
+            ])
+            .arg(&target)
+            .arg(file_url(entry, &release.tag, &name))
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+                break status;
+            }
+            let received = fs::metadata(&target).map_or(0, |meta| meta.len());
+            report(entry.id, "Downloading", done + received, release.size);
+            std::thread::sleep(Duration::from_millis(250));
+        };
+        if !status.success() {
+            let mut stderr = String::new();
+            if let Some(mut pipe) = child.stderr.take() {
+                let _ = pipe.read_to_string(&mut stderr);
+            }
+            return Err(network_error(&stderr, entry));
         }
-        let received = fs::metadata(destination).map_or(0, |meta| meta.len());
-        report(entry.id, "Downloading", received, release.size);
-        std::thread::sleep(Duration::from_millis(250));
-    };
-    if !status.success() {
-        let mut stderr = String::new();
-        if let Some(mut pipe) = child.stderr.take() {
-            let _ = pipe.read_to_string(&mut stderr);
+        if !single {
+            join_part(&target, destination)?;
         }
-        return Err(network_error(&stderr, entry));
+        done += size;
     }
     Ok(())
+}
+
+/// Appends a downloaded part to the package and removes it.
+fn join_part(part: &Path, package: &Path) -> Result<(), String> {
+    let mut input = storage::regular_file(part).map_err(|error| error.to_string())?;
+    let mut output = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(package)
+        .map_err(|error| error.to_string())?;
+    std::io::copy(&mut input, &mut output).map_err(|error| error.to_string())?;
+    fs::remove_file(part).map_err(|error| error.to_string())
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -563,8 +889,12 @@ fn stage(
     let digest = sha256_file(&file)?;
     if digest != release.sha256 {
         return Err(format!(
-            "The downloaded {} package does not match the SHA-256 GitHub records for it. Nothing was installed.",
-            entry.name
+            "The downloaded {} package does not match the SHA-256 {}. Nothing was installed.",
+            entry.name,
+            match entry.source {
+                Source::GitHub => "GitHub records for it",
+                Source::Gtahub => "the project publishes for it",
+            }
         ));
     }
     let app = dir.path().join("app");
@@ -640,12 +970,17 @@ fn binary(entry: &Entry, release: &Release) -> String {
     match entry.launch {
         Launch::LarpLinux | Launch::LarpWindows => "bin/larp.exe".into(),
         Launch::Vodka => "vodka.exe".into(),
+        Launch::Bogdy => "victory-amd.exe".into(),
         Launch::MiniXs | Launch::Xmemlauncher => release.asset.clone(),
     }
 }
 
 fn linux_script(entry: &Entry) -> Option<&'static str> {
-    matches!(entry.launch, Launch::LarpLinux | Launch::Vodka).then_some("linux/run.sh")
+    match entry.launch {
+        Launch::LarpLinux | Launch::Vodka => Some("linux/run.sh"),
+        Launch::Bogdy => Some("linux/play.sh"),
+        Launch::LarpWindows | Launch::MiniXs | Launch::Xmemlauncher => None,
+    }
 }
 
 /// Puts a staged package in place of the installed one and writes the
@@ -725,6 +1060,7 @@ impl Installed {
             size: 0,
             sha256: self.sha256.clone(),
             updated: self.updated.clone(),
+            parts: vec![],
         }
     }
 }
@@ -809,36 +1145,14 @@ impl GameSettings {
                 xess: false,
                 ultra_quality: false,
             }),
-            // LarpCity has its own options, MiniXS's settings could not be
-            // checked, and Xmemlauncher keeps its own.
-            Launch::LarpLinux | Launch::MiniXs | Launch::Xmemlauncher => None,
+            // LarpCity and VIctory Bogdy have their own options, MiniXS's
+            // settings could not be checked, and Xmemlauncher keeps its own.
+            Launch::LarpLinux | Launch::Bogdy | Launch::MiniXs | Launch::Xmemlauncher => None,
         }
     }
 
     fn options(self) -> Vec<Value> {
-        let choice =
-            |id: &str, label: &str, description: &str, env: &str, values: Vec<(String, String)>| {
-                let mut all = serde_json::Map::new();
-                all.insert(IN_GAME.into(), IN_GAME_LABEL.into());
-                for (value, name) in values {
-                    all.insert(value, name.into());
-                }
-                json!({
-                    "id": id,
-                    "label": label,
-                    "description": description,
-                    "env": env,
-                    "default": IN_GAME,
-                    "values": all,
-                    "advanced": false
-                })
-            };
-        let own = |pairs: &[(&str, &str)]| {
-            pairs
-                .iter()
-                .map(|(value, name)| ((*value).to_owned(), (*name).to_owned()))
-                .collect::<Vec<_>>()
-        };
+        let choice = in_game_option;
         let mut upscalers = vec![
             ("off", "The game's own"),
             ("dlss", "NVIDIA DLSS"),
@@ -962,6 +1276,177 @@ impl GameSettings {
     }
 }
 
+/// An option whose default, [`IN_GAME`], leaves the setting to the game.
+fn in_game_option(
+    id: &str,
+    label: &str,
+    description: &str,
+    env: &str,
+    values: Vec<(String, String)>,
+) -> Value {
+    let mut all = serde_json::Map::new();
+    all.insert(IN_GAME.into(), IN_GAME_LABEL.into());
+    for (value, name) in values {
+        all.insert(value, name.into());
+    }
+    json!({
+        "id": id,
+        "label": label,
+        "description": description,
+        "env": env,
+        "default": IN_GAME,
+        "values": all,
+        "advanced": false
+    })
+}
+
+fn own(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(value, name)| ((*value).to_owned(), (*name).to_owned()))
+        .collect()
+}
+
+/// VIctory Bogdy's game menu (F10) rows that its own launcher can set for a
+/// start (`launcher/src-tauri/src/f10.rs`, engine V2.4): the wrapper sends a
+/// choice as the row's start value in `VICTORY_F10_START`, so the row stays
+/// changeable in F10 and `settings.ini` is not written. The output size goes
+/// as the `RESOLUTION` switch, and frame generation as the
+/// `FRAME_GENERATOR`/`FRAME_GENERATION` switches, as that launcher does.
+fn bogdy_options() -> Vec<Value> {
+    let start = "Set in the game (F10) keeps the game's setting; another choice is its value at start, and F10 can still change it.";
+    vec![
+        in_game_option(
+            "resolution",
+            "Output resolution",
+            "The size of the game's window and picture.",
+            "RUNTIME_RESOLUTION",
+            BOGDY_RESOLUTIONS
+                .iter()
+                .map(|size| ((*size).to_owned(), size.replace('x', " × ")))
+                .collect(),
+        ),
+        in_game_option(
+            "window-mode",
+            "Window mode",
+            start,
+            "RUNTIME_DISPLAY_MODE",
+            own(&[("borderless", "Borderless"), ("windowed", "Windowed")]),
+        ),
+        in_game_option(
+            "vsync",
+            "Vertical sync",
+            start,
+            "RUNTIME_VSYNC",
+            own(&[("off", "Off"), ("on", "On")]),
+        ),
+        in_game_option(
+            "fps",
+            "Frame rate",
+            "Frames a second the game aims for.",
+            "RUNTIME_FRAME_RATE",
+            own(&[
+                ("20", "20 FPS"),
+                ("30", "30 FPS"),
+                ("40", "40 FPS"),
+                ("60", "60 FPS"),
+                ("120", "120 FPS"),
+                ("unlimited", "Unlimited"),
+            ]),
+        ),
+        in_game_option(
+            "upscaler",
+            "Upscaler",
+            "What upscales the picture. DLSS needs an NVIDIA RTX card.",
+            "RUNTIME_UPSCALER",
+            own(&[
+                ("off", "The game's own"),
+                ("fsr", "AMD FSR"),
+                ("xess", "Intel XeSS"),
+                ("dlss", "NVIDIA DLSS"),
+            ]),
+        ),
+        in_game_option(
+            "upscaler-mode",
+            "Upscaler mode",
+            "Render size while an upscaler runs. Lower sizes are faster and less sharp.",
+            "RUNTIME_UPSCALER_MODE",
+            own(&[
+                ("native", "Native (anti-aliasing only)"),
+                ("ultra-quality", "Ultra quality"),
+                ("quality", "Quality"),
+                ("balanced", "Balanced"),
+                ("performance", "Performance"),
+                ("ultra-performance", "Ultra performance"),
+            ]),
+        ),
+        in_game_option(
+            "sharpening",
+            "Upscaler sharpening",
+            start,
+            "RUNTIME_SHARPENING",
+            own(&[
+                ("off", "Off"),
+                ("0.2", "0.2"),
+                ("0.4", "0.4"),
+                ("0.6", "0.6"),
+                ("0.8", "0.8"),
+                ("1", "1.0"),
+            ]),
+        ),
+        in_game_option(
+            "fsr-version",
+            "FSR version",
+            "AMD cards only. FSR 4 needs a Radeon RX 9000 card.",
+            "RUNTIME_FSR_VERSION",
+            own(&[("4", "FSR 4"), ("3.1", "FSR 3.1")]),
+        ),
+        in_game_option(
+            "frame-generation",
+            "Frame generation",
+            "One picture generated between each pair of frames, by AMD FSR or Intel XeSS.",
+            "RUNTIME_FRAME_GENERATION",
+            own(&[("off", "Off"), ("fsr", "AMD FSR"), ("xess", "Intel XeSS")]),
+        ),
+        in_game_option(
+            "ray-tracing",
+            "Ray tracing",
+            "Needs a Radeon RX 6000 or newer, or an NVIDIA RTX card.",
+            "RUNTIME_RAY_TRACING",
+            own(&[("off", "Off"), ("lite", "Lite"), ("full", "Full")]),
+        ),
+        in_game_option(
+            "antilag",
+            "AMD Anti-Lag 2",
+            "Lowers input latency on Radeon RX 5000 and newer.",
+            "RUNTIME_ANTILAG",
+            own(&[("off", "Off"), ("on", "On")]),
+        ),
+        in_game_option(
+            "reflex",
+            "NVIDIA Reflex",
+            "Lowers input latency on NVIDIA cards. Boost also keeps the card at its highest clock.",
+            "RUNTIME_REFLEX",
+            own(&[("off", "Off"), ("on", "On"), ("boost", "On + Boost")]),
+        ),
+    ]
+}
+
+/// The output sizes VIctory Bogdy's menu offers.
+const BOGDY_RESOLUTIONS: [&str; 11] = [
+    "1280x720",
+    "1920x1080",
+    "1920x1200",
+    "2560x1080",
+    "2560x1440",
+    "2560x1600",
+    "3440x1440",
+    "3840x1600",
+    "3840x2160",
+    "3840x2400",
+    "5120x1440",
+];
+
 /// The user-supplied descriptor for an installed release.
 fn descriptor(entry: &Entry, release: &Release) -> Value {
     let console = json!({
@@ -1027,6 +1512,19 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
     } else if let Some(game) = GameSettings::of(entry.launch) {
         options.extend(game.options());
         groups = game.groups();
+    } else if entry.launch == Launch::Bogdy {
+        options.extend(bogdy_options());
+        groups = json!([
+            { "id": "display", "label": "Display", "options": ["resolution", "window-mode", "vsync", "fps"] },
+            {
+                "id": "rendering",
+                "label": "Rendering",
+                "options": [
+                    "upscaler", "upscaler-mode", "sharpening", "fsr-version", "frame-generation",
+                    "ray-tracing", "antilag", "reflex", "console"
+                ]
+            }
+        ]);
     }
     // The larp-based runtimes keep the game's own data folder in state/data:
     // versioned saves in `7952987A/saves`, as the CNF builds do, so Saves can
@@ -1039,15 +1537,15 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
     let mut descriptor = json!({
         "version": 2,
         "id": entry.id,
-        "family": if xmem { "Victory" } else { "Cnf" },
+        "family": if xmem || entry.launch == Launch::Bogdy { "Victory" } else { "Cnf" },
         "name": entry.name,
         "revision": release.tag,
         "release": release.tag,
         "provenance": format!(
-            "{PROVENANCE}https://github.com/{}/releases/tag/{} · {} · SHA-256 {}",
-            entry.repo, release.tag, release.asset, release.sha256
+            "{PROVENANCE}{}/releases/tag/{} · {} · SHA-256 {}",
+            entry.web(), release.tag, release.asset, release.sha256
         ),
-        "upstream": format!("https://github.com/{}", entry.repo),
+        "upstream": entry.web(),
         "wrapper": WRAPPER,
         "wrapperHash": "",
         "launchRoot": "environment",
@@ -1085,7 +1583,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
 }
 
 const PRELUDE: &str = r#"#!/usr/bin/env bash
-# Generated by VI Launcher for @NAME@ @TAG@ (https://github.com/@REPO@).
+# Generated by VI Launcher for @NAME@ @TAG@ (@URL@).
 # Replaced on every install or update; do not edit.
 # Called as: vi-launch.sh <mode> <game folder>
 set -euo pipefail
@@ -1345,6 +1843,59 @@ echo "Opening Xmemlauncher. VIctory-xmem is set up and started there."
 exec flatpak run "$app_id"
 "#;
 
+const BOGDY: &str = r#"
+exe="$(game_exe "${2:-}")"
+# play.sh keeps saves and settings.ini in $VICTORY_LINUX_DATA/data, the save
+# folder the descriptor names (state/data), and its logs, Proton prefix and
+# caches in the folders named here.
+export VICTORY_LINUX_DATA="$state" VICTORY_LINUX_LOGS="$state/logs"
+export VICTORY_LINUX_PREFIX="$state/prefix" VICTORY_LINUX_CACHE="$state/cache"
+use_proton
+need_umu
+# Microsoft's shader compiler beside victory-amd.exe, checked by SHA-256;
+# nothing is fetched when it is there.
+bash "$app/linux/setup.sh" --install-compiler
+# The choices on the Graphics page. "game" leaves a row to the game's menu
+# (F10); another choice is the row's value at start, and F10 can change it.
+switches="REVERB_BYPASS=1"
+f10=""
+f10_row() {
+    local key="$1" value="$2" allowed
+    shift 2
+    for allowed in "$@"; do
+        if [[ "$value" == "$allowed" ]]; then
+            f10="${f10:+$f10;}$key=${value//-/ }"
+            return
+        fi
+    done
+}
+case "${RUNTIME_RESOLUTION:-}" in
+    @RESOLUTIONS@) switches+=";RESOLUTION=$RUNTIME_RESOLUTION" ;;
+esac
+f10_row display_mode "${RUNTIME_DISPLAY_MODE:-}" borderless windowed
+f10_row vsync "${RUNTIME_VSYNC:-}" off on
+f10_row frame_rate "${RUNTIME_FRAME_RATE:-}" 20 30 40 60 120 unlimited
+f10_row upscaler "${RUNTIME_UPSCALER:-}" off fsr xess dlss
+f10_row upscaler_mode "${RUNTIME_UPSCALER_MODE:-}" \
+    native ultra-quality quality balanced performance ultra-performance
+f10_row upscaler_sharpening "${RUNTIME_SHARPENING:-}" off 0.2 0.4 0.6 0.8 1
+f10_row fsr_version "${RUNTIME_FSR_VERSION:-}" 4 3.1
+f10_row ray_tracing "${RUNTIME_RAY_TRACING:-}" off lite full
+f10_row antilag2 "${RUNTIME_ANTILAG:-}" off on
+f10_row reflex "${RUNTIME_REFLEX:-}" off on boost
+case "${RUNTIME_FRAME_GENERATION:-}" in
+    off)
+        switches+=";FRAME_GENERATION=off"
+        export BOGDY_FRAME_GENERATION=off ;;
+    fsr | xess)
+        switches+=";FRAME_GENERATOR=$RUNTIME_FRAME_GENERATION;FRAME_GENERATION=2x"
+        export BOGDY_FRAME_GENERATION=2x ;;
+esac
+export VICTORY_LAUNCHER_SWITCHES="$switches"
+if [[ -n "$f10" ]]; then export VICTORY_F10_START="$f10"; fi
+exec bash "$app/linux/play.sh" --console "$console" "$exe"
+"#;
+
 fn wrapper_script(entry: &Entry, release: &Release) -> String {
     let body = match entry.launch {
         Launch::LarpLinux => LARP_LINUX,
@@ -1352,6 +1903,7 @@ fn wrapper_script(entry: &Entry, release: &Release) -> String {
         Launch::LarpWindows => LARP_WINDOWS,
         Launch::MiniXs => MINIXS,
         Launch::Xmemlauncher => XMEMLAUNCHER,
+        Launch::Bogdy => BOGDY,
     };
     let settings = if GameSettings::of(entry.launch).is_some() {
         GAME_SETTINGS
@@ -1361,8 +1913,9 @@ fn wrapper_script(entry: &Entry, release: &Release) -> String {
     format!("{PRELUDE}{settings}{body}")
         .replace("@NAME@", entry.name)
         .replace("@TAG@", &release.tag)
-        .replace("@REPO@", entry.repo)
+        .replace("@URL@", &entry.web())
         .replace("@ASSET@", &release.asset)
+        .replace("@RESOLUTIONS@", &BOGDY_RESOLUTIONS.join(" | "))
 }
 
 #[cfg(test)]
@@ -1455,6 +2008,7 @@ mod tests {
             size: bytes.len() as u64,
             sha256: format!("{:x}", Sha256::digest(bytes)),
             updated: String::new(),
+            parts: vec![],
         }
     }
 
@@ -1578,11 +2132,14 @@ mod tests {
                 tag: "v1.0.0".into(),
                 asset: match entry.asset {
                     Asset::Exact(name) => name.into(),
-                    Asset::Pattern { prefix, suffix } => format!("{prefix}1.0.0{suffix}"),
+                    Asset::Pattern { prefix, suffix } | Asset::Split { prefix, suffix } => {
+                        format!("{prefix}1.0.0{suffix}")
+                    }
                 },
                 size: 1,
                 sha256: "a".repeat(64),
                 updated: String::new(),
+                parts: vec![],
             };
             let script = wrapper_script(entry, &release);
             assert!(script.contains("VI_INSTALLATION_ROOT"), "{}", entry.id);
@@ -1697,6 +2254,274 @@ mod tests {
                 output.status.success(),
                 "{}",
                 String::from_utf8_lossy(&output.stderr)
+            );
+            assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
+        }
+    }
+
+    /// A GTAHub release list as Gitea gives it: the project's launcher
+    /// releases first, then the runtime's, in numbered parts.
+    fn gtahub_list(parts: &[&str], sums: bool) -> Vec<u8> {
+        let mut assets: Vec<Value> = parts
+            .iter()
+            .map(|name| json!({ "name": name, "size": 10 }))
+            .collect();
+        assets.push(json!({ "name": "victory-amd.exe", "size": 5 }));
+        if sums {
+            assets.push(json!({ "name": "SHA256SUMS.txt", "size": 196 }));
+        }
+        serde_json::to_vec(&json!([
+            { "tag_name": "launcher-v1.7.3", "draft": false, "prerelease": false,
+              "assets": [{ "name": "VIctory-Bogdy-Launcher.exe", "size": 9 }] },
+            { "tag_name": "v2.5.0-rc.1", "draft": false, "prerelease": true, "assets": [] },
+            { "tag_name": "v2.4.0", "draft": false, "prerelease": false,
+              "published_at": "2026-12-16T00:20:00Z", "assets": assets },
+        ]))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_gtahub_release_is_the_newest_runtime_release_in_complete_parts() {
+        let bogdy = entry("victory-bogdy").unwrap();
+        let name = "victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip";
+        let parts: Vec<String> = (1..=4).map(|n| format!("{name}.{n:03}")).collect();
+        let mut listed: Vec<&str> = parts.iter().map(String::as_str).collect();
+        listed.reverse();
+        let release = parse_gtahub(bogdy, &gtahub_list(&listed, true)).unwrap();
+        assert_eq!(release.tag, "v2.4.0");
+        assert_eq!(release.asset, name);
+        assert_eq!(release.size, 40);
+        assert_eq!(
+            release
+                .parts
+                .iter()
+                .map(|(part, _)| part.as_str())
+                .collect::<Vec<_>>(),
+            parts.iter().map(String::as_str).collect::<Vec<_>>(),
+            "parts are joined in order"
+        );
+        assert_eq!(
+            file_url(bogdy, &release.tag, &release.parts[0].0),
+            format!(
+                "https://git.gtahub.st/ByBogdy/victory-bogdy/releases/download/v2.4.0/{name}.001"
+            )
+        );
+        assert!(api_url(bogdy).starts_with("https://git.gtahub.st/api/v1/repos/ByBogdy/"));
+
+        let unverifiable = parse_gtahub(bogdy, &gtahub_list(&listed, false)).unwrap_err();
+        assert!(
+            unverifiable.contains("cannot be verified"),
+            "{unverifiable}"
+        );
+        let gap = [listed[0], listed[1], listed[3]];
+        assert!(
+            parse_gtahub(bogdy, &gtahub_list(&gap, true))
+                .unwrap_err()
+                .contains("missing a part")
+        );
+        let other = "victory-bogdy-v2.3.0-windows-x64-x86-64-v3.zip.001";
+        let two = [parts[0].as_str(), other];
+        assert!(
+            parse_gtahub(bogdy, &gtahub_list(&two, true))
+                .unwrap_err()
+                .contains("more than one")
+        );
+        let unsafe_name = ["victory-bogdy-../x-windows-x64-x86-64-v3.zip.001"];
+        assert!(parse_gtahub(bogdy, &gtahub_list(&unsafe_name, true)).is_err());
+
+        let sums = "b02963f4b084e674087864ac97f774028cc7dbe97bbffaa8ea0151ea9048b840  victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip\n\
+                    66268d7dfc09e19093f3befa908aad7b6cf305d33fcaf890a3e593bb47e63348  victory-amd.exe\n";
+        assert_eq!(
+            sum_for(sums, name).as_deref(),
+            Some("b02963f4b084e674087864ac97f774028cc7dbe97bbffaa8ea0151ea9048b840")
+        );
+        assert_eq!(sum_for(sums, "other.zip"), None);
+        assert_eq!(sum_for("abc  victory-amd.exe", "victory-amd.exe"), None);
+    }
+
+    #[test]
+    fn retired_runtimes_are_listed_but_never_fetched() {
+        let data = tempfile::tempdir().unwrap();
+        let view = catalog(data.path());
+        for id in ["larp-amd", "minixs", "victory-xmem"] {
+            let entry = entry(id).unwrap();
+            assert!(entry.retired.is_some(), "{id}");
+            let listed = view.iter().find(|item| item.id == id).unwrap();
+            assert!(listed.retired.is_some());
+            let error = fetch_release(&Tools::default(), entry).unwrap_err();
+            assert!(error.contains("Retired"), "{error}");
+        }
+        for id in ["vodka", "larpcity", "victory-bogdy"] {
+            assert!(entry(id).unwrap().retired.is_none(), "{id}");
+        }
+        let bogdy = view.iter().find(|item| item.id == "victory-bogdy").unwrap();
+        assert_eq!(bogdy.url, "https://git.gtahub.st/ByBogdy/victory-bogdy");
+    }
+
+    /// The parts are joined in order before the digest is checked, and the
+    /// package must hold victory-amd.exe and linux/play.sh.
+    #[test]
+    fn a_split_package_is_joined_verified_and_unpacked() {
+        let data = tempfile::tempdir().unwrap();
+        let bogdy = entry("victory-bogdy").unwrap();
+        let zip = zip_bytes(&[
+            ("victory-amd.exe", Some(b"MZ bogdy")),
+            ("linux/play.sh", Some(b"#!/bin/bash\n")),
+            ("linux/setup.sh", Some(b"#!/bin/bash\n")),
+        ]);
+        let name = "victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip";
+        let (first, second) = zip.split_at(zip.len() / 2);
+        let mut release = sample(name, &zip);
+        release.parts = vec![
+            (format!("{name}.001"), first.len() as u64),
+            (format!("{name}.002"), second.len() as u64),
+        ];
+        let staged = stage(data.path(), bogdy, &release, |path| {
+            for ((part, _), bytes) in release.parts.iter().zip([first, second]) {
+                let target = path.with_file_name(format!("{part}.part"));
+                fs::write(&target, bytes).map_err(|error| error.to_string())?;
+                join_part(&target, path)?;
+                assert!(!target.exists());
+            }
+            Ok(())
+        })
+        .unwrap();
+        let root = place(data.path(), bogdy, &release, staged).unwrap();
+        assert_eq!(
+            fs::read(root.join("app/victory-amd.exe")).unwrap(),
+            b"MZ bogdy"
+        );
+        let mut adapter: crate::adapters::Adapter = storage::json(&root.join(DESCRIPTOR)).unwrap();
+        adapter.normalize();
+        assert!(adapter.receives_saves());
+        assert_eq!(adapter.family, crate::adapters::Family::Victory);
+        assert!(adapter.provenance.starts_with(&format!(
+            "{PROVENANCE}https://git.gtahub.st/ByBogdy/victory-bogdy/releases/tag/v1.0.0"
+        )));
+
+        // Parts joined in the wrong order do not match the published digest.
+        let error = stage(data.path(), bogdy, &release, |path| {
+            for bytes in [second, first] {
+                let target = path.with_file_name("part");
+                fs::write(&target, bytes).map_err(|error| error.to_string())?;
+                join_part(&target, path)?;
+            }
+            Ok(())
+        })
+        .err()
+        .unwrap();
+        assert!(error.contains("the project publishes"), "{error}");
+    }
+
+    /// The Graphics page choices reach VIctory Bogdy as its own launcher sends
+    /// them: menu rows as start values in VICTORY_F10_START, the output size
+    /// and frame generation as switches. "Set in the game" sends nothing.
+    #[test]
+    fn bogdy_choices_become_its_start_values_and_play_sh_gets_the_install_folders() {
+        use std::os::unix::fs::PermissionsExt;
+        let bogdy = entry("victory-bogdy").unwrap();
+        let release = sample("victory-bogdy-v1.0.0-windows-x64-x86-64-v3.zip", b"zip");
+        let options = descriptor(bogdy, &release)["options"].clone();
+        let chosen = [
+            ("RUNTIME_CONSOLE", "series-s"),
+            ("RUNTIME_RESOLUTION", "3440x1440"),
+            ("RUNTIME_DISPLAY_MODE", "windowed"),
+            ("RUNTIME_VSYNC", "on"),
+            ("RUNTIME_FRAME_RATE", "unlimited"),
+            ("RUNTIME_UPSCALER", "xess"),
+            ("RUNTIME_UPSCALER_MODE", "ultra-quality"),
+            ("RUNTIME_SHARPENING", "0.4"),
+            ("RUNTIME_FSR_VERSION", "3.1"),
+            ("RUNTIME_FRAME_GENERATION", "fsr"),
+            ("RUNTIME_RAY_TRACING", "lite"),
+            ("RUNTIME_ANTILAG", "on"),
+            ("RUNTIME_REFLEX", "boost"),
+        ];
+        // Every option the descriptor offers is one of these variables.
+        for option in options.as_array().unwrap() {
+            let env = option["env"].as_str().unwrap();
+            assert!(chosen.iter().any(|(name, _)| *name == env), "{env}");
+        }
+        let game: Vec<(&str, &str)> = chosen[1..]
+            .iter()
+            .map(|(name, _)| (*name, IN_GAME))
+            .collect();
+        let unknown: Vec<(&str, &str)> =
+            chosen[1..].iter().map(|(name, _)| (*name, "x;y")).collect();
+        let cases = [
+            (
+                chosen.to_vec(),
+                "REVERB_BYPASS=1;RESOLUTION=3440x1440;FRAME_GENERATOR=fsr;FRAME_GENERATION=2x",
+                "display_mode=windowed;vsync=on;frame_rate=unlimited;upscaler=xess;upscaler_mode=ultra quality;upscaler_sharpening=0.4;fsr_version=3.1;ray_tracing=lite;antilag2=on;reflex=boost",
+                "2x",
+                "--console series-s",
+            ),
+            (
+                game,
+                "REVERB_BYPASS=1",
+                "unset",
+                "unset",
+                "--console series-x",
+            ),
+            (
+                unknown,
+                "REVERB_BYPASS=1",
+                "unset",
+                "unset",
+                "--console series-x",
+            ),
+        ];
+        for (env, switches, f10, generation, console) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("victory-bogdy");
+            let log = dir.path().join("log");
+            let app = root.join("app/linux");
+            fs::create_dir_all(&app).unwrap();
+            fs::write(
+                app.join("setup.sh"),
+                format!("echo \"setup $*\" >>{}\n", log.display()),
+            )
+            .unwrap();
+            fs::write(
+                app.join("play.sh"),
+                format!(
+                    "{{ echo \"play $*\"; echo \"$VICTORY_LAUNCHER_SWITCHES\"; echo \"${{VICTORY_F10_START-unset}}\"; echo \"${{BOGDY_FRAME_GENERATION-unset}}\"; echo \"$VICTORY_LINUX_DATA|$VICTORY_LINUX_PREFIX|$VICTORY_LINUX_CACHE|$VICTORY_LINUX_LOGS\"; }} >>{}\n",
+                    log.display()
+                ),
+            )
+            .unwrap();
+            fs::write(root.join(WRAPPER), wrapper_script(bogdy, &release)).unwrap();
+            let game_dir = dir.path().join("game");
+            fs::create_dir_all(&game_dir).unwrap();
+            fs::write(game_dir.join("game_scarlett_master.exe"), b"MZ").unwrap();
+            let bin = dir.path().join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
+            fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755)).unwrap();
+            let output = std::process::Command::new("bash")
+                .arg(root.join(WRAPPER))
+                .arg("play")
+                .arg(&game_dir)
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("HOME", dir.path())
+                .env("VI_INSTALLATION_ROOT", &root)
+                .envs(env)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let state = root.join("state");
+            let expected = format!(
+                "setup --install-compiler\nplay {console} {}\n{switches}\n{f10}\n{generation}\n{}|{}|{}|{}",
+                game_dir.join("game_scarlett_master.exe").display(),
+                state.display(),
+                state.join("prefix").display(),
+                state.join("cache").display(),
+                state.join("logs").display(),
             );
             assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
         }
@@ -2045,7 +2870,9 @@ mod tests {
             let entry = entry(id).unwrap();
             let asset = match entry.asset {
                 Asset::Exact(name) => name.to_owned(),
-                Asset::Pattern { prefix, suffix } => format!("{prefix}1.0.0{suffix}"),
+                Asset::Pattern { prefix, suffix } | Asset::Split { prefix, suffix } => {
+                    format!("{prefix}1.0.0{suffix}")
+                }
             };
             let release = sample(&asset, b"x");
             for chosen in [false, true] {

@@ -85,14 +85,15 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | **Supported reviewed layout without a descriptor** | The folder or its installation root is recognised on import; nothing is executed and reviewed pins still apply |
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **VIctory Flatpak layouts** | Import-only |
-| **VODKA, LarpCity, larp-amd, MiniXS, VIctory-xmem** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 GitHub records. User-supplied: make sure you trust the project first |
+| **VODKA, LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 GitHub records (VODKA, LarpCity) or the project publishes on GTAHub (VIctory Bogdy). User-supplied: make sure you trust the project first |
+| **larp-amd, MiniXS, VIctory-xmem** | Retired: no longer available upstream. An existing install keeps working but is not updated |
 
 A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.
 
 ## Release status and limitations
 
 - Linux x86_64 only. Windows support is planned but not shipped.
-- Runtime installs cover five community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
+- Runtime installs cover three community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.

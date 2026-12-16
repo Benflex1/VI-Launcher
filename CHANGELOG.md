@@ -8,8 +8,15 @@ Semantic Versioning once it reaches a public release.
 
 ### Added
 
+- One-click install of VIctory Bogdy, a VIctory-based runtime for AMD
+  Radeon cards, from GTAHub. Its split package is joined and checked against
+  the SHA-256 the project publishes with each release. The Graphics page
+  offers its output resolution, window mode, V-Sync, frame rate, upscaler,
+  upscaler mode, sharpening, FSR version, frame generation, ray tracing,
+  Anti-Lag 2 and Reflex.
 - **Add latest saves** works for installed runtimes: copy your newest saves
-  from another profile into VODKA, LarpCity, larp-amd or MiniXS to try it
+  from another profile into VODKA, LarpCity, VIctory Bogdy or an existing
+  larp-amd or MiniXS install to try it
   without starting over. The target is backed up first and nothing is
   replaced.
 - Graphics settings for VODKA (output resolution, window mode, frame rate,
@@ -19,6 +26,10 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- larp-amd, MiniXS and VIctory-xmem are retired: their projects are no longer
+  available from their publishers, so the Runtimes page lists them as
+  retired and no longer installs or updates them. An existing install keeps
+  working.
 - At start, the generated launch files of installed runtimes are brought up
   to date without a download while the install is still the one you trusted.
 - The Graphics page lists each option's default first.

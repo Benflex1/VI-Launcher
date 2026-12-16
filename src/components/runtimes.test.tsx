@@ -88,14 +88,26 @@ describe('Runtime installs', () => {
   })
 
   it('updates an installed runtime without asking again', async () => {
-    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'minixs', tag: 'v2.1.1', unchanged: true })
+    const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })
     vi.spyOn(api, 'installProgress').mockResolvedValue(null)
-    render(runtimesPage({ catalog: [minixs] }))
-    expect(await screen.findByText('v2.1.1')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Update MiniXS' }))
+    render(runtimesPage({ catalog: [installed] }))
+    expect(await screen.findByText('v0.7.6')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(install).toHaveBeenCalledWith('minixs')
+    expect(install).toHaveBeenCalledWith('vodka')
     expect(await screen.findByText(/already installed/)).toBeInTheDocument()
+  })
+
+  it('lists a retired runtime with the reason and offers no install or update', async () => {
+    const retired = 'Retired: the project is no longer available from its publisher.'
+    const gone: CatalogRuntime = { ...vodka, id: 'larp-amd', name: 'larp-amd', retired, installed: null }
+    render(runtimesPage({ catalog: [{ ...minixs, retired }, gone] }))
+    expect(await screen.findByText('v2.1.1')).toBeInTheDocument()
+    expect(screen.getAllByText(retired)).toHaveLength(2)
+    expect(screen.getByText('Installed · no updates')).toBeInTheDocument()
+    expect(screen.getByText('No longer available')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Update MiniXS|Install larp-amd/ })).not.toBeInTheDocument()
   })
 })
 
