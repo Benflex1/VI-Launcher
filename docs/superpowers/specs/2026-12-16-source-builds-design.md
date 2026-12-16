@@ -1,6 +1,6 @@
 # Build community runtimes from source
 
-Status: design, awaiting owner approval (2026-12-16)
+Status: approved by the owner 2026-12-16; revised the same day after reading the v1.3.1 and v0.7.6 sources (see "Findings")
 
 ## Intent
 
@@ -71,6 +71,50 @@ own machine.
 | `bin/dlss/nvngx_dlss*.dll` (3 files) | 310.9.16 | GitHub `NVIDIA/DLSS` tag `v310.9.16`, `lib/Windows_x86_64/rel/` (sizes match) |
 | `bin/fsr/amd_fidelityfx_*_dx12.dll` (3 files) | loader 2.3.0, upscaler 4.1.2, FG 4.0.2 (build 4555) | GitHub `GPUOpen-LibrariesAndSDKs/FidelityFX-SDK` tag `v2.4.0`, `Kits/FidelityFX/signedbin/` (sizes match) |
 | `bin/msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll` | 14.50.35719 | Microsoft Visual C++ redistributable, from a versioned download URL |
+
+## Findings that revise this design (2026-12-16)
+
+- **LarpCity's Linux package is not built from the release tag.** `v1.3.1`
+  is the NVIDIA Windows line and has no `linux/` folder. The release notes
+  say: "Built from … `release/linux-v1.3.1` @ `616b4395f154`". That branch
+  exists on git.larpcity.xyz and its head is that commit. A LarpCity build
+  therefore reads the `release/linux-<tag>` branch and the commit prefix
+  from the chosen release's notes, and stops if the branch head doesn't
+  start with it. VODKA builds its release tag.
+- **git.larpcity.xyz refuses archive downloads (HTTP 403)**, but `git
+  clone` works. Both runtimes are fetched with a shallow `git clone` of the
+  ref into a persistent checkout. The record holds the commit hash instead
+  of an archive SHA-256.
+- **Both `build.sh` scripts write to the checkout's own `target/`** and
+  ignore `CARGO_TARGET_DIR`. The checkout stays in `runtimes/<id>/build/src`.
+  An update fetches the new ref into it and keeps the ignored `target/`, so
+  builds stay incremental.
+- **Third-party files needed: only DLSS and FSR for LarpCity**, each checked
+  byte for byte against its publisher:
+  - `bin/dlss/nvngx_dlss.dll` `d00b5b0a…123e`, `nvngx_dlssd.dll`
+    `b49435ae…6cee`, `nvngx_dlssg.dll` `8d59d49b…50c7`, from
+    `https://raw.githubusercontent.com/NVIDIA/DLSS/v310.9.16/lib/Windows_x86_64/rel/`;
+  - `bin/fsr/amd_fidelityfx_loader_dx12.dll` `e2191d3c…1ecb`,
+    `amd_fidelityfx_upscaler_dx12.dll` `aad4fccc…cace`,
+    `amd_fidelityfx_framegeneration_dx12.dll` `e6843252…7bb6`, from
+    `https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/v2.4.0/Kits/FidelityFX/signedbin/`.
+    LarpCity's own `setup.sh` pins the same three.
+- **Not needed:**
+  - The Agility SDK, because `agility.rs` says vkd3d-proton reads neither
+    of its exports. The version check against `agility.rs` is dropped.
+  - The MSVC runtime: VODKA's `vodka.exe` imports the same `MSVCP140` and
+    `VCRUNTIME140` DLLs and ships none, so Proton's own are enough.
+  - VODKA's `d3dcompiler_47.dll`, which its `setup.sh` fetches from
+    Microsoft with a pinned SHA-256.
+- **The package files a build needs:**
+  - LarpCity: `bin/larp.exe`, `bin/shader-replace/`, `linux/`, `LICENSE`,
+    `README.md`, `docs/linux.md` and the six pins. Its Windows helpers
+    (`*.cmd`, `*.ps1`, `options.ini`) come from an unpublished packaging
+    script, and nothing on Linux uses them.
+  - VODKA: the list in its `linux/package.py` (`REQUIRED` plus
+    `shader-replace/`).
+- "Remove build files" sits on the Runtimes page next to Delete, where the
+  install's other actions are, not in Settings.
 
 ## Design
 
