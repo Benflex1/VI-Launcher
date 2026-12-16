@@ -1,7 +1,10 @@
 # VI Launcher v0.9.2
 
 **Release:** 2026-12-17, a regular Linux release on top of
-[v0.9.1](RELEASE-NOTES-v0.9.1.md). Tagged `v0.9.2` on `master`.
+[v0.9.1](RELEASE-NOTES-v0.9.1.md). Tagged `v0.9.2` on `master`
+(`f378776`). The published artifacts are the exact bytes built, attested and
+retained by release workflow run
+[`49927190026`](https://github.com/Benflex1/VI-Launcher/actions/runs/49927190026).
 
 v0.9.2 keeps the game offline, makes FSR work in VODKA and says when a
 runtime package cannot be traced to its published source.
@@ -42,6 +45,14 @@ Clippy, formatting and the synthetic smoke test) passes. On CachyOS,
 `umu-run` with GE-Proton started Wine inside the network namespace with no
 network, and the nested bubblewrap check passed. No game session was played
 for this release.
+
+## Release checks
+
+- `sha256sum --check --strict SHA256SUMS` and `gh attestation verify` passed for
+  all three artifacts (tag `v0.9.2`, commit `f378776`, `release.yml`). The
+  source tarball matches the pinned Arch checksum.
+- The AppImage passed `--mock-smoke` from a clean HOME.
+- The published assets, downloaded again, match `SHA256SUMS`.
 
 ## Known limitations
 
