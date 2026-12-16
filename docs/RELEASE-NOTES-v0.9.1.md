@@ -1,7 +1,10 @@
 # VI Launcher v0.9.1
 
 **Release:** 2026-12-16, a regular Linux release on top of
-[v0.9.0](RELEASE-NOTES-v0.9.0.md). Tagged `v0.9.1` on `master`.
+[v0.9.0](RELEASE-NOTES-v0.9.0.md). Tagged `v0.9.1` on `master`
+(`0146ee0`). The published artifacts are the exact bytes built, attested and
+retained by release workflow run
+[`49900918278`](https://github.com/Benflex1/VI-Launcher/actions/runs/49900918278).
 
 v0.9.1 follows the community runtimes as they move: projects that are no
 longer available are dropped, LarpCity comes from its own forge, VIctory
@@ -48,6 +51,14 @@ used by the owner during development on CachyOS with an AMD Radeon RX 7900
 XTX. No separate end-to-end session was run for this release, and a real
 source build has not yet been run: the build path is covered by tests with
 stand-in projects.
+
+## Release checks
+
+- `sha256sum --check --strict SHA256SUMS` and `gh attestation verify` passed for
+  all three artifacts (tag `v0.9.1`, commit `0146ee0`, `release.yml`). The
+  source tarball matches the pinned Arch checksum.
+- The AppImage passed `--mock-smoke` from a clean HOME.
+- The published assets, downloaded again, match `SHA256SUMS`.
 
 ## Known limitations
 

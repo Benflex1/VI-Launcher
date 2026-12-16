@@ -8,6 +8,8 @@ Semantic Versioning once it reaches a public release.
 
 ## [0.9.1] - 2026-12-16
 
+Tagged at `0146ee0`; the published artifacts are the attested bytes of
+release workflow run `49900918278`.
 See the [release notes](docs/RELEASE-NOTES-v0.9.1.md).
 
 ### Added
