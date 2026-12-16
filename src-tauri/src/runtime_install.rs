@@ -633,7 +633,11 @@ fn parse_gtahub(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         }
         (found.0.clone(), vec![found])
     };
-    let size = parts.iter().map(|(_, size)| size).sum::<u64>();
+    // A size the server lists can be anything: add them without wrapping.
+    let size = parts
+        .iter()
+        .try_fold(0u64, |total, (_, size)| total.checked_add(*size))
+        .unwrap_or(u64::MAX);
     if !safe_name(&asset)
         || parts
             .iter()
@@ -2326,6 +2330,14 @@ mod tests {
                 .unwrap_err()
                 .contains("more than one")
         );
+        let huge = serde_json::to_vec(&json!([{ "tag_name": "v2.4.0", "assets": [
+            { "name": parts[0], "size": u64::MAX / 2 + 2 },
+            { "name": parts[1], "size": u64::MAX / 2 + 2 },
+            { "name": "SHA256SUMS.txt", "size": 1 },
+        ] }]))
+        .unwrap();
+        let error = parse_gtahub(bogdy, &huge).unwrap_err();
+        assert!(error.contains("unexpected file name or size"), "{error}");
         let unsafe_name = ["victory-bogdy-../x-windows-x64-x86-64-v3.zip.001"];
         assert!(parse_gtahub(bogdy, &gtahub_list(&unsafe_name, true)).is_err());
 
