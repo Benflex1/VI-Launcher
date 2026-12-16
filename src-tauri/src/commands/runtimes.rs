@@ -156,14 +156,26 @@ pub(crate) struct InstallOutcome {
     unchanged: bool,
 }
 
-/// Installs or updates a catalogue runtime to its newest release. The
-/// download happens without holding the launcher state; only putting the
-/// package in place and importing it does.
+/// Installs or updates a catalogue runtime to its newest release. An
+/// install built from source is built again, so Update keeps its mode.
 #[tauri::command]
 pub(crate) async fn install_runtime(app: State<'_, App>, id: String) -> Result<InstallOutcome> {
-    let entry = runtime_install::entry(&id)?;
+    install_or_build(&app, &id, false).await
+}
+
+/// Builds a catalogue runtime's newest release from its source and installs
+/// it. Nothing is taken from the release package.
+#[tauri::command]
+pub(crate) async fn build_runtime(app: State<'_, App>, id: String) -> Result<InstallOutcome> {
+    install_or_build(&app, &id, true).await
+}
+
+/// The download or build runs without holding the launcher state; only
+/// putting the package in place and importing it does.
+async fn install_or_build(app: &State<'_, App>, id: &str, build: bool) -> Result<InstallOutcome> {
+    let entry = runtime_install::entry(id)?;
     let (data, tools) = {
-        let state = engine(&app)?;
+        let state = engine(app)?;
         if state.mock {
             return Err("Runtime installs are disabled in synthetic mode.".into());
         }
@@ -173,10 +185,21 @@ pub(crate) async fn install_runtime(app: State<'_, App>, id: String) -> Result<I
         (state.data.clone(), state.tools.clone())
     };
     let _slot = runtime_install::Slot::claim(entry.id)?;
+    let cancel = runtime_install::install_token();
     let (release, staged) = tauri::async_runtime::spawn_blocking(move || {
         let release = runtime_install::fetch_release(&tools, entry)?;
         let root = runtime_install::root(&data, entry.id);
         let installed = runtime_install::installed(&data, entry.id);
+        if build || installed.as_ref().is_some_and(|had| had.built.is_some()) {
+            return runtime_build::build_and_stage(
+                &tools,
+                &data,
+                entry,
+                release,
+                installed.as_ref(),
+                &cancel,
+            );
+        }
         if runtime_install::current(installed.as_ref(), &release)
             && root.join(runtime_install::DESCRIPTOR).is_file()
         {
@@ -188,12 +211,22 @@ pub(crate) async fn install_runtime(app: State<'_, App>, id: String) -> Result<I
     .await
     .map_err(err)??;
     let unchanged = staged.is_none();
-    engine(&app)?.install_runtime(entry, &release, staged)?;
+    engine(app)?.install_runtime(entry, &release, staged)?;
     Ok(InstallOutcome {
         id: entry.id.into(),
         tag: release.tag,
         unchanged,
     })
+}
+
+/// Deletes a runtime's checkout, build output and pin cache, and returns
+/// the bytes freed. Refused while that runtime is being installed or built.
+#[tauri::command]
+pub(crate) fn remove_build_files(app: State<'_, App>, id: String) -> Result<u64> {
+    let entry = runtime_install::entry(&id)?;
+    let data = engine(&app)?.data.clone();
+    let _slot = runtime_install::Slot::claim(entry.id)?;
+    runtime_build::remove_build_files(&data, entry.id)
 }
 
 /// Deletes an installed catalogue runtime and everything in its folder,

@@ -389,8 +389,6 @@ pub fn cancel_install() {
 }
 
 /// The cancel token of the install in progress (a fresh one when none is).
-// Read by the build command that arrives in the next commit.
-#[allow(dead_code)]
 pub fn install_token() -> CancelToken {
     CANCEL
         .lock()

@@ -644,6 +644,8 @@ fn main() -> Result<()> {
             commands::runtimes::install_runtime,
             commands::runtimes::delete_runtime,
             commands::runtimes::cancel_runtime_install,
+            commands::runtimes::build_runtime,
+            commands::runtimes::remove_build_files,
             commands::runtimes::select_installation,
             commands::runtimes::forget_installation,
             commands::runtimes::forget_missing_installation,

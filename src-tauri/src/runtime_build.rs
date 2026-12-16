@@ -3,9 +3,6 @@
 //! project's own `linux/build.sh`; the few third-party files a package needs
 //! come from their publishers, checked against digests written here.
 
-// The build steps that read every field arrive over the next commits.
-#![allow(dead_code)]
-
 use crate::cancel::{CANCELLED, CancelToken};
 use crate::runtime_install::{self, Entry, Source};
 use crate::tools::Tools;
@@ -586,6 +583,119 @@ pub fn assemble(
     Ok(staged)
 }
 
+/// Builds `release` of `entry` from its source and stages the package.
+/// Returns the release with the source it was built from, and no package
+/// when that commit is the one already installed.
+pub fn build_and_stage(
+    tools: &Tools,
+    data: &Path,
+    entry: &Entry,
+    release: runtime_install::Release,
+    installed: Option<&runtime_install::Installed>,
+    cancel: &CancelToken,
+) -> Result<(runtime_install::Release, Option<runtime_install::Staged>), String> {
+    runtime_install::report(entry.id, "Getting the source", 0, 0);
+    let recipe = entry
+        .build
+        .ok_or_else(|| format!("{} cannot be built from source", entry.name))?;
+    let notes = if recipe.branch {
+        release_notes(tools, entry, &release.tag)?
+    } else {
+        String::new()
+    };
+    build_and_stage_from(
+        tools,
+        &git_url(entry),
+        &notes,
+        data,
+        entry,
+        release,
+        installed,
+        cancel,
+        |pin, path| download_pin(tools, pin, path),
+    )
+}
+
+/// [`build_and_stage`] from the repository at `url`, with the release
+/// notes already read and pins fetched with `fetch`.
+#[allow(clippy::too_many_arguments)]
+fn build_and_stage_from(
+    tools: &Tools,
+    url: &str,
+    notes: &str,
+    data: &Path,
+    entry: &Entry,
+    mut release: runtime_install::Release,
+    installed: Option<&runtime_install::Installed>,
+    cancel: &CancelToken,
+    fetch: impl Fn(&Pin, &Path) -> Result<(), String>,
+) -> Result<(runtime_install::Release, Option<runtime_install::Staged>), String> {
+    let recipe = entry
+        .build
+        .ok_or_else(|| format!("{} cannot be built from source", entry.name))?;
+    let (git_ref, expect) = source_ref(entry, &release.tag, notes)?;
+    let root = runtime_install::root(data, entry.id);
+    crate::storage::private_dir(&root).map_err(|error| error.to_string())?;
+    let build_dir = root.join("build");
+    let src = build_dir.join("src");
+    let commit = checkout(tools, url, &src, &git_ref, expect.as_deref(), cancel)?;
+    release.built = Some(runtime_install::Built {
+        git_ref: git_ref
+            .trim_start_matches("refs/tags/")
+            .trim_start_matches("refs/heads/")
+            .to_owned(),
+        commit,
+    });
+    if runtime_install::current(installed, &release)
+        && root.join(runtime_install::DESCRIPTOR).is_file()
+    {
+        return Ok((release, None));
+    }
+    runtime_install::report(entry.id, "Checking build tools", 0, 0);
+    check_tools(tools, &src)?;
+    runtime_install::report(entry.id, "Building", 0, 0);
+    build(tools, entry, &src, &build_dir.join("build.log"), cancel)?;
+    if !recipe.pins.is_empty() {
+        runtime_install::report(entry.id, "Fetching DLSS and FSR", 0, 0);
+    }
+    let pins = build_dir.join("pins");
+    fetch_pins(recipe, &pins, cancel, fetch)?;
+    cancel.check()?;
+    let staged = assemble(data, entry, recipe, &src, &pins)?;
+    Ok((release, Some(staged)))
+}
+
+/// Deletes an install's checkout, build output and pin cache, and returns
+/// the bytes freed. The installed runtime keeps working; the next update
+/// builds from scratch.
+pub fn remove_build_files(data: &Path, id: &str) -> Result<u64, String> {
+    let dir = runtime_install::root(data, id).join("build");
+    let mut bytes = 0u64;
+    let mut pending = vec![dir.clone()];
+    while let Some(next) = pending.pop() {
+        let Ok(items) = fs::read_dir(&next) else {
+            continue;
+        };
+        for item in items.flatten() {
+            let Ok(meta) = fs::symlink_metadata(item.path()) else {
+                continue;
+            };
+            if meta.is_dir() {
+                pending.push(item.path());
+            } else {
+                bytes = bytes.saturating_add(meta.len());
+            }
+        }
+    }
+    match fs::symlink_metadata(&dir) {
+        Err(_) => Ok(0),
+        Ok(meta) if !meta.is_dir() => Err(format!("{} is not a folder", dir.display())),
+        Ok(_) => crate::staging::remove_tree(&dir)
+            .map(|()| bytes)
+            .map_err(|error| format!("Could not delete {}: {error}", dir.display())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -948,5 +1058,81 @@ mod tests {
             }
         }
         found
+    }
+
+    /// A VODKA repository whose build.sh produces the program and a shader.
+    fn vodka_upstream(root: &Path) -> std::path::PathBuf {
+        let script = "#!/bin/bash\nset -e\nif [[ ${1:-} == --check-deps ]]; then exit 0; fi\necho \"   Compiling vodka v0.7.6\"\nmkdir -p target/x86_64-pc-windows-msvc/release target/shader-replace\necho MZ > target/x86_64-pc-windows-msvc/release/vodka.exe\necho dxil > target/shader-replace/a.compute.dxil\necho built >> ../builds\n";
+        let repo = upstream(root, script);
+        for (path, text) in VODKA.copies.iter().map(|(from, _)| (*from, "x")) {
+            if path != "linux/build.sh" {
+                fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
+                fs::write(repo.join(path), text).unwrap();
+            }
+        }
+        git(&repo, &["add", "-A"]);
+        git(&repo, &["commit", "-qm", "files"]);
+        git(&repo, &["tag", "-f", "v2"]);
+        repo
+    }
+
+    #[test]
+    fn a_release_is_built_staged_and_not_rebuilt_for_the_same_commit() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let vodka = runtime_install::entry("vodka").unwrap();
+        let repo = vodka_upstream(root.path());
+        let mut release = built_release();
+        release.tag = "v2".into();
+        release.built = None;
+        let token = CancelToken::new();
+        let tools = Tools::default();
+        let (built, staged) = build_and_stage_from(
+            &tools,
+            repo.to_str().unwrap(),
+            "",
+            &data,
+            vodka,
+            release.clone(),
+            None,
+            &token,
+            |_, _| unreachable!("VODKA pins nothing"),
+        )
+        .unwrap();
+        let built_as = built.built.clone().unwrap();
+        assert_eq!(built_as.git_ref, "v2");
+        assert_eq!(built_as.commit.len(), 40);
+        let staged = staged.expect("a first build stages a package");
+        let installed = runtime_install::place(&data, vodka, &built, staged).unwrap();
+        assert_eq!(fs::read(installed.join("app/vodka.exe")).unwrap(), b"MZ\n");
+        assert!(
+            installed
+                .join("app/shader-replace/a.compute.dxil")
+                .is_file()
+        );
+        assert!(installed.join("build/build.log").is_file());
+
+        // The same commit again builds nothing.
+        let record = runtime_install::installed(&data, "vodka");
+        let (_, again) = build_and_stage_from(
+            &tools,
+            repo.to_str().unwrap(),
+            "",
+            &data,
+            vodka,
+            release,
+            record.as_ref(),
+            &token,
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert!(again.is_none());
+        let builds = fs::read_to_string(installed.join("build/builds")).unwrap();
+        assert_eq!(builds.lines().count(), 1, "built once");
+
+        assert!(remove_build_files(&data, "vodka").unwrap() > 0);
+        assert!(!installed.join("build").exists());
+        assert!(installed.join("app/vodka.exe").is_file());
+        assert_eq!(remove_build_files(&data, "vodka").unwrap(), 0);
     }
 }
