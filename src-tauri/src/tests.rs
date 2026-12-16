@@ -2762,6 +2762,7 @@ fn release_of(asset: &str, tag: &str, bytes: &[u8]) -> runtime_install::Release 
         sha256: format!("{:x}", Sha256::digest(bytes)),
         updated: String::new(),
         parts: vec![],
+        built: None,
     }
 }
 
@@ -3030,4 +3031,62 @@ fn deleting_an_installed_runtime_clears_everything_but_its_backups() {
     fs::write(&descriptor, theirs).unwrap();
     state.delete_runtime(vodka).unwrap();
     assert_eq!(fs::read(&descriptor).unwrap(), theirs);
+}
+
+/// A runtime built from source installs like a download: trusted at once,
+/// receiving saves, and named as built in its provenance.
+#[test]
+fn a_built_runtime_installs_like_a_download_and_names_its_source() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    fs::create_dir_all(home.join("Games")).unwrap();
+    let data = home.join("data");
+    let mut state = test_engine(home, data.clone(), false).unwrap();
+    let vodka = runtime_install::entry("vodka").unwrap();
+    let src = home.join("checkout");
+    for (from, _) in std::iter::once(&runtime_build::VODKA.exe).chain(runtime_build::VODKA.copies) {
+        fs::create_dir_all(src.join(from).parent().unwrap()).unwrap();
+        fs::write(src.join(from), b"MZ").unwrap();
+    }
+    fs::create_dir_all(src.join("target/shader-replace")).unwrap();
+    fs::write(src.join("target/shader-replace/a.compute.dxil"), b"dxil").unwrap();
+    let staged = runtime_build::assemble(
+        &data,
+        vodka,
+        &runtime_build::VODKA,
+        &src,
+        &home.join("pins"),
+    )
+    .unwrap();
+    let mut release = release_of("source", "v0.7.6", b"");
+    release.built = Some(runtime_install::Built {
+        git_ref: "v0.7.6".into(),
+        commit: "0123456789abcdef0123456789abcdef01234567".into(),
+    });
+    let id = state
+        .install_runtime(vodka, &release, Some(staged))
+        .unwrap();
+    let runtime = state.adapter(&id).unwrap().clone();
+    assert_eq!(
+        runtime.provenance,
+        "Built by VI Launcher from https://github.com/skuza-oss/vodka at v0.7.6 (v0.7.6 @ 0123456789ab)"
+    );
+    assert!(runtime.receives_saves());
+    let active = state
+        .registry
+        .active()
+        .into_iter()
+        .find(|item| item.id == "vodka")
+        .unwrap();
+    assert!(
+        state.registry.accepted(&active).is_some(),
+        "trusted at once"
+    );
+    // Updating to the same commit stages nothing and keeps the install.
+    state.install_runtime(vodka, &release, None).unwrap();
+    assert!(
+        runtime_install::root(&data, "vodka")
+            .join("app/vodka.exe")
+            .is_file()
+    );
 }

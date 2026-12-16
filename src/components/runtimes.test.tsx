@@ -65,11 +65,11 @@ describe('Runtime import and selection', () => {
 
 describe('Runtime installs', () => {
   const vodka: CatalogRuntime = {
-    id: 'vodka', name: 'VODKA', url: 'https://github.com/skuza-oss/vodka', summary: 'Portable runtime.', note: null, installed: null,
+    id: 'vodka', name: 'VODKA', url: 'https://github.com/skuza-oss/vodka', summary: 'Portable runtime.', note: null, installed: null, buildable: true,
   }
   const larpcity: CatalogRuntime = {
     id: 'larpcity', name: 'LarpCity', url: 'https://git.larpcity.xyz/larpcity/larp', summary: 'Linux package.', note: null,
-    installed: { tag: 'v1.3.1', asset: 'larp-v1.3.1-linux-linux-FULL.zip', sha256: 'a'.repeat(64), installedAt: 1 }, present: true,
+    installed: { tag: 'v1.3.1', asset: 'larp-v1.3.1-linux-linux-FULL.zip', sha256: 'a'.repeat(64), installedAt: 1 }, present: true, buildable: true,
   }
 
   it('asks the user to make sure a runtime is safe before installing it', async () => {
@@ -97,6 +97,61 @@ describe('Runtime installs', () => {
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(install).toHaveBeenCalledWith('vodka')
     expect(await screen.findByText(/already installed/)).toBeInTheDocument()
+  })
+
+  it('builds from source after the build warning and the trust warning', async () => {
+    const onInstalled = vi.fn().mockResolvedValue(undefined)
+    const build = vi.spyOn(api, 'buildRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: false })
+    const install = vi.spyOn(api, 'installRuntime')
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ onInstalled, catalog: [vodka] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
+    const warning = screen.getByRole('alertdialog', { name: 'Build VODKA from source?' })
+    expect(warning).toHaveTextContent(/runs the project's own build script/)
+    expect(warning).toHaveTextContent(/cargo-xwin accepts Microsoft's SDK license/)
+    expect(warning).not.toHaveTextContent(/DLSS/)
+    await userEvent.click(within(warning).getByRole('button', { name: 'Build VODKA' }))
+    const trust = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
+    expect(build).not.toHaveBeenCalled()
+    await userEvent.click(within(trust).getByRole('button', { name: 'I trust it, build' }))
+    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka'))
+    expect(install).not.toHaveBeenCalled()
+    expect(onInstalled).toHaveBeenCalledWith({ id: 'vodka', tag: 'v0.7.6', unchanged: false }, true)
+    expect(await screen.findByText(/VODKA v0.7.6 is built and installed and selected/)).toBeInTheDocument()
+  })
+
+  it('names the pinned DLSS and FSR before building LarpCity', async () => {
+    render(runtimesPage({ catalog: [larpcity] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Build LarpCity from source' }))
+    expect(screen.getByRole('alertdialog', { name: 'Build LarpCity from source?' })).toHaveTextContent(/DLSS and AMD FSR are downloaded from NVIDIA and AMD/)
+  })
+
+  it('updates a built install by building and offers to remove its build files', async () => {
+    const built = { ...vodka, installed: { tag: 'v0.7.6', asset: 'source', sha256: '', installedAt: 1, built: { gitRef: 'v0.7.6', commit: 'a'.repeat(40) } } }
+    const build = vi.spyOn(api, 'buildRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })
+    const install = vi.spyOn(api, 'installRuntime')
+    const removeFiles = vi.spyOn(api, 'removeBuildFiles').mockResolvedValue(3 * 1024 * 1024 * 1024)
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ catalog: [built] }))
+    expect(await screen.findByText('v0.7.6 · built')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
+    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka'))
+    expect(install).not.toHaveBeenCalled()
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove build files of VODKA' }))
+    await waitFor(() => expect(removeFiles).toHaveBeenCalledWith('vodka'))
+    expect(await screen.findByText(/Removed 3.* of build files from VODKA/)).toBeInTheDocument()
+  })
+
+  it('cancels a running build', async () => {
+    vi.spyOn(api, 'buildRuntime').mockReturnValue(new Promise(() => undefined))
+    vi.spyOn(api, 'installProgress').mockResolvedValue({ id: 'vodka', phase: 'Building · Compiling larp-gpu', received: 3, total: 0 })
+    const cancel = vi.spyOn(api, 'cancelRuntimeInstall').mockResolvedValue(undefined)
+    const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
+    render(runtimesPage({ catalog: [installed] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
+    await userEvent.click(within(screen.getByRole('alertdialog', { name: 'Build VODKA from source?' })).getByRole('button', { name: 'Build VODKA' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the build' }))
+    expect(cancel).toHaveBeenCalled()
   })
 
   it('deletes an install and everything in its folder after asking', async () => {
@@ -153,6 +208,18 @@ describe('Runtime cards', () => {
     const web = vi.spyOn(api, 'openWebLink').mockResolvedValue(undefined)
     await userEvent.click(within(card).getByRole('link', { name: /Project page/ }))
     expect(web).toHaveBeenCalledWith('https://github.com/larpcity/larp')
+  })
+
+  it('says a runtime was built from source', () => {
+    const built = {
+      ...runtime, id: 'vodka', name: 'VODKA', trust: 'user' as const, accepted: true, version: 'v0.7.6',
+      provenance: 'Built by VI Launcher from https://github.com/skuza-oss/vodka at v0.7.6 (v0.7.6 @ 0123456789ab)',
+      upstream: 'https://github.com/skuza-oss/vodka',
+    }
+    render(runtimesPage({ setup: makeSetup({ runtimes: [built] }) }))
+    const card = screen.getByRole('article', { name: 'VODKA' })
+    expect(within(card).getByText('Built from source of github.com/skuza-oss/vodka')).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: /Release notes/ })).toHaveAttribute('href', 'https://github.com/skuza-oss/vodka/releases/tag/v0.7.6')
   })
 
   it('shows why a runtime cannot launch', () => {

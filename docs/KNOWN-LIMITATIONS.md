@@ -32,6 +32,20 @@ items are recorded in the [changelog](../CHANGELOG.md).
     is updated. The install then stops with a message and changes nothing;
   - the Graphics page offers the game settings of LarpCity, VODKA and
     VIctory Bogdy.
+- **Build from source (VODKA and LarpCity).** Accepted limitations:
+  - the launcher does not install the toolchain. The build needs Rust
+    (rustup), clang, lld, llvm, cargo-xwin and directx-shader-compiler, and
+    stops with the project's own `--check-deps` output when one is missing.
+    cargo-xwin accepts Microsoft's SDK license and downloads it;
+  - the build runs the project's own scripts as you, without a sandbox, so it
+    needs the same trust as a download;
+  - LarpCity is built from the Linux branch and commit its release notes name
+    (`release/linux-<tag>`), not from the tag, because the tag has no Linux
+    files. If the branch has moved past that commit, the build stops;
+  - NVIDIA DLSS and AMD FSR are pinned to one version each. When LarpCity
+    moves to another version, building it needs a launcher update;
+  - a build takes a while and the checkout under `build/` uses several GB
+    until you choose **Remove build files**.
 - **Mods: one verified runtime, plus runtimes that load mods themselves.**
   The Mods page keeps a mod library, profiles, conflicts, load order and code
   consent per installation. Reviewed modded Play is available only on CNF

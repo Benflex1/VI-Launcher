@@ -456,7 +456,7 @@ impl Engine {
                     .and_then(|value| {
                         value["provenance"]
                             .as_str()
-                            .map(|text| text.starts_with(runtime_install::PROVENANCE))
+                            .map(runtime_install::ours)
                     })
                     .unwrap_or(false);
                 if !ours {
@@ -510,11 +510,7 @@ impl Engine {
             .join(format!("{}.json", entry.id));
         let ours = storage::json::<serde_json::Value>(&descriptor)
             .ok()
-            .and_then(|value| {
-                value["provenance"]
-                    .as_str()
-                    .map(|text| text.starts_with(runtime_install::PROVENANCE))
-            })
+            .and_then(|value| value["provenance"].as_str().map(runtime_install::ours))
             .unwrap_or(false);
         runtime_install::remove(&self.data, entry.id)?;
         if ours {

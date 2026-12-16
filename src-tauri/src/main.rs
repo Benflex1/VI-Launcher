@@ -26,6 +26,7 @@ mod preflight;
 mod recommend;
 mod registry;
 mod research;
+mod runtime_build;
 mod runtime_install;
 mod runtime_profile;
 mod session;
@@ -642,6 +643,9 @@ fn main() -> Result<()> {
             commands::runtimes::runtime_install_progress,
             commands::runtimes::install_runtime,
             commands::runtimes::delete_runtime,
+            commands::runtimes::cancel_runtime_install,
+            commands::runtimes::build_runtime,
+            commands::runtimes::remove_build_files,
             commands::runtimes::select_installation,
             commands::runtimes::forget_installation,
             commands::runtimes::forget_missing_installation,

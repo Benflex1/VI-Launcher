@@ -1,4 +1,4 @@
-import { Download, ExternalLink, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
+import { Download, ExternalLink, Hammer, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type CatalogRuntime, type InstallOutcome, type InstallProgress } from '@/lib/api'
 import { Button } from './ui/button'
@@ -7,7 +7,9 @@ import { BusyButton, formatBytes, Notice, WebLink } from './shared'
 /**
  * One-click installs of community runtimes. Each install takes the project's
  * newest release; the user confirms that they trust the project first.
- * Delete removes an install and everything in its folder.
+ * VODKA and LarpCity can also be built from source on this computer, so
+ * nothing comes from the release package. Delete removes an install and
+ * everything in its folder.
  */
 export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   disabled: boolean
@@ -15,7 +17,9 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   onDeleted?: () => Promise<void> | void
 }) {
   const [catalog, setCatalog] = useState<CatalogRuntime[] | null>(null)
-  const [confirming, setConfirming] = useState<CatalogRuntime | null>(null)
+  const [confirming, setConfirming] = useState<{ runtime: CatalogRuntime; build: boolean } | null>(null)
+  const [building, setBuilding] = useState<CatalogRuntime | null>(null)
+  const [buildRunning, setBuildRunning] = useState(false)
   const [deleting, setDeleting] = useState<CatalogRuntime | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
   const [progress, setProgress] = useState<InstallProgress | null>(null)
@@ -31,26 +35,48 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     return () => window.clearInterval(timer)
   }, [installing])
 
-  const install = async (runtime: CatalogRuntime) => {
+  // An install that was built is built again on Update.
+  const install = async (runtime: CatalogRuntime, build = Boolean(runtime.installed?.built)) => {
     setConfirming(null)
+    setBuilding(null)
     setMessage(null)
     setProgress(null)
     setInstalling(runtime.id)
+    setBuildRunning(build)
     try {
-      const outcome = await api.installRuntime(runtime.id)
+      const outcome = await (build ? api.buildRuntime(runtime.id) : api.installRuntime(runtime.id))
       await onInstalled(outcome, !runtime.installed)
       setMessage({
         error: false,
         text: outcome.unchanged
           ? `${runtime.name} ${outcome.tag} is the newest release and already installed.`
-          : `${runtime.name} ${outcome.tag} is installed${runtime.installed ? '' : ' and selected'}. Press Play to start it.`,
+          : `${runtime.name} ${outcome.tag} is ${build ? 'built and installed' : 'installed'}${runtime.installed ? '' : ' and selected'}. Press Play to start it.`,
       })
     } catch (error) {
       setMessage({ text: String(error), error: true })
     } finally {
       setInstalling(null)
+      setBuildRunning(false)
       setProgress(null)
       void load()
+    }
+  }
+
+  // A first build runs the project's code, so it asks for trust like a
+  // first install does.
+  const startBuild = (runtime: CatalogRuntime) => {
+    setBuilding(null)
+    if (runtime.installed) void install(runtime, true)
+    else setConfirming({ runtime, build: true })
+  }
+
+  const removeBuildFiles = async (runtime: CatalogRuntime) => {
+    setMessage(null)
+    try {
+      const freed = await api.removeBuildFiles(runtime.id)
+      setMessage({ error: false, text: `Removed ${formatBytes(freed)} of build files from ${runtime.name}. The next update builds from scratch.` })
+    } catch (error) {
+      setMessage({ text: String(error), error: true })
     }
   }
 
@@ -71,40 +97,68 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   }
 
   const busy = Boolean(installing) || disabled
+  const asking = confirming !== null || deleting !== null || building !== null
   return <section className="panel padded" aria-label="Install a runtime">
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
       One click downloads the newest release of a community runtime, checks it against the SHA-256 that GitHub
-      records for the file (or, on the project's own forge, that the project publishes with it), and sets it up. VI Launcher does
-      not review these projects.
+      records for the file (or, on the project's own forge, that the project publishes with it), and sets it up. VODKA and
+      LarpCity can instead be built from their source on this computer. VI Launcher does not review these projects.
     </p>
     {message && <Notice error={message.error}>{message.text}</Notice>}
     {!catalog && !message && <p className="panel-note">Reading the runtime list…</p>}
     <div className="setting-list runtime-catalog">
       {catalog?.map(runtime => <div className="setting-row" key={runtime.id}>
         <div>
-          <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}</span>}</strong>
+          <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}{runtime.installed.built ? ' · built' : ''}</span>}</strong>
           <p>{runtime.summary}{runtime.note ? ` ${runtime.note}` : ''}</p>
           <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
             {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
           </WebLink>
-          {installing === runtime.id && <InstallState progress={progress} />}
+          {installing === runtime.id && <InstallState progress={progress}
+            onCancel={buildRunning ? () => void api.cancelRuntimeInstall().catch(error => setMessage({ text: String(error), error: true })) : undefined} />}
         </div>
         <span className="actions">
           <BusyButton size="sm" variant={runtime.installed ? 'outline' : 'default'} busy={installing === runtime.id}
-            disabled={busy || confirming !== null || deleting !== null} aria-label={`${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
-            onClick={() => runtime.installed ? void install(runtime) : setConfirming(runtime)}>
+            disabled={busy || asking} aria-label={`${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
+            onClick={() => runtime.installed ? void install(runtime) : setConfirming({ runtime, build: false })}>
             {runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
           </BusyButton>
+          {runtime.buildable && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
+            disabled={busy || asking} onClick={() => setBuilding(runtime)}>
+            <Hammer /> Build from source
+          </Button>}
+          {runtime.installed?.built && <Button size="sm" variant="ghost" aria-label={`Remove build files of ${runtime.name}`}
+            disabled={busy || asking} onClick={() => void removeBuildFiles(runtime)}>
+            Remove build files
+          </Button>}
           {(runtime.installed || runtime.present) && <Button size="sm" variant="ghost" aria-label={`Delete ${runtime.name}`}
-            disabled={busy || confirming !== null || deleting !== null} onClick={() => setDeleting(runtime)}>
+            disabled={busy || asking} onClick={() => setDeleting(runtime)}>
             <Trash2 /> Delete
           </Button>}
         </span>
       </div>)}
     </div>
-    {confirming && <TrustWarning name={confirming.name} url={confirming.url} confirm="I trust it, install"
-      onConfirm={() => void install(confirming)} onCancel={() => setConfirming(null)} />}
+    {building && <div className="install-warning" role="alertdialog" aria-label={`Build ${building.name} from source?`}>
+      <Hammer size={20} aria-hidden />
+      <div>
+        <strong>Build {building.name} from source</strong>
+        <p>
+          VI Launcher downloads {building.name}'s source for its newest release and runs the project's own build script on
+          this computer. Nothing is taken from the release package. The build needs Rust (rustup), clang, lld, llvm,
+          cargo-xwin and directx-shader-compiler; cargo-xwin accepts Microsoft's SDK license and downloads it. It takes a
+          while and uses several GB.
+          {building.id === 'larpcity' && ' NVIDIA DLSS and AMD FSR are downloaded from NVIDIA and AMD and checked against pinned SHA-256 digests.'}
+        </p>
+        <div className="actions">
+          <Button size="sm" onClick={() => startBuild(building)}>Build {building.name}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setBuilding(null)}>Cancel</Button>
+        </div>
+      </div>
+    </div>}
+    {confirming && <TrustWarning name={confirming.runtime.name} url={confirming.runtime.url}
+      confirm={confirming.build ? 'I trust it, build' : 'I trust it, install'}
+      onConfirm={() => void install(confirming.runtime, confirming.build)} onCancel={() => setConfirming(null)} />}
     {deleting && <div className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
       <Trash2 size={20} aria-hidden />
       <div>
@@ -146,10 +200,11 @@ export function TrustWarning({ name, url, confirm, onConfirm, onCancel }: {
   </div>
 }
 
-function InstallState({ progress }: { progress: InstallProgress | null }) {
+function InstallState({ progress, onCancel }: { progress: InstallProgress | null; onCancel?: () => void }) {
   const downloading = progress?.phase === 'Downloading' && progress.total > 0
   return <div className="install-progress">
-    <span>{progress?.phase ?? 'Starting'}{downloading ? ` · ${formatBytes(progress.received)} of ${formatBytes(progress.total)}` : '…'}</span>
+    <span>{progress?.phase ?? 'Starting'}{downloading ? ` · ${formatBytes(progress.received)} of ${formatBytes(progress.total)}` : '…'}
+      {onCancel && <Button size="sm" variant="ghost" aria-label="Cancel the build" onClick={onCancel}>Cancel</Button>}</span>
     <progress className="task-progress" aria-label="Install progress"
       max={downloading ? progress.total : undefined} value={downloading ? progress.received : undefined} />
   </div>

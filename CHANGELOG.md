@@ -8,6 +8,15 @@ Semantic Versioning once it reaches a public release.
 
 ### Added
 
+- **Build from source** for VODKA and LarpCity on the Runtimes page. The
+  launcher checks out the source of the newest release (LarpCity: the Linux
+  branch and commit its release notes name), runs the project's own build
+  script on this computer and installs the result, so nothing comes from the
+  release package. LarpCity's NVIDIA DLSS and AMD FSR libraries are
+  downloaded from NVIDIA and AMD and checked against pinned SHA-256 digests.
+  A build can be cancelled, Update builds again (reusing the checkout, and
+  skipping the build when the commit is unchanged), and **Remove build
+  files** frees the checkout and build output.
 - One-click install of VIctory Bogdy, a VIctory-based runtime for AMD
   Radeon cards, from GTAHub. Its split package is joined and checked against
   the SHA-256 the project publishes with each release. The Graphics page
