@@ -322,9 +322,11 @@ export type CatalogRuntime = {
   url: string
   summary: string
   note: string | null
-  installed: { tag: string; asset: string; sha256: string; installedAt: number } | null
+  installed: { tag: string; asset: string; sha256: string; installedAt: number; built?: { gitRef: string; commit: string } | null } | null
   /** Something of an install is left to delete. */
   present?: boolean
+  /** It can be built from source instead of downloaded. */
+  buildable: boolean
 }
 export type InstallProgress = { id: string; phase: string; received: number; total: number }
 export type InstallOutcome = { id: string; tag: string; unchanged: boolean }
@@ -375,6 +377,9 @@ export const api = {
   /** Installs or updates a catalogue runtime to its project's newest release. */
   installRuntime: (id: string) => invoke<InstallOutcome>('install_runtime', { id }),
   deleteRuntime: (id: string, name: string) => invoke<void>('delete_runtime', { id, confirmation: name }),
+  buildRuntime: (id: string) => invoke<InstallOutcome>('build_runtime', { id }),
+  cancelRuntimeInstall: () => invoke<void>('cancel_runtime_install'),
+  removeBuildFiles: (id: string) => invoke<number>('remove_build_files', { id }),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
   /** `session` defaults to vanilla. A modded session is refused unless the
    * runtime has a verified mod contract and a deployed, consented profile. */
