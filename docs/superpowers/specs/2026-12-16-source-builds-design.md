@@ -1,6 +1,6 @@
 # Build community runtimes from source
 
-Status: approved by the owner 2026-12-16; revised the same day after reading the v1.3.1 and v0.7.6 sources (see "Findings")
+Status: implemented on `feat/source-builds`; approved by the owner 2026-12-16; revised the same day after reading the v1.3.1 and v0.7.6 sources (see "Findings")
 
 ## Intent
 

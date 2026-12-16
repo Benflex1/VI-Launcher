@@ -177,6 +177,24 @@ folder field.
 - "GitHub refused the request because of its rate limit": GitHub allows 60
   unauthenticated API requests an hour. Try again later.
 
+## A build fails
+
+- **The build tools are not ready** lists what the project's
+  `linux/build.sh --check-deps` reported missing. On Arch Linux:
+  `sudo pacman -S rustup clang lld llvm cargo-xwin directx-shader-compiler`,
+  then `rustup default stable`.
+- **The build failed** shows the last lines of
+  `~/.local/share/vi-launcher/runtimes/<id>/build/build.log`; the git steps
+  are in `build/git.log`. Nothing was installed and the earlier install, if
+  any, still plays.
+- **The branch is now at …** means LarpCity's Linux branch moved past the
+  commit its release notes name. Wait for the next release or install the
+  download.
+- **Does not match its pinned SHA-256** means a DLSS or FSR file from NVIDIA
+  or AMD changed. Nothing was installed; report it.
+- If a build keeps failing on a stale checkout, choose **Remove build files**
+  (shown on a built install) or Delete, then build again.
+
 ## Stop leaves a process
 
 Use **Stop** once and wait for the graceful timeout before taking other action.

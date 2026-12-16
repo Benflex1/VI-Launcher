@@ -198,7 +198,8 @@ alone.
 | `state/` | Wine prefix, `data/` (saves and settings, backed up by the Saves page) and `cache/`. Kept across updates. |
 | `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script. |
 | `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and the save layout `7952987A/saves` with numbered versions. |
-| `vi-install.json` | The installed tag, file name and SHA-256. |
+| `vi-install.json` | The installed tag, file name and SHA-256. A built install also records `built`: the source ref and commit it was built from. |
+| `build/` | Only for **Build from source**: `src/` (the git checkout and its `target/`), `pins/` (verified DLSS and FSR downloads), `git.log` and `build.log`. Removed by **Remove build files**; the next build starts over. |
 
 The descriptor is imported like any other. Confirming the safety warning
 before the first install, and choosing Update later, records the installed
@@ -216,6 +217,15 @@ wrote, from the release recorded in `vi-install.json`, so new settings and
 fixes reach an install whose project can no longer be downloaded. It does so
 only while the executable and wrapper are still the ones you trusted; a
 changed executable or wrapper is left alone and Play asks about it as usual.
+
+**Build from source** (VODKA and LarpCity) fetches the release's source with
+git: VODKA's tag, or for LarpCity the `release/linux-<tag>` branch at the
+commit its release notes name. It runs the project's `linux/build.sh
+--check-deps` and `linux/build.sh`, copies the outputs a release package
+contains into `app/` (for LarpCity with DLSS and FSR from NVIDIA and AMD,
+checked against pinned SHA-256 digests) and installs that like a download.
+Its `provenance` reads `Built by VI Launcher from <repository> at <tag>
+(<ref> @ <commit>)`, and Update on a built install builds again.
 
 Because every installed runtime's descriptor declares versioned saves,
 **Add latest saves** on the Saves page can copy your newest saves from
