@@ -173,10 +173,11 @@ and modded state apart. A reviewed runtime never gets mod support this way.
 
 ## Installed runtimes
 
-The Runtimes page installs the newest release of VODKA and LarpCity from
-GitHub and of VIctory Bogdy from GTAHub (`git.gtahub.st`) into
-`~/.local/share/vi-launcher/runtimes/<id>`. A GitHub download must match the
-SHA-256 GitHub records for the file. GTAHub records none, so the launcher
+The Runtimes page installs the newest release of VODKA from GitHub, of
+LarpCity from its own forge (`git.larpcity.xyz`) and of VIctory Bogdy from
+GTAHub (`git.gtahub.st`) into `~/.local/share/vi-launcher/runtimes/<id>`. A
+GitHub download must match the SHA-256 GitHub records for the file. The two
+Gitea forges record none, so the launcher
 reads the `SHA256SUMS.txt` the project publishes in the same release, joins
 the numbered parts (`.zip.001`, `.zip.002`, …) and checks the joined package
 against it. Only runtime releases (tags such as `v2.4.0`) are considered,

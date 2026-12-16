@@ -101,6 +101,9 @@ pub enum Source {
     /// The GTAHub forge (Gitea), which records none: the release must carry
     /// the project's own `SHA256SUMS.txt` naming the package.
     Gtahub,
+    /// LarpCity's own forge (Gitea), checked the same way as GTAHub. Its
+    /// GitHub repository is blocked (HTTP 451) since 2026-12-15.
+    LarpCity,
 }
 
 impl Source {
@@ -108,6 +111,7 @@ impl Source {
         match self {
             Self::GitHub => "https://github.com",
             Self::Gtahub => "https://git.gtahub.st",
+            Self::LarpCity => "https://git.larpcity.xyz",
         }
     }
 
@@ -115,6 +119,7 @@ impl Source {
         match self {
             Self::GitHub => "GitHub",
             Self::Gtahub => "GTAHub",
+            Self::LarpCity => "git.larpcity.xyz",
         }
     }
 }
@@ -183,14 +188,16 @@ pub const CATALOG: [Entry; 6] = [
         name: "LarpCity",
         repo: "larpcity/larp",
         summary: "The upstream larp runtime, Linux package.",
-        note: None,
+        note: Some(
+            "From LarpCity's own forge, git.larpcity.xyz, checked against the SHA-256 the project publishes with each release.",
+        ),
         tag: None,
         asset: Asset::Pattern {
             prefix: "larp-",
             suffix: "-linux-linux-FULL.zip",
         },
         launch: Launch::LarpLinux,
-        source: Source::GitHub,
+        source: Source::LarpCity,
         retired: None,
     },
     Entry {
@@ -436,10 +443,10 @@ fn api_url(entry: &Entry) -> String {
         ),
         // Gitea lists releases newest first; its "latest" may be a release
         // of the project's own launcher, so the runtime's is picked from
-        // the list (`parse_gtahub`).
-        (Source::Gtahub, _) => format!(
+        // the list (`parse_gitea`).
+        (source, _) => format!(
             "{}/api/v1/repos/{}/releases?limit=30",
-            Source::Gtahub.web(),
+            source.web(),
             entry.repo
         ),
     }
@@ -527,18 +534,19 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
     })
 }
 
-/// The project's checksum file a GTAHub release must carry.
+/// The project's checksum file a release on a Gitea forge must carry.
 const SUMS: &str = "SHA256SUMS.txt";
 
-/// Picks the newest runtime release from a GTAHub (Gitea) release list:
+/// Picks the newest runtime release from a Gitea release list:
 /// not a draft or prerelease, a version tag (`v2.4.0`, not the project's
 /// `launcher-v1.7.3`), with exactly one package, complete in numbered parts
 /// for a split archive, and the project's `SHA256SUMS.txt`. The digest is
 /// left empty for [`sum_for`] to fill in from that file.
-fn parse_gtahub(entry: &Entry, body: &[u8]) -> Result<Release, String> {
+fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
     let value: Value = serde_json::from_slice(body).map_err(|_| {
         format!(
-            "GTAHub returned an unreadable release list for {}",
+            "{} returned an unreadable release list for {}",
+            entry.source.name(),
             entry.name
         )
     })?;
@@ -553,7 +561,13 @@ fn parse_gtahub(entry: &Entry, body: &[u8]) -> Result<Release, String> {
                     chars.next() == Some('v') && chars.next().is_some_and(|c| c.is_ascii_digit())
                 })
         })
-        .ok_or_else(|| format!("{} has no runtime release on GTAHub", entry.name))?;
+        .ok_or_else(|| {
+            format!(
+                "{} has no runtime release on {}",
+                entry.name,
+                entry.source.name()
+            )
+        })?;
     let tag = release["tag_name"].as_str().unwrap_or_default();
     if !safe_name(tag) {
         return Err(format!(
@@ -731,9 +745,9 @@ pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
             )?;
             parse_release(entry, &body)
         }
-        Source::Gtahub => {
+        Source::Gtahub | Source::LarpCity => {
             let body = fetch_text(tools, entry, &api_url(entry), "Accept: application/json")?;
-            let mut release = parse_gtahub(entry, &body)?;
+            let mut release = parse_gitea(entry, &body)?;
             let sums = fetch_text(
                 tools,
                 entry,
@@ -897,7 +911,7 @@ fn stage(
             entry.name,
             match entry.source {
                 Source::GitHub => "GitHub records for it",
-                Source::Gtahub => "the project publishes for it",
+                Source::Gtahub | Source::LarpCity => "the project publishes for it",
             }
         ));
     }
@@ -1962,7 +1976,7 @@ mod tests {
         assert_eq!(release.sha256, DIGEST[7..].to_ascii_lowercase());
         assert_eq!(
             download_url(larpcity, &release),
-            "https://github.com/larpcity/larp/releases/download/v1.3.1/larp-v1.3.1-linux-linux-FULL.zip"
+            "https://git.larpcity.xyz/larpcity/larp/releases/download/v1.3.1/larp-v1.3.1-linux-linux-FULL.zip"
         );
     }
 
@@ -2291,7 +2305,7 @@ mod tests {
         let parts: Vec<String> = (1..=4).map(|n| format!("{name}.{n:03}")).collect();
         let mut listed: Vec<&str> = parts.iter().map(String::as_str).collect();
         listed.reverse();
-        let release = parse_gtahub(bogdy, &gtahub_list(&listed, true)).unwrap();
+        let release = parse_gitea(bogdy, &gtahub_list(&listed, true)).unwrap();
         assert_eq!(release.tag, "v2.4.0");
         assert_eq!(release.asset, name);
         assert_eq!(release.size, 40);
@@ -2312,21 +2326,21 @@ mod tests {
         );
         assert!(api_url(bogdy).starts_with("https://git.gtahub.st/api/v1/repos/ByBogdy/"));
 
-        let unverifiable = parse_gtahub(bogdy, &gtahub_list(&listed, false)).unwrap_err();
+        let unverifiable = parse_gitea(bogdy, &gtahub_list(&listed, false)).unwrap_err();
         assert!(
             unverifiable.contains("cannot be verified"),
             "{unverifiable}"
         );
         let gap = [listed[0], listed[1], listed[3]];
         assert!(
-            parse_gtahub(bogdy, &gtahub_list(&gap, true))
+            parse_gitea(bogdy, &gtahub_list(&gap, true))
                 .unwrap_err()
                 .contains("missing a part")
         );
         let other = "victory-bogdy-v2.3.0-windows-x64-x86-64-v3.zip.001";
         let two = [parts[0].as_str(), other];
         assert!(
-            parse_gtahub(bogdy, &gtahub_list(&two, true))
+            parse_gitea(bogdy, &gtahub_list(&two, true))
                 .unwrap_err()
                 .contains("more than one")
         );
@@ -2336,10 +2350,10 @@ mod tests {
             { "name": "SHA256SUMS.txt", "size": 1 },
         ] }]))
         .unwrap();
-        let error = parse_gtahub(bogdy, &huge).unwrap_err();
+        let error = parse_gitea(bogdy, &huge).unwrap_err();
         assert!(error.contains("unexpected file name or size"), "{error}");
         let unsafe_name = ["victory-bogdy-../x-windows-x64-x86-64-v3.zip.001"];
-        assert!(parse_gtahub(bogdy, &gtahub_list(&unsafe_name, true)).is_err());
+        assert!(parse_gitea(bogdy, &gtahub_list(&unsafe_name, true)).is_err());
 
         let sums = "b02963f4b084e674087864ac97f774028cc7dbe97bbffaa8ea0151ea9048b840  victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip\n\
                     66268d7dfc09e19093f3befa908aad7b6cf305d33fcaf890a3e593bb47e63348  victory-amd.exe\n";
@@ -2349,6 +2363,48 @@ mod tests {
         );
         assert_eq!(sum_for(sums, "other.zip"), None);
         assert_eq!(sum_for("abc  victory-amd.exe", "victory-amd.exe"), None);
+    }
+
+    /// LarpCity's forge lists release candidates first and publishes
+    /// upper-case digests beside notes such as `larp.exe (Windows NVIDIA)`.
+    #[test]
+    fn larpcity_comes_from_its_own_forge_and_its_published_digests() {
+        let larpcity = entry("larpcity").unwrap();
+        assert_eq!(larpcity.web(), "https://git.larpcity.xyz/larpcity/larp");
+        assert_eq!(
+            api_url(larpcity),
+            "https://git.larpcity.xyz/api/v1/repos/larpcity/larp/releases?limit=30"
+        );
+        let files = |tag: &str| {
+            json!([
+                { "name": "SHA256SUMS.txt", "size": 1174 },
+                { "name": format!("larp-{tag}-amd-windows-amd-FULL.zip"), "size": 9 },
+                { "name": format!("larp-{tag}-linux-linux-FULL.zip"), "size": 134542175 },
+                { "name": format!("larp-{tag}-linux-linux-UPDATE.zip"), "size": 8 },
+            ])
+        };
+        let list = serde_json::to_vec(&json!([
+            { "tag_name": "v1.4-rc.1", "draft": false, "prerelease": true, "assets": files("v1.4-rc.1") },
+            { "tag_name": "v1.3.1", "draft": false, "prerelease": false, "assets": files("v1.3.1") },
+        ]))
+        .unwrap();
+        let release = parse_gitea(larpcity, &list).unwrap();
+        assert_eq!(release.tag, "v1.3.1");
+        assert_eq!(release.asset, "larp-v1.3.1-linux-linux-FULL.zip");
+        assert_eq!(release.size, 134542175);
+        assert_eq!(
+            file_url(larpcity, &release.tag, &release.asset),
+            "https://git.larpcity.xyz/larpcity/larp/releases/download/v1.3.1/larp-v1.3.1-linux-linux-FULL.zip"
+        );
+        let sums = "D3CA942E2C0905C43D046448EAB7C949AB3C6D0372744A6DB6A99087BF6B7A55  larp.exe (Linux/Proton)\n\
+                    F290CB841EA9287383E3BA559795FF3D44477AE27F0CA99D64F7C9E738BE999E  larp-v1.3.1-linux-linux-FULL.zip\n";
+        assert_eq!(
+            sum_for(sums, &release.asset).as_deref(),
+            Some("f290cb841ea9287383e3ba559795ff3d44477ae27f0ca99d64f7c9e738be999e")
+        );
+        let empty = serde_json::to_vec(&json!([])).unwrap();
+        let error = parse_gitea(larpcity, &empty).unwrap_err();
+        assert!(error.contains("on git.larpcity.xyz"), "{error}");
     }
 
     #[test]

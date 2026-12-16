@@ -57,7 +57,7 @@ export function InstallRuntimes({ disabled, onInstalled }: {
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
       One click downloads the newest release of a community runtime, checks it against the SHA-256 that GitHub
-      records for the file (or, on GTAHub, that the project publishes with it), and sets it up. VI Launcher does
+      records for the file (or, on the project's own forge, that the project publishes with it), and sets it up. VI Launcher does
       not review these projects.
     </p>
     {message && <Notice error={message.error}>{message.text}</Notice>}

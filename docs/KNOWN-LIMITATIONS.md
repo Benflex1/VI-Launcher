@@ -15,8 +15,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
   an existing install keeps working but gets no updates. Accepted
   limitations:
   - nobody reviews these projects. A GitHub download must match the SHA-256
-    that GitHub records for the release file. VIctory Bogdy comes from
-    GTAHub, which records none: it is checked against the `SHA256SUMS.txt`
+    that GitHub records for the release file. LarpCity comes from its own
+    forge (`git.larpcity.xyz`) and VIctory Bogdy from GTAHub. Neither
+    records digests: each package is checked against the `SHA256SUMS.txt`
     the project publishes beside it, which proves the parts arrived intact
     and match what the project announced, not that it is safe. The launcher
     asks you to make sure first;

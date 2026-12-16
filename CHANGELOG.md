@@ -26,6 +26,9 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- LarpCity installs and updates come from its own forge, git.larpcity.xyz,
+  checked against the SHA-256 the project publishes with each release. Its
+  GitHub repository is blocked.
 - larp-amd, MiniXS and VIctory-xmem are retired: their projects are no longer
   available from their publishers, so the Runtimes page lists them as
   retired and no longer installs or updates them. An existing install keeps
