@@ -1868,6 +1868,11 @@ exe="$(game_exe "${2:-}")"
 # caches in the folders named here.
 export VICTORY_LINUX_DATA="$state" VICTORY_LINUX_LOGS="$state/logs"
 export VICTORY_LINUX_PREFIX="$state/prefix" VICTORY_LINUX_CACHE="$state/cache"
+# env_amd.sh gives the title's main thread a core of its own on AMD cards
+# (BOGDY_CORE_THREADS=main). That calls GetThreadSelectedCpuSets, which no
+# Wine or Proton implements, so the game aborts seconds after it starts.
+# play.sh keeps a value set here instead of its default.
+export BOGDY_CORE_THREADS=off
 use_proton
 need_umu
 # Microsoft's shader compiler beside victory-amd.exe, checked by SHA-256;
@@ -2553,7 +2558,7 @@ mod tests {
             fs::write(
                 app.join("play.sh"),
                 format!(
-                    "{{ echo \"play $*\"; echo \"$VICTORY_LAUNCHER_SWITCHES\"; echo \"${{VICTORY_F10_START-unset}}\"; echo \"${{BOGDY_FRAME_GENERATION-unset}}\"; echo \"$VICTORY_LINUX_DATA|$VICTORY_LINUX_PREFIX|$VICTORY_LINUX_CACHE|$VICTORY_LINUX_LOGS\"; }} >>{}\n",
+                    "{{ echo \"play $*\"; echo \"$VICTORY_LAUNCHER_SWITCHES\"; echo \"${{VICTORY_F10_START-unset}}\"; echo \"${{BOGDY_FRAME_GENERATION-unset}}\"; echo \"$BOGDY_CORE_THREADS\"; echo \"$VICTORY_LINUX_DATA|$VICTORY_LINUX_PREFIX|$VICTORY_LINUX_CACHE|$VICTORY_LINUX_LOGS\"; }} >>{}\n",
                     log.display()
                 ),
             )
@@ -2584,7 +2589,7 @@ mod tests {
             );
             let state = root.join("state");
             let expected = format!(
-                "setup --install-compiler\nplay {console} {}\n{switches}\n{f10}\n{generation}\n{}|{}|{}|{}",
+                "setup --install-compiler\nplay {console} {}\n{switches}\n{f10}\n{generation}\noff\n{}|{}|{}|{}",
                 game_dir.join("game_scarlett_master.exe").display(),
                 state.display(),
                 state.join("prefix").display(),

@@ -39,6 +39,10 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- VIctory Bogdy no longer crashes seconds after it starts on AMD cards. Its
+  Linux script reserves a processor core for the game's main thread through
+  a Windows function that Wine and Proton do not implement; the launcher
+  turns that off.
 - Adding saves to a profile that was never played no longer fails because
   its save folder does not exist yet.
 - victory-hwrt no longer offers **Add latest saves**, which it could not
