@@ -911,6 +911,42 @@ pub struct Staged {
     package: String,
 }
 
+/// A new staging folder below `<data>/runtimes/.staging`, removed unless
+/// it is committed.
+pub(crate) fn staging(data: &Path, id: &str) -> Result<crate::staging::StagingDir, String> {
+    let runtimes = data.join(RUNTIMES);
+    storage::private_dir(&runtimes).map_err(|error| error.to_string())?;
+    let area = StagingArea::new(&runtimes.join(".staging")).map_err(|error| error.to_string())?;
+    area.create(id).map_err(|error| error.to_string())
+}
+
+/// A package put together in `dir`, rooted at `package` below it.
+pub(crate) fn staged(dir: crate::staging::StagingDir, package: String) -> Staged {
+    Staged { dir, package }
+}
+
+/// Refuses a package without the executable or the Linux script the
+/// generated wrapper starts.
+pub(crate) fn check_layout(entry: &Entry, staged: &Staged) -> Result<(), String> {
+    let package = staged.dir.path().join(&staged.package);
+    let executable = binary(entry);
+    if !package.join(&executable).is_file() {
+        return Err(format!(
+            "The {} package does not contain {executable}. Its layout changed; VI Launcher cannot start it yet.",
+            entry.name
+        ));
+    }
+    if let Some(script) = linux_script(entry)
+        && !package.join(script).is_file()
+    {
+        return Err(format!(
+            "The {} package does not contain {script}. Its layout changed; VI Launcher cannot start it yet.",
+            entry.name
+        ));
+    }
+    Ok(())
+}
+
 /// Downloads with `fetch` into a staging folder below `<data>/runtimes`,
 /// verifies the digest and unpacks the package.
 fn stage(
@@ -919,10 +955,7 @@ fn stage(
     release: &Release,
     fetch: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<Staged, String> {
-    let runtimes = data.join(RUNTIMES);
-    storage::private_dir(&runtimes).map_err(|error| error.to_string())?;
-    let area = StagingArea::new(&runtimes.join(".staging")).map_err(|error| error.to_string())?;
-    let dir = area.create(entry.id).map_err(|error| error.to_string())?;
+    let dir = staging(data, entry.id)?;
     let file = dir.path().join(&release.asset);
     fetch(&file)?;
     report(entry.id, "Verifying", release.size, release.size);
@@ -963,32 +996,7 @@ fn stage(
         None => fs::rename(&file, app.join(&release.asset)).map_err(|error| error.to_string())?,
     }
     let staged = Staged { dir, package };
-    let executable = binary(entry);
-    if !staged
-        .dir
-        .path()
-        .join(&staged.package)
-        .join(&executable)
-        .is_file()
-    {
-        return Err(format!(
-            "The {} package does not contain {executable}. Its layout changed; VI Launcher cannot start it yet.",
-            entry.name
-        ));
-    }
-    if let Some(script) = linux_script(entry)
-        && !staged
-            .dir
-            .path()
-            .join(&staged.package)
-            .join(script)
-            .is_file()
-    {
-        return Err(format!(
-            "The {} package does not contain {script}. Its layout changed; VI Launcher cannot start it yet.",
-            entry.name
-        ));
-    }
+    check_layout(entry, &staged)?;
     Ok(staged)
 }
 

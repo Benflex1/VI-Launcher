@@ -424,6 +424,168 @@ pub fn build(
     ))
 }
 
+fn pin_matches(path: &Path, pin: &Pin) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == pin.size)
+        && runtime_install::sha256_file(path).is_ok_and(|digest| digest == pin.sha256)
+}
+
+/// Puts every pinned file of `recipe` in `cache`, verified. A cached file
+/// that still matches is kept; anything else is fetched with `fetch` and
+/// must match its digest, or it is removed and nothing is installed.
+pub fn fetch_pins(
+    recipe: &Recipe,
+    cache: &Path,
+    cancel: &CancelToken,
+    fetch: impl Fn(&Pin, &Path) -> Result<(), String>,
+) -> Result<(), String> {
+    for pin in recipe.pins {
+        cancel.check()?;
+        let path = cache.join(pin.path);
+        if pin_matches(&path, pin) {
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        let _ = fs::remove_file(&path);
+        let part = path.with_file_name(format!(
+            "{}.part",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        let _ = fs::remove_file(&part);
+        let fetched = fetch(pin, &part).and_then(|()| {
+            if pin_matches(&part, pin) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{} from {} does not match its pinned SHA-256. Nothing was installed.",
+                    pin.path, pin.url
+                ))
+            }
+        });
+        if let Err(error) = fetched {
+            let _ = fs::remove_file(&part);
+            return Err(error);
+        }
+        fs::rename(&part, &path).map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+/// Downloads one pinned file from its publisher to `path`.
+pub fn download_pin(tools: &Tools, pin: &Pin, path: &Path) -> Result<(), String> {
+    let output = runtime_install::curl(tools, "Building runtimes from source")?
+        .args(["--retry", "2", "--max-time", "1800", "--max-filesize"])
+        .arg(pin.size.to_string())
+        .arg("--output")
+        .arg(path)
+        .arg(pin.url)
+        .output()
+        .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "Could not download {}: {} Nothing was installed.",
+        pin.url,
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
+enum Copy {
+    Missing,
+    Link(std::path::PathBuf),
+    Failed(String),
+}
+
+/// Copies a regular file, never a link, with the mode a package gets:
+/// scripts executable, everything else not.
+fn copy_file(from: &Path, to: &Path) -> Result<(), Copy> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = match fs::symlink_metadata(from) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(Copy::Missing),
+        Err(error) => return Err(Copy::Failed(error.to_string())),
+        Ok(meta) => meta,
+    };
+    if !meta.is_file() {
+        return Err(Copy::Link(from.to_path_buf()));
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|error| Copy::Failed(error.to_string()))?;
+    }
+    fs::copy(from, to).map_err(|error| Copy::Failed(error.to_string()))?;
+    let mode = if to.extension().is_some_and(|ext| ext == "sh") {
+        0o755
+    } else {
+        0o644
+    };
+    fs::set_permissions(to, fs::Permissions::from_mode(mode))
+        .map_err(|error| Copy::Failed(error.to_string()))
+}
+
+/// Copies a folder of regular files and folders. A link anywhere refuses it.
+fn copy_tree(from: &Path, to: &Path) -> Result<(), Copy> {
+    let meta = match fs::symlink_metadata(from) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(Copy::Missing),
+        Err(error) => return Err(Copy::Failed(error.to_string())),
+        Ok(meta) => meta,
+    };
+    if !meta.is_dir() {
+        return Err(Copy::Link(from.to_path_buf()));
+    }
+    fs::create_dir_all(to).map_err(|error| Copy::Failed(error.to_string()))?;
+    for item in fs::read_dir(from).map_err(|error| Copy::Failed(error.to_string()))? {
+        let item = item.map_err(|error| Copy::Failed(error.to_string()))?;
+        let kind = item
+            .file_type()
+            .map_err(|error| Copy::Failed(error.to_string()))?;
+        let target = to.join(item.file_name());
+        if kind.is_dir() {
+            copy_tree(&item.path(), &target)?;
+        } else {
+            copy_file(&item.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts the package together from the build output, the checkout and the
+/// verified pins, in the layout of the project's release package, and
+/// checks it the way a downloaded package is checked.
+pub fn assemble(
+    data: &Path,
+    entry: &Entry,
+    recipe: &Recipe,
+    src: &Path,
+    pins: &Path,
+) -> Result<runtime_install::Staged, String> {
+    runtime_install::report(entry.id, "Assembling", 0, 0);
+    let dir = runtime_install::staging(data, entry.id)?;
+    let app = dir.path().join("app");
+    fs::create_dir(&app).map_err(|error| error.to_string())?;
+    let explain = |from: &str, error: Copy| match error {
+        Copy::Missing => format!(
+            "The {} build did not produce {from}. Nothing was installed.",
+            entry.name
+        ),
+        Copy::Link(path) => format!("{} is a link. Nothing was installed.", path.display()),
+        Copy::Failed(error) => format!("Could not copy {from}: {error}. Nothing was installed."),
+    };
+    for (from, to) in std::iter::once(&recipe.exe).chain(recipe.copies) {
+        copy_file(&src.join(from), &app.join(to)).map_err(|error| explain(from, error))?;
+    }
+    for (from, to) in recipe.dirs {
+        copy_tree(&src.join(from), &app.join(to)).map_err(|error| explain(from, error))?;
+    }
+    for pin in recipe.pins {
+        copy_file(&pins.join(pin.path), &app.join(pin.path))
+            .map_err(|error| explain(pin.path, error))?;
+    }
+    let staged = runtime_install::staged(dir, "app".into());
+    runtime_install::check_layout(entry, &staged)?;
+    Ok(staged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -626,5 +788,165 @@ mod tests {
         );
         let ok = checked_out(&root.path().join("ok"), "#!/bin/bash\nexit 0\n");
         assert!(check_tools(&Tools::default(), &ok).is_ok());
+    }
+
+    /// A LarpCity checkout after a build, and a pin cache holding the six
+    /// pinned files (their bytes do not matter to assembly).
+    fn larpcity_build(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let src = root.join("build/src");
+        for (path, bytes) in [
+            ("target/x86_64-pc-windows-msvc/release/larp.exe", "MZ built"),
+            ("target/shader-replace/a.compute.dxil", "dxil"),
+            ("linux/run.sh", "#!/bin/bash\n"),
+            ("linux/setup.sh", "#!/bin/bash\n"),
+            ("linux/tests/x.sh", "#!/bin/bash\n"),
+            ("LICENSE", "license"),
+            ("README.md", "readme"),
+            ("docs/linux.md", "linux"),
+        ] {
+            fs::create_dir_all(src.join(path).parent().unwrap()).unwrap();
+            fs::write(src.join(path), bytes).unwrap();
+        }
+        let pins = root.join("build/pins");
+        for pin in LARPCITY.pins {
+            fs::create_dir_all(pins.join(pin.path).parent().unwrap()).unwrap();
+            fs::write(pins.join(pin.path), b"pin").unwrap();
+        }
+        (src, pins)
+    }
+
+    fn built_release() -> runtime_install::Release {
+        runtime_install::Release {
+            tag: "v1.3.1".into(),
+            asset: "source".into(),
+            size: 0,
+            sha256: String::new(),
+            updated: String::new(),
+            parts: vec![],
+            built: Some(runtime_install::Built {
+                git_ref: "release/linux-v1.3.1".into(),
+                commit: "616b4395f154fcd0c8fc456225a0d1020d921add".into(),
+            }),
+        }
+    }
+
+    #[test]
+    fn a_build_output_is_assembled_in_the_package_layout() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let larpcity = runtime_install::entry("larpcity").unwrap();
+        let (src, pins) = larpcity_build(root.path());
+        let staged = assemble(&data, larpcity, &LARPCITY, &src, &pins).unwrap();
+        let release = built_release();
+        let installed = runtime_install::place(&data, larpcity, &release, staged).unwrap();
+        for path in [
+            "app/bin/larp.exe",
+            "app/bin/shader-replace/a.compute.dxil",
+            "app/linux/run.sh",
+            "app/linux/tests/x.sh",
+            "app/docs/linux.md",
+            "app/LICENSE",
+            "app/bin/dlss/nvngx_dlss.dll",
+            "app/bin/fsr/amd_fidelityfx_loader_dx12.dll",
+        ] {
+            assert!(installed.join(path).is_file(), "{path}");
+        }
+        assert_eq!(
+            fs::read(installed.join("app/bin/larp.exe")).unwrap(),
+            b"MZ built"
+        );
+        let mode = |path: &str| {
+            fs::metadata(installed.join(path))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(mode("app/linux/run.sh"), 0o755);
+        assert_eq!(mode("app/bin/larp.exe"), 0o644);
+        let record: runtime_install::Installed =
+            crate::storage::json(&installed.join("vi-install.json")).unwrap();
+        assert_eq!(record.built, release.built);
+    }
+
+    #[test]
+    fn a_missing_output_a_link_or_a_wrong_pin_installs_nothing() {
+        let larpcity = runtime_install::entry("larpcity").unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let (src, pins) = larpcity_build(root.path());
+        fs::remove_file(src.join("target/x86_64-pc-windows-msvc/release/larp.exe")).unwrap();
+        let error = assemble(&data, larpcity, &LARPCITY, &src, &pins)
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("did not produce target/x86_64-pc-windows-msvc/release/larp.exe"),
+            "{error}"
+        );
+        assert!(error.contains("Nothing was installed"), "{error}");
+
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("data");
+        let (src, pins) = larpcity_build(root.path());
+        fs::remove_file(src.join("linux/run.sh")).unwrap();
+        std::os::unix::fs::symlink("/etc/passwd", src.join("linux/run.sh")).unwrap();
+        let error = assemble(&data, larpcity, &LARPCITY, &src, &pins)
+            .err()
+            .unwrap();
+        assert!(error.contains("is a link"), "{error}");
+        assert!(!runtime_install::root(&data, "larpcity").exists());
+
+        // A download that does not match its pin is removed, not kept.
+        let cache = root.path().join("pins");
+        let error = fetch_pins(&LARPCITY, &cache, &CancelToken::new(), |_, path| {
+            fs::write(path, b"tampered").map_err(|error| error.to_string())
+        })
+        .unwrap_err();
+        assert!(
+            error.contains("does not match its pinned SHA-256"),
+            "{error}"
+        );
+        let left: Vec<_> = walk(&cache);
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn a_cached_pin_that_matches_is_not_fetched_again() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("pins");
+        let recipe = Recipe {
+            pins: &[Pin {
+                path: "bin/x.dll",
+                url: "https://example.invalid/x.dll",
+                sha256: "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+                size: 5,
+            }],
+            ..VODKA
+        };
+        let fetched = std::cell::Cell::new(0);
+        let fetch = |_: &Pin, path: &Path| {
+            fetched.set(fetched.get() + 1);
+            fs::write(path, b"hello").map_err(|error| error.to_string())
+        };
+        fetch_pins(&recipe, &cache, &CancelToken::new(), fetch).unwrap();
+        fetch_pins(&recipe, &cache, &CancelToken::new(), fetch).unwrap();
+        assert_eq!(fetched.get(), 1);
+        assert_eq!(fs::read(cache.join("bin/x.dll")).unwrap(), b"hello");
+    }
+
+    fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
+        let mut found = vec![];
+        let mut pending = vec![dir.to_path_buf()];
+        while let Some(next) = pending.pop() {
+            for entry in fs::read_dir(next).into_iter().flatten().flatten() {
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(entry.path());
+                } else {
+                    found.push(entry.path());
+                }
+            }
+        }
+        found
     }
 }
