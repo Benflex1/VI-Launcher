@@ -250,8 +250,8 @@ export type Backup = {
   /** The installation this backup belongs to; null for shared or legacy backups. */
   installationId?: string | null
 }
-export type MigrationItem = { container: string; action: 'Add' | 'Identical' | 'Skip'; fromVersion: number; toVersion: number | null; bytes: number; reason: string }
-export type MigrationPlan = { items: MigrationItem[]; additions: number }
+export type MigrationItem = { container: string; action: 'Add' | 'Identical' | 'Skip'; fromVersion: number; toVersion: number | null; writeVersion: number | null; overridable: boolean; bytes: number; reason: string }
+export type MigrationPlan = { items: MigrationItem[]; additions: number; overridable: number }
 export type MigrationOutcome = { plan: MigrationPlan; backup: Backup | null; copied: number }
 export type BackupFile = { name: string; bytes: number }
 export type PreflightCheck = { id: 'game' | 'controller' | 'memory' | 'vram' | 'cache'; label: string; state: 'Ok' | 'Warn' | 'Fail'; detail: string }
@@ -382,8 +382,8 @@ export const api = {
   stop: () => invoke<void>('stop'),
   capture: () => invoke<void>('gpu_capture'),
   saves: () => invoke<[Profile[], Backup[]]>('saves'),
-  planMigration: (source: string, target: string) => invoke<MigrationPlan>('plan_save_migration', { source, target }),
-  migrateSaves: (source: string, target: string) => invoke<MigrationOutcome>('migrate_saves', { source, target, confirmation: target }),
+  planMigration: (source: string, target: string, anyway = false) => invoke<MigrationPlan>('plan_save_migration', { source, target, anyway }),
+  migrateSaves: (source: string, target: string, anyway = false) => invoke<MigrationOutcome>('migrate_saves', { source, target, confirmation: target, anyway }),
   inspect: (id: string) => invoke<BackupFile[]>('inspect_backup', { id }),
   backup: (profile: string) => invoke<Backup>('create_backup', { profile }),
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),

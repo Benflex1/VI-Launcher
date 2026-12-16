@@ -117,11 +117,15 @@ pub(crate) async fn plan_save_migration(
     app: State<'_, App>,
     source: String,
     target: String,
+    anyway: Option<bool>,
 ) -> Result<migration::Plan> {
     let (from, to, layout) = migration_profiles(&*engine(app.inner())?, &source, &target)?;
-    tauri::async_runtime::spawn_blocking(move || migration::plan(&from, &to, &layout).map_err(err))
-        .await
-        .map_err(err)?
+    let anyway = anyway.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || {
+        migration::plan(&from, &to, &layout, anyway).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -130,10 +134,12 @@ pub(crate) async fn migrate_saves(
     source: String,
     target: String,
     confirmation: String,
+    anyway: Option<bool>,
 ) -> Result<migration::Outcome> {
     if confirmation != target {
         return Err("Confirm the target profile before migrating".into());
     }
+    let anyway = anyway.unwrap_or(false);
     let (data, from, to, layout, locks) = {
         let state = engine(app.inner())?;
         let (from, to, layout) = migration_profiles(&state, &source, &target)?;
@@ -141,7 +147,7 @@ pub(crate) async fn migrate_saves(
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _locks = locks;
-        migration::migrate(&data, &from, &to, &target, &layout).map_err(err)
+        migration::migrate(&data, &from, &to, &target, &layout, anyway).map_err(err)
     })
     .await
     .map_err(err)?

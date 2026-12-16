@@ -19,6 +19,10 @@ Semantic Versioning once it reaches a public release.
   larp-amd or MiniXS install to try it
   without starting over. The target is backed up first and nothing is
   replaced.
+- **Use these saves anyway** in **Add latest saves**: when the target already
+  has newer saves, usually from a new game started there, the saves you pick
+  are added above them so the game loads yours. A warning explains that the
+  target's own progress stops loading; the backup taken first brings it back.
 - Graphics settings for VODKA (output resolution, window mode, frame rate,
   upscaler, upscaler mode, sharpening, frame generation, frame generator and
   NVIDIA Reflex) and larp-amd (the same without window mode). Each starts at

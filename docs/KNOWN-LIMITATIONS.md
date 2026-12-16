@@ -58,7 +58,11 @@ items are recorded in the [changelog](../CHANGELOG.md).
   crash report does not imply the runtime is supported.
 - Save migration is additive only: it adds a newer committed save beside the
   target's existing saves, backs the target up first and never deletes or
-  rewrites existing files. Downgrades are not automatic. Saves can be added
+  rewrites existing files. A target that already holds newer saves, such as a
+  new game started there, keeps them unless you tick **Use these saves
+  anyway**. That adds your saves above the target's numbers so the game loads
+  them; the game may then delete the target's own saves, and only the backup
+  taken first brings them back. Saves can be added
   to an experimental CNF candidate or to an installed VODKA, LarpCity,
   VIctory Bogdy, larp-amd or MiniXS, never to a stable profile or VIctory-xmem.
 

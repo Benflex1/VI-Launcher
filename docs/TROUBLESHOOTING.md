@@ -230,6 +230,11 @@ still active. Report a reproducible orphan with the session log and the output o
   VODKA, LarpCity, VIctory Bogdy, larp-amd and MiniXS. An install from an older launcher
   gets it at the next start, unless its executable or wrapper changed since
   you trusted it; choose Update on the Runtimes page then.
+- If **Add latest saves** says it has nothing to add and lists the saves as
+  kept, the runtime already has newer saves, usually because you started a new
+  game in it. Tick **Use these saves anyway** to load your saves there
+  instead. The runtime's own progress stops loading; restore the backup taken
+  first ("Before save migration") to get it back.
 - Modded saves are listed separately, tagged **Mods**. A modded backup is
   restored into its mod profile's saves, never into vanilla saves, and modded
   saves are never offered as a source for **Add latest saves**.

@@ -2918,7 +2918,8 @@ fn saves_can_be_added_to_an_installed_runtime() {
     fs::write(version.join("0"), b"progress").unwrap();
     fs::write(version.join("manifest"), b"manifest 4").unwrap();
     let target = root.join("state/data");
-    let outcome = migration::migrate(&data, &source, &target, "vodka", &vodka.save_layout).unwrap();
+    let outcome =
+        migration::migrate(&data, &source, &target, "vodka", &vodka.save_layout, false).unwrap();
     assert_eq!(outcome.copied, 1);
     assert_eq!(
         fs::read(target.join(container).join("v4/0")).unwrap(),
