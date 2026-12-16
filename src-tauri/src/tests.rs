@@ -2772,22 +2772,31 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
     fs::create_dir_all(home.join("Games")).unwrap();
     let data = home.join("data");
     let mut state = test_engine(home, data.clone(), false).unwrap();
-    let minixs = runtime_install::entry("minixs").unwrap();
-    let descriptor = home.join("config/runtimes/minixs.json");
+    let larpcity = runtime_install::entry("larpcity").unwrap();
+    let descriptor = home.join("config/runtimes/larpcity.json");
+    let package = |exe: &[u8]| {
+        crate::archive::tests::zip_bytes(&[
+            ("bin/larp.exe", Some(exe)),
+            ("linux/run.sh", Some(b"#!/bin/bash\n")),
+        ])
+    };
 
-    let first = release_of("MiniXS.exe", "v1.0.0", b"MZ one");
-    let staged = runtime_install::stage_bytes(&data, minixs, &first, b"MZ one").unwrap();
+    let zip = package(b"MZ one");
+    let first = release_of("larp-v1.0.0-linux-linux-FULL.zip", "v1.0.0", &zip);
+    let staged = runtime_install::stage_bytes(&data, larpcity, &first, &zip).unwrap();
     assert_eq!(
-        state.install_runtime(minixs, &first, Some(staged)).unwrap(),
-        "minixs"
+        state
+            .install_runtime(larpcity, &first, Some(staged))
+            .unwrap(),
+        "larpcity"
     );
-    let installed = runtime_install::root(&data, "minixs");
+    let installed = runtime_install::root(&data, "larpcity");
     let active = |state: &Engine| {
         state
             .registry
             .active()
             .into_iter()
-            .find(|runtime| runtime.id == "minixs")
+            .find(|runtime| runtime.id == "larpcity")
             .unwrap()
     };
     assert_eq!(active(&state).root, installed);
@@ -2808,14 +2817,15 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
         format!("{:x}", Sha256::digest(bytes))
     };
     assert_eq!(trusted(&state), Some(digest(b"MZ one")));
-    let second = release_of("MiniXS.exe", "v1.1.0", b"MZ two");
-    let staged = runtime_install::stage_bytes(&data, minixs, &second, b"MZ two").unwrap();
+    let zip = package(b"MZ two");
+    let second = release_of("larp-v1.1.0-linux-linux-FULL.zip", "v1.1.0", &zip);
+    let staged = runtime_install::stage_bytes(&data, larpcity, &second, &zip).unwrap();
     state
-        .install_runtime(minixs, &second, Some(staged))
+        .install_runtime(larpcity, &second, Some(staged))
         .unwrap();
     assert!(fs::read_to_string(&descriptor).unwrap().contains("v1.1.0"));
     assert_eq!(
-        fs::read(installed.join("app/MiniXS.exe")).unwrap(),
+        fs::read(installed.join("app/bin/larp.exe")).unwrap(),
         b"MZ two"
     );
     assert_eq!(fs::read(&saves).unwrap(), b"keep");
@@ -2824,7 +2834,7 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
             .registry
             .installations()
             .iter()
-            .filter(|runtime| runtime.id == "minixs")
+            .filter(|runtime| runtime.id == "larpcity")
             .count(),
         1,
         "an update keeps one installation record"
@@ -2840,15 +2850,15 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
         b"#!/usr/bin/env bash\n# an older launcher's wrapper\n",
     )
     .unwrap();
-    state.install_runtime(minixs, &second, None).unwrap();
+    state.install_runtime(larpcity, &second, None).unwrap();
     assert_eq!(fs::read(&wrapper).unwrap(), generated);
     assert_eq!(
-        fs::read(installed.join("app/MiniXS.exe")).unwrap(),
+        fs::read(installed.join("app/bin/larp.exe")).unwrap(),
         b"MZ two"
     );
     assert_eq!(fs::read(&saves).unwrap(), b"keep");
     assert_eq!(trusted(&state), Some(digest(b"MZ two")));
-    let runtime = state.adapter("minixs").unwrap().clone();
+    let runtime = state.adapter("larpcity").unwrap().clone();
     let view = runtime.view(&installed, &state.acceptance(&active(&state)));
     assert_eq!(view.launch_issue, None, "the rewritten wrapper is trusted");
 
@@ -2981,4 +2991,43 @@ fn older_launch_files_are_refreshed_only_while_the_install_is_trusted() {
         fs::read(&wrapper).unwrap(),
         b"#!/usr/bin/env bash\n# an older launcher's wrapper\n"
     );
+}
+
+/// Deleting an installed runtime removes its folder, saves included, the
+/// descriptor the install wrote and its trust, and keeps its save backups.
+#[test]
+fn deleting_an_installed_runtime_clears_everything_but_its_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, data, root) = install_vodka(dir.path());
+    let descriptor = dir.path().join("config/runtimes/vodka.json");
+    assert!(descriptor.is_file());
+    fs::write(root.join("state/data/save.bin"), b"progress").unwrap();
+    let backup = storage::backup(&data, &root.join("state/data"), "vodka", "Manual").unwrap();
+    let vodka = runtime_install::entry("vodka").unwrap();
+    let listed = |data: &Path| {
+        runtime_install::catalog(data)
+            .into_iter()
+            .find(|item| item.id == "vodka")
+            .unwrap()
+    };
+    assert!(listed(&data).present && listed(&data).installed.is_some());
+
+    state.delete_runtime(vodka).unwrap();
+    assert!(!root.exists());
+    assert!(!descriptor.exists());
+    assert!(state.adapter("vodka").is_err());
+    assert!(state.registry.detached().is_empty());
+    assert!(!listed(&data).present && listed(&data).installed.is_none());
+    assert!(
+        data.join("backups").join(&backup.id).is_dir(),
+        "backups stay"
+    );
+    // Deleting again, or a runtime left with only its descriptor, is fine.
+    state.delete_runtime(vodka).unwrap();
+
+    // A descriptor with the same ID that the user imported is left alone.
+    let theirs = br#"{"id":"vodka","provenance":"My own build"}"#;
+    fs::write(&descriptor, theirs).unwrap();
+    state.delete_runtime(vodka).unwrap();
+    assert_eq!(fs::read(&descriptor).unwrap(), theirs);
 }

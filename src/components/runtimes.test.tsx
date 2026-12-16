@@ -67,16 +67,16 @@ describe('Runtime installs', () => {
   const vodka: CatalogRuntime = {
     id: 'vodka', name: 'VODKA', url: 'https://github.com/skuza-oss/vodka', summary: 'Portable runtime.', note: null, installed: null,
   }
-  const minixs: CatalogRuntime = {
-    id: 'minixs', name: 'MiniXS', url: 'https://github.com/Androtim/MiniXS', summary: 'Low memory.', note: null,
-    installed: { tag: 'v2.1.1', asset: 'MiniXS.exe', sha256: 'a'.repeat(64), installedAt: 1 },
+  const larpcity: CatalogRuntime = {
+    id: 'larpcity', name: 'LarpCity', url: 'https://git.larpcity.xyz/larpcity/larp', summary: 'Linux package.', note: null,
+    installed: { tag: 'v1.3.1', asset: 'larp-v1.3.1-linux-linux-FULL.zip', sha256: 'a'.repeat(64), installedAt: 1 }, present: true,
   }
 
   it('asks the user to make sure a runtime is safe before installing it', async () => {
     const onInstalled = vi.fn().mockResolvedValue(undefined)
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.0', unchanged: false })
     vi.spyOn(api, 'installProgress').mockResolvedValue(null)
-    render(runtimesPage({ onInstalled, catalog: [vodka, minixs] }))
+    render(runtimesPage({ onInstalled, catalog: [vodka, larpcity] }))
     await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
     const warning = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
     expect(warning).toHaveTextContent('Make sure VODKA is safe before you use it')
@@ -99,15 +99,21 @@ describe('Runtime installs', () => {
     expect(await screen.findByText(/already installed/)).toBeInTheDocument()
   })
 
-  it('lists a retired runtime with the reason and offers no install or update', async () => {
-    const retired = 'Retired: the project is no longer available from its publisher.'
-    const gone: CatalogRuntime = { ...vodka, id: 'larp-amd', name: 'larp-amd', retired, installed: null }
-    render(runtimesPage({ catalog: [{ ...minixs, retired }, gone] }))
-    expect(await screen.findByText('v2.1.1')).toBeInTheDocument()
-    expect(screen.getAllByText(retired)).toHaveLength(2)
-    expect(screen.getByText('Installed · no updates')).toBeInTheDocument()
-    expect(screen.getByText('No longer available')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Update MiniXS|Install larp-amd/ })).not.toBeInTheDocument()
+  it('deletes an install and everything in its folder after asking', async () => {
+    const refresh = vi.fn()
+    const remove = vi.spyOn(api, 'deleteRuntime').mockResolvedValue(undefined)
+    vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([larpcity, vodka])
+    render(<RuntimesPage setup={makeSetup()} pending={false} active={false} select={vi.fn()} refresh={refresh}
+      installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
+    expect(screen.queryByRole('button', { name: 'Delete VODKA' })).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete LarpCity' }))
+    const warning = screen.getByRole('alertdialog', { name: 'Delete LarpCity?' })
+    expect(warning).toHaveTextContent(/saves, settings, Proton prefix and caches/)
+    expect(remove).not.toHaveBeenCalled()
+    await userEvent.click(within(warning).getByRole('button', { name: 'Delete LarpCity' }))
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('larpcity', 'LarpCity'))
+    expect(refresh).toHaveBeenCalled()
+    expect(await screen.findByText('LarpCity was deleted.')).toBeInTheDocument()
   })
 })
 

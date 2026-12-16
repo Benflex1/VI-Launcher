@@ -131,12 +131,6 @@ enum Launch {
     LarpLinux,
     /// VODKA portable package with `linux/run.sh`.
     Vodka,
-    /// Windows-only larp package started through umu-run (larp-amd).
-    LarpWindows,
-    /// Single Windows executable with a `play` command (MiniXS).
-    MiniXs,
-    /// Flatpak bundle of the project's own launcher (VIctory-xmem).
-    Xmemlauncher,
     /// VIctory Bogdy's Windows package with its own `linux/play.sh`.
     Bogdy,
 }
@@ -155,9 +149,6 @@ pub struct Entry {
     asset: Asset,
     launch: Launch,
     source: Source,
-    /// Why the runtime can no longer be installed or updated. Installs made
-    /// earlier keep working and keep receiving the generated launch files.
-    pub retired: Option<&'static str>,
 }
 
 impl Entry {
@@ -167,10 +158,7 @@ impl Entry {
     }
 }
 
-/// Why larp-amd, MiniXS and VIctory-xmem were retired.
-const TAKEN_DOWN: &str = "Retired: the project is no longer available from its publisher, so VI Launcher no longer installs or updates it. An existing install keeps working.";
-
-pub const CATALOG: [Entry; 6] = [
+pub const CATALOG: [Entry; 3] = [
     Entry {
         id: "vodka",
         name: "VODKA",
@@ -181,7 +169,6 @@ pub const CATALOG: [Entry; 6] = [
         asset: Asset::Exact("vodka-win64.zip"),
         launch: Launch::Vodka,
         source: Source::GitHub,
-        retired: None,
     },
     Entry {
         id: "larpcity",
@@ -198,50 +185,6 @@ pub const CATALOG: [Entry; 6] = [
         },
         launch: Launch::LarpLinux,
         source: Source::LarpCity,
-        retired: None,
-    },
-    Entry {
-        id: "larp-amd",
-        name: "larp-amd",
-        repo: "iceboerg00/larp-amd",
-        summary: "larp with fixes for AMD graphics cards.",
-        note: Some("Made for AMD graphics cards. Runs through Proton with umu-run."),
-        tag: None,
-        asset: Asset::Pattern {
-            prefix: "larp-amd-",
-            suffix: ".zip",
-        },
-        launch: Launch::LarpWindows,
-        source: Source::GitHub,
-        retired: Some(TAKEN_DOWN),
-    },
-    Entry {
-        id: "minixs",
-        name: "MiniXS",
-        repo: "Androtim/MiniXS",
-        summary: "larp-based runtime tuned for low memory use.",
-        note: Some(
-            "Runs through Proton with umu-run. Fetches the D3D12 Agility SDK on first Play.",
-        ),
-        tag: None,
-        asset: Asset::Exact("MiniXS.exe"),
-        launch: Launch::MiniXs,
-        source: Source::GitHub,
-        retired: Some(TAKEN_DOWN),
-    },
-    Entry {
-        id: "victory-xmem",
-        name: "VIctory-xmem",
-        repo: "lobomfz/VIctory-xmem",
-        summary: "Installs Xmemlauncher, the project's own launcher, which builds and starts the runtime.",
-        note: Some(
-            "AMD RDNA 2 or newer only. Needs Flatpak. Play opens Xmemlauncher, which builds a patched graphics driver (about 20 GB) and keeps its own settings and saves.",
-        ),
-        tag: Some("xmemlauncher-latest"),
-        asset: Asset::Exact("xmemlauncher-x86_64.flatpak"),
-        launch: Launch::Xmemlauncher,
-        source: Source::GitHub,
-        retired: Some(TAKEN_DOWN),
     },
     Entry {
         id: "victory-bogdy",
@@ -258,7 +201,6 @@ pub const CATALOG: [Entry; 6] = [
         },
         launch: Launch::Bogdy,
         source: Source::Gtahub,
-        retired: None,
     },
 ];
 
@@ -331,9 +273,10 @@ pub struct CatalogView {
     pub url: String,
     pub summary: &'static str,
     pub note: Option<&'static str>,
-    /// Why it can no longer be installed or updated.
-    pub retired: Option<&'static str>,
     pub installed: Option<Installed>,
+    /// Something of an install is left to delete, even without a complete
+    /// install record.
+    pub present: bool,
 }
 
 pub fn root(data: &Path, id: &str) -> PathBuf {
@@ -342,6 +285,22 @@ pub fn root(data: &Path, id: &str) -> PathBuf {
 
 pub fn installed(data: &Path, id: &str) -> Option<Installed> {
     storage::json(&root(data, id).join(RECORD)).ok()
+}
+
+/// Deletes an install folder: the package, its saves, settings, Proton prefix,
+/// caches and logs. A missing folder is not an error. Never follows links.
+pub fn remove(data: &Path, id: &str) -> Result<(), String> {
+    let root = root(data, id);
+    match fs::symlink_metadata(&root) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+        Ok(metadata) if !metadata.is_dir() => Err(format!(
+            "{} is not a folder. Nothing was deleted.",
+            root.display()
+        )),
+        Ok(_) => crate::staging::remove_tree(&root)
+            .map_err(|error| format!("Could not delete {}: {error}", root.display())),
+    }
 }
 
 pub fn catalog(data: &Path) -> Vec<CatalogView> {
@@ -353,8 +312,8 @@ pub fn catalog(data: &Path) -> Vec<CatalogView> {
             url: entry.web(),
             summary: entry.summary,
             note: entry.note,
-            retired: entry.retired,
             installed: installed(data, entry.id),
+            present: fs::symlink_metadata(root(data, entry.id)).is_ok(),
         })
         .collect()
 }
@@ -732,9 +691,6 @@ fn fetch_text(tools: &Tools, entry: &Entry, url: &str, accept: &str) -> Result<V
 
 /// Asks the project's host for the release an install of `entry` would take.
 pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
-    if let Some(reason) = entry.retired {
-        return Err(format!("{}: {reason}", entry.name));
-    }
     match entry.source {
         Source::GitHub => {
             let body = fetch_text(
@@ -941,7 +897,7 @@ fn stage(
         None => fs::rename(&file, app.join(&release.asset)).map_err(|error| error.to_string())?,
     }
     let staged = Staged { dir, package };
-    let executable = binary(entry, release);
+    let executable = binary(entry);
     if !staged
         .dir
         .path()
@@ -984,12 +940,11 @@ pub fn stage_bytes(
 }
 
 /// The executable whose digest Accept & Play shows, relative to the package.
-fn binary(entry: &Entry, release: &Release) -> String {
+fn binary(entry: &Entry) -> String {
     match entry.launch {
-        Launch::LarpLinux | Launch::LarpWindows => "bin/larp.exe".into(),
+        Launch::LarpLinux => "bin/larp.exe".into(),
         Launch::Vodka => "vodka.exe".into(),
         Launch::Bogdy => "victory-amd.exe".into(),
-        Launch::MiniXs | Launch::Xmemlauncher => release.asset.clone(),
     }
 }
 
@@ -997,7 +952,6 @@ fn linux_script(entry: &Entry) -> Option<&'static str> {
     match entry.launch {
         Launch::LarpLinux | Launch::Vodka => Some("linux/run.sh"),
         Launch::Bogdy => Some("linux/play.sh"),
-        Launch::LarpWindows | Launch::MiniXs | Launch::Xmemlauncher => None,
     }
 }
 
@@ -1145,27 +1099,8 @@ impl GameSettings {
                 xess: true,
                 ultra_quality: true,
             }),
-            // iceboerg00/larp-amd as of 2026-12-07.
-            Launch::LarpWindows => Some(Self {
-                resolutions: &[
-                    "3840x2160",
-                    "5120x1440",
-                    "3840x1600",
-                    "3440x1440",
-                    "2560x1440",
-                    "2560x1080",
-                    "1920x1080",
-                    "1664x936",
-                    "1280x720",
-                ],
-                frame_rates: &["30", "40", "60"],
-                window_mode: false,
-                xess: false,
-                ultra_quality: false,
-            }),
-            // LarpCity and VIctory Bogdy have their own options, MiniXS's
-            // settings could not be checked, and Xmemlauncher keeps its own.
-            Launch::LarpLinux | Launch::Bogdy | Launch::MiniXs | Launch::Xmemlauncher => None,
+            // LarpCity and VIctory Bogdy have their own options.
+            Launch::LarpLinux | Launch::Bogdy => None,
         }
     }
 
@@ -1476,7 +1411,6 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
         "values": { "series-x": "Series X", "series-s": "Series S" },
         "advanced": false
     });
-    let xmem = entry.launch == Launch::Xmemlauncher;
     // LarpCity's run.sh sets these through the environment, which locks them
     // in the game's own settings menu (F10): the launcher offers them instead.
     let larpcity = entry.launch == Launch::LarpLinux;
@@ -1484,7 +1418,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
     // the modded-session protocol (PRELUDE).
     let mods = matches!(entry.launch, Launch::LarpLinux | Launch::Vodka)
         .then(|| json!({ "formats": ["dll", "asi"], "asiHosts": ["vicehook.dll"] }));
-    let mut options = if xmem { vec![] } else { vec![console] };
+    let mut options = vec![console];
     let mut groups = json!([]);
     if larpcity {
         options.extend([
@@ -1546,16 +1480,12 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
     }
     // The larp-based runtimes keep the game's own data folder in state/data:
     // versioned saves in `7952987A/saves`, as the CNF builds do, so Saves can
-    // add saves from another profile. Xmemlauncher keeps its saves elsewhere.
-    let save_layout = if xmem {
-        json!({ "versioning": "plain" })
-    } else {
-        json!({ "namespace": "7952987A/saves", "versioning": "numbered" })
-    };
+    // add saves from another profile.
+    let save_layout = json!({ "namespace": "7952987A/saves", "versioning": "numbered" });
     let mut descriptor = json!({
         "version": 2,
         "id": entry.id,
-        "family": if xmem || entry.launch == Launch::Bogdy { "Victory" } else { "Cnf" },
+        "family": if entry.launch == Launch::Bogdy { "Victory" } else { "Cnf" },
         "name": entry.name,
         "revision": release.tag,
         "release": release.tag,
@@ -1567,7 +1497,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
         "wrapper": WRAPPER,
         "wrapperHash": "",
         "launchRoot": "environment",
-        "binary": format!("app/{}", binary(entry, release)),
+        "binary": format!("app/{}", binary(entry)),
         "binaryHash": "",
         "cacheRoot": "state/cache",
         "cacheCompatibility": format!("{} {}", entry.name, release.tag),
@@ -1755,7 +1685,7 @@ if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
 exec bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
 "#;
 
-/// The Graphics page choices of VODKA and larp-amd ([`GameSettings`]) as the
+/// The Graphics page choices of VODKA ([`GameSettings`]) as the
 /// runtime's own variables. `game`, or any value the runtime does not take,
 /// sets nothing, which leaves that setting to the game's menu.
 const GAME_SETTINGS: &str = r#"
@@ -1806,59 +1736,6 @@ once compiler-installed bash "$app/linux/setup.sh" --install-compiler
 args=()
 if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
 exec bash "$app/linux/run.sh" "$exe" -- "${args[@]}"
-"#;
-
-const LARP_WINDOWS: &str = r#"
-exe="$(game_exe "${2:-}")"
-export WINEPREFIX="$state/prefix" GAMEID=umu-default STORE=none
-export LARP_DATA_DIR="$(wine_path "$state/data")"
-export LARP_CACHE_DIR="$(wine_path "$state/cache")"
-export LARP_FSR_PATH="$(wine_path "$app/bin/fsr")"
-export LARP_DLSS_PATH="$(wine_path "$app/bin/dlss")"
-export VKD3D_CONFIG="${VKD3D_CONFIG:-pipeline_library_app_cache}"
-export PRESSURE_VESSEL_FILESYSTEMS_RW="$root:$(dirname "$exe")"
-use_proton
-need_umu
-args=(run "$(wine_path "$exe")" --execute)
-if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
-args+=(-- -skipToIIS)
-cd "$app"
-exec umu-run "$app/bin/larp.exe" "${args[@]}"
-"#;
-
-const MINIXS: &str = r#"
-exe="$(game_exe "${2:-}")"
-export WINEPREFIX="$state/prefix" GAMEID=umu-default STORE=none
-export LARP_DATA_DIR="$(wine_path "$state/data")"
-export LARP_CACHE_DIR="$(wine_path "$state/cache")"
-export PRESSURE_VESSEL_FILESYSTEMS_RW="$root:$(dirname "$exe")"
-use_proton
-need_umu
-cd "$app"
-if [[ ! -f "$app/D3D12/D3D12Core.dll" ]]; then
-    umu-run "$app/@ASSET@" get-d3d12
-fi
-args=(play "$(wine_path "$exe")")
-if [[ "$console" == series-s ]]; then args+=(--series-s); fi
-exec umu-run "$app/@ASSET@" "${args[@]}"
-"#;
-
-const XMEMLAUNCHER: &str = r#"
-app_id=io.github.tim_van_oudheusden.Xmemlauncher
-if ! command -v flatpak >/dev/null 2>&1; then
-    echo "Flatpak was not found. Install flatpak from your distribution, then press Play again." >&2
-    exit 1
-fi
-bundle="$app/@ASSET@"
-installed="$state/.flatpak-installed"
-digest="$(sha256sum "$bundle" | cut -d' ' -f1)"
-if [[ "$(cat "$installed" 2>/dev/null || true)" != "$digest" ]]; then
-    echo "Installing Xmemlauncher for this user (flatpak install --user)..."
-    flatpak install --user --noninteractive --reinstall --bundle "$bundle"
-    printf '%s\n' "$digest" >"$installed"
-fi
-echo "Opening Xmemlauncher. VIctory-xmem is set up and started there."
-exec flatpak run "$app_id"
 "#;
 
 const BOGDY: &str = r#"
@@ -1923,9 +1800,6 @@ fn wrapper_script(entry: &Entry, release: &Release) -> String {
     let body = match entry.launch {
         Launch::LarpLinux => LARP_LINUX,
         Launch::Vodka => VODKA,
-        Launch::LarpWindows => LARP_WINDOWS,
-        Launch::MiniXs => MINIXS,
-        Launch::Xmemlauncher => XMEMLAUNCHER,
         Launch::Bogdy => BOGDY,
     };
     let settings = if GameSettings::of(entry.launch).is_some() {
@@ -1937,7 +1811,6 @@ fn wrapper_script(entry: &Entry, release: &Release) -> String {
         .replace("@NAME@", entry.name)
         .replace("@TAG@", &release.tag)
         .replace("@URL@", &entry.web())
-        .replace("@ASSET@", &release.asset)
         .replace("@RESOLUTIONS@", &BOGDY_RESOLUTIONS.join(" | "))
 }
 
@@ -2004,23 +1877,19 @@ mod tests {
                 .unwrap_err()
                 .contains("no package")
         );
-        let larp_amd = entry("larp-amd").unwrap();
+        let larpcity = entry("larpcity").unwrap();
         let ambiguous = release_json(
-            "amd-4.7.3",
+            "v1.3.1",
             &[
-                ("larp-amd-4.7.3.zip", Some(DIGEST)),
-                ("larp-amd-4.7.3-b.zip", Some(DIGEST)),
+                ("larp-v1.3.1-linux-linux-FULL.zip", Some(DIGEST)),
+                ("larp-v1.3.1-b-linux-linux-FULL.zip", Some(DIGEST)),
             ],
         );
         assert!(
-            parse_release(larp_amd, &ambiguous)
+            parse_release(larpcity, &ambiguous)
                 .unwrap_err()
                 .contains("more than one")
         );
-        let xmem = entry("victory-xmem").unwrap();
-        let wrong_tag = release_json("v9", &[("xmemlauncher-x86_64.flatpak", Some(DIGEST))]);
-        assert!(parse_release(xmem, &wrong_tag).is_err());
-        assert!(api_url(xmem).ends_with("/releases/tags/xmemlauncher-latest"));
         assert!(api_url(vodka).ends_with("/releases/latest"));
     }
 
@@ -2125,27 +1994,6 @@ mod tests {
             .unwrap()
             .count();
         assert_eq!(leftovers, 0, "staging is removed on failure");
-    }
-
-    #[test]
-    fn a_single_executable_is_placed_as_it_is() {
-        let data = tempfile::tempdir().unwrap();
-        let minixs = entry("minixs").unwrap();
-        let release = sample("MiniXS.exe", b"MZ");
-        let staged = stage(data.path(), minixs, &release, |path| {
-            fs::write(path, b"MZ").map_err(|error| error.to_string())
-        })
-        .unwrap();
-        let root = place(data.path(), minixs, &release, staged).unwrap();
-        assert_eq!(fs::read(root.join("app/MiniXS.exe")).unwrap(), b"MZ");
-        let script = fs::read_to_string(root.join(WRAPPER)).unwrap();
-        assert!(script.contains("\"$app/MiniXS.exe\" get-d3d12"));
-        assert!(
-            ["@NAME@", "@TAG@", "@REPO@", "@ASSET@"]
-                .iter()
-                .all(|placeholder| !script.contains(placeholder)),
-            "every placeholder is filled"
-        );
     }
 
     #[test]
@@ -2413,20 +2261,11 @@ mod tests {
     }
 
     #[test]
-    fn retired_runtimes_are_listed_but_never_fetched() {
+    fn bogdy_is_listed_with_its_gtahub_page() {
         let data = tempfile::tempdir().unwrap();
         let view = catalog(data.path());
-        for id in ["larp-amd", "minixs", "victory-xmem"] {
-            let entry = entry(id).unwrap();
-            assert!(entry.retired.is_some(), "{id}");
-            let listed = view.iter().find(|item| item.id == id).unwrap();
-            assert!(listed.retired.is_some());
-            let error = fetch_release(&Tools::default(), entry).unwrap_err();
-            assert!(error.contains("Retired"), "{error}");
-        }
-        for id in ["vodka", "larpcity", "victory-bogdy"] {
-            assert!(entry(id).unwrap().retired.is_none(), "{id}");
-        }
+        let ids: Vec<_> = view.iter().map(|item| item.id).collect();
+        assert_eq!(ids, ["vodka", "larpcity", "victory-bogdy"]);
         let bogdy = view.iter().find(|item| item.id == "victory-bogdy").unwrap();
         assert_eq!(bogdy.url, "https://git.gtahub.st/ByBogdy/victory-bogdy");
     }
@@ -2600,7 +2439,7 @@ mod tests {
         }
     }
 
-    /// VODKA and larp-amd take their game settings from `LARP_*` variables.
+    /// VODKA takes its game settings from `LARP_*` variables.
     /// "Set in the game" and values the runtime does not take set nothing,
     /// and the upscaler mode reaches it as the number it parses.
     #[test]
@@ -2629,7 +2468,7 @@ mod tests {
             ("RUNTIME_REFLEX", "off"),
         ];
         let release = sample("v1.0.0.zip", b"zip");
-        for id in ["vodka", "larp-amd"] {
+        for id in ["vodka"] {
             let entry = entry(id).unwrap();
             let descriptor = descriptor(entry, &release);
             let options = descriptor["options"].as_array().unwrap();
@@ -2697,7 +2536,6 @@ mod tests {
                 fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
                 let bin = dir.path().join("bin");
                 fs::create_dir_all(&bin).unwrap();
-                // larp-amd starts larp.exe through umu-run, which reports here.
                 fs::write(
                     bin.join("umu-run"),
                     format!("#!/usr/bin/env bash\n{report}"),
@@ -2727,7 +2565,7 @@ mod tests {
     }
 
     /// The larp-based runtimes keep versioned saves, so Saves can add saves
-    /// to them; Xmemlauncher keeps its own and receives none.
+    /// to them.
     #[test]
     fn installed_larp_runtimes_receive_saves_and_their_launch_files_are_recognised() {
         let release = sample("v1.0.0.zip", b"zip");
@@ -2735,12 +2573,7 @@ mod tests {
             let mut adapter: crate::adapters::Adapter =
                 serde_json::from_value(descriptor(entry, &release)).unwrap();
             adapter.normalize();
-            assert_eq!(
-                adapter.receives_saves(),
-                entry.launch != Launch::Xmemlauncher,
-                "{}",
-                entry.id
-            );
+            assert!(adapter.receives_saves(), "{}", entry.id);
             let dir = tempfile::tempdir().unwrap();
             assert!(!launch_files_current(dir.path(), entry, &release));
             write_launch_files(dir.path(), entry, &release).unwrap();
@@ -2939,7 +2772,7 @@ mod tests {
             fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
         };
-        for id in ["larpcity", "vodka", "larp-amd", "minixs"] {
+        for id in ["larpcity", "vodka"] {
             let entry = entry(id).unwrap();
             let asset = match entry.asset {
                 Asset::Exact(name) => name.to_owned(),
@@ -3094,10 +2927,10 @@ mod tests {
     #[test]
     fn one_install_runs_at_a_time() {
         let slot = Slot::claim("vodka").unwrap();
-        assert!(Slot::claim("minixs").unwrap_err().contains("vodka"));
+        assert!(Slot::claim("larpcity").unwrap_err().contains("vodka"));
         assert_eq!(progress().unwrap().id, "vodka");
         drop(slot);
         assert!(progress().is_none());
-        drop(Slot::claim("minixs").unwrap());
+        drop(Slot::claim("larpcity").unwrap());
     }
 }

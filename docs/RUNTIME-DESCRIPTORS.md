@@ -183,17 +183,21 @@ the numbered parts (`.zip.001`, `.zip.002`, …) and checks the joined package
 against it. Only runtime releases (tags such as `v2.4.0`) are considered,
 never the project's own launcher releases or prereleases.
 
-larp-amd, MiniXS and VIctory-xmem are retired: their projects are no longer
-available from their publishers. The page still lists them, and an existing
-install keeps working and is still refreshed at start, but the launcher no
-longer downloads them.
+larp-amd, MiniXS and VIctory-xmem are no longer offered because their
+projects are no longer available from their publishers.
+
+**Delete** on the Runtimes page removes `runtimes/<id>` (package, saves,
+settings, Proton prefix and caches), the descriptor an install wrote, the
+runtime's trust and its installation records. Save backups stay on the Saves
+page, and a descriptor with the same ID that you imported yourself is left
+alone.
 
 | Path | Content |
 | --- | --- |
 | `app/` | The release package. Replaced on every update. |
 | `state/` | Wine prefix, `data/` (saves and settings, backed up by the Saves page) and `cache/`. Kept across updates. |
-| `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script, or `umu-run` for Windows-only packages. |
-| `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and, for every runtime except VIctory-xmem, the save layout `7952987A/saves` with numbered versions. |
+| `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script. |
+| `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and the save layout `7952987A/saves` with numbered versions. |
 | `vi-install.json` | The installed tag, file name and SHA-256. |
 
 The descriptor is imported like any other. Confirming the safety warning
@@ -213,11 +217,10 @@ fixes reach an install whose project can no longer be downloaded. It does so
 only while the executable and wrapper are still the ones you trusted; a
 changed executable or wrapper is left alone and Play asks about it as usual.
 
-Because the descriptor of VODKA, LarpCity, VIctory Bogdy, larp-amd and MiniXS declares
-versioned saves, **Add latest saves** on the Saves page can copy your newest
-saves from another profile into the runtime's `state/data`, for example to
-try a runtime without starting over. VIctory-xmem keeps its saves in
-Xmemlauncher and receives none.
+Because every installed runtime's descriptor declares versioned saves,
+**Add latest saves** on the Saves page can copy your newest saves from
+another profile into the runtime's `state/data`, for example to try a
+runtime without starting over.
 
 LarpCity's `run.sh` sets the upscaler, its mode and the frame rate through
 the environment, which locks them in the game's settings menu (F10). Its
@@ -226,11 +229,11 @@ rate), and the wrapper passes the choice as `LARP_UPSCALER`,
 `LARP_UPSCALER_SCALE` and `LARP_FRAME_RATE`. Automatic leaves the upscaler to
 `run.sh`.
 
-VODKA and larp-amd read their game settings from the same kind of variables.
-Their descriptors offer Output resolution, Frame rate, Upscaler, Upscaler
-mode, Upscaler sharpening, Frame generation, Frame generator and NVIDIA
-Reflex, and VODKA also Window mode. Each option lists only the values that
-runtime's own settings table accepts. Every option starts at **Set in the
+VODKA reads its game settings from the same kind of variables. Its
+descriptor offers Output resolution, Window mode, Frame rate, Upscaler,
+Upscaler mode, Upscaler sharpening, Frame generation, Frame generator and
+NVIDIA Reflex. Each option lists only the values VODKA's own settings table
+accepts. Every option starts at **Set in the
 game (F10)**: the wrapper then sets no variable and the setting stays in the
 game's menu. Any other choice is passed as `LARP_RESOLUTION`,
 `LARP_DISPLAY_MODE`, `LARP_FRAME_RATE`, `LARP_UPSCALER`,
@@ -249,10 +252,6 @@ F10), and the output resolution and frame generation as
 `VICTORY_LINUX_CACHE` and `VICTORY_LINUX_LOGS`, and runs
 `linux/setup.sh --install-compiler` first, which fetches Microsoft's shader
 compiler once.
-
-MiniXS
-offers only the Console profile: its settings could not be checked.
-VIctory-xmem's are in Xmemlauncher.
 
 LarpCity and VODKA load mods themselves, so their descriptors declare
 `"mods"`. With mods on Play, the wrapper uses the launcher's folders: the
@@ -273,5 +272,5 @@ system one.
 The wrappers use the Proton path in `state/proton-path` when that file
 exists. Otherwise LarpCity's and VODKA's own scripts choose a Proton, and
 skip builds known to crash the game, and `umu-run` uses UMU-Proton for
-larp-amd, MiniXS and VIctory Bogdy, downloading it on first use.
+VIctory Bogdy, downloading it on first use.
 

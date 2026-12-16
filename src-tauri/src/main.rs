@@ -641,6 +641,7 @@ fn main() -> Result<()> {
             commands::runtimes::open_web_link,
             commands::runtimes::runtime_install_progress,
             commands::runtimes::install_runtime,
+            commands::runtimes::delete_runtime,
             commands::runtimes::select_installation,
             commands::runtimes::forget_installation,
             commands::runtimes::forget_missing_installation,

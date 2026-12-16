@@ -494,6 +494,49 @@ impl Engine {
         })
     }
 
+    /// Deletes everything of an installed catalogue runtime: its folder (the
+    /// package, saves, settings, Proton prefix, caches and logs), the
+    /// descriptor an install wrote, its trust and its installation records.
+    /// Save backups stay on the Saves page. A descriptor with the same ID that
+    /// the user imported is left alone.
+    pub(crate) fn delete_runtime(&mut self, entry: &runtime_install::Entry) -> Result<()> {
+        if self.active.is_some() {
+            return Err("Stop the session before deleting a runtime".into());
+        }
+        let _lease = self.exclusive()?;
+        let descriptor = self
+            .config
+            .join("runtimes")
+            .join(format!("{}.json", entry.id));
+        let ours = storage::json::<serde_json::Value>(&descriptor)
+            .ok()
+            .and_then(|value| {
+                value["provenance"]
+                    .as_str()
+                    .map(|text| text.starts_with(runtime_install::PROVENANCE))
+            })
+            .unwrap_or(false);
+        runtime_install::remove(&self.data, entry.id)?;
+        if ours {
+            fs::remove_file(&descriptor).map_err(err)?;
+        }
+        self.registry.forget(entry.id)?;
+        self.refresh()?;
+        let records: Vec<_> = self
+            .registry
+            .detached()
+            .into_iter()
+            .filter(|item| item.runtime_id == entry.id)
+            .map(|item| item.installation_id)
+            .collect();
+        for id in records {
+            self.before_installation_change(&id, mod_contract::InstallationChange::Forget)?;
+            self.registry.forget_installation(&id)?;
+            self.after_installation_change(&id, &id, mod_contract::InstallationChange::Forget);
+        }
+        self.refresh()
+    }
+
     /// Brings the generated wrapper and descriptor of every installed
     /// catalogue runtime up to this launcher's version, without a download, so
     /// new settings and fixes reach installs whose project can no longer be

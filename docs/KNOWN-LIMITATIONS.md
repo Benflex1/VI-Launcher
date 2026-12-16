@@ -10,9 +10,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 - **Runtime installs: three projects, newest release only.** The Runtimes
   page installs the newest release of VODKA, LarpCity or VIctory Bogdy in one
-  click, or imports a runtime folder you already have. larp-amd, MiniXS and
-  VIctory-xmem are retired because their projects are no longer available:
-  an existing install keeps working but gets no updates. Accepted
+  click, or imports a runtime folder you already have. Accepted
   limitations:
   - nobody reviews these projects. A GitHub download must match the SHA-256
     that GitHub records for the release file. LarpCity comes from its own
@@ -23,20 +21,17 @@ items are recorded in the [changelog](../CHANGELOG.md).
     asks you to make sure first;
   - an installed runtime is user-supplied: the safety warning is the only
     confirmation, and mods are organize-only on it;
-  - there is no version choice, rollback or uninstall in the launcher. To
-    remove one, delete `~/.local/share/vi-launcher/runtimes/<id>` and
-    `~/.config/vi-launcher/runtimes/<id>.json`, then rescan;
+  - there is no version choice or rollback. **Delete** on the Runtimes page
+    removes an install with its saves, settings, Proton prefix and caches;
+    backups of its saves stay on the Saves page;
   - the generated wrappers need `umu-run` (umu-launcher) and a Proton
     install. VIctory Bogdy also needs a processor with AVX2, and `curl` and
     `cabextract` for the shader compiler it fetches on first Play; its Linux
-    support is experimental upstream. VIctory-xmem needs Flatpak and an AMD RDNA 2 or newer card:
-    Play opens its own Xmemlauncher, which builds a patched graphics driver
-    and keeps its own settings and saves outside the launcher's backups;
+    support is experimental upstream;
   - a new upstream package layout can break an install until the launcher
     is updated. The install then stops with a message and changes nothing;
-  - the Graphics page offers the game settings of LarpCity, VODKA,
-    VIctory Bogdy and larp-amd. MiniXS offers only the Console profile, and VIctory-xmem's
-    settings are in Xmemlauncher.
+  - the Graphics page offers the game settings of LarpCity, VODKA and
+    VIctory Bogdy.
 - **Mods: one verified runtime, plus runtimes that load mods themselves.**
   The Mods page keeps a mod library, profiles, conflicts, load order and code
   consent per installation. Reviewed modded Play is available only on CNF
@@ -64,7 +59,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
   them; the game may then delete the target's own saves, and only the backup
   taken first brings them back. Saves can be added
   to an experimental CNF candidate or to an installed VODKA, LarpCity,
-  VIctory Bogdy, larp-amd or MiniXS, never to a stable profile or VIctory-xmem.
+  or VIctory Bogdy, never to a stable profile.
 
 ## Security and trust
 

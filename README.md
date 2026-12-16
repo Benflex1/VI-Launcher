@@ -86,7 +86,6 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **VIctory Flatpak layouts** | Import-only |
 | **VODKA, LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 GitHub records (VODKA) or the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on GTAHub). User-supplied: make sure you trust the project first |
-| **larp-amd, MiniXS, VIctory-xmem** | Retired: no longer available upstream. An existing install keeps working but is not updated |
 
 A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.
 

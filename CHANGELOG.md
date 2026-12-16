@@ -15,17 +15,19 @@ Semantic Versioning once it reaches a public release.
   upscaler mode, sharpening, FSR version, frame generation, ray tracing,
   Anti-Lag 2 and Reflex.
 - **Add latest saves** works for installed runtimes: copy your newest saves
-  from another profile into VODKA, LarpCity, VIctory Bogdy or an existing
-  larp-amd or MiniXS install to try it
+  from another profile into VODKA, LarpCity or VIctory Bogdy to try it
   without starting over. The target is backed up first and nothing is
   replaced.
+- **Delete** on the Runtimes page removes an installed runtime with its
+  saves, settings, Proton prefix and caches, after a warning. Backups of its
+  saves stay on the Saves page.
 - **Use these saves anyway** in **Add latest saves**: when the target already
   has newer saves, usually from a new game started there, the saves you pick
   are added above them so the game loads yours. A warning explains that the
   target's own progress stops loading; the backup taken first brings it back.
 - Graphics settings for VODKA (output resolution, window mode, frame rate,
   upscaler, upscaler mode, sharpening, frame generation, frame generator and
-  NVIDIA Reflex) and larp-amd (the same without window mode). Each starts at
+  NVIDIA Reflex). Each starts at
   **Set in the game (F10)**, which leaves the setting to the game.
 
 ### Changed
@@ -33,10 +35,10 @@ Semantic Versioning once it reaches a public release.
 - LarpCity installs and updates come from its own forge, git.larpcity.xyz,
   checked against the SHA-256 the project publishes with each release. Its
   GitHub repository is blocked.
-- larp-amd, MiniXS and VIctory-xmem are retired: their projects are no longer
-  available from their publishers, so the Runtimes page lists them as
-  retired and no longer installs or updates them. An existing install keeps
-  working.
+- larp-amd, MiniXS and VIctory-xmem are no longer offered on the Runtimes
+  page: their projects are no longer available from their publishers. An
+  existing install stays on disk; delete its folder in
+  `~/.local/share/vi-launcher/runtimes` to remove it.
 - At start, the generated launch files of installed runtimes are brought up
   to date without a download while the install is still the one you trusted.
 - The Graphics page lists each option's default first.
