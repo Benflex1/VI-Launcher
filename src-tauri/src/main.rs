@@ -26,6 +26,7 @@ mod preflight;
 mod recommend;
 mod registry;
 mod research;
+mod runtime_build;
 mod runtime_install;
 mod runtime_profile;
 mod session;

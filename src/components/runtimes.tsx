@@ -10,6 +10,8 @@ import { BusyButton, Header, Notice, PathField, Row, Select, WebLink } from './s
 
 /** The prefix of every descriptor a one-click install wrote. */
 const INSTALLED = 'Installed by VI Launcher from '
+/** The prefix of every descriptor a build from source wrote. */
+const BUILT = 'Built by VI Launcher from '
 
 export function RuntimesPage({ setup, pending, active, select, refresh, installation, importRuntime, onInstalled, open }: {
   setup: Setup; pending: boolean; active: boolean
@@ -80,8 +82,9 @@ export function RuntimesPage({ setup, pending, active, select, refresh, installa
 /** Where a runtime came from, in a few words, and the page that says more. */
 function source(runtime: Runtime): { text: string; link?: { href: string; label: string } } {
   const repo = runtime.upstream?.replace('https://', '')
-  if (runtime.provenance.startsWith(INSTALLED) && runtime.upstream) {
-    return { text: `Installed from ${repo}`, link: { href: `${runtime.upstream}/releases/tag/${runtime.version}`, label: 'Release notes' } }
+  if ((runtime.provenance.startsWith(INSTALLED) || runtime.provenance.startsWith(BUILT)) && runtime.upstream) {
+    const text = runtime.provenance.startsWith(BUILT) ? `Built from source of ${repo}` : `Installed from ${repo}`
+    return { text, link: { href: `${runtime.upstream}/releases/tag/${runtime.version}`, label: 'Release notes' } }
   }
   if (runtime.trust === 'official') return { text: 'Reviewed build bundled with VI Launcher' }
   if (runtime.trust === 'legacy') return { text: 'Carried over from an earlier VI Launcher setup' }

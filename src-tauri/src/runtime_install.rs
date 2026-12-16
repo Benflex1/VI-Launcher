@@ -46,6 +46,14 @@ const RECORD: &str = "vi-install.json";
 /// Every generated descriptor's provenance starts with this, which is how a
 /// later install recognises a descriptor it may replace.
 pub const PROVENANCE: &str = "Installed by VI Launcher from ";
+/// The provenance prefix of a runtime VI Launcher built from source.
+pub const BUILT: &str = "Built by VI Launcher from ";
+
+/// True for a descriptor provenance that an install or build of this
+/// launcher wrote.
+pub fn ours(provenance: &str) -> bool {
+    provenance.starts_with(PROVENANCE) || provenance.starts_with(BUILT)
+}
 /// The largest release asset the launcher downloads.
 const MAX_ASSET: u64 = 2 * 1024 * 1024 * 1024;
 /// The environment variable that carries the console profile option.
@@ -149,6 +157,8 @@ pub struct Entry {
     asset: Asset,
     launch: Launch,
     source: Source,
+    /// How to build it from source, for the runtimes that can be.
+    pub build: Option<&'static crate::runtime_build::Recipe>,
 }
 
 impl Entry {
@@ -169,6 +179,7 @@ pub const CATALOG: [Entry; 3] = [
         asset: Asset::Exact("vodka-win64.zip"),
         launch: Launch::Vodka,
         source: Source::GitHub,
+        build: Some(&crate::runtime_build::VODKA),
     },
     Entry {
         id: "larpcity",
@@ -185,6 +196,7 @@ pub const CATALOG: [Entry; 3] = [
         },
         launch: Launch::LarpLinux,
         source: Source::LarpCity,
+        build: Some(&crate::runtime_build::LARPCITY),
     },
     Entry {
         id: "victory-bogdy",
@@ -201,6 +213,7 @@ pub const CATALOG: [Entry; 3] = [
         },
         launch: Launch::Bogdy,
         source: Source::Gtahub,
+        build: None,
     },
 ];
 
@@ -240,6 +253,18 @@ pub struct Release {
     /// The files downloaded and joined into `asset`, in order, with their
     /// sizes. Empty means `asset` itself.
     pub parts: Vec<(String, u64)>,
+    /// Set when this release is built from source rather than downloaded.
+    pub built: Option<Built>,
+}
+
+/// The source a runtime was built from.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Built {
+    /// The tag or branch, e.g. `v0.7.6` or `release/linux-v1.3.1`.
+    pub git_ref: String,
+    /// The commit built, 40 lowercase hex digits.
+    pub commit: String,
 }
 
 impl Release {
@@ -262,6 +287,8 @@ pub struct Installed {
     #[serde(default)]
     pub updated: String,
     pub installed_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<Built>,
 }
 
 /// A catalogue entry as the Runtimes page shows it.
@@ -274,6 +301,8 @@ pub struct CatalogView {
     pub summary: &'static str,
     pub note: Option<&'static str>,
     pub installed: Option<Installed>,
+    /// It can be built from source.
+    pub buildable: bool,
     /// Something of an install is left to delete, even without a complete
     /// install record.
     pub present: bool,
@@ -313,6 +342,7 @@ pub fn catalog(data: &Path) -> Vec<CatalogView> {
             summary: entry.summary,
             note: entry.note,
             installed: installed(data, entry.id),
+            buildable: entry.build.is_some(),
             present: fs::symlink_metadata(root(data, entry.id)).is_ok(),
         })
         .collect()
@@ -490,6 +520,7 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         sha256,
         updated: asset["updated_at"].as_str().unwrap_or_default().into(),
         parts: vec![],
+        built: None,
     })
 }
 
@@ -629,6 +660,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         sha256: String::new(),
         updated: release["published_at"].as_str().unwrap_or_default().into(),
         parts,
+        built: None,
     })
 }
 
@@ -1000,6 +1032,7 @@ pub fn place(
             sha256: release.sha256.clone(),
             updated: release.updated.clone(),
             installed_at: storage::now(),
+            built: release.built.clone(),
         },
     )
     .map_err(|error| error.to_string())?;
@@ -1033,6 +1066,7 @@ impl Installed {
             sha256: self.sha256.clone(),
             updated: self.updated.clone(),
             parts: vec![],
+            built: self.built.clone(),
         }
     }
 }
@@ -1050,8 +1084,17 @@ pub fn launch_files_current(root: &Path, entry: &Entry, release: &Release) -> bo
 
 /// True when `installed` already is `release`.
 pub fn current(installed: Option<&Installed>, release: &Release) -> bool {
-    installed
-        .is_some_and(|installed| installed.tag == release.tag && installed.sha256 == release.sha256)
+    installed.is_some_and(|installed| match &release.built {
+        Some(built) => installed
+            .built
+            .as_ref()
+            .is_some_and(|had| had.commit == built.commit),
+        None => {
+            installed.built.is_none()
+                && installed.tag == release.tag
+                && installed.sha256 == release.sha256
+        }
+    })
 }
 
 /// The value of every game setting below that leaves it to the game: the
@@ -1489,10 +1532,19 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
         "name": entry.name,
         "revision": release.tag,
         "release": release.tag,
-        "provenance": format!(
-            "{PROVENANCE}{}/releases/tag/{} · {} · SHA-256 {}",
-            entry.web(), release.tag, release.asset, release.sha256
-        ),
+        "provenance": match &release.built {
+            Some(built) => format!(
+                "{BUILT}{} at {} ({} @ {})",
+                entry.web(),
+                release.tag,
+                built.git_ref,
+                built.commit.get(..12).unwrap_or(&built.commit)
+            ),
+            None => format!(
+                "{PROVENANCE}{}/releases/tag/{} · {} · SHA-256 {}",
+                entry.web(), release.tag, release.asset, release.sha256
+            ),
+        },
         "upstream": entry.web(),
         "wrapper": WRAPPER,
         "wrapperHash": "",
@@ -1901,6 +1953,7 @@ mod tests {
             sha256: format!("{:x}", Sha256::digest(bytes)),
             updated: String::new(),
             parts: vec![],
+            built: None,
         }
     }
 
@@ -2011,6 +2064,7 @@ mod tests {
                 sha256: "a".repeat(64),
                 updated: String::new(),
                 parts: vec![],
+                built: None,
             };
             let script = wrapper_script(entry, &release);
             assert!(script.contains("VI_INSTALLATION_ROOT"), "{}", entry.id);
@@ -2902,6 +2956,68 @@ mod tests {
             assert_eq!(calls, expected);
             assert!(root.join("state/.setup-done").exists());
         }
+    }
+
+    #[test]
+    fn a_built_release_names_its_source_and_commit_and_is_ours() {
+        let mut release = sample("larp-v1.3.1-linux-linux-FULL.zip", b"x");
+        release.tag = "v1.3.1".into();
+        release.built = Some(Built {
+            git_ref: "release/linux-v1.3.1".into(),
+            commit: "616b4395f154fcd0c8fc456225a0d1020d921add".into(),
+        });
+        let larpcity = entry("larpcity").unwrap();
+        let provenance = descriptor(larpcity, &release)["provenance"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            provenance,
+            "Built by VI Launcher from https://git.larpcity.xyz/larpcity/larp at v1.3.1 (release/linux-v1.3.1 @ 616b4395f154)"
+        );
+        assert!(ours(&provenance));
+        let mut adapter: crate::adapters::Adapter =
+            serde_json::from_value(descriptor(larpcity, &release)).unwrap();
+        adapter.normalize();
+        assert!(adapter.receives_saves(), "a built runtime receives saves");
+        assert!(ours("Installed by VI Launcher from x"));
+        assert!(!ours("My own build"));
+        let installed = Installed {
+            tag: "v1.3.1".into(),
+            built: release.built.clone(),
+            ..Default::default()
+        };
+        assert!(current(Some(&installed), &release));
+        let mut moved = release.clone();
+        moved.built.as_mut().unwrap().commit = "0".repeat(40);
+        assert!(!current(Some(&installed), &moved));
+        let download = Installed {
+            tag: "v1.3.1".into(),
+            ..Default::default()
+        };
+        assert!(
+            !current(Some(&download), &release),
+            "a download is not the build"
+        );
+    }
+
+    #[test]
+    fn only_vodka_and_larpcity_can_be_built_and_pins_are_well_formed() {
+        let data = tempfile::tempdir().unwrap();
+        let buildable: Vec<_> = catalog(data.path())
+            .into_iter()
+            .filter(|item| item.buildable)
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(buildable, ["vodka", "larpcity"]);
+        for pin in crate::runtime_build::LARPCITY.pins {
+            let file = pin.path.rsplit('/').next().unwrap();
+            assert!(pin.url.starts_with("https://raw.githubusercontent.com/"));
+            assert!(pin.url.ends_with(file), "{}", pin.url);
+            assert_eq!(pin.sha256.len(), 64);
+        }
+        assert_eq!(crate::runtime_build::LARPCITY.pins.len(), 6);
+        assert!(crate::runtime_build::VODKA.pins.is_empty());
     }
 
     #[test]

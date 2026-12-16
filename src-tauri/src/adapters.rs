@@ -703,10 +703,7 @@ impl Adapter {
     /// of a runtime this launcher installed. The stable profile never is.
     pub fn receives_saves(&self) -> bool {
         self.save_layout.numbered()
-            && (self.opt_in
-                || self
-                    .provenance
-                    .starts_with(crate::runtime_install::PROVENANCE))
+            && (self.opt_in || crate::runtime_install::ours(&self.provenance))
     }
 
     /// Every runtime-relative path this adapter reads or writes.

@@ -2762,6 +2762,7 @@ fn release_of(asset: &str, tag: &str, bytes: &[u8]) -> runtime_install::Release 
         sha256: format!("{:x}", Sha256::digest(bytes)),
         updated: String::new(),
         parts: vec![],
+        built: None,
     }
 }
 

@@ -155,6 +155,18 @@ describe('Runtime cards', () => {
     expect(web).toHaveBeenCalledWith('https://github.com/larpcity/larp')
   })
 
+  it('says a runtime was built from source', () => {
+    const built = {
+      ...runtime, id: 'vodka', name: 'VODKA', trust: 'user' as const, accepted: true, version: 'v0.7.6',
+      provenance: 'Built by VI Launcher from https://github.com/skuza-oss/vodka at v0.7.6 (v0.7.6 @ 0123456789ab)',
+      upstream: 'https://github.com/skuza-oss/vodka',
+    }
+    render(runtimesPage({ setup: makeSetup({ runtimes: [built] }) }))
+    const card = screen.getByRole('article', { name: 'VODKA' })
+    expect(within(card).getByText('Built from source of github.com/skuza-oss/vodka')).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: /Release notes/ })).toHaveAttribute('href', 'https://github.com/skuza-oss/vodka/releases/tag/v0.7.6')
+  })
+
   it('shows why a runtime cannot launch', () => {
     render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, launchIssue: 'Executable missing' }] }) }))
     expect(screen.getByRole('alert')).toHaveTextContent('Executable missing')
