@@ -190,23 +190,54 @@ async fn install_or_build(app: &State<'_, App>, id: &str, build: bool) -> Result
         let release = runtime_install::fetch_release(&tools, entry)?;
         let root = runtime_install::root(&data, entry.id);
         let installed = runtime_install::installed(&data, entry.id);
-        if build || installed.as_ref().is_some_and(|had| had.built.is_some()) {
-            return runtime_build::build_and_stage(
-                &tools,
-                &data,
-                entry,
-                release,
-                installed.as_ref(),
+        // Files the package lacks (VODKA's FSR) are added to a new package,
+        // and to the installed one when it is already the newest.
+        let extras = |package: &std::path::Path| {
+            if !entry.extras.is_empty() {
+                runtime_install::report(entry.id, "Fetching FSR from AMD", 0, 0);
+            }
+            runtime_build::add_extras(
+                entry.extras,
+                package,
+                &root.join("pins"),
                 &cancel,
-            );
+                |pin, path| runtime_build::download_pin(&tools, pin, path),
+            )
+        };
+        let (mut release, staged) =
+            if build || installed.as_ref().is_some_and(|had| had.built.is_some()) {
+                runtime_build::build_and_stage(
+                    &tools,
+                    &data,
+                    entry,
+                    release,
+                    installed.as_ref(),
+                    &cancel,
+                )?
+            } else if runtime_install::current(installed.as_ref(), &release)
+                && root.join(runtime_install::DESCRIPTOR).is_file()
+            {
+                (release, None)
+            } else {
+                let staged = runtime_install::download_and_stage(&tools, &data, entry, &release)?;
+                (release, Some(staged))
+            };
+        match &staged {
+            Some(staged) => {
+                extras(&staged.package())?;
+                release.source_warning =
+                    runtime_install::check_source(entry, &release, &staged.package(), |tag| {
+                        runtime_install::tag_commit(&tools, entry, tag)
+                    });
+            }
+            None => {
+                extras(&root.join("app"))?;
+                release.source_warning = installed
+                    .as_ref()
+                    .and_then(|had| had.source_warning.clone());
+            }
         }
-        if runtime_install::current(installed.as_ref(), &release)
-            && root.join(runtime_install::DESCRIPTOR).is_file()
-        {
-            return Ok::<_, String>((release, None));
-        }
-        let staged = runtime_install::download_and_stage(&tools, &data, entry, &release)?;
-        Ok((release, Some(staged)))
+        Ok::<_, String>((release, staged))
     })
     .await
     .map_err(err)??;

@@ -6,6 +6,25 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- **Installed runtimes play without network.** The game itself starts in a
+  private network namespace (bubblewrap), so its own crash reporter can no
+  longer upload memory dumps. The one-time setup on first Play keeps the
+  network. **Network access** on the Graphics page allows it again for a
+  runtime. Without bubblewrap, or where it cannot make a namespace, the game
+  starts with network and the session log says so.
+- **VODKA gets AMD FSR.** Installs, updates and builds of VODKA add AMD
+  FidelityFX SDK 2.4.0 (upscaler and frame generation) from AMD, checked
+  against the same pinned SHA-256 digests VODKA's own downloader uses. Its
+  package ships none, so FSR settings fell back to the game's own upscaler.
+  An existing install gets them on its next Update.
+- **A package that cannot be traced to its source is flagged.** When a
+  package carries a `build-info.json` (VIctory Bogdy), the install compares
+  the commit it names with the release tag's commit, its uncommitted-changes
+  flag and the program's SHA-256, and the Runtimes card says when they do
+  not match.
+
 ## [0.9.1] - 2026-12-16
 
 Tagged at `0146ee0`; the published artifacts are the attested bytes of

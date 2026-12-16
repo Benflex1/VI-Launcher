@@ -16,7 +16,7 @@ optdepends=(
   'xdg-desktop-portal: native file dialogs'
   'xdg-desktop-portal-kde: native file dialogs on KDE Plasma'
   'xdg-desktop-portal-gtk: native file dialogs on GTK desktops'
-  'bubblewrap: optional sandboxed execution'
+  'bubblewrap: sandboxed execution and playing without network'
   'systemd: managed execution scopes and desktop notifications'
   'power-profiles-daemon: hold the performance power profile during play'
   'kde-inhibit: keep the screen awake on KDE'

@@ -177,6 +177,17 @@ folder field.
 - "GitHub refused the request because of its rate limit": GitHub allows 60
   unauthenticated API requests an hour. Try again later.
 
+## The game has no network, or a first Play cannot download
+
+- Installed runtimes play without network by default; the session log says
+  `the game runs without network access`. To allow it for one runtime, set
+  **Network access** to **Allowed** on the Graphics page.
+- If Play stops because umu-launcher or the runtime cannot download a Proton
+  build, allow the network for one Play, then block it again.
+- `bubblewrap cannot make a network namespace` means unprivileged user
+  namespaces are off (Ubuntu 24.04 restricts them through AppArmor). The game
+  then plays with network.
+
 ## A build fails
 
 - **The build tools are not ready** lists what the project's
