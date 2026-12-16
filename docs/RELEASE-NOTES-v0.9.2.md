@@ -1,6 +1,6 @@
 # VI Launcher v0.9.2
 
-**Release:** 2026-12-16, a regular Linux release on top of
+**Release:** 2026-12-17, a regular Linux release on top of
 [v0.9.1](RELEASE-NOTES-v0.9.1.md). Tagged `v0.9.2` on `master`.
 
 v0.9.2 keeps the game offline, makes FSR work in VODKA and says when a
@@ -26,7 +26,7 @@ runtime package cannot be traced to its published source.
   commit, and the Runtimes card says when they differ. The current v2.4.0
   package names commit `d188cf0a`, while its tag is commit `c04aca80`.
 
-The full list is in the [changelog](../CHANGELOG.md#092---2026-12-16).
+The full list is in the [changelog](../CHANGELOG.md#092---2026-12-17).
 
 ## Upgrading
 
