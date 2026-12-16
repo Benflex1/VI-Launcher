@@ -910,7 +910,10 @@ pub fn tag_commit(tools: &Tools, entry: &Entry, tag: &str) -> Result<String, Str
     }
     let (url, accept) = match entry.source {
         Source::GitHub => (
-            format!("https://api.github.com/repos/{}/commits/{tag}", entry.repo),
+            format!(
+                "https://api.github.com/repos/{}/commits/refs/tags/{tag}",
+                entry.repo
+            ),
             "Accept: application/vnd.github+json",
         ),
         Source::Gtahub | Source::LarpCity => (
@@ -946,7 +949,15 @@ pub fn check_source(
     package: &Path,
     tag_commit: impl FnOnce(&str) -> Result<String, String>,
 ) -> Option<String> {
-    let text = fs::read_to_string(package.join("build-info.json")).ok()?;
+    let path = package.join("build-info.json");
+    // A build record is a few hundred bytes.
+    if fs::symlink_metadata(&path).ok()?.len() > 64 * 1024 {
+        return Some(format!(
+            "The {} {} build-info.json is too large to read.",
+            entry.name, release.tag
+        ));
+    }
+    let text = fs::read_to_string(path).ok()?;
     let lead = format!("This {} {} package", entry.name, release.tag);
     let info: Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).unwrap_or_default();
     let commit = info["commit"]
@@ -1832,10 +1843,10 @@ offline() {
     if [[ "${RUNTIME_NETWORK:-blocked}" == allowed ]]; then
         exec "$@"
     fi
-    local umu="${XDG_DATA_HOME:-$HOME/.local/share}/umu" runtime
+    local umu="${XDG_DATA_HOME:-$HOME/.local/share}/umu" entry
     local ready=""
-    for runtime in "$umu"/steamrt*/; do
-        if [[ -d "$runtime" ]]; then ready=1; fi
+    for entry in "$umu"/steamrt*/_v2-entry-point; do
+        if [[ -f "$entry" ]]; then ready=1; fi
     done
     if [[ -z "$ready" ]]; then
         echo "VI Launcher: the game keeps network access this time so umu-launcher can download its runtime. The next Play blocks it." >&2
@@ -1845,9 +1856,11 @@ offline() {
         echo "warning: bubblewrap (bwrap) is not installed, so the game has network access. Install bubblewrap to block it." >&2
         exec "$@"
     fi
-    local cage=(bwrap --dev-bind / / --unshare-net --)
-    if ! "${cage[@]}" true >/dev/null 2>&1; then
-        echo "warning: bubblewrap cannot make a network namespace on this system (unprivileged user namespaces are off), so the game has network access." >&2
+    local cage=(bwrap --dev-bind / / --unshare-net --) said
+    # umu-launcher runs its own bubblewrap container inside this one, so
+    # the check nests one too.
+    if ! said="$("${cage[@]}" bwrap --dev-bind / / -- true 2>&1)"; then
+        echo "warning: bubblewrap cannot make a network namespace for the game on this system, so the game has network access. bubblewrap said: $said" >&2
         exec "$@"
     fi
     echo "VI Launcher: the game runs without network access." >&2
@@ -2177,7 +2190,7 @@ mod tests {
                 (
                     "bwrap",
                     format!(
-                        "#!/usr/bin/env bash\nwhile [[ $1 != -- ]]; do args+=\"$1 \"; shift; done\nshift\nif [[ $* == true ]]; then {fail}; exit 0; fi\necho \"bwrap $args\" >>{}\nNETNS=private exec \"$@\"\n",
+                        "#!/usr/bin/env bash\nwhile [[ $1 != -- ]]; do args+=\"$1 \"; shift; done\nshift\nif [[ $* == \"bwrap --dev-bind / / -- true\" ]]; then {fail}; exit 0; fi\necho \"bwrap $args\" >>{}\nNETNS=private exec \"$@\"\n",
                         log.display()
                     ),
                 ),
@@ -2187,7 +2200,9 @@ mod tests {
                 fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
             }
             if umu {
-                fs::create_dir_all(dir.path().join(".local/share/umu/steamrt4")).unwrap();
+                let runtime = dir.path().join(".local/share/umu/steamrt4");
+                fs::create_dir_all(&runtime).unwrap();
+                fs::write(runtime.join("_v2-entry-point"), "").unwrap();
             }
             let output = std::process::Command::new("bash")
                 .arg(root.join(WRAPPER))
@@ -2256,13 +2271,14 @@ mod tests {
         assert_eq!(
             paths,
             [
-                "fsr/amd_fidelityfx_loader_dx12.dll",
+                "fsr/LICENSE.md",
                 "fsr/amd_fidelityfx_upscaler_dx12.dll",
                 "fsr/amd_fidelityfx_framegeneration_dx12.dll",
-                "fsr/LICENSE.md",
+                // Last: VODKA's run.sh turns FSR on once the loader exists.
+                "fsr/amd_fidelityfx_loader_dx12.dll",
             ]
         );
-        for pin in &vodka.extras[..3] {
+        for pin in &vodka.extras[1..] {
             let name = pin.path.trim_start_matches("fsr/");
             let larp = crate::runtime_build::LARPCITY
                 .pins

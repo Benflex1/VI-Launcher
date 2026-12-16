@@ -184,9 +184,13 @@ folder field.
   **Network access** to **Allowed** on the Graphics page.
 - If Play stops because umu-launcher or the runtime cannot download a Proton
   build, allow the network for one Play, then block it again.
-- `bubblewrap cannot make a network namespace` means unprivileged user
-  namespaces are off (Ubuntu 24.04 restricts them through AppArmor). The game
+- `bubblewrap cannot make a network namespace for the game` means
+  unprivileged user namespaces are off or restricted (Ubuntu 24.04 restricts
+  them through AppArmor); the line quotes bubblewrap's own message. The game
   then plays with network.
+- Inside the namespace only the loopback network exists: an X server reached
+  over TCP (`DISPLAY=localhost:10.0`, for example through `ssh -X`) cannot be
+  reached. Allow the network for that runtime.
 
 ## A build fails
 
