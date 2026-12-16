@@ -115,7 +115,7 @@ pub enum Source {
 }
 
 impl Source {
-    fn web(self) -> &'static str {
+    pub(crate) fn web(self) -> &'static str {
         match self {
             Self::GitHub => "https://github.com",
             Self::Gtahub => "https://git.gtahub.st",
@@ -156,7 +156,7 @@ pub struct Entry {
     tag: Option<&'static str>,
     asset: Asset,
     launch: Launch,
-    source: Source,
+    pub(crate) source: Source,
     /// How to build it from source, for the runtimes that can be.
     pub build: Option<&'static crate::runtime_build::Recipe>,
 }
@@ -365,7 +365,7 @@ pub fn progress() -> Option<Progress> {
 }
 
 /// Updates the progress of the install that holds the slot for `id`.
-fn report(id: &str, phase: &str, received: u64, total: u64) {
+pub(crate) fn report(id: &str, phase: &str, received: u64, total: u64) {
     if let Ok(mut progress) = PROGRESS.lock()
         && let Some(current) = progress.as_mut()
         && current.id == id
@@ -420,7 +420,7 @@ fn safe_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+'))
 }
 
-fn api_url(entry: &Entry) -> String {
+pub(crate) fn api_url(entry: &Entry) -> String {
     match (entry.source, entry.tag) {
         (Source::GitHub, Some(tag)) => format!(
             "https://api.github.com/repos/{}/releases/tags/{tag}",
@@ -674,7 +674,7 @@ fn sum_for(sums: &str, name: &str) -> Option<String> {
     })
 }
 
-fn curl(tools: &Tools, purpose: &str) -> Result<std::process::Command, String> {
+pub(crate) fn curl(tools: &Tools, purpose: &str) -> Result<std::process::Command, String> {
     let mut command = tools.command("curl", purpose)?;
     command
         .env_clear()
@@ -699,7 +699,12 @@ fn curl(tools: &Tools, purpose: &str) -> Result<std::process::Command, String> {
 }
 
 /// Reads a small document (an API answer or a checksum file).
-fn fetch_text(tools: &Tools, entry: &Entry, url: &str, accept: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn fetch_text(
+    tools: &Tools,
+    entry: &Entry,
+    url: &str,
+    accept: &str,
+) -> Result<Vec<u8>, String> {
     let output = curl(tools, "Installing runtimes")?
         .args([
             "--max-time",
@@ -843,7 +848,7 @@ fn join_part(part: &Path, package: &Path) -> Result<(), String> {
     fs::remove_file(part).map_err(|error| error.to_string())
 }
 
-fn sha256_file(path: &Path) -> Result<String, String> {
+pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     let mut file = storage::regular_file(path).map_err(|error| error.to_string())?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 1 << 20];

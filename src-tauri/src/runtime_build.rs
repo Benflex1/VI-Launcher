@@ -6,6 +6,9 @@
 // The build steps that read every field arrive over the next commits.
 #![allow(dead_code)]
 
+use crate::runtime_install::{self, Entry, Source};
+use crate::tools::Tools;
+
 /// A third-party file of a package, from its publisher.
 #[derive(Debug)]
 pub struct Pin {
@@ -137,3 +140,112 @@ pub const LARPCITY: Recipe = Recipe {
         },
     ],
 };
+
+/// The address `git` clones the project from.
+pub fn git_url(entry: &Entry) -> String {
+    format!("{}.git", entry.web())
+}
+
+/// The full git ref a release is built from, and the commit its notes say
+/// it was built at, when they say so.
+///
+/// VODKA builds its release tag. LarpCity's Linux package comes from the
+/// `release/linux-<tag>` branch its release notes name with the commit:
+/// "`release/linux-v1.3.1` @ `616b4395f154`".
+pub fn source_ref(
+    entry: &Entry,
+    tag: &str,
+    notes: &str,
+) -> Result<(String, Option<String>), String> {
+    let recipe = entry
+        .build
+        .ok_or_else(|| format!("{} cannot be built from source", entry.name))?;
+    if !recipe.branch {
+        return Ok((format!("refs/tags/{tag}"), None));
+    }
+    let branch = format!("release/linux-{tag}");
+    let missing = || {
+        format!(
+            "The {} {tag} release notes do not name its Linux source. Nothing was installed.",
+            entry.name
+        )
+    };
+    let named = format!("`{branch}` @ `");
+    let start = notes.find(&named).ok_or_else(missing)? + named.len();
+    let commit = notes[start..].split('`').next().unwrap_or_default();
+    if !(7..=40).contains(&commit.len())
+        || !commit
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(missing());
+    }
+    Ok((format!("refs/heads/{branch}"), Some(commit.to_owned())))
+}
+
+/// The notes of a release, which name the source a Gitea-hosted Linux
+/// package was built from. GitHub releases need none.
+pub fn release_notes(tools: &Tools, entry: &Entry, tag: &str) -> Result<String, String> {
+    match entry.source {
+        Source::GitHub => Ok(String::new()),
+        Source::Gtahub | Source::LarpCity => {
+            let url = format!(
+                "{}/api/v1/repos/{}/releases/tags/{tag}",
+                entry.source.web(),
+                entry.repo
+            );
+            let body = runtime_install::fetch_text(tools, entry, &url, "Accept: application/json")?;
+            let release: serde_json::Value =
+                serde_json::from_slice(&body).map_err(|error| error.to_string())?;
+            Ok(release["body"].as_str().unwrap_or_default().to_owned())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime_install;
+
+    #[test]
+    fn vodka_builds_its_tag_and_larpcity_the_linux_branch_its_notes_name() {
+        let vodka = runtime_install::entry("vodka").unwrap();
+        assert_eq!(
+            source_ref(vodka, "v0.7.6", "").unwrap(),
+            ("refs/tags/v0.7.6".into(), None)
+        );
+        let larpcity = runtime_install::entry("larpcity").unwrap();
+        let notes = "Built from `release/v1.3.1` @ `01a5913403c7`, `release/amd-v1.3.1` @ `87f901788e88` and `release/linux-v1.3.1` @ `616b4395f154` (each = its `rc.4`).";
+        assert_eq!(
+            source_ref(larpcity, "v1.3.1", notes).unwrap(),
+            (
+                "refs/heads/release/linux-v1.3.1".into(),
+                Some("616b4395f154".into())
+            )
+        );
+        let error = source_ref(
+            larpcity,
+            "v1.3.1",
+            "Built from `release/v1.3.1` @ `01a5913403c7`.",
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("do not name its Linux source")
+                && error.contains("Nothing was installed"),
+            "{error}"
+        );
+        assert!(source_ref(larpcity, "v1.3.1", "`release/linux-v1.3.1` @ `zz`").is_err());
+        assert!(
+            source_ref(
+                runtime_install::entry("victory-bogdy").unwrap(),
+                "v2.4.0",
+                ""
+            )
+            .is_err()
+        );
+        assert_eq!(
+            git_url(larpcity),
+            "https://git.larpcity.xyz/larpcity/larp.git"
+        );
+    }
+}
