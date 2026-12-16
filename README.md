@@ -99,7 +99,7 @@ A checksum proves transport integrity, not that a runtime is safe. Installed and
 - The v0.7.0 and v0.8.0 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
 - The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, runtime version pinning and Windows execution are out of scope for the current milestone.
 
-See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.0.md) for this build.
+See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.1.md) for this build.
 
 ## Community and contributing
 
@@ -116,7 +116,7 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 
 - [Installation and first run](docs/INSTALL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Release notes](docs/RELEASE-NOTES-v0.9.0.md)
+- [Release notes](docs/RELEASE-NOTES-v0.9.1.md)
 - [Testing guide](docs/TESTING-GUIDE.md)
 - [Compatibility matrix](docs/COMPATIBILITY-MATRIX.md)
 - [Known limitations](docs/KNOWN-LIMITATIONS.md)

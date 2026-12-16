@@ -6,6 +6,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-16
+
+See the [release notes](docs/RELEASE-NOTES-v0.9.1.md).
+
 ### Added
 
 - **Build from source** for VODKA and LarpCity on the Runtimes page. The
