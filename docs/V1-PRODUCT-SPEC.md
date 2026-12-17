@@ -18,7 +18,10 @@ and rollbacks, a launcher that keeps itself current, and evidence from users
 other than the maintainer.
 
 The product stays Linux x86_64, MPL-2.0, privacy-first and free of game files,
-proprietary assets and runtime artifacts. Windows is no longer planned.
+proprietary assets and runtime artifacts. It is supported on five Linux
+distribution families: Arch, Ubuntu, Fedora, Debian and openSUSE Tumbleweed,
+with their derivatives (for example CachyOS, Linux Mint). Windows is not
+planned.
 
 ### Who it is for
 
@@ -53,7 +56,8 @@ These were settled during 0.9 and stay fixed through 1.0.
   Diagnostics and Settings. A feature is not removed to save a tab. Advanced
   options sit behind progressive disclosure.
 - **Nothing leaves the computer unasked.** No analytics. Update checks and
-  catalogue fetches are opt-in or on request. Diagnostic reports are redacted
+  runtime list fetches are opt-in or on request, and the launcher never
+  updates itself unless the user turns that on. Diagnostic reports are redacted
   and shared only by the user.
 - **Light process.** Automated tests plus one practical end-to-end session per
   milestone; community testing before 1.0. No per-case evidence records.
@@ -65,14 +69,14 @@ These were settled during 0.9 and stay fixed through 1.0.
 | First run | One screen: choose the game folder; a runtime beside it is found, imported and selected with the hardware recommendation. | Missing requirements show up late, on Play. | X05 |
 | Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry. | No single state model with one main action; graphics need a page change. | X01, X02 |
 | Graphics | Runtime-declared options, presets, environment variables, network access; saved at once. | No quick access from Play; no visible difference from the preset. | X02 |
-| Runtimes | One-click install of VODKA, LarpCity and VIctory Bogdy; source builds of VODKA and LarpCity; import; relocate; delete. | Newest release only: no version choice, rollback, pin or update notice. A project that moves needs a launcher release. | R01, R02, R05 |
+| Runtimes | One-click install of VODKA, LarpCity and VIctory Bogdy; source builds of VODKA and LarpCity; import; relocate; delete. | Newest release only: no version choice, rollback, pin or update notice. The runtime list is compiled in, so a project that moves needs a launcher release. | R01, R02, R05 |
 | Mods | Library, automatic Default profile, consent, conflicts, load order, profile transfer; modded Play on `cnf-v124-amd@3`, LarpCity and VODKA. | No updates view; no telemetry in modded sessions (#10); first modded session compiles its own caches (#13). | R03, R06, R07 |
 | Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive migration, disk usage. | No names on backups; no backup after play. | D08 |
 | Diagnostics | Live graphs, session timelines, FPS, 1 % and 0.1 % lows, frame-time percentiles, session comparison, redacted report. | The results are not shown after play; they have to be looked up. | X06 |
 | Look and feel | Consistent identity, but each page builds its own states. | One visual system, accessibility and scaling checks. | X03, X04 |
 | Proton | Found under the usual Steam folders; otherwise set by hand in `host.json`. | More locations and a choice in Settings. | R04 |
-| Updates | The launcher reports a newer release; it never installs one. | Authenticated AppImage update with rollback. | D01 |
-| Platform | AppImage and Arch package; the Arch package needs `libayatana-appindicator` (#16). | Crash recovery for a running game; package tests on three distribution families; community testing. | F01, D02, D06, E02 |
+| Updates | The launcher reports a newer release; it never installs one. | Optional AppImage self-update (off by default), verified, with rollback. | D01 |
+| Platform | AppImage and Arch package, tested on Arch; the Arch package needs `libayatana-appindicator` (#16). | Crash recovery for a running game; tests and install instructions for five distribution families; community testing. | F01, D02, D06, E02 |
 
 ## 4. Core journeys
 
@@ -102,7 +106,11 @@ settings as the Graphics page.
 **Runtime update and rollback.** A runtime card shows a newer release and its
 notes. Update keeps the previous version; switching back is one action; a pin
 stops the prompts for that runtime. Saves and the Wine prefix are kept.
-Installs keep their digest checks and the single safety warning.
+Installs keep their digest checks and the single safety warning. The list of
+installable runtimes comes from the project repository, so a runtime that is
+added, moves or disappears reaches users without a launcher release. A list
+entry can only use a source kind and digest check the launcher already
+implements.
 
 **Mods.** Choose an archive or folder → allow its code in the preview → it is
 enabled in the Default profile → Play. The updates view replaces a mod with a
@@ -183,11 +191,16 @@ Windows, Flatpak, DEB/RPM packages, an online mod catalogue with downloads,
 controller and Steam Deck support, translations, Steam library integration,
 Discord presence and ReShade. The roadmap's *After 1.0* section orders them.
 
-## 9. Open questions
+## 9. Decisions
 
-| Question | Needed by |
-| --- | --- |
-| Which of the two visual directions? | Start of X03 |
-| Should the runtime list come from the repository (R05), given that it changes which download sources a running launcher uses? A design note answers it. | R05 |
-| Keep the AppImage update in the launcher (D01), or only link to the release? | D01 |
-| Which distributions does 1.0 support officially, beyond Arch? | E02 and the support matrix in E04 |
+Settled by the maintainer on 17 December 2026:
+
+- Windows is not planned.
+- The runtime list comes from the repository (R05), so runtimes change without
+  a launcher release.
+- Launcher self-update (D01) is a setting, off by default.
+- 1.0 supports five distribution families: Arch, Ubuntu, Fedora, Debian and
+  openSUSE Tumbleweed, with their derivatives.
+
+Still open: which of the two visual directions to build, decided at the start
+of X03.

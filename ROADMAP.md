@@ -17,7 +17,9 @@ accept the recommended settings, press Play. Mods are import → enable → Play
   consent before running mod code, digest-checked downloads, safe archive
   extraction, network blocking, sandbox isolation) stay, and they run without
   the user managing them.
-- Linux x86_64 is the product. Windows is no longer planned. No game files,
+- Linux x86_64 is the product, supported on five distribution families:
+  Arch, Ubuntu, Fedora, Debian and openSUSE Tumbleweed, with their
+  derivatives. Windows is not planned. No game files,
   proprietary assets or runtime artifacts are distributed.
 
 ## How work is tracked
@@ -98,9 +100,9 @@ possible.
 | --- | --- | --- |
 | R01 | P0 | Versions for installed runtimes: install a chosen release, keep the previous version, switch back to it, and pin a version so Update stops asking. Saves and the Wine prefix are kept across a switch. |
 | R02 | P0 | Update notices on each runtime card, with the upstream release notes. Checks run when the user asks or, if they opt in, on start. |
+| R05 | P0 | The runtime list comes from this repository, so adding, moving or removing a runtime needs no launcher release. An entry is data: it can only use a source kind and digest check the launcher already implements, so a list change cannot add download or build code. The launcher fetches the list when it checks for runtime updates, keeps the last copy for offline use and falls back to the compiled-in list. The list is validated against a schema and only accepted from this repository. |
 | R03 | P0 | Mods: installed and updates view; update a mod from a newer archive (code consent asked again for the new version); a clear explanation on runtimes where mods are organize-only. |
 | R04 | P1 | Proton: found in more places (Flatpak Steam, system packages, custom folders), and chosen in Settings instead of `host.json`. |
-| R05 | P1 | Runtime list updated without a launcher release. The list is data from this repository; an entry can only use a source kind and digest check the launcher already implements, so a list update cannot add download or build code. Opt-in, cached, works offline from the last copy, and the compiled-in list remains the fallback. A short design note comes first. |
 | R06 | P1 | Live telemetry for modded sessions (#10). |
 | R07 | P1 | The first modded session reuses the vanilla pipeline caches instead of compiling its own (#13). |
 | R08 | P2 | A reviewed runtime installed in a folder its wrapper cannot start shows this on its card, not only when Play is refused. |
@@ -116,8 +118,8 @@ without the user's help.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| D01 | P0 | Authenticated launcher update for the AppImage: the download is verified against the release's attestation and checksum, installed only after the user approves, and the previous AppImage is kept to go back. Package-manager installs defer to their package manager. |
-| D02 | P0 | Packaging: install, upgrade and uninstall that keep user data, for the AppImage and the Arch package, tested on Arch, an Ubuntu-family and a Fedora system. |
+| D01 | P0 | Launcher self-update for the AppImage, behind an **Update automatically** setting that is off by default. Off, the launcher only reports a new release, as today. On, it downloads the release, verifies it against the release's checksum and build-provenance attestation, replaces the AppImage at the next start and keeps the previous one to go back. A failed check changes nothing. Package-manager installs do not show the setting and defer to their package manager. |
+| D02 | P0 | Packaging: install, upgrade and uninstall that keep user data, for the AppImage on all five supported distribution families and the Arch package on Arch. The install guide names each family's packages for Proton, `umu-run`, bubblewrap and the tray. |
 | D06 | P0 | Crash recovery: the launcher records a running session, so after a launcher crash it finds the game on restart and can stop it. |
 | D03 | P1 | Release automation: source and checksum pinning, tag checks, package smoke tests, attestations and changelog in one workflow. |
 | D04 | P1 | Hardware recommendation checked on AMD, NVIDIA and Intel graphics. |
@@ -128,8 +130,8 @@ without the user's help.
 D05 of the previous roadmap (modded telemetry and caches) is now R06 and R07.
 
 Gate: a self-update and a rollback with the release workflow's own
-artifacts; a crash test with a running game; package tests on the three
-distribution families.
+artifacts, and no update with the setting off; a crash test with a running
+game; package tests on the five distribution families.
 
 ## 1.0 — Stable Linux release
 
@@ -139,7 +141,7 @@ workflows, not to the runtimes it starts.
 | ID | Priority | Deliverable |
 | --- | --- | --- |
 | E01 | P0 | Feature freeze and a release candidate from the release workflow. The end-to-end session on the candidate, an upgrade from every published dataset, a launcher crash with a running game, an interrupted restore and a full disk during a restore, all on disposable data. |
-| E02 | P0 | Community testing by at least five people other than the maintainer, covering Arch, Ubuntu-family and Fedora, AMD and NVIDIA, Wayland and X11, KDE and GNOME (not every combination). Fresh installs and upgrades of the AppImage and the Arch package. Problems found are fixed and retested, and the messages and help text are improved from their feedback. |
+| E02 | P0 | Community testing by at least five people other than the maintainer, covering all five supported distribution families (Arch, Ubuntu, Fedora, Debian, openSUSE Tumbleweed), AMD and NVIDIA, Wayland and X11, KDE and GNOME (not every combination). Fresh installs and upgrades of the AppImage and the Arch package. Problems found are fixed and retested, and the messages and help text are improved from their feedback. |
 | E03 | P0 | Security and recovery review: executable trust, runtime installs and source builds, archive extraction, mod deployment, network blocking, launcher update authentication, diagnostics redaction and every operation that deletes data. No open critical or high issue, and no open data-loss or core-workflow bug. |
 | E04 | P0 | Documentation: installation, runtimes, graphics, mods, saves, troubleshooting, privacy, security reporting and a support matrix built from E02. Current screenshots. |
 | E05 | P1 | A two-week candidate period with no new P0 issue. A material fix restarts the affected checks. |
