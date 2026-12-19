@@ -555,8 +555,8 @@ milestone v0.9):
 - modded sessions show no live telemetry in the launcher (#10);
 - a backup of modded saves cannot be restored from the Saves page (#11;
   resolved in v0.9: the Saves page lists each mod profile's saves, tagged
-  "Mods", and restores its backups there; modded saves are never offered as
-  a source for "Add latest saves");
+  "Mods", and restores its backups there; modded saves can now be
+  a source for "Add latest saves", with a warning);
 - an executable acceptance cannot be withdrawn, so a moved copy that was
   accepted before relocating blocks the relocation (#12);
 - modded sessions compile their own pipeline and shader caches, separate from

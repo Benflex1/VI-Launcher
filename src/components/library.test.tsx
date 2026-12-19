@@ -4,6 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { SavesPage, UpdatesPage } from './library'
 import { alternateRuntime, makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
+import { pickPath } from '@/lib/picker'
+
+vi.mock('@/lib/picker', () => ({ pickPath: vi.fn(async () => null) }))
 
 const run = async (action: () => Promise<void>) => { await action() }
 
@@ -36,7 +39,7 @@ describe('Destructive save confirmations', () => {
 })
 
 describe('Modded saves', () => {
-  it('restores a modded backup into its mod profile and never copies modded saves', async () => {
+  it('restores a modded backup into its mod profile and offers modded saves with a warning', async () => {
     const modded = makeProfile({ id: 'cnf-v124-modded-default', runtime: ['CNF with mods · Default'], modded: true })
     const candidate = makeProfile({ id: 'cnf-candidate', isolated: true, acceptsSaves: true })
     vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), candidate, modded], [
@@ -49,11 +52,17 @@ describe('Modded saves', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
     await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf-v124-modded-default', '7-modded'))
 
-    // Adding the latest saves to a candidate offers vanilla profiles only.
-    vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0, overridable: 0 })
+    // Adding the latest saves suggests vanilla saves; modded ones can be chosen.
+    const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0, overridable: 0 })
     await userEvent.click(screen.getByRole('button', { name: /Add latest saves/ }))
     const source = await screen.findByRole('combobox', { name: 'Source profile', hidden: true })
-    expect(within(source).getAllByRole('option', { hidden: true }).map(option => option.getAttribute('value'))).toEqual(['cnf'])
+    expect(within(source).getAllByRole('option', { hidden: true }).map(option => option.getAttribute('value')))
+      .toEqual(['cnf', 'cnf-v124-modded-default'])
+    expect(source).toHaveValue('cnf')
+    expect(screen.queryByText(/made with mods/)).toBeNull()
+    await userEvent.selectOptions(source, 'cnf-v124-modded-default')
+    await waitFor(() => expect(plan).toHaveBeenCalledWith('cnf-v124-modded-default', 'cnf-candidate', false))
+    expect(screen.getByText(/made with mods/)).toBeInTheDocument()
   })
 })
 
@@ -94,6 +103,39 @@ describe('Adding saves', () => {
     expect(screen.getByRole('alert', { hidden: true })).toHaveTextContent(/restore that backup/)
     await userEvent.click(screen.getByRole('button', { name: 'Add 1 save', hidden: true }))
     await waitFor(() => expect(migrate).toHaveBeenCalledWith('cnf', 'bogdy', true))
+  })
+})
+
+describe('Importing saves', () => {
+  it('imports a picked folder into a profile after a preview', async () => {
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile({ acceptsSaves: true })], []])
+    const plan = vi.spyOn(api, 'planImport').mockResolvedValue({
+      items: [{ container: '0009/user/SARC0015~f3ad35e1a05a7da0', action: 'Add', fromVersion: 0, toVersion: 3, writeVersion: 4, overridable: false, bytes: 10, reason: 'Newer than the target\'s v3' }],
+      additions: 1, overridable: 0,
+    })
+    const save = vi.spyOn(api, 'importSaves').mockResolvedValue({ plan: { items: [], additions: 1, overridable: 0 }, backup: null, copied: 1 })
+    vi.mocked(pickPath).mockResolvedValueOnce('/home/user/Downloads/saves')
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    // A single profile has nothing to copy from, but it can import.
+    expect(screen.queryByRole('button', { name: /Add latest saves/ })).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: /Import saves/ }))
+    expect(plan).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: /Choose folder/, hidden: true }))
+    await waitFor(() => expect(plan).toHaveBeenCalledWith('/home/user/Downloads/saves', 'cnf', false))
+    expect(await screen.findByText(/SARC0015~f3ad35e1a05a7da0 · add as v4/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Add 1 save', hidden: true }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith('/home/user/Downloads/saves', 'cnf', false))
+  })
+
+  it('shows why a picked save cannot be imported', async () => {
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile({ acceptsSaves: true })], []])
+    vi.spyOn(api, 'planImport').mockRejectedValue('This profile has no save folder yet. Play this runtime once, then import again.')
+    vi.mocked(pickPath).mockResolvedValueOnce('/home/user/Downloads/v3/manifest')
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Import saves/ }))
+    await userEvent.click(screen.getByRole('button', { name: /Choose save file/, hidden: true }))
+    expect(await within(screen.getByRole('dialog', { hidden: true })).findByText(/Play this runtime once/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Nothing to add', hidden: true })).toBeDisabled()
   })
 })
 

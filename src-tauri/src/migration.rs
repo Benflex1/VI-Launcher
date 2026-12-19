@@ -22,6 +22,10 @@ use std::path::{Path, PathBuf};
 
 const MAX_DEPTH: usize = 6;
 const MAX_CONTAINERS: usize = 512;
+/// Folders searched at most for saves, so a large folder picked by mistake fails fast.
+const MAX_FOLDERS: usize = 20_000;
+/// How deep an imported folder is searched: deep enough for a runtime's whole state folder.
+const IMPORT_DEPTH: usize = 9;
 const MAX_FILES_PER_VERSION: usize = 64;
 const MAX_BYTES_PER_VERSION: u64 = 256 * 1024 * 1024;
 pub const REASON: &str = "Before save migration";
@@ -148,14 +152,21 @@ fn versions(container: &Path) -> io::Result<(Option<Version>, Vec<String>)> {
     Ok((best, occupied))
 }
 
-/// Container directories below `saves/`, as paths relative to it.
-fn containers(saves: &Path) -> io::Result<Vec<PathBuf>> {
-    fn walk(
-        root: &Path,
-        relative: &Path,
-        depth: usize,
-        found: &mut Vec<PathBuf>,
-    ) -> io::Result<()> {
+/// Container directories below `saves`, as paths relative to it, searched up to
+/// `max_depth` levels deep.
+fn containers(saves: &Path, max_depth: usize) -> io::Result<Vec<PathBuf>> {
+    struct Walk {
+        found: Vec<PathBuf>,
+        visited: usize,
+        max_depth: usize,
+    }
+    fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> io::Result<()> {
+        state.visited += 1;
+        if state.visited > MAX_FOLDERS {
+            return Err(io::Error::other(
+                "This folder is too large to search for saves. Choose the save folder itself.",
+            ));
+        }
         let mut has_version = false;
         let mut children = vec![];
         for entry in fs::read_dir(root.join(relative))? {
@@ -171,24 +182,28 @@ fn containers(saves: &Path) -> io::Result<Vec<PathBuf>> {
             }
         }
         if has_version {
-            found.push(relative.to_path_buf());
-        } else if depth < MAX_DEPTH {
+            state.found.push(relative.to_path_buf());
+        } else if depth < state.max_depth {
             children.sort();
             for name in children {
-                walk(root, &relative.join(name), depth + 1, found)?;
+                walk(root, &relative.join(name), depth + 1, state)?;
             }
         }
-        if found.len() > MAX_CONTAINERS {
+        if state.found.len() > MAX_CONTAINERS {
             return Err(io::Error::other("Too many save containers to migrate"));
         }
         Ok(())
     }
-    let mut found = vec![];
+    let mut state = Walk {
+        found: vec![],
+        visited: 0,
+        max_depth,
+    };
     if saves.is_dir() {
-        walk(saves, Path::new(""), 0, &mut found)?;
+        walk(saves, Path::new(""), 0, &mut state)?;
     }
-    found.sort();
-    Ok(found)
+    state.found.sort();
+    Ok(state.found)
 }
 
 fn digest(dir: &Path) -> io::Result<String> {
@@ -243,24 +258,83 @@ fn next_free(occupied: &[String]) -> io::Result<u64> {
         .ok_or_else(|| io::Error::other("The target's save version is too high"))
 }
 
+/// One save container a migration reads from.
+#[derive(Clone, Debug)]
+pub struct SourceSave {
+    /// Where the save goes, relative to the target's save namespace.
+    pub relative: PathBuf,
+    pub origin: Origin,
+}
+
+#[derive(Clone, Debug)]
+pub enum Origin {
+    /// A container folder. Its highest committed `v<N>` is the save.
+    Container(PathBuf),
+    /// One save version the user picked. `number` is its `v<N>` when the folder is
+    /// named that way; without one, only the write times can say which save is newer.
+    Version { dir: PathBuf, number: Option<u64> },
+}
+
+impl Origin {
+    fn numbered(&self) -> bool {
+        !matches!(self, Self::Version { number: None, .. })
+    }
+
+    fn newest(&self) -> io::Result<Option<Version>> {
+        match self {
+            Self::Container(dir) => Ok(versions(dir)?.0),
+            Self::Version { dir, number } => Ok(inspect(dir, number.unwrap_or(0))),
+        }
+    }
+}
+
+/// The containers of another profile's saves, kept at the same place in the target.
+fn profile_sources(source: &Path, layout: &SaveLayout) -> io::Result<Vec<SourceSave>> {
+    let saves = saves_root(source, layout);
+    Ok(containers(&saves, MAX_DEPTH)?
+        .into_iter()
+        .map(|relative| SourceSave {
+            origin: Origin::Container(saves.join(&relative)),
+            relative,
+        })
+        .collect())
+}
+
+fn check_layout(layout: &SaveLayout) -> io::Result<()> {
+    if layout.numbered() {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "This runtime's save layout does not support versioned migration",
+        ))
+    }
+}
+
 /// Decides, per container, what a migration would do. Reads only. With `anyway`, a
 /// container the target holds in a newer or conflicting state is added above it.
 pub fn plan(source: &Path, target: &Path, layout: &SaveLayout, anyway: bool) -> io::Result<Plan> {
-    if !layout.numbered() {
-        return Err(io::Error::other(
-            "This runtime's save layout does not support versioned migration",
-        ));
-    }
+    check_layout(layout)?;
     if fs::canonicalize(source)? == fs::canonicalize(target)? {
         return Err(io::Error::other("Source and target are the same profile"));
     }
-    let source_saves = saves_root(source, layout);
+    plan_sources(&profile_sources(source, layout)?, target, layout, anyway)
+}
+
+/// [`plan`] for any list of sources. Every source gets exactly one item, in order.
+pub fn plan_sources(
+    sources: &[SourceSave],
+    target: &Path,
+    layout: &SaveLayout,
+    anyway: bool,
+) -> io::Result<Plan> {
+    check_layout(layout)?;
     let target_saves = saves_root(target, layout);
     let mut plan = Plan::default();
-    for relative in containers(&source_saves)? {
-        let Some(newest) = versions(&source_saves.join(&relative))?.0 else {
+    for source in sources {
+        let relative = &source.relative;
+        let Some(newest) = source.origin.newest()? else {
             plan.items.push(lone_skip(
-                &relative,
+                relative,
                 0,
                 None,
                 0,
@@ -268,13 +342,15 @@ pub fn plan(source: &Path, target: &Path, layout: &SaveLayout, anyway: bool) -> 
             ));
             continue;
         };
-        let destination = target_saves.join(&relative);
+        let numbered = source.origin.numbered();
+        let destination = target_saves.join(relative);
         let mut item = Item {
             container: relative.display().to_string(),
             action: Action::Add,
             from_version: newest.number,
             to_version: None,
-            write_version: Some(newest.number),
+            // A save without a number starts the container at v1.
+            write_version: Some(if numbered { newest.number } else { 1 }),
             overridable: false,
             bytes: newest.bytes,
             reason: "The target has no save in this container".into(),
@@ -297,7 +373,26 @@ pub fn plan(source: &Path, target: &Path, layout: &SaveLayout, anyway: bool) -> 
                     }
                     Some(held) => {
                         item.to_version = Some(held.number);
-                        if occupied
+                        if !numbered {
+                            // Only the write times can order a save without a number.
+                            if digest(&held.dir)? == digest(&newest.dir)? {
+                                item.action = Action::Identical;
+                                item.reason = format!(
+                                    "The target's v{} already holds this exact save",
+                                    held.number
+                                );
+                            } else if newest.newest < held.newest {
+                                item.action = Action::Skip;
+                                item.reason = "The target save was written more recently".into();
+                            } else {
+                                let number = next_free(&occupied)?;
+                                item.write_version = Some(number);
+                                item.reason = format!(
+                                    "Newer than the target's v{}. Added as v{number}; the older version stays until the game replaces it.",
+                                    held.number
+                                );
+                            }
+                        } else if occupied
                             .iter()
                             .any(|used| used == &name || used == &format!("{name}.new"))
                         {
@@ -360,6 +455,160 @@ pub fn plan(source: &Path, target: &Path, layout: &SaveLayout, anyway: bool) -> 
         plan.items.push(item);
     }
     Ok(plan)
+}
+
+/// The 64-bit FNV-1a hash the game appends to a container's name (`Player~333dc56ddffd8ea0`).
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// `<slot>~<16 hex digits>`, the name the game gives a save container.
+fn container_name(name: &str) -> bool {
+    name.split_once('~').is_some_and(|(slot, hash)| {
+        !slot.is_empty()
+            && slot.len() <= 64
+            && slot.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && hash.len() == 16
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
+/// The container a save version belongs to, from the slot name its manifest starts with.
+fn manifest_container(version: &Path) -> io::Result<String> {
+    let unreadable = || io::Error::other("The launcher cannot tell which save slot this save is");
+    let mut bytes = vec![];
+    storage::regular_file(&version.join("manifest"))?
+        .take(4096)
+        .read_to_end(&mut bytes)?;
+    let length = bytes
+        .get(..4)
+        .map(|prefix| u32::from_le_bytes([prefix[0], prefix[1], prefix[2], prefix[3]]) as usize)
+        .ok_or_else(unreadable)?;
+    let slot = bytes
+        .get(4..4 + length)
+        .filter(|slot| {
+            (1..=64).contains(&slot.len())
+                && slot.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        })
+        .ok_or_else(unreadable)?;
+    Ok(format!(
+        "{}~{:016x}",
+        String::from_utf8_lossy(slot),
+        fnv1a64(slot)
+    ))
+}
+
+fn file_name(path: &Path) -> Option<&str> {
+    path.file_name().and_then(|name| name.to_str())
+}
+
+/// Where an imported container goes in the target: below the target's own player
+/// folder (`<title>/<user>`), or the source's when the target has none yet.
+fn place(parents: &[PathBuf], own: Option<&Path>, container: &str) -> io::Result<PathBuf> {
+    match parents {
+        [parent] => Ok(parent.join(container)),
+        [] => own.map(|parent| parent.join(container)).ok_or_else(|| {
+            io::Error::other(
+                "This profile has no save folder yet. Play this runtime once, then import again.",
+            )
+        }),
+        _ => own
+            .filter(|own| parents.iter().any(|parent| parent == own))
+            .map(|parent| parent.join(container))
+            .ok_or_else(|| {
+                io::Error::other(
+                    "This profile holds saves of more than one player, so the launcher cannot tell where these belong.",
+                )
+            }),
+    }
+}
+
+/// The last two folders above a container, its `<title>/<user>`.
+fn player_folder(relative: &Path) -> Option<PathBuf> {
+    let parts = relative.parent()?.components().collect::<Vec<_>>();
+    (parts.len() >= 2).then(|| parts[parts.len() - 2..].iter().collect())
+}
+
+/// Finds the saves in a folder or file the user picked, and where each goes in the
+/// target. The pick may be a whole profile or save folder, one save container, one
+/// save version, or a file inside a save version. Reads only.
+pub fn import_sources(
+    picked: &Path,
+    target: &Path,
+    layout: &SaveLayout,
+) -> io::Result<Vec<SourceSave>> {
+    check_layout(layout)?;
+    let picked = fs::canonicalize(picked)?;
+    let dir = if fs::metadata(&picked)?.is_file() {
+        picked
+            .parent()
+            .ok_or_else(|| io::Error::other("Choose a save file inside its folder"))?
+            .to_path_buf()
+    } else {
+        picked
+    };
+    if let Ok(target) = fs::canonicalize(target)
+        && (dir.starts_with(&target) || target.starts_with(&dir))
+    {
+        return Err(io::Error::other(
+            "This folder holds the saves of the profile you are adding to. Choose another one.",
+        ));
+    }
+    let target_saves = saves_root(target, layout);
+    let mut parents = containers(&target_saves, MAX_DEPTH)?
+        .iter()
+        .filter_map(|relative| relative.parent().map(Path::to_path_buf))
+        .collect::<Vec<_>>();
+    parents.sort();
+    parents.dedup();
+
+    // One save version: a folder of save files with a manifest.
+    if inspect(&dir, 0).is_some() {
+        let number = file_name(&dir).and_then(version_number);
+        let parent = dir
+            .parent()
+            .and_then(file_name)
+            .filter(|name| container_name(name));
+        let container = match (number, parent) {
+            (Some(_), Some(parent)) => parent.to_owned(),
+            _ => manifest_container(&dir)?,
+        };
+        return Ok(vec![SourceSave {
+            relative: place(&parents, None, &container)?,
+            origin: Origin::Version { dir, number },
+        }]);
+    }
+    let found = containers(&dir, IMPORT_DEPTH)?;
+    if found.is_empty() {
+        return Err(io::Error::other("No saves were found there"));
+    }
+    let mut sources: Vec<SourceSave> = vec![];
+    for relative in found {
+        let path = dir.join(&relative);
+        let name = match file_name(&path).filter(|name| container_name(name)) {
+            Some(name) => name.to_owned(),
+            None => match versions(&path)?.0 {
+                Some(version) => manifest_container(&version.dir)?,
+                None => continue,
+            },
+        };
+        let relative = place(&parents, player_folder(&relative).as_deref(), &name)?;
+        if sources.iter().any(|source| source.relative == relative) {
+            return Err(io::Error::other(format!(
+                "This folder holds more than one copy of the save {name}. Choose the folder of one profile."
+            )));
+        }
+        sources.push(SourceSave {
+            relative,
+            origin: Origin::Container(path),
+        });
+    }
+    if sources.is_empty() {
+        return Err(io::Error::other("No complete saves were found there"));
+    }
+    Ok(sources)
 }
 
 fn copy_version(source: &Path, staging: &Path) -> io::Result<()> {
@@ -439,7 +688,28 @@ pub fn migrate(
     layout: &SaveLayout,
     anyway: bool,
 ) -> io::Result<Outcome> {
-    let plan = plan(source, target, layout, anyway)?;
+    // Checks the layout and that the two profiles differ.
+    plan(source, target, layout, anyway)?;
+    migrate_sources(
+        app,
+        &profile_sources(source, layout)?,
+        target,
+        target_profile,
+        layout,
+        anyway,
+    )
+}
+
+/// [`migrate`] for any list of sources, such as saves the user imports.
+pub fn migrate_sources(
+    app: &Path,
+    sources: &[SourceSave],
+    target: &Path,
+    target_profile: &str,
+    layout: &SaveLayout,
+    anyway: bool,
+) -> io::Result<Outcome> {
+    let plan = plan_sources(sources, target, layout, anyway)?;
     if plan.additions == 0 {
         return Ok(Outcome {
             plan,
@@ -448,17 +718,22 @@ pub fn migrate(
         });
     }
     let backup = storage::backup(app, target, target_profile, REASON)?;
-    let source_saves = saves_root(source, layout);
     let mut copied = 0;
-    for item in plan.items.iter().filter(|item| item.action == Action::Add) {
-        let relative = Path::new(&item.container);
-        let newest = versions(&source_saves.join(relative))?
-            .0
+    for (item, source) in plan.items.iter().zip(sources) {
+        if item.action != Action::Add {
+            continue;
+        }
+        let newest = source
+            .origin
+            .newest()?
             .filter(|version| version.number == item.from_version)
             .ok_or_else(|| io::Error::other("The source save changed during migration"))?;
         // A runtime that was never played has no save namespace yet: create
         // it from the profile root, one checked level at a time.
-        let container = ensure_container(target, &Path::new(layout.namespace()).join(relative))?;
+        let container = ensure_container(
+            target,
+            &Path::new(layout.namespace()).join(&source.relative),
+        )?;
         let number = item
             .write_version
             .ok_or_else(|| io::Error::other("A planned save has no version number"))?;
@@ -850,7 +1125,7 @@ mod tests {
         // save container inside the source copy only: the target copy then holds
         // a save it does not have, whatever the live state is.
         let saves = saves_root(&source, &layout);
-        let container = containers(&saves)
+        let container = containers(&saves, MAX_DEPTH)
             .unwrap()
             .into_iter()
             .find(|relative| versions(&saves.join(relative)).unwrap().0.is_some())
@@ -937,5 +1212,194 @@ mod tests {
             "{error}"
         );
         assert!(existing.is_dir() && second.is_dir());
+    }
+
+    /// A save version as the game writes it: the manifest starts with the slot name.
+    fn game_version(dir: &Path, slot: &str, data: &[u8]) {
+        fs::create_dir_all(dir).unwrap();
+        let mut manifest = vec![];
+        for text in [slot, slot, "Save Game Data"] {
+            manifest.extend((text.len() as u32).to_le_bytes());
+            manifest.extend(text.as_bytes());
+        }
+        fs::write(dir.join("manifest"), manifest).unwrap();
+        fs::write(dir.join("0"), data).unwrap();
+    }
+
+    const PLAYER: &str = "7952987A/saves/0009000000000001/user";
+
+    #[test]
+    fn the_container_name_is_found_from_a_saves_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        for (slot, name) in [
+            ("Player", "Player~333dc56ddffd8ea0"),
+            ("SARC0015", "SARC0015~f3ad35e1a05a7da0"),
+            (
+                "SettingsProfileSettings",
+                "SettingsProfileSettings~0b4e25fca06268d0",
+            ),
+        ] {
+            let version = dir.path().join(slot);
+            game_version(&version, slot, b"x");
+            assert_eq!(manifest_container(&version).unwrap(), name);
+            assert!(container_name(name));
+        }
+        assert!(!container_name("Player") && !container_name("../x~0011223344556677"));
+        fs::write(
+            dir.path().join("Player/manifest"),
+            b"\xff\xff\xff\xffPlayer",
+        )
+        .unwrap();
+        assert!(manifest_container(&dir.path().join("Player")).is_err());
+    }
+
+    #[test]
+    fn an_imported_profile_folder_goes_into_the_targets_player_folder() {
+        let (_root, source, target, app) = fixture();
+        write_version(
+            &target,
+            &format!("{PLAYER}/Player~333dc56ddffd8ea0"),
+            2,
+            b"old",
+        );
+        // Another computer's saves, under another user folder.
+        let other = "7952987A/saves/0009000000000001/someone-else";
+        write_version(
+            &source,
+            &format!("{other}/Player~333dc56ddffd8ea0"),
+            5,
+            b"new",
+        );
+        write_version(
+            &source,
+            &format!("{other}/SARC0015~f3ad35e1a05a7da0"),
+            3,
+            b"slot",
+        );
+        let sources = import_sources(&source, &target, &layout()).unwrap();
+        let outcome = migrate_sources(&app, &sources, &target, "cnf", &layout(), false).unwrap();
+        assert_eq!(outcome.copied, 2);
+        assert!(outcome.backup.is_some(), "the target is backed up first");
+        assert_eq!(
+            fs::read(target.join(PLAYER).join("Player~333dc56ddffd8ea0/v5/0")).unwrap(),
+            b"new"
+        );
+        assert_eq!(
+            fs::read(target.join(PLAYER).join("Player~333dc56ddffd8ea0/v2/0")).unwrap(),
+            b"old"
+        );
+        assert_eq!(
+            fs::read(target.join(PLAYER).join("SARC0015~f3ad35e1a05a7da0/v3/0")).unwrap(),
+            b"slot"
+        );
+        assert!(!target.join(other).exists());
+    }
+
+    #[test]
+    fn one_picked_save_version_or_file_is_imported() {
+        let (root, _source, target, app) = fixture();
+        write_version(
+            &target,
+            &format!("{PLAYER}/Player~333dc56ddffd8ea0"),
+            2,
+            b"old",
+        );
+        // A version folder inside its container keeps its number.
+        let container = root.path().join("shared/Player~333dc56ddffd8ea0");
+        write_version(&container, "", 9, b"nine");
+        write_version(&container, "", 4, b"four");
+        let sources = import_sources(&container.join("v4"), &target, &layout()).unwrap();
+        let plan = plan_sources(&sources, &target, &layout(), false).unwrap();
+        assert_eq!((plan.additions, plan.items[0].write_version), (1, Some(4)));
+        // A file inside a loose save: its slot comes from the manifest.
+        let loose = root.path().join("download");
+        game_version(&loose, "SARC0015", b"slot");
+        let sources = import_sources(&loose.join("0"), &target, &layout()).unwrap();
+        assert_eq!(
+            sources[0].relative,
+            Path::new("0009000000000001/user/SARC0015~f3ad35e1a05a7da0")
+        );
+        migrate_sources(&app, &sources, &target, "cnf", &layout(), false).unwrap();
+        assert_eq!(
+            fs::read(target.join(PLAYER).join("SARC0015~f3ad35e1a05a7da0/v1/0")).unwrap(),
+            b"slot"
+        );
+        // The same save again is already there.
+        let plan = plan_sources(&sources, &target, &layout(), false).unwrap();
+        assert_eq!(plan.items[0].action, Action::Identical);
+    }
+
+    #[test]
+    fn a_loose_save_is_ordered_by_its_write_time() {
+        let (root, _source, target, app) = fixture();
+        let slot = format!("{PLAYER}/Player~333dc56ddffd8ea0");
+        write_version(&target, &slot, 7, b"target");
+        let loose = root.path().join("loose");
+        game_version(&loose, "Player", b"older");
+        age_files(&loose, 3600);
+        let sources = import_sources(&loose, &target, &layout()).unwrap();
+        let plan = plan_sources(&sources, &target, &layout(), false).unwrap();
+        assert_eq!(plan.items[0].action, Action::Skip);
+        assert!(plan.items[0].overridable);
+        // Used anyway, it goes above the target's own save, after a backup.
+        let outcome = migrate_sources(&app, &sources, &target, "cnf", &layout(), true).unwrap();
+        assert_eq!(outcome.copied, 1);
+        assert_eq!(fs::read(target.join(&slot).join("v8/0")).unwrap(), b"older");
+        assert_eq!(
+            fs::read(target.join(&slot).join("v7/0")).unwrap(),
+            b"target"
+        );
+    }
+
+    #[test]
+    fn imports_that_cannot_be_placed_safely_are_refused() {
+        let (root, source, target, _app) = fixture();
+        let loose = root.path().join("loose");
+        game_version(&loose, "Player", b"x");
+        // No player folder in the target yet, and none in a loose save.
+        let error = import_sources(&loose, &target, &layout()).unwrap_err();
+        assert!(
+            error.to_string().contains("Play this runtime once"),
+            "{error}"
+        );
+        // A profile folder brings its own player folder along.
+        write_version(
+            &source,
+            &format!("{PLAYER}/Player~333dc56ddffd8ea0"),
+            1,
+            b"x",
+        );
+        assert_eq!(
+            import_sources(&source, &target, &layout()).unwrap()[0].relative,
+            Path::new("0009000000000001/user/Player~333dc56ddffd8ea0")
+        );
+        // The target's own saves, or a folder holding them.
+        write_version(
+            &target,
+            &format!("{PLAYER}/Player~333dc56ddffd8ea0"),
+            1,
+            b"x",
+        );
+        assert!(import_sources(&target.join(PLAYER), &target, &layout()).is_err());
+        assert!(import_sources(root.path(), &target, &layout()).is_err());
+        // Two profiles' copies of one save cannot both go into the same place.
+        let both = root.path().join("both");
+        write_version(
+            &both,
+            "a/7952987A/saves/t/u/Player~333dc56ddffd8ea0",
+            1,
+            b"a",
+        );
+        write_version(
+            &both,
+            "b/7952987A/saves/t/u/Player~333dc56ddffd8ea0",
+            2,
+            b"b",
+        );
+        let error = import_sources(&both, &target, &layout()).unwrap_err();
+        assert!(error.to_string().contains("more than one copy"), "{error}");
+        // A folder without saves.
+        fs::create_dir_all(root.path().join("empty")).unwrap();
+        assert!(import_sources(&root.path().join("empty"), &target, &layout()).is_err());
     }
 }

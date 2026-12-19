@@ -80,9 +80,17 @@ items are recorded in the [changelog](../CHANGELOG.md).
   new game started there, keeps them unless you tick **Use these saves
   anyway**. That adds your saves above the target's numbers so the game loads
   them; the game may then delete the target's own saves, and only the backup
-  taken first brings them back. Saves can be added
-  to an experimental CNF candidate or to an installed VODKA, LarpCity,
-  or VIctory Bogdy, never to a stable profile.
+  taken first brings them back. Saves can be added to every profile with
+  versioned saves, the stable CNF profile and imported runtimes included, but
+  not to modded saves or to VIctory hwrt, whose saves have no version numbers.
+  Modded saves can be a source; saves made with mods may not load without
+  them.
+- **Import saves** reads a folder or a save file from anywhere. A save is
+  placed by its folder name or, for a loose save folder, by the slot name in
+  its manifest, below the target's own player folder. A target that was never
+  played and holds no saves cannot take a loose save; play it once first. A
+  save without a `v<N>` folder name is ordered against the target's by write
+  time only.
 
 ## Security and trust
 
