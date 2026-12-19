@@ -1,7 +1,10 @@
 # VI Launcher v0.9.3
 
 **Release:** 2026-12-19, a regular Linux release on top of
-[v0.9.2](RELEASE-NOTES-v0.9.2.md).
+[v0.9.2](RELEASE-NOTES-v0.9.2.md). Tagged `v0.9.3` on `master`
+(`456c600`). The published artifacts are the exact bytes built, attested and
+retained by release workflow run
+[`50449877358`](https://github.com/Benflex1/VI-Launcher/actions/runs/50449877358).
 
 v0.9.3 lets you bring your saves to any runtime: **Add latest saves** works on
 every profile, and **Import saves** brings in saves from anywhere on your
@@ -38,6 +41,14 @@ import was run on reflink copies of real profiles: the whole state folder of
 an imported CNF build, imported into a VODKA profile, added the three newer
 save slots and kept the two where VODKA's were newer; a single file picked
 inside a save found its slot. No game session was played for this release.
+
+## Release checks
+
+- `sha256sum --check --strict SHA256SUMS` and `gh attestation verify` passed for
+  all three artifacts (tag `v0.9.3`, commit `456c600`, `release.yml`). The
+  source tarball matches the pinned Arch checksum.
+- The AppImage passed `--mock-smoke` from a clean HOME.
+- The published assets, downloaded again, match `SHA256SUMS`.
 
 ## Known limitations
 
