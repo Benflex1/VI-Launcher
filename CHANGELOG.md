@@ -6,6 +6,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-19
+
+See the [release notes](docs/RELEASE-NOTES-v0.9.3.md).
+
 ### Added
 
 - **Import saves** on the Saves page: choose a folder (a profile or saves
