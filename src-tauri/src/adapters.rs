@@ -698,12 +698,10 @@ impl Adapter {
 
     /// True when the Saves page may add saves to this runtime's save profile.
     /// The saves must be versioned, so a newer save can be added beside the
-    /// existing ones, and the profile must be one nobody else plays from: an
-    /// experimental candidate's isolated profile, or the private save folder
-    /// of a runtime this launcher installed. The stable profile never is.
+    /// existing ones. Every such profile can, the stable one included: adding
+    /// never replaces or deletes a save, and the profile is backed up first.
     pub fn receives_saves(&self) -> bool {
         self.save_layout.numbered()
-            && (self.opt_in || crate::runtime_install::ours(&self.provenance))
     }
 
     /// Every runtime-relative path this adapter reads or writes.

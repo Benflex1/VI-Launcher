@@ -668,6 +668,8 @@ fn main() -> Result<()> {
             commands::saves::create_backup,
             commands::saves::plan_save_migration,
             commands::saves::migrate_saves,
+            commands::saves::plan_save_import,
+            commands::saves::import_saves,
             commands::saves::inspect_backup,
             commands::saves::restore_backup,
             commands::saves::delete_backup,

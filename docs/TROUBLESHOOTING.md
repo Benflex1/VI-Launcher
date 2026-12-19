@@ -259,18 +259,24 @@ still active. Report a reproducible orphan with the session log and the output o
   tampered backups. A backup without an integrity digest (from a much older
   launcher) cannot be verified and is refused instead of replacing live saves.
 - To try another runtime without starting over, use **Add latest saves** on
-  its profile. It is offered on experimental CNF candidates and on installed
-  VODKA, LarpCity and VIctory Bogdy. An install from an older launcher
-  gets it at the next start, unless its executable or wrapper changed since
-  you trusted it; choose Update on the Runtimes page then.
+  its profile. It is offered on every profile with versioned saves (all CNF
+  profiles, imported runtimes and installed VODKA, LarpCity and VIctory
+  Bogdy), not on VIctory hwrt. An install from an older launcher gets it at
+  the next start, unless its executable or wrapper changed since you trusted
+  it; choose Update on the Runtimes page then.
+- To bring in saves from elsewhere (another computer, an old install, a
+  shared save), use **Import saves** on the profile and choose a folder or a
+  save file. If it says the profile has no save folder yet, play that runtime
+  once so the game creates it, then import again.
 - If **Add latest saves** says it has nothing to add and lists the saves as
   kept, the runtime already has newer saves, usually because you started a new
   game in it. Tick **Use these saves anyway** to load your saves there
   instead. The runtime's own progress stops loading; restore the backup taken
   first ("Before save migration") to get it back.
 - Modded saves are listed separately, tagged **Mods**. A modded backup is
-  restored into its mod profile's saves, never into vanilla saves, and modded
-  saves are never offered as a source for **Add latest saves**.
+  restored into its mod profile's saves, never into vanilla saves. Modded
+  saves can be a source for **Add latest saves**; saves made with mods may
+  not load, or may behave differently, without the same mods.
 - Never test restore or delete on the only copy of your progress. Use a
   disposable profile.
 - If a restore is interrupted or the live profile changes while it is prepared,
