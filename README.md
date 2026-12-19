@@ -59,7 +59,7 @@
 
 ## Getting started
 
-1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.8.0) and verify `SHA256SUMS`.
+1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/latest) and verify `SHA256SUMS`.
 2. **Obtain a runtime** from its own upstream project and install it as that project instructs.
 3. Finish the first-run setup: choose your game folder and the launcher finds the runtime next to it. You can also open the **Runtimes** tab later to install a community runtime in one click or to use a runtime folder you already have. Nothing is moved or executed during import.
 4. Review **Graphics**; changes are saved automatically.
@@ -71,8 +71,8 @@ See the [installation guide](docs/INSTALL.md) for dependencies, first-run steps 
 
 | Platform | Status |
 | --- | --- |
-| **Linux x86_64** — Wayland or X11 | **Released** (v0.8.0) — AppImage, Arch package, source build |
-| **Windows** | **Planned, not shipped** — no release date |
+| **Linux x86_64** — Wayland or X11 | **Released** (v0.9.2) — AppImage, Arch package, source build |
+| **Windows, macOS, ARM** | **Not planned** |
 
 ## Runtime support
 
@@ -91,13 +91,13 @@ A checksum proves transport integrity, not that a runtime is safe. Installed and
 
 ## Release status and limitations
 
-- Linux x86_64 only. Windows support is planned but not shipped.
+- Linux x86_64 only. Windows is not planned.
 - Runtime installs cover three community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
 - The v0.7.0 and v0.8.0 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
-- The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. Delta updates, in-place launcher self-update, a remote runtime catalogue, runtime version pinning and Windows execution are out of scope for the current milestone.
+- The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. An optional, off-by-default self-update of the AppImage is planned for 0.12, and runtime version choice, pinning and rollback for 0.11; see the roadmap.
 
 See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.2.md) for this build.
 
