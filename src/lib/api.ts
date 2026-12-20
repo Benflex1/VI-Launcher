@@ -100,6 +100,8 @@ export type Runtime = {
   shaderPreparation: boolean
   requires: string[]
   requiredFiles: string[]
+  /** 'native-linux': runs as a Linux program, without Wine or Proton. */
+  platform?: 'windows' | 'native-linux'
   optionGroups: OptionGroup[]
   version: string
   root: string
