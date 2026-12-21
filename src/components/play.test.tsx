@@ -134,6 +134,25 @@ describe('Play page session states', () => {
     expect(checks).not.toHaveTextContent('Game files')
   })
 
+  it('says when the game keeps network access that should be blocked', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const { rerender } = render(playPage({
+      status: makeStatus({ active: makeSession({ outcome: 'Running', network: { state: 'open', reason: 'no-bubblewrap' } }), gamePid: 4321 }),
+    }))
+    expect(await screen.findByText(/The game has network access, because bubblewrap is not installed/)).toBeInTheDocument()
+
+    rerender(playPage({
+      status: makeStatus({ history: [makeSession({ outcome: 'Completed', network: { state: 'open', reason: 'setup' } })] }),
+    }))
+    expect(await screen.findByText(/The last session had network access, because umu-launcher/)).toBeInTheDocument()
+
+    for (const network of [{ state: 'blocked' as const }, { state: 'allowed' as const }, null]) {
+      rerender(playPage({ status: makeStatus({ history: [makeSession({ outcome: 'Completed', network })] }) }))
+      await screen.findByText('Ready to play')
+      expect(screen.queryByText(/network access, because/)).not.toBeInTheDocument()
+    }
+  })
+
   it('shows no pre-launch checks while everything is in order', async () => {
     vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     render(playPage())

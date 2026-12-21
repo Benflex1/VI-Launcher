@@ -87,6 +87,7 @@ fn summary(id: &str, kind: LaunchKind, outcome: &str) -> Summary {
         metrics: Default::default(),
         synthetic: true,
         progress: None,
+        network: None,
         pre_session_backup: false,
         has_trace: false,
         has_log: false,

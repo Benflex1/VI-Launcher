@@ -104,6 +104,7 @@ pub(crate) async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Res
             metrics: snapshot.metrics,
             synthetic: state.mock,
             progress: None,
+            network: None,
             pre_session_backup: false,
             has_trace: false,
             has_log: false,

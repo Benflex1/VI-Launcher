@@ -31,8 +31,8 @@ items are recorded in the [changelog](../CHANGELOG.md).
   - the game plays without network unless **Network access** on the Graphics
     page allows it. Blocking it needs bubblewrap with unprivileged user
     namespaces (off by default on Ubuntu 24.04); otherwise the game keeps
-    network access and the session log says so. The game has its own crash
-    reporter, which uploads memory dumps when it can reach the network. A
+    network access, and Play and the session log say so. The game has its own
+    crash reporter, which uploads memory dumps when it can reach the network. A
     first Play before umu-launcher has its runtime also keeps the network;
   - a package's `build-info.json` is only compared with its tag. A mismatch
     is reported on the Runtimes card but does not stop the install, and a

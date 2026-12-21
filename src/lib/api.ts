@@ -236,11 +236,16 @@ export type Session = {
   metrics: Metrics
   synthetic: boolean
   progress: { phase: string; completed: number; total: number } | null
+  /** Reported by the generated wrapper of an installed runtime; absent elsewhere. */
+  network?: NetworkAccess | null
   preSessionBackup: boolean
   hasTrace: boolean
   hasLog: boolean
   performanceProfile: boolean
 }
+export type NetworkAccess =
+  | { state: 'blocked' | 'allowed'; reason?: null }
+  | { state: 'open'; reason: 'setup' | 'no-bubblewrap' | 'no-namespace' }
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
 /** `modded`: the saves of one mod profile, kept apart from vanilla saves. */

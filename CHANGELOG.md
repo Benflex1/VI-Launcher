@@ -6,6 +6,15 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Changed
+
+- **Play says when the game keeps network access.** When Network access is
+  blocked but the game still starts with network, because umu-launcher has
+  to download its runtime first, bubblewrap is not installed or it cannot
+  make a network namespace, Play shows why during the session and afterwards,
+  not only the session log. Installed runtimes get the new wrapper on the next
+  launcher start.
+
 ## [0.9.3] - 2026-12-19
 
 Tagged at `456c600`; the published artifacts are the attested bytes of
