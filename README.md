@@ -99,7 +99,7 @@ A checksum proves transport integrity, not that a runtime is safe. Installed and
 - The v0.7.0 and v0.8.0 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
 - The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. An optional, off-by-default self-update of the AppImage is planned for 0.12, and runtime version choice, pinning and rollback for 0.11; see the roadmap.
 
-See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.2.md) for this build.
+See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.3.md) for this build.
 
 ## Community and contributing
 
@@ -116,7 +116,7 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 
 - [Installation and first run](docs/INSTALL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Release notes](docs/RELEASE-NOTES-v0.9.2.md)
+- [Release notes](docs/RELEASE-NOTES-v0.9.3.md)
 - [Testing guide](docs/TESTING-GUIDE.md)
 - [Compatibility matrix](docs/COMPATIBILITY-MATRIX.md)
 - [Known limitations](docs/KNOWN-LIMITATIONS.md)

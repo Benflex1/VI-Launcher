@@ -6,6 +6,30 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-19
+
+Tagged at `456c600`; the published artifacts are the attested bytes of
+release workflow run `50449877358`.
+See the [release notes](docs/RELEASE-NOTES-v0.9.3.md).
+
+### Added
+
+- **Import saves** on the Saves page: choose a folder (a profile or saves
+  folder from another computer or an old install, one save folder) or a single
+  save file, preview what is added, and add it with the same rules as
+  **Add latest saves**: the profile is backed up first and no existing save is
+  replaced. A loose save is placed by the slot name in its manifest.
+
+### Changed
+
+- **Add latest saves** works on every profile with versioned saves, including
+  the stable CNF profile and imported runtimes, not only on experimental
+  candidates and installed runtimes.
+- Modded saves can be chosen as the source for **Add latest saves**, with a
+  warning that they may not load without their mods.
+- Adding saves is refused while a session runs, also when the request does
+  not come from the Saves page.
+
 ## [0.9.2] - 2026-12-17
 
 Tagged at `f378776`; the published artifacts are the attested bytes of

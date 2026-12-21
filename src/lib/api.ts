@@ -395,6 +395,9 @@ export const api = {
   saves: () => invoke<[Profile[], Backup[]]>('saves'),
   planMigration: (source: string, target: string, anyway = false) => invoke<MigrationPlan>('plan_save_migration', { source, target, anyway }),
   migrateSaves: (source: string, target: string, anyway = false) => invoke<MigrationOutcome>('migrate_saves', { source, target, confirmation: target, anyway }),
+  /** `path` is a folder or a save file the user picked; nothing is read before the plan. */
+  planImport: (path: string, target: string, anyway = false) => invoke<MigrationPlan>('plan_save_import', { path, target, anyway }),
+  importSaves: (path: string, target: string, anyway = false) => invoke<MigrationOutcome>('import_saves', { path, target, confirmation: target, anyway }),
   inspect: (id: string) => invoke<BackupFile[]>('inspect_backup', { id }),
   backup: (profile: string) => invoke<Backup>('create_backup', { profile }),
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),

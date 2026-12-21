@@ -2906,22 +2906,23 @@ fn install_vodka(home: &Path) -> (Engine, PathBuf, PathBuf) {
     (state, data, root)
 }
 
-/// Saves from another profile can be added to an installed runtime's own save
-/// folder, never to the stable profile, and only newer saves are added.
+/// Saves from another profile can be added to every profile with versioned
+/// saves, the stable one and an installed runtime's own save folder included,
+/// and only newer saves are added.
 #[test]
 fn saves_can_be_added_to_an_installed_runtime() {
     let dir = tempfile::tempdir().unwrap();
     let (state, data, root) = install_vodka(dir.path());
     let vodka = state.adapter("vodka").unwrap();
     assert!(vodka.receives_saves());
-    assert!(
-        state
-            .adapters
-            .iter()
-            .filter(|runtime| !runtime.opt_in && runtime.trust == Trust::Official)
-            .all(|runtime| !runtime.receives_saves()),
-        "a stable profile never receives saves"
-    );
+    for runtime in &state.adapters {
+        assert_eq!(
+            runtime.receives_saves(),
+            runtime.save_layout.numbered(),
+            "{}",
+            runtime.id
+        );
+    }
 
     let source = dir.path().join("cnf-saves");
     let container = "7952987A/saves/0009000000000001/user/Player~1";

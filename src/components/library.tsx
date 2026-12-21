@@ -1,4 +1,4 @@
-import { Archive, Box, Check, ChevronDown, CircleAlert, Download, GitCommitHorizontal, GitMerge, FolderOpen, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
+import { Archive, Box, Check, ChevronDown, CircleAlert, Download, FileInput, GitCommitHorizontal, GitMerge, FolderOpen, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, type LauncherUpdate, type Backup, type BackupFile, type DiskUsage, type InstallOutcome, type MigrationPlan, type Profile, type Runtime, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
@@ -81,7 +81,7 @@ export function DetachedPanel({ setup, pending, refresh, message, setMessage }: 
 
 type SaveAction =
   | { kind: 'restore' | 'delete'; backup: Backup }
-  | { kind: 'migrate'; target: string }
+  | { kind: 'migrate' | 'import'; target: string }
 
 export function SavesPage({ setup, pending, running, run, onSetup }: {
   setup: Setup; pending: boolean; running: boolean; run: Run; onSetup: () => Promise<void>
@@ -93,6 +93,8 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
   const [action, setAction] = useState<SaveAction | null>(null)
   const [files, setFiles] = useState<Record<string, BackupFile[]>>({})
   const [source, setSource] = useState('')
+  // The folder or save file an import reads from.
+  const [picked, setPicked] = useState('')
   const [plan, setPlan] = useState<MigrationPlan | null>(null)
   // "Use these saves anyway": also add saves the target holds in a newer state.
   const [anyway, setAnyway] = useState(false)
@@ -107,23 +109,39 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
   useEffect(() => {
     if (action && !dialog.current?.open) dialog.current?.showModal()
   }, [action])
-  const close = () => { dialog.current?.close(); setAction(null); setPlan(null); setAnyway(false) }
-  const migrationTarget = action?.kind === 'migrate' ? action.target : null
-  // Saves are only copied between vanilla profiles; modded saves stay apart.
-  const sources = profiles.filter(profile => profile.available && !profile.modded && profile.id !== migrationTarget)
+  const close = () => { dialog.current?.close(); setAction(null); setPlan(null); setAnyway(false); setPicked('') }
+  const adding = action?.kind === 'migrate' || action?.kind === 'import' ? action : null
+  // Any profile can be the source, modded saves included.
+  const sources = profiles.filter(profile => profile.available && profile.id !== adding?.target)
+  const moddedSource = adding?.kind === 'migrate' && profiles.some(profile => profile.id === source && profile.modded)
   // Plans are read-only previews, so a changed source simply recomputes them.
   useEffect(() => {
     setPlan(null)
-    if (!migrationTarget || !source) return
+    if (!adding) return
+    setProblem('')
+    const from = adding.kind === 'import' ? picked : source
+    if (!from) return
     let canceled = false
-    api.planMigration(source, migrationTarget, anyway).then(next => { if (!canceled) setPlan(next) }, error => { if (!canceled) setProblem(String(error)) })
+    const preview = adding.kind === 'import' ? api.planImport(from, adding.target, anyway) : api.planMigration(from, adding.target, anyway)
+    preview.then(next => { if (!canceled) setPlan(next) }, error => { if (!canceled) setProblem(String(error)) })
     return () => { canceled = true }
-  }, [migrationTarget, source, anyway])
+  }, [adding?.kind, adding?.target, source, picked, anyway])
   const startMigration = (target: string) => {
+    // Suggest the newest saves made without mods; modded profiles can be chosen.
     const latest = profiles.filter(profile => profile.available && !profile.modded && profile.id !== target)
       .sort((a, b) => (b.newestSave ?? 0) - (a.newestSave ?? 0))[0]
     setSource(latest?.id ?? '')
+    setProblem('')
     setAction({ kind: 'migrate', target })
+  }
+  const startImport = (target: string) => {
+    setPicked('')
+    setProblem('')
+    setAction({ kind: 'import', target })
+  }
+  const choose = async (kind: 'directory' | 'file') => {
+    const path = await pickPath({ kind, current: picked || undefined, title: kind === 'directory' ? 'Choose a saves folder' : 'Choose a save file' })
+    if (path) { setAnyway(false); setPicked(path) }
   }
   const automatic = backups.filter(backup => backup.reason === 'Before session').length
   // Installations of one runtime share a save profile name; the folder tells
@@ -149,6 +167,7 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
         </div>
         <div className="actions">
           {profile.acceptsSaves && profile.available && profiles.length > 1 && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
+          {profile.acceptsSaves && profile.available && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startImport(profile.id)}><FileInput /> Import saves</Button>}
           <Button size="sm" variant="outline" disabled={pending || running || !profile.available} onClick={() => void run(async () => {
             await api.backup(profile.id)
             await refresh()
@@ -210,18 +229,27 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
           }, 'Profile restored')}>Confirm restore</Button>
         </div>
       </>}
-      {action?.kind === 'migrate' && <>
-        <h2>Add latest saves to {action.target}?</h2>
-        <p>Copies newer saves into this profile. Existing saves, settings and caches are never replaced or deleted, and VI Launcher backs up {action.target} first.</p>
-        <Row title="Copy from" description="Defaults to the profile with the most recent save.">
-          <Select aria-label="Source profile" value={source} onChange={event => { setAnyway(false); setSource(event.target.value) }}>
-            {sources.map(profile => <option key={profile.id} value={profile.id}>{profile.id}{profile.newestSave ? ` · saved ${formatDate(profile.newestSave)}` : ''}</option>)}
-          </Select>
-        </Row>
-        {!plan && source && <Empty title="Comparing saves…" />}
+      {adding && <>
+        <h2>{adding.kind === 'import' ? `Import saves into ${adding.target}?` : `Add latest saves to ${adding.target}?`}</h2>
+        <p>Copies newer saves into this profile. Existing saves, settings and caches are never replaced or deleted, and VI Launcher backs up {adding.target} first.</p>
+        {adding.kind === 'migrate'
+          ? <Row title="Copy from" description="Defaults to the most recent saves made without mods.">
+            <Select aria-label="Source profile" value={source} onChange={event => { setAnyway(false); setSource(event.target.value) }}>
+              {sources.map(profile => <option key={profile.id} value={profile.id}>{profile.id}{profile.modded ? ' · Mods' : ''}{profile.newestSave ? ` · saved ${formatDate(profile.newestSave)}` : ''}</option>)}
+            </Select>
+          </Row>
+          : <Row title="Import from" description={picked || 'A saves or profile folder, one save folder, or a file inside one.'}>
+            <div className="actions">
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => void choose('directory')}><FolderOpen /> Choose folder…</Button>
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => void choose('file')}><FileInput /> Choose save file…</Button>
+            </div>
+          </Row>}
+        {problem && <Notice error>{problem}</Notice>}
+        {moddedSource && <Notice>These saves were made with mods. Without the same mods they may not load, or the game may behave differently.</Notice>}
+        {!plan && !problem && (adding.kind === 'import' ? picked : source) && <Empty title="Comparing saves…" />}
         {plan && <ul className="backup-files" aria-label="Planned changes">
           {plan.items.map(item => <li key={item.container}>
-            <span>{item.container.split('/').pop()} · {item.action === 'Add' ? `add v${item.fromVersion}${item.writeVersion !== null && item.writeVersion !== item.fromVersion ? ` as v${item.writeVersion}` : ''}` : item.action === 'Identical' ? 'already present' : 'kept'}</span>
+            <span>{item.container.split('/').pop()} · {item.action === 'Add' ? (item.fromVersion === 0 ? `add as v${item.writeVersion}` : `add v${item.fromVersion}${item.writeVersion !== null && item.writeVersion !== item.fromVersion ? ` as v${item.writeVersion}` : ''}`) : item.action === 'Identical' ? 'already present' : 'kept'}</span>
             <span title={item.reason}>{item.reason}</span>
           </li>)}
           {!plan.items.length && <li>No save containers found in the source</li>}
@@ -229,18 +257,20 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
         {plan && (plan.overridable > 0 || anyway) && <>
           <label className="check"><input type="checkbox" checked={anyway} disabled={pending || running} onChange={event => setAnyway(event.target.checked)} /> Use these saves anyway</label>
           {anyway
-            ? <Notice error>The game will load the copied saves instead of {action.target}'s own, so progress made in {action.target} stops loading and the game may delete it later. VI Launcher backs up {action.target} first: restore that backup on this page to get it back.</Notice>
-            : <Notice>{action.target} already has newer saves, probably from a new game. They were kept.</Notice>}
+            ? <Notice error>The game will load the copied saves instead of {adding.target}'s own, so progress made in {adding.target} stops loading and the game may delete it later. VI Launcher backs up {adding.target} first: restore that backup on this page to get it back.</Notice>
+            : <Notice>{adding.target} already has newer saves, probably from a new game. They were kept.</Notice>}
         </>}
         <div className="actions">
           <Button variant="outline" onClick={close} autoFocus>Cancel</Button>
           <Button disabled={pending || running || !plan?.additions} onClick={() => void run(async () => {
-            const outcome = await api.migrateSaves(source, action.target, anyway)
+            const outcome = adding.kind === 'import'
+              ? await api.importSaves(picked, adding.target, anyway)
+              : await api.migrateSaves(source, adding.target, anyway)
             close()
             await refresh()
             setProblem('')
             if (!outcome.copied) setProblem('Nothing needed to be added.')
-          }, 'Saves added')}>{plan?.additions ? `Add ${plan.additions} ${plan.additions === 1 ? 'save' : 'saves'}` : 'Nothing to add'}</Button>
+          }, adding.kind === 'import' ? 'Saves imported' : 'Saves added')}>{plan?.additions ? `Add ${plan.additions} ${plan.additions === 1 ? 'save' : 'saves'}` : 'Nothing to add'}</Button>
         </div>
       </>}
       {action?.kind === 'delete' && <>
