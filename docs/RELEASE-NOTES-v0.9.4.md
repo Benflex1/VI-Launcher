@@ -61,6 +61,11 @@ release, and the end-to-end session of the testing guide was not run.
   artifacts. The source tarball matches the pinned Arch checksum.
 - A manual run of the same workflow on the same commit
   (`50897792262`) passed too.
+- The owner re-ran `sha256sum --check --strict SHA256SUMS` and
+  `gh attestation verify` on the downloaded artifacts before publishing; each
+  matched an attestation from `release.yml@refs/tags/v0.9.4`.
+- The digests GitHub records for the published assets match the published
+  `SHA256SUMS`.
 
 ## Known limitations
 
