@@ -237,6 +237,8 @@ export type Session = {
   synthetic: boolean
   progress: { phase: string; completed: number; total: number } | null
   preSessionBackup: boolean
+  /** Found running when the launcher started again after closing during the session. */
+  recovered?: boolean
   hasTrace: boolean
   hasLog: boolean
   performanceProfile: boolean

@@ -136,6 +136,10 @@ pub struct Summary {
     pub progress: Option<Progress>,
     #[serde(default)]
     pub pre_session_backup: bool,
+    /// The launcher found this session running when it started again, after
+    /// it had closed or crashed during the session (see `SessionRecord`).
+    #[serde(default)]
+    pub recovered: bool,
     #[serde(default)]
     pub has_trace: bool,
     #[serde(default)]
@@ -1186,8 +1190,180 @@ fn prepare_modded_state(modded: &crate::mod_contract::AuthorizedModLaunch) -> Re
     Ok(())
 }
 
+/// File in the launcher data folder that names the running session, so a
+/// launcher that closed or crashed during it finds it again on start.
+pub const ACTIVE_SESSION: &str = "active-session.json";
+pub const RECORD_VERSION: u32 = 1;
+
+/// What the launcher keeps about a running session: enough to recognise its
+/// processes after a restart and to stop them, nothing that starts code.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionRecord {
+    pub version: u32,
+    /// The kernel boot the session ran in; a record from another boot is stale.
+    pub boot_id: String,
+    /// The wrapper process, which leads the session's process group.
+    pub leader: u32,
+    /// The leader's start time in clock ticks since boot (`/proc/<pid>/stat`
+    /// field 22), so a reused process ID is never taken for the session.
+    pub leader_start: u64,
+    #[serde(default)]
+    pub scope: Option<RecordedScope>,
+    pub stop_grace_ms: u64,
+    pub summary: Summary,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordedScope {
+    pub unit: String,
+    pub cgroup: PathBuf,
+}
+
+fn boot_id() -> Option<String> {
+    let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let id = id.trim();
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+/// Start time (field 22) and process group (field 5) of a process that is
+/// still running, from `/proc/<pid>/stat`. A zombie counts as gone.
+fn process_stat(pid: u32) -> Option<(u64, i32)> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name may contain spaces and parentheses; fields follow
+    // the last closing parenthesis.
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    // fields[0] is field 3 (state), so field N is fields[N - 3].
+    if matches!(fields.first(), Some(&"Z" | &"X")) {
+        return None;
+    }
+    let group = fields.get(2)?.parse().ok()?;
+    let start = fields.get(19)?.parse().ok()?;
+    Some((start, group))
+}
+
+/// True while a process of ours that started no earlier than the session's
+/// leader is still in its process group. A process group ID can be reused
+/// once every member has exited, so the start time is checked too.
+fn adopted_group_alive(leader: u32, leader_start: u64) -> bool {
+    let uid = unsafe { libc::geteuid() };
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<u32>().ok())
+        else {
+            return false;
+        };
+        entry.metadata().is_ok_and(|meta| meta.uid() == uid)
+            && process_stat(pid)
+                .is_some_and(|(start, group)| group == leader as i32 && start >= leader_start)
+    })
+}
+
+/// A scope from a record is used only when it still looks like one the
+/// launcher would have discovered itself: a `run-*.scope` of this user in
+/// the unified cgroup hierarchy that still has processes.
+fn recorded_scope(scope: &RecordedScope) -> Option<(String, PathBuf)> {
+    let root = Path::new("/sys/fs/cgroup");
+    let relative = scope.cgroup.strip_prefix(root).ok()?;
+    let valid_unit = scope
+        .unit
+        .strip_prefix("run-")
+        .and_then(|rest| rest.strip_suffix(".scope"))
+        .is_some_and(|instance| {
+            !instance.is_empty()
+                && instance
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+    let named = relative.file_name().and_then(|name| name.to_str()) == Some(scope.unit.as_str());
+    let plain = relative
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)));
+    let owned = fs::symlink_metadata(&scope.cgroup)
+        .is_ok_and(|meta| meta.is_dir() && meta.uid() == unsafe { libc::geteuid() });
+    (valid_unit && named && plain && owned && scope_populated(&scope.cgroup))
+        .then(|| (scope.unit.clone(), scope.cgroup.clone()))
+}
+
+/// The process that leads a session: the wrapper the launcher started, or,
+/// after a restart, the one a `SessionRecord` names.
+enum Leader {
+    Child(Child),
+    Adopted { pid: u32, start: u64 },
+}
+
+/// How a leader ended. An adopted leader is not the launcher's child, so its
+/// exit status is unknown.
+struct Exit {
+    known: bool,
+    success: bool,
+    code: Option<i32>,
+    signal: Option<i32>,
+}
+
+impl Leader {
+    fn id(&self) -> u32 {
+        match self {
+            Self::Child(child) => child.id(),
+            Self::Adopted { pid, .. } => *pid,
+        }
+    }
+
+    fn adopted(&self) -> bool {
+        matches!(self, Self::Adopted { .. })
+    }
+
+    /// For an adopted leader, the session has ended once neither the leader
+    /// nor any later process of its group runs.
+    fn try_wait(&mut self) -> io::Result<Option<Exit>> {
+        match self {
+            Self::Child(child) => Ok(child.try_wait()?.map(|status| Exit {
+                known: true,
+                success: status.success(),
+                code: status.code(),
+                signal: status.signal(),
+            })),
+            Self::Adopted { pid, start } => {
+                let leader = process_stat(*pid).is_some_and(|(now, _)| now == *start);
+                Ok(
+                    (!leader && !adopted_group_alive(*pid, *start)).then_some(Exit {
+                        known: false,
+                        success: false,
+                        code: None,
+                        signal: None,
+                    }),
+                )
+            }
+        }
+    }
+
+    /// Signals the session's process group. For an adopted leader the group
+    /// is signalled only while it is verifiably still the session's.
+    fn signal_group(&self, signal: i32) -> io::Result<()> {
+        match self {
+            Self::Child(child) => signal_group(child.id(), signal),
+            Self::Adopted { pid, start } => {
+                let leader = process_stat(*pid).is_some_and(|(now, _)| now == *start);
+                if leader || adopted_group_alive(*pid, *start) {
+                    signal_group(*pid, signal)
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+}
+
 pub struct Active {
-    child: Child,
+    leader: Leader,
+    /// The scope unit last written to the session record.
+    recorded_scope: Option<String>,
     _session_parent: mpsc::Sender<()>,
     readers: Vec<thread::JoinHandle<()>>,
     stream: Arc<Mutex<Stream>>,
@@ -1565,7 +1741,8 @@ impl Active {
             read_output(child.stderr.take().unwrap(), stream.clone()),
         ];
         Ok(Self {
-            child,
+            leader: Leader::Child(child),
+            recorded_scope: None,
             _session_parent: session_parent,
             readers,
             stream,
@@ -1610,6 +1787,7 @@ impl Active {
                 synthetic: mock,
                 progress: None,
                 pre_session_backup,
+                recovered: false,
                 has_trace: false,
                 has_log: false,
                 performance_profile: false,
@@ -1619,7 +1797,7 @@ impl Active {
     }
 
     pub fn poll(&mut self) -> io::Result<bool> {
-        if let Some(status) = self.child.try_wait()? {
+        if let Some(status) = self.leader.try_wait()? {
             if let Some((_, path)) = &self.scope {
                 let events = fs::read_to_string(path.join("memory.events")).unwrap_or_default();
                 self.oom_seen |= event_count(&events, "oom_kill") > 0;
@@ -1628,8 +1806,10 @@ impl Active {
             // Without a systemd scope, descendants can outlive the process
             // group leader. Keep the lease until that group drains, then
             // escalate. Only the group created for this session is signaled.
-            let leader = self.child.id();
-            if self.scope.is_none() && group_populated(leader) {
+            let leader = self.leader.id();
+            // An adopted leader has ended only once its whole group has, and
+            // its group ID is not trusted for more than `Leader` checks.
+            if !self.leader.adopted() && self.scope.is_none() && group_populated(leader) {
                 if !self.group_term_sent && elapsed >= self.descendant_grace {
                     signal_group(leader, libc::SIGTERM)?;
                     self.group_term_sent = true;
@@ -1667,18 +1847,22 @@ impl Active {
             }
             self.summary.outcome = if self.stopping.is_some() {
                 "Stopped"
-            } else if status.success() {
+            } else if !status.known {
+                // The launcher was restarted during the session, so it cannot
+                // tell how the game ended.
+                "Ended"
+            } else if status.success {
                 "Completed"
             } else {
                 "Failed"
             }
             .into();
-            self.summary.exit_code = status.code();
+            self.summary.exit_code = status.code;
             if self.summary.outcome == "Failed" {
                 self.summary.explanation = Some(failure_reason(
                     self.oom_seen,
-                    status.code(),
-                    status.signal(),
+                    status.code,
+                    status.signal,
                     &self.events(),
                 ));
             }
@@ -1696,8 +1880,8 @@ impl Active {
             self.summary.progress = stream.progress.clone();
             return Ok(true);
         }
-        let pid = self.child.id();
-        if self.scope.is_none() && !self.summary.synthetic {
+        let pid = self.leader.id();
+        if self.scope.is_none() && !self.summary.synthetic && !self.leader.adopted() {
             self.scope = owned_scope(pid);
         }
         if let Some(stopping) = self.stopping {
@@ -1707,7 +1891,7 @@ impl Active {
                     if term_scope(&self.tools, unit).is_err() {
                         // systemd may be unavailable even though a scope was
                         // discovered; the session's own group is the fallback.
-                        signal_group(pid, libc::SIGTERM)?;
+                        self.leader.signal_group(libc::SIGTERM)?;
                     }
                     self.scope_term_sent = true;
                 }
@@ -1718,7 +1902,7 @@ impl Active {
                     self.scope_stop_sent = true;
                 }
             } else if stopping.elapsed() >= self.stop_grace {
-                signal_group(pid, libc::SIGKILL)?;
+                self.leader.signal_group(libc::SIGKILL)?;
             }
         } else {
             // A live child is a running session even when the runtime does not
@@ -1829,7 +2013,7 @@ impl Active {
             && self.summary.kind == LaunchKind::Play
             && self.summary.outcome == "Running"
         {
-            return Some(self.child.id());
+            return Some(self.leader.id());
         }
         let (_, path) = self.scope.as_ref()?;
         let process = self.game_process.as_deref()?;
@@ -1859,10 +2043,9 @@ impl Active {
         if self.stopping.is_some() {
             return Ok(());
         }
-        let exited = self.child.try_wait().map_err(|e| e.to_string())?.is_some();
-        let pid = self.child.id();
-        if self.scope.is_none() && !exited {
-            self.scope = owned_scope(pid);
+        let exited = self.leader.try_wait().map_err(|e| e.to_string())?.is_some();
+        if self.scope.is_none() && !exited && !self.leader.adopted() {
+            self.scope = owned_scope(self.leader.id());
         }
         let mut failure = None;
         if let Some((unit, scope)) = &self.scope {
@@ -1872,7 +2055,7 @@ impl Active {
                     .is_some_and(|pid| term_owned_game(pid, scope));
                 if !game_signaled
                     && let Err(error) = term_scope(&self.tools, unit)
-                    && let Err(fallback) = signal_group(pid, libc::SIGTERM)
+                    && let Err(fallback) = self.leader.signal_group(libc::SIGTERM)
                 {
                     failure = Some(format!(
                         "Could not ask systemd to stop the session ({error}) and could not signal its process group ({fallback})."
@@ -1880,7 +2063,7 @@ impl Active {
                 }
                 self.scope_term_sent = true;
             }
-        } else if !exited && let Err(error) = signal_group(pid, libc::SIGTERM) {
+        } else if !exited && let Err(error) = self.leader.signal_group(libc::SIGTERM) {
             failure = Some(error.to_string());
         }
         // Stopping is recorded even when a signal could not be delivered, so
@@ -1890,6 +2073,114 @@ impl Active {
         match failure {
             Some(error) => Err(error),
             None => Ok(()),
+        }
+    }
+
+    /// What a restarted launcher needs to find this session again, or
+    /// `None` when the leader can no longer be identified.
+    pub fn record(&self) -> Option<SessionRecord> {
+        let leader_start = match &self.leader {
+            Leader::Child(child) => process_stat(child.id())?.0,
+            Leader::Adopted { start, .. } => *start,
+        };
+        Some(SessionRecord {
+            version: RECORD_VERSION,
+            boot_id: boot_id()?,
+            leader: self.leader.id(),
+            leader_start,
+            scope: self.scope.as_ref().map(|(unit, cgroup)| RecordedScope {
+                unit: unit.clone(),
+                cgroup: cgroup.clone(),
+            }),
+            stop_grace_ms: self.stop_grace.as_millis() as u64,
+            summary: self.summary.clone(),
+        })
+    }
+
+    /// True once, after the scope the record should name has changed.
+    pub fn scope_changed(&mut self) -> bool {
+        let now = self.scope.as_ref().map(|(unit, _)| unit.clone());
+        if now == self.recorded_scope {
+            return false;
+        }
+        self.recorded_scope = now;
+        true
+    }
+
+    /// Takes over a session that a previous launcher started and recorded.
+    /// `Ok(None)` means it is no longer running. Nothing is started: the
+    /// adopted session can only be watched, sampled through its scope and
+    /// stopped. Its log and per-frame telemetry stayed with the old launcher.
+    pub fn adopt(
+        record: SessionRecord,
+        tools: &Tools,
+        gpu: Option<&GpuDevice>,
+        app: &Path,
+        mock: bool,
+        game_process: Option<String>,
+    ) -> Result<Option<Self>, String> {
+        if record.version != RECORD_VERSION || boot_id() != Some(record.boot_id.clone()) {
+            return Ok(None);
+        }
+        let mut leader = Leader::Adopted {
+            pid: record.leader,
+            start: record.leader_start,
+        };
+        if leader.try_wait().map_err(|e| e.to_string())?.is_some() {
+            return Ok(None);
+        }
+        let isolated = mock || cfg!(test);
+        let shared = if isolated {
+            crate::coordination::acquire_with(app, None)
+        } else {
+            crate::coordination::acquire(&runtime_dir())
+        }
+        .map_err(|error| format!("Runtime coordination lock unavailable: {error}"))?;
+        let mut summary = record.summary;
+        summary.recovered = true;
+        summary.outcome = "Running".into();
+        let elapsed = Duration::from_secs(storage::now().saturating_sub(summary.started));
+        let now = Instant::now();
+        let started = now.checked_sub(elapsed).unwrap_or(now);
+        let scope = record.scope.as_ref().and_then(recorded_scope);
+        Ok(Some(Self {
+            leader,
+            recorded_scope: scope.as_ref().map(|(unit, _)| unit.clone()),
+            _session_parent: mpsc::channel().0,
+            readers: vec![],
+            stream: Arc::new(Mutex::new(Stream::default())),
+            summary,
+            started,
+            stopping: None,
+            exited: None,
+            scope_stop_sent: false,
+            scope_term_sent: false,
+            group_term_sent: false,
+            group_kill_sent: false,
+            watchdog: None,
+            stop_grace: Duration::from_millis(record.stop_grace_ms.clamp(1_000, 60_000)),
+            descendant_grace: DESCENDANT_GRACE,
+            oom_seen: false,
+            sampled_at: None,
+            host_swap_sample: None,
+            scope,
+            tools: tools.clone(),
+            gpu: gpu.cloned(),
+            game_process,
+            capture_output: None,
+            _wrapper: None,
+            _locks: RuntimeLease {
+                _shared: shared,
+                legacy: vec![],
+            },
+        }))
+    }
+
+    #[cfg(test)]
+    fn child(&mut self) -> &mut Child {
+        match &mut self.leader {
+            Leader::Child(child) => child,
+            Leader::Adopted { .. } => panic!("an adopted session has no child"),
         }
     }
 
@@ -2409,6 +2700,124 @@ mod tests {
         assert!(child.wait().unwrap().success());
     }
 
+    fn finish(active: &mut Active) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while !active.poll().unwrap() {
+            assert!(Instant::now() < deadline, "the session did not finish");
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    fn process_stat_reads_start_time_and_group() {
+        let (start, group) = process_stat(std::process::id()).unwrap();
+        assert!(start > 0);
+        assert_eq!(group, unsafe { libc::getpgrp() });
+        assert_eq!(process_stat(u32::MAX), None);
+    }
+
+    /// A launcher that closes during a session leaves its record; the next
+    /// launcher takes the session over, shows it running and can stop it.
+    #[test]
+    fn a_recorded_session_is_taken_over_and_stopped_after_a_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let first = synthetic_session(root.path(), "trap 'exit 0' TERM; sleep 30 & wait");
+        let record = first.record().expect("a running session can be recorded");
+        assert_eq!(record.leader, first.leader.id());
+        // The old launcher goes away without stopping its session.
+        drop(first);
+
+        let mut adopted = Active::adopt(
+            record.clone(),
+            &Tools::default(),
+            None,
+            root.path(),
+            true,
+            None,
+        )
+        .unwrap()
+        .expect("the session still runs");
+        assert!(adopted.summary.recovered);
+        assert!(!adopted.poll().unwrap());
+        assert_eq!(adopted.summary.outcome, "Running");
+        assert!(
+            adopted
+                .record()
+                .is_some_and(|again| again.leader_start == record.leader_start)
+        );
+
+        adopted.stop().unwrap();
+        finish(&mut adopted);
+        assert_eq!(adopted.summary.outcome, "Stopped");
+        assert!(adopted.summary.recovered);
+
+        // Once it has ended, the same record is not taken over again.
+        assert!(
+            Active::adopt(record, &Tools::default(), None, root.path(), true, None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_session_that_ends_by_itself_after_a_restart_is_ended_not_completed() {
+        let root = tempfile::tempdir().unwrap();
+        let first = synthetic_session(root.path(), "sleep 0.5");
+        let record = first.record().unwrap();
+        drop(first);
+        let mut adopted = Active::adopt(record, &Tools::default(), None, root.path(), true, None)
+            .unwrap()
+            .expect("the session still runs");
+        finish(&mut adopted);
+        assert_eq!(adopted.summary.outcome, "Ended");
+        assert_eq!(adopted.summary.exit_code, None);
+    }
+
+    /// A reused process ID or a record from another boot never makes an
+    /// unrelated process the session's.
+    #[test]
+    fn a_record_that_does_not_match_the_process_is_not_taken_over() {
+        let root = tempfile::tempdir().unwrap();
+        let mut first = synthetic_session(root.path(), "exec sleep 30");
+        let record = first.record().unwrap();
+        let adopt = |record: SessionRecord| {
+            Active::adopt(record, &Tools::default(), None, root.path(), true, None)
+                .unwrap()
+                .is_none()
+        };
+        let mut later = record.clone();
+        later.leader_start += 1;
+        assert!(adopt(later));
+        let mut other_boot = record.clone();
+        other_boot.boot_id = "another-boot".into();
+        assert!(adopt(other_boot));
+        let mut newer = record;
+        newer.version += 1;
+        assert!(adopt(newer));
+        first.child().kill().unwrap();
+        first.child().wait().unwrap();
+    }
+
+    #[test]
+    fn only_a_scope_like_the_launcher_finds_is_used_from_a_record() {
+        let scope = |unit: &str, cgroup: &str| RecordedScope {
+            unit: unit.into(),
+            cgroup: cgroup.into(),
+        };
+        for (unit, cgroup) in [
+            ("run-u1.scope", "/tmp/run-u1.scope"),
+            ("run-u1.scope", "/sys/fs/cgroup/user.slice/../run-u1.scope"),
+            ("run-u1.scope", "/sys/fs/cgroup/user.slice/run-u2.scope"),
+            ("cnf;rm.scope", "/sys/fs/cgroup/user.slice/cnf;rm.scope"),
+            (
+                "run-u1.scope",
+                "/sys/fs/cgroup/user.slice/missing/run-u1.scope",
+            ),
+        ] {
+            assert_eq!(recorded_scope(&scope(unit, cgroup)), None, "{cgroup}");
+        }
+    }
+
     fn synthetic_session(app: &Path, script: &str) -> Active {
         let adapter = crate::adapters::roster(true).remove(0);
         let mut command = Command::new("bash");
@@ -2418,7 +2827,8 @@ mod tests {
             .process_group(0);
         let (child, session_parent) = spawn_session(command).unwrap();
         Active {
-            child,
+            leader: Leader::Child(child),
+            recorded_scope: None,
             _session_parent: session_parent,
             readers: Vec::new(),
             stream: Arc::new(Mutex::new(Stream::default())),
@@ -2438,6 +2848,7 @@ mod tests {
                 synthetic: true,
                 progress: None,
                 pre_session_backup: false,
+                recovered: false,
                 has_trace: false,
                 has_log: false,
                 performance_profile: false,
@@ -2493,7 +2904,7 @@ mod tests {
     fn child_crash_records_the_signal_and_releases_the_lease_on_cleanup() {
         let root = tempfile::tempdir().unwrap();
         let mut active = synthetic_session(root.path(), "kill -KILL $$");
-        active.child.wait().unwrap();
+        active.child().wait().unwrap();
         assert!(active.poll().unwrap());
         assert_eq!(active.summary.outcome, "Failed");
         assert!(
@@ -2522,10 +2933,10 @@ mod tests {
         assert!(root.path().join("ready").is_file());
         active.stop().unwrap();
         assert!(!active.poll().unwrap());
-        assert!(active.child.try_wait().unwrap().is_none());
+        assert!(active.child().try_wait().unwrap().is_none());
         active.stopping = Some(Instant::now() - active.stop_grace);
         active.poll().unwrap();
-        assert_eq!(active.child.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert_eq!(active.child().wait().unwrap().signal(), Some(libc::SIGKILL));
         assert!(active.poll().unwrap());
         assert_eq!(active.summary.outcome, "Stopped");
     }
@@ -2537,8 +2948,8 @@ mod tests {
         active.summary.synthetic = false;
         assert!(!active.poll().unwrap());
         assert_eq!(active.summary.outcome, "Running");
-        active.child.kill().unwrap();
-        active.child.wait().unwrap();
+        active.child().kill().unwrap();
+        active.child().wait().unwrap();
     }
 
     #[test]
@@ -2567,14 +2978,14 @@ mod tests {
         // The leader exits immediately; the background `sleep` stays in the
         // same process group. The first poll must not finalise the session.
         for _ in 0..100 {
-            if active.child.try_wait().unwrap().is_some() {
+            if active.child().try_wait().unwrap().is_some() {
                 break;
             }
             thread::sleep(Duration::from_millis(5));
         }
-        if active.child.try_wait().unwrap().is_none() {
-            active.child.kill().unwrap();
-            active.child.wait().unwrap();
+        if active.child().try_wait().unwrap().is_none() {
+            active.child().kill().unwrap();
+            active.child().wait().unwrap();
             return;
         }
         let first = active.poll().unwrap();

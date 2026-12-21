@@ -88,6 +88,7 @@ fn summary(id: &str, kind: LaunchKind, outcome: &str) -> Summary {
         synthetic: true,
         progress: None,
         pre_session_backup: false,
+        recovered: false,
         has_trace: false,
         has_log: false,
         performance_profile: false,
@@ -311,6 +312,124 @@ impl mod_contract::LaunchContribution for FixedContribution {
     ) -> Result<mod_contract::ModLaunch> {
         Ok(self.0.clone())
     }
+}
+
+/// A session record as a launcher that closed during the session left it.
+fn leave_record(data: &Path, leader: u32, leader_start: u64, id: &str) {
+    let boot_id = fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .unwrap()
+        .trim()
+        .to_owned();
+    let record = session::SessionRecord {
+        version: session::RECORD_VERSION,
+        boot_id,
+        leader,
+        leader_start,
+        scope: None,
+        stop_grace_ms: 2_000,
+        summary: summary(id, LaunchKind::Play, "Running"),
+    };
+    storage::write_json(&data.join(session::ACTIVE_SESSION), &record).unwrap();
+}
+
+fn start_time(pid: u32) -> u64 {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    stat.rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(19)
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// X08: a launcher that closes during a session finds it again on start,
+/// shows it running so Play cannot start a second one, and can stop it.
+#[test]
+fn a_restarted_launcher_takes_over_the_running_session() {
+    use std::os::unix::process::{CommandExt, ExitStatusExt};
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    drop(test_engine(root.path(), data.clone(), true).unwrap());
+    // A process in its own group stands in for the game the record names.
+    let mut game = std::process::Command::new("sleep")
+        .arg("30")
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    leave_record(&data, game.id(), start_time(game.id()), "left-running");
+
+    let mut state = test_engine(root.path(), data.clone(), true).unwrap();
+    let active = state.status.active.clone().expect("the session is found");
+    assert_eq!(active.id, "left-running");
+    assert!(active.recovered);
+    assert_eq!(active.outcome, "Running");
+    assert!(
+        state
+            .launch_session(LaunchKind::Play, SessionKind::Vanilla)
+            .is_err(),
+        "a second session cannot start"
+    );
+    state.active.as_mut().unwrap().stop().unwrap();
+    wait_for_session(&mut state);
+    let last = &state.status.history[0];
+    assert_eq!(
+        (last.id.as_str(), last.outcome.as_str()),
+        ("left-running", "Stopped")
+    );
+    assert!(last.recovered);
+    assert!(
+        !data.join(session::ACTIVE_SESSION).exists(),
+        "the record goes with the session"
+    );
+    assert!(
+        game.wait().unwrap().signal().is_some(),
+        "the game was signalled"
+    );
+}
+
+/// A recorded session that ended while no launcher ran goes into the
+/// history as ended, with no session to take over.
+#[test]
+fn a_session_that_ended_while_the_launcher_was_closed_is_remembered() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    drop(test_engine(root.path(), data.clone(), true).unwrap());
+    let mut game = std::process::Command::new("true").spawn().unwrap();
+    let (pid, start) = (game.id(), start_time(game.id()));
+    game.wait().unwrap();
+    leave_record(&data, pid, start, "ended-meanwhile");
+
+    let state = test_engine(root.path(), data.clone(), true).unwrap();
+    assert!(state.status.active.is_none());
+    let last = &state.status.history[0];
+    assert_eq!(
+        (last.id.as_str(), last.outcome.as_str()),
+        ("ended-meanwhile", "Ended")
+    );
+    assert!(
+        last.explanation
+            .as_deref()
+            .is_some_and(|text| text.contains("closed during this session"))
+    );
+    assert!(!data.join(session::ACTIVE_SESSION).exists());
+}
+
+/// Play records the session it starts and removes the record when it ends.
+#[test]
+fn play_records_its_session_until_it_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    let mut state = test_engine(root.path(), data.clone(), true).unwrap();
+    state
+        .launch_session(LaunchKind::Play, SessionKind::Vanilla)
+        .unwrap();
+    if let Some(active) = state.active.as_mut() {
+        let _ = active.stop();
+    }
+    wait_for_session(&mut state);
+    assert!(!data.join(session::ACTIVE_SESSION).exists());
 }
 
 fn wait_for_session(state: &mut Engine) {

@@ -151,7 +151,75 @@ impl Engine {
         };
         let rules = state.process_rules();
         state.status.external = session::external_conflict(state.mock, &rules).map(str::to_owned);
+        state.recover_session();
         Ok(state)
+    }
+
+    /// Finds the session a previous launcher recorded (X08). A session that
+    /// still runs is taken over, so Play shows it with Stop and cannot start
+    /// a second one; one that ended meanwhile goes into the history.
+    fn recover_session(&mut self) {
+        let path = self.data.join(session::ACTIVE_SESSION);
+        if fs::symlink_metadata(&path).is_err() {
+            return;
+        }
+        let record: session::SessionRecord = match storage::json(&path) {
+            Ok(record) => record,
+            Err(_) => {
+                let _ = fs::remove_file(&path);
+                return;
+            }
+        };
+        let game_process = self
+            .adapters
+            .iter()
+            .find(|adapter| adapter.id == record.summary.runtime_id)
+            .and_then(|adapter| adapter.game_process.clone());
+        let mut ended = record.summary.clone();
+        match Active::adopt(
+            record,
+            &self.tools,
+            self.gpu.as_ref(),
+            &self.data,
+            self.mock,
+            game_process,
+        ) {
+            Ok(Some(active)) => {
+                self.status.active = Some(active.summary.clone());
+                self.status.game_pid = active.game_pid();
+                self.status.external = None;
+                self.active = Some(active);
+            }
+            Ok(None) => {
+                let _ = fs::remove_file(&path);
+                ended.outcome = "Ended".into();
+                ended.recovered = true;
+                ended.explanation = Some(
+                    "VI Launcher closed during this session, and the session ended before the launcher started again, so how it ended is unknown.".into(),
+                );
+                if let Err(error) = self.remember_session(ended, telemetry::Trace::default()) {
+                    self.status.notice = Some(error);
+                }
+            }
+            // The record stays, so the next start tries again.
+            Err(error) => {
+                self.status.notice = Some(format!(
+                    "A session from before VI Launcher restarted may still be running, but it could not be taken over: {error}"
+                ));
+            }
+        }
+    }
+
+    /// Writes what a restarted launcher needs to find the running session.
+    fn record_session(&mut self) {
+        let Some(record) = self.active.as_ref().and_then(Active::record) else {
+            return;
+        };
+        if let Err(error) = storage::write_json(&self.data.join(session::ACTIVE_SESSION), &record) {
+            self.status.notice = Some(format!(
+                "Could not record the running session, so a launcher restart would not find it: {error}"
+            ));
+        }
     }
 
     /// Descriptor-provided process names plus the roots they may belong to.
@@ -907,7 +975,11 @@ impl Engine {
             self.status.active = Some(active.summary.clone());
             self.status.game_pid = active.game_pid();
             self.status.logs = active.logs();
+            if !finished && active.scope_changed() {
+                self.record_session();
+            }
             if finished {
+                let _ = fs::remove_file(self.data.join(session::ACTIVE_SESSION));
                 self.holds = None;
                 self.cache_details.clear();
                 let active = self.active.take().unwrap();
@@ -1111,6 +1183,7 @@ impl Engine {
             }
         }
         self.active = Some(active);
+        self.record_session();
         Ok(())
     }
 
