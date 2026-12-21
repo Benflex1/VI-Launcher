@@ -14,6 +14,15 @@ Semantic Versioning once it reaches a public release.
   Windows plugins are refused, and an optional writable `stateDir` (such as
   `.pengvin`) keeps the loader's state per mod profile.
 
+### Changed
+
+- **Play says when the game keeps network access.** When Network access is
+  blocked but the game still starts with network, because umu-launcher has
+  to download its runtime first, bubblewrap is not installed or it cannot
+  make a network namespace, Play shows why during the session and afterwards,
+  not only the session log. Installed runtimes get the new wrapper on the next
+  launcher start.
+
 ### Fixed
 
 - Sessions whose wrapper starts the game in a named systemd scope (the CNF

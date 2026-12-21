@@ -115,6 +115,40 @@ impl Progress {
     }
 }
 
+/// Whether the game had network access, as the generated wrapper of an
+/// installed runtime reports it with a `VI_NETWORK` line before it starts
+/// the game. Runtimes that do not report it have none.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkAccess {
+    /// `blocked`, `allowed` (the Graphics page allows it) or `open` (blocking
+    /// was asked for but not possible).
+    pub state: String,
+    /// Why the network stayed open: `setup`, `no-bubblewrap` or
+    /// `no-namespace`.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+impl NetworkAccess {
+    fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.strip_prefix("VI_NETWORK ")?.split_whitespace();
+        let state = fields.next()?;
+        let reason = fields.next();
+        if fields.next().is_some() {
+            return None;
+        }
+        match (state, reason) {
+            ("blocked" | "allowed", None)
+            | ("open", Some("setup" | "no-bubblewrap" | "no-namespace")) => Some(Self {
+                state: state.into(),
+                reason: reason.map(Into::into),
+            }),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
@@ -134,6 +168,8 @@ pub struct Summary {
     pub synthetic: bool,
     #[serde(default)]
     pub progress: Option<Progress>,
+    #[serde(default)]
+    pub network: Option<NetworkAccess>,
     #[serde(default)]
     pub pre_session_backup: bool,
     #[serde(default)]
@@ -267,6 +303,7 @@ struct Stream {
     since_real: Option<u64>,
     generated_evidence: bool,
     progress: Option<Progress>,
+    network: Option<NetworkAccess>,
     total_us: u64,
     total_frames: u64,
     total_generated: u64,
@@ -286,6 +323,9 @@ impl Stream {
     fn push(&mut self, line: String) {
         if let Some(progress) = Progress::parse(&line) {
             self.progress = Some(progress);
+        }
+        if let Some(network) = NetworkAccess::parse(&line) {
+            self.network = Some(network);
         }
         let at_ms = || {
             self.time_origin
@@ -1639,6 +1679,7 @@ impl Active {
                 metrics: Metrics::default(),
                 synthetic: mock,
                 progress: None,
+                network: None,
                 pre_session_backup,
                 has_trace: false,
                 has_log: false,
@@ -1724,6 +1765,7 @@ impl Active {
             stream.record_sample(elapsed_ms(self.started.elapsed()), &final_metrics);
             self.summary.metrics = stream.session_metrics();
             self.summary.progress = stream.progress.clone();
+            self.summary.network = stream.network.clone();
             return Ok(true);
         }
         let pid = self.child.id();
@@ -1842,6 +1884,7 @@ impl Active {
             self.sampled_at = Some(Instant::now());
         }
         self.summary.progress = stream.progress.clone();
+        self.summary.network = stream.network.clone();
         self.summary.metrics = stream.live_metrics();
         if due {
             stream.record_sample(elapsed_ms(self.started.elapsed()), &self.summary.metrics);
@@ -2518,6 +2561,7 @@ mod tests {
                 metrics: Metrics::default(),
                 synthetic: true,
                 progress: None,
+                network: None,
                 pre_session_backup: false,
                 has_trace: false,
                 has_log: false,
@@ -2878,6 +2922,35 @@ mod tests {
         assert_eq!(stream.metrics.real_fps, Some(62.5));
         assert_eq!(stream.metrics.generated_fps, None);
         assert!(Progress::parse("VI_PROGRESS 8 4 broken").is_none());
+    }
+
+    #[test]
+    fn the_wrapper_network_report_is_read_from_the_log() {
+        let open = |reason: &str| NetworkAccess {
+            state: "open".into(),
+            reason: Some(reason.into()),
+        };
+        assert_eq!(
+            NetworkAccess::parse("VI_NETWORK open no-bubblewrap"),
+            Some(open("no-bubblewrap"))
+        );
+        assert_eq!(
+            NetworkAccess::parse("VI_NETWORK blocked").map(|n| n.state),
+            Some("blocked".into())
+        );
+        for line in [
+            "VI_NETWORK open",
+            "VI_NETWORK blocked setup",
+            "VI_NETWORK open somewhere-else",
+            "VI_NETWORK open setup extra",
+            "game: VI_NETWORK blocked",
+        ] {
+            assert_eq!(NetworkAccess::parse(line), None, "{line}");
+        }
+        let mut stream = Stream::default();
+        stream.push("VI_NETWORK open setup".into());
+        stream.push("VI_NETWORK open no-namespace".into());
+        assert_eq!(stream.network, Some(open("no-namespace")));
     }
 
     #[test]

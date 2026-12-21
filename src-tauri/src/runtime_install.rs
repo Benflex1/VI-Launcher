@@ -1849,9 +1849,10 @@ need_umu() {
 # crash reporter uploads memory dumps. The one-time setup before this keeps
 # the network, and so does a Play before umu-launcher has downloaded its
 # runtime. Where bubblewrap is missing or cannot make a network namespace,
-# the game starts with network and the session log says so.
+# the game starts with network, and the VI_NETWORK line tells Play why.
 offline() {
     if [[ "${RUNTIME_NETWORK:-blocked}" == allowed ]]; then
+        echo "VI_NETWORK allowed" >&2
         exec "$@"
     fi
     local umu="${XDG_DATA_HOME:-$HOME/.local/share}/umu" entry
@@ -1860,10 +1861,12 @@ offline() {
         if [[ -f "$entry" ]]; then ready=1; fi
     done
     if [[ -z "$ready" ]]; then
+        echo "VI_NETWORK open setup" >&2
         echo "VI Launcher: the game keeps network access this time so umu-launcher can download its runtime. The next Play blocks it." >&2
         exec "$@"
     fi
     if ! command -v bwrap >/dev/null 2>&1; then
+        echo "VI_NETWORK open no-bubblewrap" >&2
         echo "warning: bubblewrap (bwrap) is not installed, so the game has network access. Install bubblewrap to block it." >&2
         exec "$@"
     fi
@@ -1871,9 +1874,11 @@ offline() {
     # umu-launcher runs its own bubblewrap container inside this one, so
     # the check nests one too.
     if ! said="$("${cage[@]}" bwrap --dev-bind / / -- true 2>&1)"; then
+        echo "VI_NETWORK open no-namespace" >&2
         echo "warning: bubblewrap cannot make a network namespace for the game on this system, so the game has network access. bubblewrap said: $said" >&2
         exec "$@"
     fi
+    echo "VI_NETWORK blocked" >&2
     echo "VI Launcher: the game runs without network access." >&2
     exec "${cage[@]}" "$@"
 }
@@ -2236,19 +2241,23 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr).into_owned(),
             )
         };
-        let (log, _) = run(&[], true, false);
+        let (log, said) = run(&[], true, false);
         assert_eq!(
             log,
             "setup host\nbwrap --dev-bind / / --unshare-net \nrun private\n"
         );
-        let (log, _) = run(&[("RUNTIME_NETWORK", "allowed")], true, false);
+        assert!(said.contains("VI_NETWORK blocked\n"), "{said}");
+        let (log, said) = run(&[("RUNTIME_NETWORK", "allowed")], true, false);
         assert_eq!(log, "setup host\nrun host\n");
+        assert!(said.contains("VI_NETWORK allowed\n"), "{said}");
         let (log, said) = run(&[], false, false);
         assert_eq!(log, "setup host\nrun host\n");
         assert!(said.contains("umu-launcher"), "{said}");
+        assert!(said.contains("VI_NETWORK open setup\n"), "{said}");
         let (log, said) = run(&[], true, true);
         assert_eq!(log, "setup host\nrun host\n");
         assert!(said.contains("has network access"), "{said}");
+        assert!(said.contains("VI_NETWORK open no-namespace\n"), "{said}");
     }
 
     #[test]
