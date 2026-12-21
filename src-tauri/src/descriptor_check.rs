@@ -137,10 +137,26 @@ pub fn check_bytes(bytes: &[u8]) -> Report {
         Level::Note,
         "Imported as user-supplied. A descriptor cannot make a runtime reviewed",
     );
-    if adapter.mods.is_some() {
+    if adapter.platform.native() {
         report.push(
             Level::Note,
-            "Declares its own mod loading: modded Play runs this wrapper with VI_SESSION=modded and launcher-owned saves, Wine prefix and settings folders, which it must use instead of its own",
+            "A native Linux runtime: no Wine prefix, and Proton is not needed",
+        );
+    }
+    if let Some(mods) = &adapter.mods {
+        let folders = if adapter.platform.native() {
+            "saves and settings folders"
+        } else {
+            "saves, Wine prefix and settings folders"
+        };
+        report.push(
+            Level::Note,
+            format!(
+                "Declares its own mod loading: modded Play runs this wrapper with VI_SESSION=modded and launcher-owned {folders}{}, which it must use instead of its own",
+                mods.state_dir.as_deref().map_or(String::new(), |dir| format!(
+                    ", plus a folder to bind writable at {dir} inside the mods folder"
+                ))
+            ),
         );
     }
     if adapter.native_install.is_some() {

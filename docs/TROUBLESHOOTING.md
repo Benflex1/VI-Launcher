@@ -220,6 +220,15 @@ session that ended in the meantime appears in **Diagnostics → Sessions** as
 this boot, matched by process ID and start time, so it never stops an
 unrelated program.
 
+## VODKA says AMD FSR could not be downloaded
+
+VODKA's package ships no AMD FSR, so installs and updates fetch it from AMD.
+When that download fails or a file does not match its pinned SHA-256, VODKA is
+still installed or updated, its card on **Runtimes** says FSR is missing, and
+FSR settings use the game's own upscaler. Choose **Update** to try again once
+AMD's site can be reached. A file that does not match is deleted, never used;
+if the mismatch stays, report it.
+
 ## Stop leaves a process
 
 Use **Stop** once and wait for the graceful timeout before taking other action.
@@ -338,11 +347,14 @@ still launched with their reviewed pins.
 
 ## The tray icon is missing, or the launcher exits at start
 
-Install `libayatana-appindicator`. On the Arch package the launcher currently
-exits at start without it, with "Failed to load ayatana-appindicator3" in the
-terminal ([#16](https://github.com/Benflex1/VI-Launcher/issues/16)). The tray
-itself is optional; the launcher also has window controls and can be reopened
-from the application menu.
+Install `libayatana-appindicator` (`libayatana-appindicator3-1` on Debian and
+Ubuntu). Without it the launcher starts without a tray icon, prints "no system
+tray" in the terminal, and **Diagnostics** lists the system tray as missing;
+minimizing then minimizes the window instead of hiding it. Releases up to
+`v0.9.3` exit at start instead, with "Failed to load ayatana-appindicator3" in
+the terminal ([#16](https://github.com/Benflex1/VI-Launcher/issues/16)). The
+tray itself is optional; the launcher also has window controls and can be
+reopened from the application menu.
 
 ## Where to find logs
 

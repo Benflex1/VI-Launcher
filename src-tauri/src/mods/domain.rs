@@ -317,14 +317,15 @@ pub fn parse_manifest(bytes: &[u8]) -> Result<ModManifest, Vec<String>> {
 // ---------------------------------------------------------------------------
 // File classification
 
-/// What a file inside a mod package is, for the CNF native plugin mechanism.
+/// What a file inside a mod package is, for the native plugin mechanisms:
+/// CNF's `.dll`/`.asi` loader and PengVIn's `.so` packages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FileClass {
-    /// Top-level `.dll`/`.asi`: loaded by the runtime. Executes code.
+    /// Top-level `.dll`/`.asi`/`.so`: loaded by the runtime. Executes code.
     NativePlugin,
-    /// A `.dll`/`.asi` below the top level: the loader does not recurse, so
-    /// it is not loaded by the runtime (it may be loaded by another plugin).
+    /// A library below the top level: neither loader recurses, so it is not
+    /// loaded by the runtime (it may be loaded by another plugin).
     NestedLibrary,
     /// Any other regular file. Copied, never loaded by the runtime.
     Data,
@@ -383,7 +384,7 @@ pub fn classify(relative: &str) -> FileClass {
         return FileClass::Manifest;
     }
     let ext = extension(&lower);
-    let library = matches!(ext.as_deref(), Some("dll" | "asi"));
+    let library = matches!(ext.as_deref(), Some("dll" | "asi" | "so"));
     if library
         && (PROTECTED_NAMES.contains(&lower.as_str())
             || PROTECTED_PREFIXES.iter().any(|p| lower.starts_with(p)))
@@ -391,8 +392,8 @@ pub fn classify(relative: &str) -> FileClass {
         return FileClass::ProtectedName;
     }
     match ext.as_deref() {
-        Some("dll" | "asi") if top_level => FileClass::NativePlugin,
-        Some("dll" | "asi") => FileClass::NestedLibrary,
+        Some("dll" | "asi" | "so") if top_level => FileClass::NativePlugin,
+        Some("dll" | "asi" | "so") => FileClass::NestedLibrary,
         Some("dxil" | "views" | "interface") => FileClass::ShaderReplacement,
         Some("rpf") => FileClass::GameArchive,
         Some(ext) if INSTALLER_EXTENSIONS.contains(&ext) => FileClass::Installer,
@@ -462,21 +463,90 @@ pub fn inspect_pe(reader: &mut (impl Read + Seek), len: u64) -> io::Result<Optio
     }))
 }
 
+// ---------------------------------------------------------------------------
+// ELF inspection
+
+/// Header facts of a Linux ELF image. Read only; nothing is loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ElfInfo {
+    pub machine: u16,
+    /// ELFCLASS64, little-endian.
+    pub elf64_le: bool,
+    /// `ET_DYN`: a shared object (a library or a position-independent
+    /// executable; the loader's `dlopen` decides which it accepts).
+    pub shared: bool,
+}
+
+pub const ELF_MACHINE_X86_64: u16 = 62;
+
+impl ElfInfo {
+    /// Whether PengVIn (an x86-64 process) can `dlopen` this image.
+    pub fn loadable_x64_library(&self) -> bool {
+        self.elf64_le && self.machine == ELF_MACHINE_X86_64 && self.shared
+    }
+
+    pub fn describe(&self) -> &'static str {
+        if !self.elf64_le {
+            "32-bit or big-endian ELF image; cannot load into the 64-bit runtime"
+        } else if self.machine != ELF_MACHINE_X86_64 {
+            "ELF image for another processor than x86-64"
+        } else if !self.shared {
+            "x86-64 ELF executable or object, not a shared library"
+        } else {
+            "x86-64 shared library"
+        }
+    }
+}
+
+/// Reads the ELF header of `reader`. `None` means not an ELF image.
+pub fn inspect_elf(reader: &mut (impl Read + Seek), len: u64) -> io::Result<Option<ElfInfo>> {
+    if len < 20 {
+        return Ok(None);
+    }
+    let mut header = [0u8; 20];
+    reader.seek(SeekFrom::Start(0))?;
+    reader.read_exact(&mut header)?;
+    if &header[..4] != b"\x7fELF" {
+        return Ok(None);
+    }
+    let elf64_le = header[4] == 2 && header[5] == 1;
+    let half = |at: usize| {
+        if header[5] == 2 {
+            u16::from_be_bytes([header[at], header[at + 1]])
+        } else {
+            u16::from_le_bytes([header[at], header[at + 1]])
+        }
+    };
+    Ok(Some(ElfInfo {
+        machine: half(18),
+        elf64_le,
+        shared: half(16) == 3,
+    }))
+}
+
 /// Whether a file starts with the DOS `MZ` signature that every Windows
-/// image needs. Deliberately looser than [`inspect_pe`]: the loader accepts
-/// headers that parser rejects (overlapping or tiny images), so a data file
-/// is treated as possibly executable on the signature alone.
+/// image needs, or the ELF signature of a Linux one. Deliberately looser
+/// than [`inspect_pe`] and [`inspect_elf`]: the loader accepts headers that
+/// parser rejects (overlapping or tiny images), so a data file is treated as
+/// possibly executable on the signature alone.
 fn starts_like_executable(reader: &mut (impl Read + Seek)) -> io::Result<bool> {
-    let mut magic = [0u8; 2];
+    let mut magic = [0u8; 4];
     reader.seek(SeekFrom::Start(0))?;
     let mut read = 0;
     while read < magic.len() {
         match reader.read(&mut magic[read..])? {
-            0 => return Ok(false),
+            0 => break,
             n => read += n,
         }
     }
-    Ok(&magic == b"MZ")
+    Ok(magic[..read].starts_with(b"MZ") || magic[..read] == *b"\x7fELF")
+}
+
+/// Whether a package path names a Linux shared library (`.so`).
+pub fn is_shared_object(path: &str) -> bool {
+    extension(&path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase()).as_deref()
+        == Some("so")
 }
 
 // ---------------------------------------------------------------------------
@@ -492,6 +562,29 @@ pub struct ScannedFile {
     pub class: FileClass,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pe: Option<PeInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elf: Option<ElfInfo>,
+}
+
+impl ScannedFile {
+    /// Why this native plugin cannot load into its runtime, if it cannot:
+    /// an x64 PE DLL for a `.dll`/`.asi`, an x86-64 ELF shared library for
+    /// a `.so`.
+    pub fn unloadable(&self) -> Option<&'static str> {
+        if is_shared_object(&self.path) {
+            match self.elf {
+                Some(elf) if elf.loadable_x64_library() => None,
+                Some(elf) => Some(elf.describe()),
+                None => Some("not a Linux ELF image"),
+            }
+        } else {
+            match self.pe {
+                Some(pe) if pe.loadable_x64_plugin() => None,
+                Some(pe) => Some(pe.describe()),
+                None => Some("not a Windows PE image"),
+            }
+        }
+    }
 }
 
 /// Version identity of a mod package: SHA-256 over every file's
@@ -716,13 +809,15 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
             )));
         }
         let class = classify(&display);
-        let pe = if class.executes_code() {
-            inspect_pe(&mut file, size)?
+        let (pe, elf) = if class.executes_code() && is_shared_object(&display) {
+            (None, inspect_elf(&mut file, size)?)
+        } else if class.executes_code() {
+            (inspect_pe(&mut file, size)?, None)
         } else {
             if class == FileClass::Data && starts_like_executable(&mut file)? {
                 state.hidden.push(display.clone());
             }
-            None
+            (None, None)
         };
         file.seek(SeekFrom::Start(0))?;
         let mut hash = Sha256::new();
@@ -737,6 +832,7 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
             sha256: format!("{:x}", hash.finalize()),
             class,
             pe,
+            elf,
         });
     }
     Ok(())
@@ -777,17 +873,14 @@ pub fn scan_package(root: &Path) -> Result<PackageScan, ScanError> {
             FileClass::NestedLibrary => problems.push(PackageProblem::NestedPlugin {
                 path: file.path.clone(),
             }),
-            FileClass::NativePlugin => match file.pe {
-                Some(pe) if pe.loadable_x64_plugin() => {}
-                Some(pe) => problems.push(PackageProblem::NotX64Plugin {
-                    path: file.path.clone(),
-                    detail: pe.describe().into(),
-                }),
-                None => problems.push(PackageProblem::NotX64Plugin {
-                    path: file.path.clone(),
-                    detail: "not a Windows PE image".into(),
-                }),
-            },
+            FileClass::NativePlugin => {
+                if let Some(detail) = file.unloadable() {
+                    problems.push(PackageProblem::NotX64Plugin {
+                        path: file.path.clone(),
+                        detail: detail.into(),
+                    });
+                }
+            }
             FileClass::Manifest => {
                 let bytes = fs::read(root.join(&file.path))?;
                 match parse_manifest(&bytes) {
@@ -869,6 +962,22 @@ pub(crate) mod tests {
 
     pub(crate) fn x64_dll() -> Vec<u8> {
         fake_pe(MACHINE_X64, true, true)
+    }
+
+    /// A minimal synthetic ELF header. It contains no code and is never loaded.
+    pub(crate) fn fake_elf(machine: u16, elf64: bool, kind: u16) -> Vec<u8> {
+        let mut bytes = vec![0u8; 256];
+        bytes[..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = if elf64 { 2 } else { 1 };
+        bytes[5] = 1;
+        bytes[6] = 1;
+        bytes[16..18].copy_from_slice(&kind.to_le_bytes());
+        bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+        bytes
+    }
+
+    pub(crate) fn x64_so() -> Vec<u8> {
+        fake_elf(ELF_MACHINE_X86_64, true, 3)
     }
 
     fn fixture(name: &str) -> Vec<u8> {
@@ -1038,6 +1147,74 @@ pub(crate) mod tests {
         let mut truncated = x64_dll();
         truncated[60..64].copy_from_slice(&4000u32.to_le_bytes());
         assert_eq!(check(truncated), None);
+    }
+
+    #[test]
+    fn elf_inspection_distinguishes_shared_libraries() {
+        let check = |bytes: Vec<u8>| {
+            let len = bytes.len() as u64;
+            inspect_elf(&mut io::Cursor::new(bytes), len).unwrap()
+        };
+        assert!(check(x64_so()).unwrap().loadable_x64_library());
+        let executable = check(fake_elf(ELF_MACHINE_X86_64, true, 2)).unwrap();
+        assert!(!executable.loadable_x64_library());
+        assert!(executable.describe().contains("not a shared library"));
+        let x86 = check(fake_elf(3, false, 3)).unwrap();
+        assert!(!x86.loadable_x64_library() && x86.describe().contains("32-bit"));
+        let arm = check(fake_elf(183, true, 3)).unwrap();
+        assert!(arm.describe().contains("another processor"));
+        assert_eq!(check(x64_dll()), None);
+        assert_eq!(check(b"\x7fELF".to_vec()), None);
+        assert_eq!(check(b"plain text, not an image".repeat(4)), None);
+    }
+
+    /// PengVIn's package: `mod.toml` beside an x86-64 `.so`. The library is
+    /// code (consent applies); anything else that is an ELF image is refused.
+    #[test]
+    fn a_native_linux_package_is_a_mod_with_one_shared_library() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "mod.toml",
+            b"name = \"Test\"\nlibrary = \"libtest.so\"\n",
+        );
+        write(dir.path(), "libtest.so", &x64_so());
+        write(dir.path(), "icon.svg", b"<svg/>");
+        let scan = scan_package(dir.path()).unwrap();
+        assert!(scan.importable(), "{:?}", scan.problems);
+        let library = scan.plugins().next().unwrap();
+        assert_eq!(library.path, "libtest.so");
+        assert!(library.class.executes_code() && library.pe.is_none());
+        assert!(library.elf.unwrap().loadable_x64_library());
+        assert_eq!(classify("lib/libdep.so"), FileClass::NestedLibrary);
+        assert_eq!(classify("mod.toml"), FileClass::Data);
+
+        write(dir.path(), "data/helper.bin", &x64_so());
+        write(
+            dir.path(),
+            "libtool.so",
+            &fake_elf(ELF_MACHINE_X86_64, true, 2),
+        );
+        write(dir.path(), "libfake.so", b"not an image at all");
+        let scan = scan_package(dir.path()).unwrap();
+        let mut found: Vec<String> = scan
+            .problems
+            .iter()
+            .map(|problem| match problem {
+                PackageProblem::HiddenExecutable { path } => format!("hidden {path}"),
+                PackageProblem::NotX64Plugin { path, detail } => format!("{path}: {detail}"),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                "hidden data/helper.bin",
+                "libfake.so: not a Linux ELF image",
+                "libtool.so: x86-64 ELF executable or object, not a shared library",
+            ]
+        );
     }
 
     fn write(root: &Path, relative: &str, bytes: &[u8]) {

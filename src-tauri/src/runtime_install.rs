@@ -264,6 +264,9 @@ pub struct Release {
     /// Why the package cannot be traced to its tag, when its build-info.json
     /// says so (see `check_source`).
     pub source_warning: Option<String>,
+    /// Which added files (VODKA's FSR) could not be fetched for this
+    /// install, when one could not.
+    pub extras_warning: Option<String>,
 }
 
 /// The source a runtime was built from.
@@ -301,6 +304,10 @@ pub struct Installed {
     /// Why the installed package cannot be traced to its tag, if it cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_warning: Option<String>,
+    /// Files the launcher adds to the package (VODKA's FSR) that the last
+    /// install or update could not fetch, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras_warning: Option<String>,
 }
 
 /// A catalogue entry as the Runtimes page shows it.
@@ -561,6 +568,7 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         parts: vec![],
         built: None,
         source_warning: None,
+        extras_warning: None,
     })
 }
 
@@ -702,6 +710,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         parts,
         built: None,
         source_warning: None,
+        extras_warning: None,
     })
 }
 
@@ -1193,6 +1202,7 @@ pub fn place(
             installed_at: storage::now(),
             built: release.built.clone(),
             source_warning: release.source_warning.clone(),
+            extras_warning: release.extras_warning.clone(),
         },
     )
     .map_err(|error| error.to_string())?;
@@ -1228,6 +1238,7 @@ impl Installed {
             parts: vec![],
             built: self.built.clone(),
             source_warning: self.source_warning.clone(),
+            extras_warning: self.extras_warning.clone(),
         }
     }
 }
@@ -1838,9 +1849,10 @@ need_umu() {
 # crash reporter uploads memory dumps. The one-time setup before this keeps
 # the network, and so does a Play before umu-launcher has downloaded its
 # runtime. Where bubblewrap is missing or cannot make a network namespace,
-# the game starts with network and the session log says so.
+# the game starts with network, and the VI_NETWORK line tells Play why.
 offline() {
     if [[ "${RUNTIME_NETWORK:-blocked}" == allowed ]]; then
+        echo "VI_NETWORK allowed" >&2
         exec "$@"
     fi
     local umu="${XDG_DATA_HOME:-$HOME/.local/share}/umu" entry
@@ -1849,10 +1861,12 @@ offline() {
         if [[ -f "$entry" ]]; then ready=1; fi
     done
     if [[ -z "$ready" ]]; then
+        echo "VI_NETWORK open setup" >&2
         echo "VI Launcher: the game keeps network access this time so umu-launcher can download its runtime. The next Play blocks it." >&2
         exec "$@"
     fi
     if ! command -v bwrap >/dev/null 2>&1; then
+        echo "VI_NETWORK open no-bubblewrap" >&2
         echo "warning: bubblewrap (bwrap) is not installed, so the game has network access. Install bubblewrap to block it." >&2
         exec "$@"
     fi
@@ -1860,9 +1874,11 @@ offline() {
     # umu-launcher runs its own bubblewrap container inside this one, so
     # the check nests one too.
     if ! said="$("${cage[@]}" bwrap --dev-bind / / -- true 2>&1)"; then
+        echo "VI_NETWORK open no-namespace" >&2
         echo "warning: bubblewrap cannot make a network namespace for the game on this system, so the game has network access. bubblewrap said: $said" >&2
         exec "$@"
     fi
+    echo "VI_NETWORK blocked" >&2
     echo "VI Launcher: the game runs without network access." >&2
     exec "${cage[@]}" "$@"
 }
@@ -2225,19 +2241,23 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr).into_owned(),
             )
         };
-        let (log, _) = run(&[], true, false);
+        let (log, said) = run(&[], true, false);
         assert_eq!(
             log,
             "setup host\nbwrap --dev-bind / / --unshare-net \nrun private\n"
         );
-        let (log, _) = run(&[("RUNTIME_NETWORK", "allowed")], true, false);
+        assert!(said.contains("VI_NETWORK blocked\n"), "{said}");
+        let (log, said) = run(&[("RUNTIME_NETWORK", "allowed")], true, false);
         assert_eq!(log, "setup host\nrun host\n");
+        assert!(said.contains("VI_NETWORK allowed\n"), "{said}");
         let (log, said) = run(&[], false, false);
         assert_eq!(log, "setup host\nrun host\n");
         assert!(said.contains("umu-launcher"), "{said}");
+        assert!(said.contains("VI_NETWORK open setup\n"), "{said}");
         let (log, said) = run(&[], true, true);
         assert_eq!(log, "setup host\nrun host\n");
         assert!(said.contains("has network access"), "{said}");
+        assert!(said.contains("VI_NETWORK open no-namespace\n"), "{said}");
     }
 
     #[test]
@@ -2357,6 +2377,7 @@ mod tests {
             parts: vec![],
             built: None,
             source_warning: None,
+            extras_warning: None,
         }
     }
 
@@ -2469,6 +2490,7 @@ mod tests {
                 parts: vec![],
                 built: None,
                 source_warning: None,
+                extras_warning: None,
             };
             let script = wrapper_script(entry, &release);
             assert!(script.contains("VI_INSTALLATION_ROOT"), "{}", entry.id);

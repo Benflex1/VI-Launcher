@@ -1,6 +1,6 @@
 import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, type Preflight, type Runtime, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
+import { api, type Preflight, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
 import { Button } from './ui/button'
 import { availablePresets, duration, Empty, formatBytes, formatDate, metric, Notice, Select, SessionLogDialog } from './shared'
 import type { Preset } from '@/lib/api'
@@ -111,6 +111,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     {active?.explanation && <Notice error>{active.explanation}</Notice>}
     {!active?.explanation && active?.metrics.pressure && <Notice error>{active.metrics.pressure}</Notice>}
     {!active && last?.explanation && <Notice error>{last.explanation}</Notice>}
+    {networkNotice(active ?? last, Boolean(active)) && <Notice>{networkNotice(active ?? last, Boolean(active))}</Notice>}
     {runtime && settings ? <section className="launch-bar" aria-label="Launch configuration">
       <div className="launch-field">
         <label><span className="field-label"><Blocks size={15} /> Runtime</span>
@@ -281,4 +282,19 @@ function ModsField({ mods, on, onChange, disabled }: {
     </label>
     <p className="field-hint">{hint}</p>
   </div>
+}
+
+/** Says when a session that should have run offline kept network access. */
+export function networkNotice(session: Session | null | undefined, running: boolean): string | null {
+  const network = session?.network
+  if (network?.state !== 'open') return null
+  const when = running ? 'The game has' : 'The last session had'
+  switch (network.reason) {
+    case 'setup':
+      return `${when} network access, because umu-launcher had to download its runtime first. The next Play runs the game without network.`
+    case 'no-bubblewrap':
+      return `${when} network access, because bubblewrap is not installed. Install the bubblewrap package to play without network.`
+    case 'no-namespace':
+      return `${when} network access, because bubblewrap cannot create a network namespace on this system (unprivileged user namespaces may be turned off). The session log has bubblewrap's message.`
+  }
 }

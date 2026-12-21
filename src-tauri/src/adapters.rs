@@ -321,6 +321,23 @@ pub struct TaskSpec {
     pub review: String,
 }
 
+/// What the runtime executable is. A Windows runtime runs under Wine or
+/// Proton, chosen by its own wrapper; a native Linux runtime (such as
+/// PengVIn) runs as an ELF executable and has no Wine prefix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Platform {
+    #[default]
+    Windows,
+    NativeLinux,
+}
+
+impl Platform {
+    pub fn native(self) -> bool {
+        self == Self::NativeLinux
+    }
+}
+
 /// Native mods a runtime's own wrapper loads, declared by a descriptor the
 /// user trusted. The wrapper must follow the modded-session protocol
 /// (docs/RUNTIME-DESCRIPTORS.md): keep every piece of state in the
@@ -329,11 +346,30 @@ pub struct TaskSpec {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeclaredMods {
-    /// Lower-case extensions the loader accepts: `dll` and/or `asi`.
+    /// Lower-case extensions the loader accepts: `dll` and/or `asi` for a
+    /// Windows runtime, `so` for a native Linux one.
     pub formats: Vec<String>,
     /// Lower-case plugin hosts that load `.asi` files beside them.
     #[serde(default)]
     pub asi_hosts: Vec<String>,
+    /// A folder inside the mods folder that the loader writes to (PengVIn's
+    /// `.pengvin/`: which mods are on, hotkeys, per-mod settings and data).
+    /// The deployment itself is read-only, so a modded session gets a
+    /// launcher-owned folder for it, kept per mod profile.
+    #[serde(default)]
+    pub state_dir: Option<String>,
+}
+
+/// A loader state folder name: one `.`-prefixed path segment, so a loader
+/// that skips hidden entries never mistakes it for a mod.
+pub fn valid_state_dir(name: &str) -> bool {
+    name.len() > 1
+        && name.len() <= 64
+        && name.starts_with('.')
+        && name != ".."
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
 }
 
 #[derive(Clone, Deserialize)]
@@ -438,6 +474,9 @@ pub struct Adapter {
     /// Native mods the runtime's wrapper loads itself; see [`DeclaredMods`].
     #[serde(default)]
     pub mods: Option<DeclaredMods>,
+    /// `"native-linux"` for a runtime that runs without Wine or Proton.
+    #[serde(default)]
+    pub platform: Platform,
 }
 
 #[derive(Serialize)]
@@ -445,6 +484,7 @@ pub struct Adapter {
 pub struct RuntimeView<'a> {
     pub id: &'a str,
     pub family: Family,
+    pub platform: Platform,
     pub name: &'a str,
     pub revision: &'a str,
     pub provenance: &'a str,
@@ -625,14 +665,38 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
             ));
         }
     }
+    if adapter.platform.native()
+        && adapter
+            .requires
+            .iter()
+            .any(|id| id == crate::capabilities::PROTON)
+    {
+        return Err("a native-linux runtime cannot require Proton".into());
+    }
     if let Some(mods) = &adapter.mods {
-        if mods.formats.is_empty()
+        if adapter.platform.native() {
+            if mods.formats != ["so"] {
+                return Err(
+                    "descriptor mods.formats for a native-linux runtime must be [\"so\"]".into(),
+                );
+            }
+            if !mods.asi_hosts.is_empty() {
+                return Err("descriptor mods.asiHosts needs a Windows runtime".into());
+            }
+        } else if mods.formats.is_empty()
             || mods
                 .formats
                 .iter()
                 .any(|format| !matches!(format.as_str(), "dll" | "asi"))
         {
             return Err("descriptor mods.formats may only list \"dll\" and \"asi\"".into());
+        }
+        if let Some(dir) = &mods.state_dir
+            && !valid_state_dir(dir)
+        {
+            return Err(format!(
+                "descriptor mods.stateDir must be one folder name starting with '.': {dir:?}"
+            ));
         }
         for host in &mods.asi_hosts {
             let plain = host.len() <= 64
@@ -968,6 +1032,7 @@ impl Adapter {
         RuntimeView {
             id: &self.id,
             family: self.family,
+            platform: self.platform,
             name: &self.name,
             revision: &self.revision,
             provenance: &self.provenance,
@@ -1577,6 +1642,7 @@ mod tests {
             Some(DeclaredMods {
                 formats: formats.iter().map(|s| s.to_string()).collect(),
                 asi_hosts: hosts.iter().map(|s| s.to_string()).collect(),
+                state_dir: None,
             })
         };
         adapter.mods = declare(&["dll", "asi"], &["vicehook.dll"]);
@@ -1600,6 +1666,48 @@ mod tests {
         assert!(
             serde_json::from_str::<DeclaredMods>(r#"{"formats":["asi"],"mount":"/x"}"#).is_err()
         );
+    }
+
+    /// A native Linux runtime loads `.so` packages only, needs no Proton,
+    /// and may name a writable loader folder inside its mods folder.
+    #[test]
+    fn native_linux_descriptors_load_so_packages_without_proton() {
+        let mut adapter = roster(false).remove(0);
+        adapter
+            .requires
+            .retain(|id| id != crate::capabilities::PROTON);
+        let json = r#"{"formats":["so"],"stateDir":".pengvin"}"#;
+        adapter.mods = Some(serde_json::from_str(json).unwrap());
+        // A Windows runtime cannot load .so mods.
+        assert!(validate_user_descriptor(&adapter).is_err());
+        adapter.platform = serde_json::from_str("\"native-linux\"").unwrap();
+        assert_eq!(adapter.platform, Platform::NativeLinux);
+        assert!(validate_user_descriptor(&adapter).is_ok());
+        assert_eq!(
+            adapter.mods.as_ref().unwrap().state_dir.as_deref(),
+            Some(".pengvin")
+        );
+        for bad in [
+            r#"{"formats":["dll"]}"#,
+            r#"{"formats":["so","dll"]}"#,
+            r#"{"formats":["so"],"asiHosts":["vicehook.dll"]}"#,
+            r#"{"formats":["so"],"stateDir":"pengvin"}"#,
+            r#"{"formats":["so"],"stateDir":".."}"#,
+            r#"{"formats":["so"],"stateDir":".a/b"}"#,
+            r#"{"formats":["so"],"stateDir":"."}"#,
+        ] {
+            adapter.mods = Some(serde_json::from_str(bad).unwrap());
+            assert!(validate_user_descriptor(&adapter).is_err(), "{bad}");
+        }
+        adapter.mods = None;
+        adapter.requires.push(crate::capabilities::PROTON.into());
+        assert_eq!(
+            validate_user_descriptor(&adapter).unwrap_err(),
+            "a native-linux runtime cannot require Proton"
+        );
+        // Absent means a Windows runtime, as every earlier descriptor is.
+        assert_eq!(roster(false)[0].platform, Platform::Windows);
+        assert!(serde_json::from_str::<Platform>("\"linux\"").is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-# Known limitations — v0.9 (in development)
+# Known limitations — v0.9
 
 The list below is what the build deliberately does not do, and which known
 risks remain. It is the list referenced by the
@@ -31,8 +31,8 @@ items are recorded in the [changelog](../CHANGELOG.md).
   - the game plays without network unless **Network access** on the Graphics
     page allows it. Blocking it needs bubblewrap with unprivileged user
     namespaces (off by default on Ubuntu 24.04); otherwise the game keeps
-    network access and the session log says so. The game has its own crash
-    reporter, which uploads memory dumps when it can reach the network. A
+    network access, and Play and the session log say so. The game has its own
+    crash reporter, which uploads memory dumps when it can reach the network. A
     first Play before umu-launcher has its runtime also keeps the network;
   - a package's `build-info.json` is only compared with its tag. A mismatch
     is reported on the Runtimes card but does not stop the install, and a
@@ -162,13 +162,20 @@ items are recorded in the [changelog](../CHANGELOG.md).
 - **beta:** a wrapper that exits before its systemd scope becomes discoverable
   can leave that scope running after an immediate Stop. This needs a real-runtime
   acceptance run and a wrapper that changes process group or session.
+- **beta:** native Linux runtimes (`platform: native-linux`) get no in-game
+  telemetry: PengVIn's event log has no per-frame data the launcher could parse,
+  so the Performance panel shows scope memory and GPU memory only.
+- **beta:** setup refreshes hash a native runtime's game binary each time;
+  for a 690 MB binary that is about half a second.
+- **beta:** PengVIn cannot write its `.last-load` record at the top of the
+  sealed mods folder and logs a warning each modded start. That record only
+  feeds PengVIn's own launcher; mod state, data and logs go to the writable
+  `.pengvin` folder and are kept per mod profile.
 
 ## Packaging
 
-- The Arch package lists `libayatana-appindicator` as optional, but the
-  launcher exits at start without it
-  ([#16](https://github.com/Benflex1/VI-Launcher/issues/16); also in earlier
-  releases). Install it with `sudo pacman -S libayatana-appindicator`.
+- Without `libayatana-appindicator` (or `libappindicator3`) there is no tray
+  icon, and minimizing does not hide the launcher to the tray.
 
 ## Release pipeline
 

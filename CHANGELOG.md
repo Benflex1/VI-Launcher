@@ -8,11 +8,31 @@ Semantic Versioning once it reaches a public release.
 
 ### Added
 
-- **A launcher restart finds the running session.** Play records the session
-  it starts. If the launcher closes or crashes while the game runs, it finds
-  the session again on start, shows it on Play with a working **Stop** and
-  does not start a second one. A session that ended meanwhile is recorded as
-  **Ended**.
+### Changed
+
+- **Play says when the game keeps network access.** When Network access is
+  blocked but the game still starts with network, because umu-launcher has
+  to download its runtime first, bubblewrap is not installed or it cannot
+  make a network namespace, Play shows why during the session and afterwards,
+  not only the session log. Installed runtimes get the new wrapper on the next
+  launcher start.
+
+### Fixed
+
+- Sessions whose wrapper starts the game in a named systemd scope (the CNF
+  wrappers' `cnf-<id>-….scope`) are now supervised like `run-*` scopes: the
+  memory watchdog runs, RAM and GPU memory are recorded, and Stop kills the
+  scope, so stable-3 sees a Stop as a stop on request instead of a crash.
+  Before, these sessions had no watchdog and no memory figures.
+- The scope memory warning now starts 3 GiB below the scope's own
+  `MemoryMax` instead of at a fixed 19 GiB.
+- The launcher starts without `libayatana-appindicator` instead of exiting at
+  start, on the Arch package and every other build. It runs without a tray
+  icon, **Minimize** minimizes the window, and **Diagnostics** lists the
+  system tray as missing with the library to install (#16).
+- A VODKA install or update no longer fails when AMD FSR cannot be
+  downloaded. VODKA is installed or updated without it, its card on the
+  Runtimes page says FSR is missing, and the next **Update** tries again.
 
 ## [0.9.3] - 2026-12-19
 

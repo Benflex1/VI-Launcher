@@ -100,6 +100,8 @@ export type Runtime = {
   shaderPreparation: boolean
   requires: string[]
   requiredFiles: string[]
+  /** 'native-linux': runs as a Linux program, without Wine or Proton. */
+  platform?: 'windows' | 'native-linux'
   optionGroups: OptionGroup[]
   version: string
   root: string
@@ -236,6 +238,8 @@ export type Session = {
   metrics: Metrics
   synthetic: boolean
   progress: { phase: string; completed: number; total: number } | null
+  /** Reported by the generated wrapper of an installed runtime; absent elsewhere. */
+  network?: NetworkAccess | null
   preSessionBackup: boolean
   /** Found running when the launcher started again after closing during the session. */
   recovered?: boolean
@@ -243,6 +247,9 @@ export type Session = {
   hasLog: boolean
   performanceProfile: boolean
 }
+export type NetworkAccess =
+  | { state: 'blocked' | 'allowed'; reason?: null }
+  | { state: 'open'; reason: 'setup' | 'no-bubblewrap' | 'no-namespace' }
 export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
 export type Inventory = { files: number; bytes: number }
 /** `modded`: the saves of one mod profile, kept apart from vanilla saves. */
@@ -329,6 +336,8 @@ export type CatalogRuntime = {
     built?: { gitRef: string; commit: string } | null
     /** Why the installed package cannot be traced to its tag, if it cannot. */
     sourceWarning?: string | null
+    /** Files the launcher adds (VODKA's FSR) that the last install or update could not fetch. */
+    extrasWarning?: string | null
   } | null
   /** Something of an install is left to delete. */
   present?: boolean

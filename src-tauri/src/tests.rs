@@ -87,6 +87,7 @@ fn summary(id: &str, kind: LaunchKind, outcome: &str) -> Summary {
         metrics: Default::default(),
         synthetic: true,
         progress: None,
+        network: None,
         pre_session_backup: false,
         recovered: false,
         has_trace: false,
@@ -299,6 +300,139 @@ fn a_trusted_runtime_that_declares_mods_runs_its_own_wrapper_with_modded_state()
             .is_err()
     );
     assert!(!env_log.exists());
+}
+
+/// A native Linux runtime (PengVIn) end to end through mod management:
+/// `.so` packages are deployed one folder per mod with an empty `.pengvin/`
+/// to bind writable state on, and the modded session gets saves, settings
+/// and loader-state folders but no Wine prefix.
+#[test]
+fn a_native_runtime_gets_its_packages_and_loader_state_without_a_wine_prefix() {
+    use mods::library::SourceKind;
+    use mods::service::{InstallRequest, ModService};
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let external = home.join("native runtime");
+    write_import_fixture(&external, "native-runtime", "Native");
+    let descriptor = external.join("vi-runtime.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&descriptor).unwrap()).unwrap();
+    manifest["platform"] = "native-linux".into();
+    manifest["binary"] = "bin/game".into();
+    manifest["savePath"] = "state/saves".into();
+    manifest["mods"] = serde_json::json!({ "formats": ["so"], "stateDir": ".pengvin" });
+    fs::write(&descriptor, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    fs::create_dir_all(external.join("bin")).unwrap();
+    fs::write(external.join("bin/game"), mods::domain::tests::x64_so()).unwrap();
+    let env_log = home.join("env");
+    let listing = home.join("listing");
+    fs::write(
+        external.join("wrap.sh"),
+        format!(
+            "#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" || exit 1\nenv | sort > '{}'\n\
+             if [[ -n \"${{VI_MOD_DEPLOYMENT:-}}\" ]]; then (cd \"$VI_MOD_DEPLOYMENT\" && find . | sort) > '{}'; fi\n",
+            env_log.display(),
+            listing.display()
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(home.join("Games")).unwrap();
+
+    let data = home.join("data");
+    let mut state = test_engine(home, data.clone(), false).unwrap();
+    let id = state.import_runtime(&external, None).unwrap();
+    state.select(id.clone()).unwrap();
+    let runtime = state.adapter(&id).unwrap().clone();
+    assert_eq!(runtime.platform, adapters::Platform::NativeLinux);
+    let digest = adapters::hash_file(&runtime.path(&runtime.binary)).unwrap();
+    let wrapper = adapters::hash_file(&runtime.path(&runtime.wrapper)).ok();
+    state.registry.accept(&runtime, &digest, wrapper).unwrap();
+    state.game_directory = runtime.root.clone();
+    let installation = runtime.installation_id();
+
+    // Two PengVIn packages, installed as the Mods page does, code allowed.
+    let service = ModService::new(&data);
+    let targets = mods::commands::targets(&state);
+    let cancel = cancel::CancelToken::new();
+    for (name, library) in [
+        ("villain-wear", "libvillain_wear.so"),
+        ("cnf-testmod", "libtest.so"),
+    ] {
+        let folder = home.join("sources").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("mod.toml"),
+            format!("library = \"{library}\"\n"),
+        )
+        .unwrap();
+        fs::write(folder.join(library), mods::domain::tests::x64_so()).unwrap();
+        let preview = service
+            .preview(&folder, SourceKind::Folder, &cancel)
+            .unwrap();
+        let installed = service
+            .install(
+                &targets,
+                &InstallRequest {
+                    path: folder,
+                    kind: SourceKind::Folder,
+                    digest: preview.digest,
+                    id: None,
+                    installation: Some(installation.as_str().to_owned()),
+                    allow_code: true,
+                },
+                1,
+                &cancel,
+            )
+            .unwrap();
+        assert!(installed.enabled, "{name}: {:?}", installed.issues);
+    }
+
+    state
+        .launch_session(LaunchKind::Play, SessionKind::Modded)
+        .expect("modded session starts");
+    wait_for_session(&mut state);
+    assert_eq!(
+        fs::read_to_string(&listing)
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        [
+            ".",
+            "./.pengvin",
+            "./cnf-testmod",
+            "./cnf-testmod/libtest.so",
+            "./cnf-testmod/mod.toml",
+            "./villain-wear",
+            "./villain-wear/libvillain_wear.so",
+            "./villain-wear/mod.toml",
+        ]
+    );
+    let env = fs::read_to_string(&env_log).unwrap();
+    let state_root = data
+        .join("mod-state")
+        .join(installation.as_str())
+        .join("default");
+    for line in [
+        "VI_MOD_STATE_0_KIND=saves".to_owned(),
+        "VI_MOD_STATE_0_PATH=state/saves".into(),
+        "VI_MOD_STATE_1_KIND=config".into(),
+        "VI_MOD_STATE_2_ANCHOR=mods".into(),
+        "VI_MOD_STATE_2_KIND=mod-data".into(),
+        "VI_MOD_STATE_2_PATH=.pengvin".into(),
+        format!(
+            "VI_MOD_STATE_2_SOURCE={}",
+            state_root.join("02-mod-data").display()
+        ),
+        "VI_MOD_STATE_COUNT=3".into(),
+        "VI_MOD_WINE_PREFIX=not-used".into(),
+        "VI_SESSION=modded".into(),
+    ] {
+        assert!(env.lines().any(|l| l == line), "missing {line}");
+    }
+    assert!(!env.contains("wine-prefix"));
+    for name in ["00-saves", "01-config", "02-mod-data"] {
+        assert!(state_root.join(name).is_dir(), "{name}");
+    }
 }
 
 /// A test stand-in for mod management's deployments.
@@ -516,6 +650,8 @@ fn a_modded_session_runs_only_the_reviewed_modded_wrapper_with_its_own_state() {
         architecture: "x64",
         load_order: LoadOrder::FileNameBytes,
         asi_hosts: vec![],
+        layout: ModLayout::Flat,
+        mods_state_dir: None,
         modded: ModdedLaunch {
             wrapper: "modded.sh".into(),
             wrapper_hash: {
@@ -1071,6 +1207,8 @@ fn a_modded_play_prepares_the_installed_mods_and_never_starts_vanilla() {
         architecture: "x64",
         load_order: LoadOrder::FileNameBytes,
         asi_hosts: vec![],
+        layout: ModLayout::Flat,
+        mods_state_dir: None,
         modded: ModdedLaunch {
             wrapper: "modded.sh".into(),
             wrapper_hash: {
@@ -2883,6 +3021,7 @@ fn release_of(asset: &str, tag: &str, bytes: &[u8]) -> runtime_install::Release 
         parts: vec![],
         built: None,
         source_warning: None,
+        extras_warning: None,
     }
 }
 

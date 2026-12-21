@@ -115,6 +115,40 @@ impl Progress {
     }
 }
 
+/// Whether the game had network access, as the generated wrapper of an
+/// installed runtime reports it with a `VI_NETWORK` line before it starts
+/// the game. Runtimes that do not report it have none.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkAccess {
+    /// `blocked`, `allowed` (the Graphics page allows it) or `open` (blocking
+    /// was asked for but not possible).
+    pub state: String,
+    /// Why the network stayed open: `setup`, `no-bubblewrap` or
+    /// `no-namespace`.
+    #[serde(default)]
+    pub reason: Option<String>,
+}
+
+impl NetworkAccess {
+    fn parse(line: &str) -> Option<Self> {
+        let mut fields = line.strip_prefix("VI_NETWORK ")?.split_whitespace();
+        let state = fields.next()?;
+        let reason = fields.next();
+        if fields.next().is_some() {
+            return None;
+        }
+        match (state, reason) {
+            ("blocked" | "allowed", None)
+            | ("open", Some("setup" | "no-bubblewrap" | "no-namespace")) => Some(Self {
+                state: state.into(),
+                reason: reason.map(Into::into),
+            }),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
@@ -134,6 +168,8 @@ pub struct Summary {
     pub synthetic: bool,
     #[serde(default)]
     pub progress: Option<Progress>,
+    #[serde(default)]
+    pub network: Option<NetworkAccess>,
     #[serde(default)]
     pub pre_session_backup: bool,
     /// The launcher found this session running when it started again, after
@@ -271,6 +307,7 @@ struct Stream {
     since_real: Option<u64>,
     generated_evidence: bool,
     progress: Option<Progress>,
+    network: Option<NetworkAccess>,
     total_us: u64,
     total_frames: u64,
     total_generated: u64,
@@ -290,6 +327,9 @@ impl Stream {
     fn push(&mut self, line: String) {
         if let Some(progress) = Progress::parse(&line) {
             self.progress = Some(progress);
+        }
+        if let Some(network) = NetworkAccess::parse(&line) {
+            self.network = Some(network);
         }
         let at_ms = || {
             self.time_origin
@@ -674,12 +714,7 @@ fn child_scope(pid: u32) -> Option<(String, PathBuf)> {
         return None;
     }
     let unit = cgroup.rsplit('/').next()?;
-    let instance = unit.strip_prefix("run-")?.strip_suffix(".scope")?;
-    if instance.is_empty()
-        || !instance
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
+    if !scope_unit(unit) {
         return None;
     }
     let path = Path::new("/sys/fs/cgroup").join(&cgroup);
@@ -688,6 +723,22 @@ fn child_scope(pid: u32) -> Option<(String, PathBuf)> {
         return None;
     }
     Some((unit.into(), path))
+}
+
+/// A transient systemd scope a wrapper started its game in: `systemd-run
+/// --scope` names one `run-<id>.scope`, and a wrapper may name its own with
+/// `--unit` (the CNF launchers use `cnf-<id>-<time>-<pid>.scope`, which lets
+/// their next start tell a stop on request from a crash). The name is only a
+/// sanity check: ownership comes from the cgroup holding the session leader
+/// or its direct child ([`owned_scope`]).
+fn scope_unit(unit: &str) -> bool {
+    unit.strip_suffix(".scope").is_some_and(|name| {
+        !name.is_empty()
+            && name.len() <= 200
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    })
 }
 
 fn scope_populated(path: &Path) -> bool {
@@ -755,17 +806,36 @@ impl CnfWatchdog {
 
 const MIB: u64 = 1024 * 1024;
 
+/// Headroom below the scope's own memory limit at which the watchdog warns.
+/// The CNF larp wrappers set `MemoryMax=22G` and were tuned to warn at
+/// 19 GiB; a runtime with another limit (PengVIn's launcher sets 26G) keeps
+/// the same headroom instead of the larp-specific figure.
+const SCOPE_HEADROOM: u64 = 3 * 1024 * MIB;
+/// Used when the scope has no memory limit of its own.
+const SCOPE_WARNING_WITHOUT_LIMIT: u64 = 19 * 1024 * MIB;
+
+fn scope_warning_threshold(limit: Option<u64>) -> u64 {
+    // cgroup v2 reports "max" for no limit, which does not parse.
+    limit
+        .filter(|limit| *limit > SCOPE_HEADROOM * 2)
+        .map_or(SCOPE_WARNING_WITHOUT_LIMIT, |limit| limit - SCOPE_HEADROOM)
+}
+
 fn cnf_memory_warning(metrics: &Metrics) -> Option<String> {
+    let scope_threshold = scope_warning_threshold(metrics.ram_limit);
     let warning = if metrics.host_available.is_some_and(|n| n < 4096 * MIB) {
-        "Host available RAM is below 4 GiB"
+        "Host available RAM is below 4 GiB".to_owned()
     } else if metrics.gtt_bytes.is_some_and(|n| n > 5120 * MIB) {
-        "Device-wide GTT usage is above 5 GiB"
-    } else if metrics.ram_bytes.is_some_and(|n| n > 19456 * MIB) {
-        "CNF scope memory is above 19 GiB"
+        "Device-wide GTT usage is above 5 GiB".to_owned()
+    } else if metrics.ram_bytes.is_some_and(|n| n > scope_threshold) {
+        format!(
+            "Runtime scope memory is above {} GiB",
+            scope_threshold / (1024 * MIB)
+        )
     } else {
         return None;
     };
-    Some(warning.into())
+    Some(warning)
 }
 
 const STOP_GRACE: Duration = Duration::from_secs(8);
@@ -1266,21 +1336,13 @@ fn adopted_group_alive(leader: u32, leader_start: u64) -> bool {
 }
 
 /// A scope from a record is used only when it still looks like one the
-/// launcher would have discovered itself: a `run-*.scope` of this user in
-/// the unified cgroup hierarchy that still has processes.
+/// launcher would have discovered itself: a transient scope (see
+/// `scope_unit`) of this user in the unified cgroup hierarchy that still has
+/// processes.
 fn recorded_scope(scope: &RecordedScope) -> Option<(String, PathBuf)> {
     let root = Path::new("/sys/fs/cgroup");
     let relative = scope.cgroup.strip_prefix(root).ok()?;
-    let valid_unit = scope
-        .unit
-        .strip_prefix("run-")
-        .and_then(|rest| rest.strip_suffix(".scope"))
-        .is_some_and(|instance| {
-            !instance.is_empty()
-                && instance
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        });
+    let valid_unit = scope_unit(&scope.unit);
     let named = relative.file_name().and_then(|name| name.to_str()) == Some(scope.unit.as_str());
     let plain = relative
         .components()
@@ -1786,6 +1848,7 @@ impl Active {
                 metrics: Metrics::default(),
                 synthetic: mock,
                 progress: None,
+                network: None,
                 pre_session_backup,
                 recovered: false,
                 has_trace: false,
@@ -1878,6 +1941,7 @@ impl Active {
             stream.record_sample(elapsed_ms(self.started.elapsed()), &final_metrics);
             self.summary.metrics = stream.session_metrics();
             self.summary.progress = stream.progress.clone();
+            self.summary.network = stream.network.clone();
             return Ok(true);
         }
         let pid = self.leader.id();
@@ -1900,6 +1964,13 @@ impl Active {
                     // when the memory watchdog is disabled for this runtime.
                     stop_scope(&self.tools, unit, true)?;
                     self.scope_stop_sent = true;
+                }
+                // A wrapper may keep its own process outside the game's
+                // scope (a CNF launcher judges the run after it ends). If it
+                // still has not exited long after the scope was killed, end
+                // the session's own process group too.
+                if self.scope_stop_sent && stopping.elapsed() >= self.stop_grace * 3 {
+                    self.leader.signal_group(libc::SIGKILL)?;
                 }
             } else if stopping.elapsed() >= self.stop_grace {
                 self.leader.signal_group(libc::SIGKILL)?;
@@ -1989,6 +2060,7 @@ impl Active {
             self.sampled_at = Some(Instant::now());
         }
         self.summary.progress = stream.progress.clone();
+        self.summary.network = stream.network.clone();
         self.summary.metrics = stream.live_metrics();
         if due {
             stream.record_sample(elapsed_ms(self.started.elapsed()), &self.summary.metrics);
@@ -2818,6 +2890,50 @@ mod tests {
         }
     }
 
+    /// Both CNF launcher forms: stable-3 execs into its named scope (the
+    /// session leader is in it); stable-4 stays outside and runs the game in
+    /// the named scope as its direct child. Stop reaches the scope either way.
+    #[test]
+    #[ignore = "requires a running systemd user manager"]
+    fn a_named_scope_is_owned_whether_the_wrapper_execs_into_it_or_not() {
+        let tools = Tools::default();
+        for (prefix, script) in [
+            (
+                "cnf-vi-exec-",
+                "exec systemd-run --user --scope --collect -q --unit cnf-vi-exec-$$ sleep 30",
+            ),
+            (
+                "cnf-vi-child-",
+                "systemd-run --user --scope --collect -q --unit cnf-vi-child-$$ sleep 30 & wait",
+            ),
+        ] {
+            let mut command = Command::new("bash");
+            command.args(["-c", script]).process_group(0);
+            let (mut child, _owner) = spawn_session(command).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let scope = loop {
+                if let Some(scope) = owned_scope(child.id()) {
+                    break scope;
+                }
+                assert!(Instant::now() < deadline, "no scope for {prefix}");
+                thread::sleep(Duration::from_millis(50));
+            };
+            assert!(scope.0.starts_with(prefix), "{}", scope.0);
+            assert!(scope_populated(&scope.1));
+            term_scope(&tools, &scope.0).unwrap();
+            // The wrapper ends once its game does, whatever its own status.
+            child.wait().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while scope_populated(&scope.1) {
+                assert!(
+                    Instant::now() < deadline,
+                    "{prefix}: the scope kept running"
+                );
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    }
+
     fn synthetic_session(app: &Path, script: &str) -> Active {
         let adapter = crate::adapters::roster(true).remove(0);
         let mut command = Command::new("bash");
@@ -2847,6 +2963,7 @@ mod tests {
                 metrics: Metrics::default(),
                 synthetic: true,
                 progress: None,
+                network: None,
                 pre_session_backup: false,
                 recovered: false,
                 has_trace: false,
@@ -3115,6 +3232,60 @@ mod tests {
         );
     }
 
+    /// The scope warning keeps larp's 3 GiB headroom below the scope's own
+    /// limit: 19 GiB under larp's 22G, 23 GiB under PengVIn's 26G.
+    #[test]
+    fn the_scope_memory_warning_follows_the_scope_limit() {
+        let gib = 1024 * MIB;
+        let at = |ram: u64, limit: Option<u64>| {
+            cnf_memory_warning(&Metrics {
+                ram_bytes: Some(ram),
+                ram_limit: limit,
+                ..Metrics::default()
+            })
+        };
+        assert_eq!(at(19 * gib, Some(22 * gib)), None);
+        assert_eq!(
+            at(19 * gib + 1, Some(22 * gib)).as_deref(),
+            Some("Runtime scope memory is above 19 GiB")
+        );
+        assert_eq!(at(22 * gib, Some(26 * gib)), None);
+        assert_eq!(
+            at(23 * gib + 1, Some(26 * gib)).as_deref(),
+            Some("Runtime scope memory is above 23 GiB")
+        );
+        // No limit ("max" does not parse) or an implausibly small one.
+        assert!(at(19 * gib + 1, None).is_some());
+        assert!(at(19 * gib + 1, Some(4 * gib)).is_some());
+        assert_eq!(at(18 * gib, None), None);
+    }
+
+    /// The CNF launchers name their scope so their next start can tell a
+    /// stop on request from a crash; such a scope is the session's too.
+    #[test]
+    fn named_transient_scopes_are_recognised() {
+        for unit in [
+            "run-r3f1c.scope",
+            "run-p1234-i5678.scope",
+            "cnf-stable-3-20261219-053950-244771.scope",
+            "cnf-stable-4-20261220-101500-4242.scope",
+            "cnf_stable.4.scope",
+        ] {
+            assert!(scope_unit(unit), "{unit}");
+        }
+        for unit in [
+            ".scope",
+            "run-x.service",
+            "app-dev.vilauncher.desktop@1.service",
+            "cnf stable.scope",
+            "cnf/stable.scope",
+            "cnf-\\x2d.scope",
+            "run-x.scope.d",
+        ] {
+            assert!(!scope_unit(unit), "{unit}");
+        }
+    }
+
     #[test]
     fn runtime_messages_survive_a_flood_of_present_timing() {
         let mut stream = Stream {
@@ -3154,6 +3325,35 @@ mod tests {
         assert_eq!(stream.metrics.real_fps, Some(62.5));
         assert_eq!(stream.metrics.generated_fps, None);
         assert!(Progress::parse("VI_PROGRESS 8 4 broken").is_none());
+    }
+
+    #[test]
+    fn the_wrapper_network_report_is_read_from_the_log() {
+        let open = |reason: &str| NetworkAccess {
+            state: "open".into(),
+            reason: Some(reason.into()),
+        };
+        assert_eq!(
+            NetworkAccess::parse("VI_NETWORK open no-bubblewrap"),
+            Some(open("no-bubblewrap"))
+        );
+        assert_eq!(
+            NetworkAccess::parse("VI_NETWORK blocked").map(|n| n.state),
+            Some("blocked".into())
+        );
+        for line in [
+            "VI_NETWORK open",
+            "VI_NETWORK blocked setup",
+            "VI_NETWORK open somewhere-else",
+            "VI_NETWORK open setup extra",
+            "game: VI_NETWORK blocked",
+        ] {
+            assert_eq!(NetworkAccess::parse(line), None, "{line}");
+        }
+        let mut stream = Stream::default();
+        stream.push("VI_NETWORK open setup".into());
+        stream.push("VI_NETWORK open no-namespace".into());
+        assert_eq!(stream.network, Some(open("no-namespace")));
     }
 
     #[test]
