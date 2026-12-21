@@ -149,10 +149,16 @@ items are recorded in the [changelog](../CHANGELOG.md).
 - **beta:** a restore request requires an integrity digest in the backup
   metadata. Backups written by very old launchers that never recorded one cannot
   be verified and are refused rather than replacing live saves.
-- **beta:** a launcher crash while a runtime is running can leave that runtime
-  alive. Locks are released with the process; reopening the launcher detects it
-  only through the runtime's wrapper lock or a matching process under a
-  configured root. There is no persisted "session was running" record yet.
+- A launcher that closes or crashes during a session finds the session again
+  when it starts (`active-session.json`): Play shows it running with Stop and
+  cannot start a second one. Live numbers, the session log and the memory
+  watchdog of that session do not come back, and its history entry has no
+  frame-time data. A session that ended while the launcher was closed is
+  recorded as **Ended**, because its exit status is unknown.
+- The game's output goes to the launcher through pipes. When the launcher
+  closes or crashes, the next line a wrapper writes ends it with SIGPIPE, so
+  most sessions end soon after a launcher crash rather than running on. Making
+  a session outlive the launcher needs its output to go somewhere else first.
 - **beta:** a wrapper that exits before its systemd scope becomes discoverable
   can leave that scope running after an immediate Stop. This needs a real-runtime
   acceptance run and a wrapper that changes process group or session.

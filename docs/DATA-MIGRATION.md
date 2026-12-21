@@ -26,6 +26,7 @@ serialized with a dedicated lock.
 | `backups/*/metadata.json` | data | unversioned | 1 (`version`, defaults to 1) | Immutable snapshots |
 | `backups/*/data/**` | data | Save tree | Same | Immutable snapshots |
 | `trace-*.json` | data | Unversioned session trace | Same | Session-scoped |
+| `active-session.json` | data | absent | 1 (`version`): the running session's leader, its start time, boot and scope | Written at Play, removed when the session ends; a record that does not match a running process is moved to the history as **Ended** |
 | `reports/session-*.json` | data | `{version: 1, session}` export | Same | User-exported |
 | `staging/`, `transactions/` | data | absent | Transaction journal 1 | Working areas for mod deployments; recovered or swept at startup |
 

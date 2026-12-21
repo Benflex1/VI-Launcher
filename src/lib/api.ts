@@ -241,6 +241,8 @@ export type Session = {
   /** Reported by the generated wrapper of an installed runtime; absent elsewhere. */
   network?: NetworkAccess | null
   preSessionBackup: boolean
+  /** Found running when the launcher started again after closing during the session. */
+  recovered?: boolean
   hasTrace: boolean
   hasLog: boolean
   performanceProfile: boolean

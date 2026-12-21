@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
-import { MODDED_UNAVAILABLE, PlayPage } from './play'
+import { MODDED_UNAVAILABLE, PlayPage, RECOVERED } from './play'
 import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
 
 function playPage(overrides: {
@@ -132,6 +132,16 @@ describe('Play page session states', () => {
     const checks = screen.getByRole('region', { name: 'Before you play' })
     expect(checks).toHaveTextContent('GPU memory')
     expect(checks).not.toHaveTextContent('Game files')
+  })
+
+  it('shows a session found after a launcher restart as running, with Stop', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
+    const onStop = vi.fn()
+    render(playPage({ onStop, status: makeStatus({ active: makeSession({ outcome: 'Running', recovered: true }) }) }))
+    expect(await screen.findByText(RECOVERED)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Stop' }))
+    expect(onStop).toHaveBeenCalledOnce()
   })
 
   it('says when the game keeps network access that should be blocked', async () => {

@@ -210,6 +210,16 @@ folder field.
 - If a build keeps failing on a stale checkout, choose **Remove build files**
   (shown on a built install) or Delete, then build again.
 
+## Play shows a session after the launcher was closed
+
+If VI Launcher closed or crashed while a game ran, it looks for that session
+when it starts. A session that still runs is shown on Play with **Stop**; stop
+it there before playing again. Its live numbers and log are not available. A
+session that ended in the meantime appears in **Diagnostics → Sessions** as
+**Ended**. The launcher only takes over a process that it started itself in
+this boot, matched by process ID and start time, so it never stops an
+unrelated program.
+
 ## VODKA says AMD FSR could not be downloaded
 
 VODKA's package ships no AMD FSR, so installs and updates fetch it from AMD.
