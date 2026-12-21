@@ -6,7 +6,48 @@ use tauri::{
     tray::TrayIconBuilder,
 };
 
+/// The libraries the tray backend (`libappindicator-sys`) tries, in its
+/// order. It panics on first use when none of them loads, so the tray is only
+/// built after one of them has been loaded here.
+pub const APPINDICATOR_LIBRARIES: &[&str] = &[
+    "libayatana-appindicator3.so.1",
+    "libappindicator3.so.1",
+    "libayatana-appindicator3.so",
+    "libappindicator3.so",
+];
+
+/// The first appindicator library the dynamic loader can open, if any.
+pub fn appindicator_library() -> Option<&'static str> {
+    first_loadable(APPINDICATOR_LIBRARIES)
+}
+
+fn first_loadable(names: &[&'static str]) -> Option<&'static str> {
+    names.iter().copied().find(|name| {
+        let Ok(name) = std::ffi::CString::new(*name) else {
+            return false;
+        };
+        // SAFETY: `name` is a valid C string. The handle is closed at once;
+        // the tray backend opens the library again itself.
+        unsafe {
+            let handle = libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+            if handle.is_null() {
+                return false;
+            }
+            libc::dlclose(handle);
+        }
+        true
+    })
+}
+
 pub fn setup(app: &App) {
+    if appindicator_library().is_none() {
+        // Without the library the tray backend panics and the launcher exits
+        // (#16). Minimize then minimizes the window instead of hiding it.
+        eprintln!(
+            "VI Launcher: no system tray, because libayatana-appindicator3 or libappindicator3 is not installed"
+        );
+        return;
+    }
     let (Ok(open), Ok(quit)) = (
         MenuItemBuilder::with_id("vi-open", "Open VI Launcher").build(app),
         MenuItemBuilder::with_id("vi-quit", "Quit").build(app),
@@ -135,4 +176,39 @@ pub fn notify(tools: &Tools, title: &str, body: &str) {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_library_is_not_reported_as_loadable() {
+        assert_eq!(
+            first_loadable(&["libvi-launcher-does-not-exist.so.0"]),
+            None
+        );
+    }
+
+    #[test]
+    fn the_first_library_that_loads_is_chosen() {
+        assert_eq!(
+            first_loadable(&[
+                "libvi-launcher-does-not-exist.so.0",
+                "libc.so.6",
+                "libm.so.6"
+            ]),
+            Some("libc.so.6")
+        );
+    }
+
+    #[test]
+    fn the_probe_covers_the_names_the_tray_backend_loads() {
+        // libappindicator-sys 0.10 loads these two first; the unversioned
+        // names are its `backcompat` fallbacks.
+        assert_eq!(
+            &APPINDICATOR_LIBRARIES[..2],
+            ["libayatana-appindicator3.so.1", "libappindicator3.so.1"]
+        );
+    }
 }

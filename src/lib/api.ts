@@ -100,6 +100,8 @@ export type Runtime = {
   shaderPreparation: boolean
   requires: string[]
   requiredFiles: string[]
+  /** 'native-linux': runs as a Linux program, without Wine or Proton. */
+  platform?: 'windows' | 'native-linux'
   optionGroups: OptionGroup[]
   version: string
   root: string
@@ -332,6 +334,8 @@ export type CatalogRuntime = {
     built?: { gitRef: string; commit: string } | null
     /** Why the installed package cannot be traced to its tag, if it cannot. */
     sourceWarning?: string | null
+    /** Files the launcher adds (VODKA's FSR) that the last install or update could not fetch. */
+    extrasWarning?: string | null
   } | null
   /** Something of an install is left to delete. */
   present?: boolean

@@ -214,13 +214,18 @@ async fn install_or_build(app: &State<'_, App>, id: &str, build: bool) -> Result
         let package = staged
             .as_ref()
             .map_or_else(|| root.join("app"), runtime_install::Staged::package);
+        // They are optional: when they cannot be fetched, the runtime is
+        // still installed or updated, and its card says what is missing.
         if !runtime_build::extras_in_place(entry.extras, &package) {
             runtime_install::report(entry.id, "Fetching FSR", 0, 0);
-            runtime_build::fetch_pins(entry.extras, &root.join("pins"), &cancel, |pin, path| {
-                runtime_build::download_pin(&tools, pin, path)
-            })?;
+            release.extras_warning = runtime_build::fetch_extras(
+                entry.extras,
+                &root.join("pins"),
+                &cancel,
+                |pin, path| runtime_build::download_pin(&tools, pin, path),
+            )?;
         }
-        if staged.is_some() {
+        if staged.is_some() && release.extras_warning.is_none() {
             runtime_build::place_extras(entry.extras, &package, &root.join("pins"), true)?;
         }
         // Checked on every update, so a tag that could not be looked up
@@ -240,7 +245,14 @@ async fn install_or_build(app: &State<'_, App>, id: &str, build: bool) -> Result
             return Err("Stop the session before updating a runtime".into());
         }
         let root = runtime_install::root(&state.data, entry.id);
-        runtime_build::place_extras(entry.extras, &root.join("app"), &root.join("pins"), false)?;
+        if release.extras_warning.is_none() {
+            runtime_build::place_extras(
+                entry.extras,
+                &root.join("app"),
+                &root.join("pins"),
+                false,
+            )?;
+        }
     }
     state.install_runtime(entry, &release, staged)?;
     Ok(InstallOutcome {

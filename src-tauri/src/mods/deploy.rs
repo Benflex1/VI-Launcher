@@ -1,7 +1,8 @@
 //! Transactional deployment generations (M05).
 //!
-//! A deployment is the flat mods folder one profile's plan produces, built
-//! from isolated library copies inside launcher data. It is never written into
+//! A deployment is the mods folder one profile's plan produces, built from
+//! isolated library copies inside launcher data: flat, or one folder per mod
+//! for a package loader (`ModLayout`). It is never written into
 //! a runtime installation: a reviewed modded wrapper would bind it read-only
 //! at its fixed sandbox mount (`SandboxMount`), which no current wrapper does.
 //!
@@ -254,7 +255,7 @@ impl Deployments {
                 .map_or(0, |file| file.size);
             let source =
                 crate::archive::resolve_below(&library.content_dir(&staged.digest)?, &staged.path)?;
-            let target = crate::archive::resolve_below(&stage, &staged.path)?;
+            let target = crate::archive::resolve_below(&stage, &staged.target)?;
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(io)?;
             }
@@ -263,6 +264,13 @@ impl Deployments {
             if sha != staged.sha256 {
                 return Err(format!("{} changed in the library", staged.path));
             }
+        }
+        for mount in &plan.mount_points {
+            let folder = crate::archive::resolve_below(&stage, mount)?;
+            if fs::symlink_metadata(&folder).is_ok() {
+                return Err(format!("{mount} is part of a mod"));
+            }
+            fs::create_dir(&folder).map_err(io)?;
         }
         library::seal(&stage).map_err(io)?;
         let digest = crate::storage::tree_digest(&stage).map_err(io)?;
@@ -481,6 +489,68 @@ mod tests {
             })
             .collect();
         plan::analyse(&inputs, contract, &BTreeMap::new())
+    }
+
+    /// PengVIn's layout: one sealed folder per mod, named after its ID, and
+    /// an empty `.pengvin` folder for the wrapper to bind writable state on.
+    #[test]
+    fn a_package_deployment_has_one_folder_per_mod_and_the_state_mount() {
+        let f = fixture();
+        let so = crate::mods::domain::tests::x64_so();
+        let wear = f.import(
+            "villain-wear",
+            &[
+                ("mod.toml", b"name = \"Wear\""),
+                ("libvillain_wear.so", &so),
+            ],
+        );
+        let test = f.import(
+            "cnf-testmod",
+            &[("mod.toml", b"name = \"Test\""), ("libtest.so", &so)],
+        );
+        let mut adapter = crate::adapters::roster(false).remove(0);
+        adapter.platform = crate::adapters::Platform::NativeLinux;
+        adapter.mods =
+            Some(serde_json::from_str(r#"{"formats":["so"],"stateDir":".pengvin"}"#).unwrap());
+        let contract = ModContract::declared(&adapter).unwrap();
+        let plan = plan_for(&[&wear, &test], Some(&contract));
+        assert!(plan.deployable(), "{:?}", plan.issues);
+        let pointer = f
+            .deployments
+            .deploy(&installation(), PROFILE, &plan, &f.library, 5)
+            .unwrap();
+        let (_, root) = f.deployments.verify(&installation(), PROFILE).unwrap();
+        let mut entries: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        entries.sort();
+        assert_eq!(entries, [".pengvin", "cnf-testmod", "villain-wear"]);
+        assert_eq!(fs::read_dir(root.join(".pengvin")).unwrap().count(), 0);
+        assert_eq!(
+            fs::read(root.join("villain-wear/libvillain_wear.so")).unwrap(),
+            so
+        );
+        assert_eq!(
+            fs::read(root.join("cnf-testmod/mod.toml")).unwrap(),
+            b"name = \"Test\""
+        );
+        assert_eq!(pointer.current.files, 4);
+        assert_eq!(
+            pointer.current.plan.as_deref(),
+            Some(plan.fingerprint().as_str())
+        );
+        // Sealed like every generation: nothing in it is writable.
+        for path in [
+            root.clone(),
+            root.join(".pengvin"),
+            root.join("villain-wear"),
+        ] {
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o500
+            );
+        }
     }
 
     #[test]

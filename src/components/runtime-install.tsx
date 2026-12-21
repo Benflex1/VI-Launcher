@@ -1,4 +1,4 @@
-import { Download, ExternalLink, Hammer, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
+import { Download, ExternalLink, Hammer, RefreshCw, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type CatalogRuntime, type InstallOutcome, type InstallProgress } from '@/lib/api'
 import { Button } from './ui/button'
@@ -114,6 +114,9 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
           <p>{runtime.summary}{runtime.note ? ` ${runtime.note}` : ''}</p>
           {runtime.installed?.sourceWarning && <p className="source-warning" role="note" aria-label={`Source of ${runtime.name}`}>
             <ShieldAlert size={14} aria-hidden /> {runtime.installed.sourceWarning}
+          </p>}
+          {runtime.installed?.extrasWarning && <p className="source-warning" role="note" aria-label={`Missing files of ${runtime.name}`}>
+            <TriangleAlert size={14} aria-hidden /> {runtime.installed.extrasWarning}
           </p>}
           <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
             {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />

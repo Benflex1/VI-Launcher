@@ -171,6 +171,41 @@ Unlike a reviewed contract, nothing is sandboxed or pinned beyond the trust
 the runtime already has: the launcher relies on the wrapper to keep vanilla
 and modded state apart. A reviewed runtime never gets mod support this way.
 
+### Native Linux runtimes
+
+A runtime whose game is a Linux binary sets `"platform": "native-linux"`
+(the default is `windows`). The launcher then needs no Proton: such a
+descriptor may not list `proton` in `requires`, and the wrapper starts the
+binary itself. Its mods are Linux shared libraries:
+
+```json
+"platform": "native-linux",
+"mods": { "formats": ["so"], "stateDir": ".pengvin" }
+```
+
+- `formats` must be `["so"]`, and `asiHosts` is not allowed. Each mod is a
+  package: the launcher deploys it as one folder named after the mod
+  (`<deployment>/<mod id>/…`), so a loader that reads one package per
+  folder finds it. A mod containing a Windows `.dll` or `.asi` is blocked,
+  and so is a `.so` that is not an x86-64 ELF shared object.
+- `stateDir` (optional) names a writable folder the loader keeps inside the
+  mods folder, such as `.pengvin` for its `state.toml`. It must be a single
+  hidden name (starting with `.`). The deployment is sealed read-only, so
+  the launcher leaves an empty folder of that name in it as a mount point,
+  and no mod may ship a file there.
+- The modded session gets `VI_MOD_WINE_PREFIX=not-used` and three state
+  folders: `saves`, `config` and `mod-data`. `mod-data` has
+  `VI_MOD_STATE_<i>_ANCHOR=mods` and `VI_MOD_STATE_<i>_PATH=<stateDir>`: the
+  wrapper binds it over that mount point, so the loader's own state lives
+  per mod profile and survives the next deployment. Without `stateDir` the
+  session gets only `saves` and `config`.
+
+Like every wrapper, a native one may start the game in a transient
+`systemd-run --scope`, named or not (`run-*.scope`, `cnf-*.scope`), either by
+`exec`ing into it or by starting it as a child and waiting. The launcher
+finds the scope either way, samples its memory, warns 3 GiB below its
+`MemoryMax`, and stops the session by killing the scope.
+
 ## Installed runtimes
 
 The Runtimes page installs the newest release of VODKA from GitHub, of

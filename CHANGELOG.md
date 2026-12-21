@@ -6,6 +6,14 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- **Native Linux runtimes.** A descriptor with `"platform": "native-linux"`
+  starts a Linux game binary without Proton or a Wine prefix. Such a runtime
+  may declare `.so` mods: each mod is deployed as its own package folder,
+  Windows plugins are refused, and an optional writable `stateDir` (such as
+  `.pengvin`) keeps the loader's state per mod profile.
+
 ### Changed
 
 - **Play says when the game keeps network access.** When Network access is
@@ -14,6 +22,23 @@ Semantic Versioning once it reaches a public release.
   make a network namespace, Play shows why during the session and afterwards,
   not only the session log. Installed runtimes get the new wrapper on the next
   launcher start.
+
+### Fixed
+
+- Sessions whose wrapper starts the game in a named systemd scope (the CNF
+  wrappers' `cnf-<id>-….scope`) are now supervised like `run-*` scopes: the
+  memory watchdog runs, RAM and GPU memory are recorded, and Stop kills the
+  scope, so stable-3 sees a Stop as a stop on request instead of a crash.
+  Before, these sessions had no watchdog and no memory figures.
+- The scope memory warning now starts 3 GiB below the scope's own
+  `MemoryMax` instead of at a fixed 19 GiB.
+- The launcher starts without `libayatana-appindicator` instead of exiting at
+  start, on the Arch package and every other build. It runs without a tray
+  icon, **Minimize** minimizes the window, and **Diagnostics** lists the
+  system tray as missing with the library to install (#16).
+- A VODKA install or update no longer fails when AMD FSR cannot be
+  downloaded. VODKA is installed or updated without it, its card on the
+  Runtimes page says FSR is missing, and the next **Update** tries again.
 
 ## [0.9.3] - 2026-12-19
 

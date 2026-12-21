@@ -239,6 +239,7 @@ pub(crate) mod tests {
                     pe32_plus: true,
                     dll: true,
                 }),
+                elf: None,
             },
             ScannedFile {
                 path: "readme.txt".into(),
@@ -246,6 +247,7 @@ pub(crate) mod tests {
                 sha256: "0".repeat(64),
                 class: FileClass::Data,
                 pe: None,
+                elf: None,
             },
         ];
         ModRecord {
