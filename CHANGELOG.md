@@ -6,6 +6,24 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- **Native Linux runtimes.** A descriptor with `"platform": "native-linux"`
+  starts a Linux game binary without Proton or a Wine prefix. Such a runtime
+  may declare `.so` mods: each mod is deployed as its own package folder,
+  Windows plugins are refused, and an optional writable `stateDir` (such as
+  `.pengvin`) keeps the loader's state per mod profile.
+
+### Fixed
+
+- Sessions whose wrapper starts the game in a named systemd scope (the CNF
+  wrappers' `cnf-<id>-….scope`) are now supervised like `run-*` scopes: the
+  memory watchdog runs, RAM and GPU memory are recorded, and Stop kills the
+  scope, so stable-3 sees a Stop as a stop on request instead of a crash.
+  Before, these sessions had no watchdog and no memory figures.
+- The scope memory warning now starts 3 GiB below the scope's own
+  `MemoryMax` instead of at a fixed 19 GiB.
+
 ## [0.9.3] - 2026-12-19
 
 Tagged at `456c600`; the published artifacts are the attested bytes of

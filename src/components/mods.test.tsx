@@ -273,6 +273,18 @@ describe('A supported installation', () => {
     expect(screen.queryByText(/Organize only/)).not.toBeInTheDocument()
   })
 
+  it('names no Wine prefix for a native Linux runtime that loads .so packages', async () => {
+    const view = makeView({}, true)
+    view.installations[0].availability = { state: 'available', contract: {
+      adapterId: 'cnf-stable-4', release: 'stable-4', asiHosts: [], requiresConsent: true, mechanism: 'runtime-declared',
+      formats: ['so'], layout: 'packages', modded: { state: { winePrefix: 'not-used' } },
+    } }
+    renderPage(view)
+    const mods = await screen.findByRole('region', { name: 'Your mods' })
+    expect(within(mods).getByText(/loads them itself, as its descriptor says; modded Play gives it its own saves and settings\./)).toBeInTheDocument()
+    expect(within(mods).queryByText(/Wine prefix/)).not.toBeInTheDocument()
+  })
+
   it('offers no transfer when only one runtime is installed', async () => {
     renderPage(makeView({}, true))
     await screen.findByRole('region', { name: 'Mod profiles' })
