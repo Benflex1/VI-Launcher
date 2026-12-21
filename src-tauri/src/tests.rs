@@ -2764,6 +2764,7 @@ fn release_of(asset: &str, tag: &str, bytes: &[u8]) -> runtime_install::Release 
         parts: vec![],
         built: None,
         source_warning: None,
+        extras_warning: None,
     }
 }
 

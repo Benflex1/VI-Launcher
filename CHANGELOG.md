@@ -6,6 +6,12 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Fixed
+
+- A VODKA install or update no longer fails when AMD FSR cannot be
+  downloaded. VODKA is installed or updated without it, its card on the
+  Runtimes page says FSR is missing, and the next **Update** tries again.
+
 ## [0.9.3] - 2026-12-19
 
 Tagged at `456c600`; the published artifacts are the attested bytes of

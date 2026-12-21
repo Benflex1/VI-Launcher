@@ -537,6 +537,25 @@ pub fn fetch_pins(
     Ok(())
 }
 
+/// Fetches the files a catalogue runtime's package lacks (VODKA's FSR) into
+/// `cache`, like `fetch_pins`. They are optional: a failed download leaves
+/// the install or update to go on without them and returns why, so the
+/// Runtimes page can say so. A cancellation still stops everything.
+pub fn fetch_extras(
+    pins: &[Pin],
+    cache: &Path,
+    cancel: &CancelToken,
+    fetch: impl Fn(&Pin, &Path) -> Result<(), String>,
+) -> Result<Option<String>, String> {
+    match fetch_pins(pins, cache, cancel, fetch) {
+        Ok(()) => Ok(None),
+        Err(error) if cancel.is_cancelled() => Err(error),
+        Err(error) => Ok(Some(format!(
+            "AMD FSR could not be downloaded, so FSR settings use the game's own upscaler. Update tries again. {error}"
+        ))),
+    }
+}
+
 /// Downloads one pinned file from its publisher to `path`.
 /// Puts pinned files from `cache` (see `fetch_pins`) into a package. A file
 /// already there that matches its pin stays; any other is replaced, unless
@@ -1075,6 +1094,7 @@ mod tests {
                 commit: "616b4395f154fcd0c8fc456225a0d1020d921add".into(),
             }),
             source_warning: None,
+            extras_warning: None,
         }
     }
 
@@ -1208,6 +1228,37 @@ mod tests {
     /// Extra pinned files are fetched once into a cache and put into a
     /// package whole: a file that does not match its pin is replaced, unless
     /// it is a new package's own, and nothing half-copied is left behind.
+    #[test]
+    fn a_failed_extra_download_is_a_warning_but_a_cancellation_stops() {
+        let root = tempfile::tempdir().unwrap();
+        let pins = [Pin {
+            path: "fsr/a.dll",
+            url: "https://example.invalid/a.dll",
+            sha256: "0000000000000000000000000000000000000000000000000000000000000000",
+            size: 1,
+        }];
+        let offline = |_: &Pin, _: &Path| Err("example.invalid could not be reached.".to_owned());
+        let warning = fetch_extras(&pins, root.path(), &CancelToken::new(), offline)
+            .unwrap()
+            .unwrap();
+        assert!(
+            warning.starts_with("AMD FSR could not be downloaded"),
+            "{warning}"
+        );
+        assert!(
+            warning.ends_with("example.invalid could not be reached."),
+            "{warning}"
+        );
+        assert!(!root.path().join("fsr/a.dll").exists());
+
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        assert_eq!(
+            fetch_extras(&pins, root.path(), &cancel, offline).unwrap_err(),
+            crate::cancel::CANCELLED
+        );
+    }
+
     #[test]
     fn extras_are_placed_whole_from_the_cache() {
         let root = tempfile::tempdir().unwrap();

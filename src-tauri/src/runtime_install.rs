@@ -264,6 +264,9 @@ pub struct Release {
     /// Why the package cannot be traced to its tag, when its build-info.json
     /// says so (see `check_source`).
     pub source_warning: Option<String>,
+    /// Which added files (VODKA's FSR) could not be fetched for this
+    /// install, when one could not.
+    pub extras_warning: Option<String>,
 }
 
 /// The source a runtime was built from.
@@ -301,6 +304,10 @@ pub struct Installed {
     /// Why the installed package cannot be traced to its tag, if it cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_warning: Option<String>,
+    /// Files the launcher adds to the package (VODKA's FSR) that the last
+    /// install or update could not fetch, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extras_warning: Option<String>,
 }
 
 /// A catalogue entry as the Runtimes page shows it.
@@ -561,6 +568,7 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         parts: vec![],
         built: None,
         source_warning: None,
+        extras_warning: None,
     })
 }
 
@@ -702,6 +710,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         parts,
         built: None,
         source_warning: None,
+        extras_warning: None,
     })
 }
 
@@ -1193,6 +1202,7 @@ pub fn place(
             installed_at: storage::now(),
             built: release.built.clone(),
             source_warning: release.source_warning.clone(),
+            extras_warning: release.extras_warning.clone(),
         },
     )
     .map_err(|error| error.to_string())?;
@@ -1228,6 +1238,7 @@ impl Installed {
             parts: vec![],
             built: self.built.clone(),
             source_warning: self.source_warning.clone(),
+            extras_warning: self.extras_warning.clone(),
         }
     }
 }
@@ -2357,6 +2368,7 @@ mod tests {
             parts: vec![],
             built: None,
             source_warning: None,
+            extras_warning: None,
         }
     }
 
@@ -2469,6 +2481,7 @@ mod tests {
                 parts: vec![],
                 built: None,
                 source_warning: None,
+                extras_warning: None,
             };
             let script = wrapper_script(entry, &release);
             assert!(script.contains("VI_INSTALLATION_ROOT"), "{}", entry.id);
