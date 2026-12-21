@@ -210,6 +210,15 @@ folder field.
 - If a build keeps failing on a stale checkout, choose **Remove build files**
   (shown on a built install) or Delete, then build again.
 
+## VODKA says AMD FSR could not be downloaded
+
+VODKA's package ships no AMD FSR, so installs and updates fetch it from AMD.
+When that download fails or a file does not match its pinned SHA-256, VODKA is
+still installed or updated, its card on **Runtimes** says FSR is missing, and
+FSR settings use the game's own upscaler. Choose **Update** to try again once
+AMD's site can be reached. A file that does not match is deleted, never used;
+if the mismatch stays, report it.
+
 ## Stop leaves a process
 
 Use **Stop** once and wait for the graceful timeout before taking other action.

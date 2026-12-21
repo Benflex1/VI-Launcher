@@ -99,6 +99,17 @@ describe('Runtime installs', () => {
     expect(screen.queryByRole('note', { name: 'Source of LarpCity' })).not.toBeInTheDocument()
   })
 
+  it('says on the card when an update could not add FSR', async () => {
+    const warning = "AMD FSR could not be downloaded, so FSR settings use the game's own upscaler. Update tries again."
+    const vodka: CatalogRuntime = {
+      id: 'vodka', name: 'VODKA', url: 'https://github.com/vodka-evail/vodka', summary: 'Runtime.', note: null, buildable: true,
+      installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1, extrasWarning: warning },
+    }
+    render(runtimesPage({ catalog: [vodka, larpcity] }))
+    expect(await screen.findByRole('note', { name: 'Missing files of VODKA' })).toHaveTextContent(warning)
+    expect(screen.queryByRole('note', { name: 'Missing files of LarpCity' })).not.toBeInTheDocument()
+  })
+
   it('updates an installed runtime without asking again', async () => {
     const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })

@@ -27,6 +27,9 @@ Semantic Versioning once it reaches a public release.
   start, on the Arch package and every other build. It runs without a tray
   icon, **Minimize** minimizes the window, and **Diagnostics** lists the
   system tray as missing with the library to install (#16).
+- A VODKA install or update no longer fails when AMD FSR cannot be
+  downloaded. VODKA is installed or updated without it, its card on the
+  Runtimes page says FSR is missing, and the next **Update** tries again.
 
 ## [0.9.3] - 2026-12-19
 
