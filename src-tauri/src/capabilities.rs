@@ -74,7 +74,9 @@ pub fn fix_hint(id: &str) -> &'static str {
         GPU => {
             "Install your graphics driver (Mesa for AMD and Intel, the proprietary driver for NVIDIA)."
         }
-        TRAY => "Optional. Install busctl (systemd) and use a desktop with a system tray.",
+        TRAY => {
+            "Optional. Install libayatana-appindicator (or libappindicator3) and busctl (systemd), and use a desktop with a system tray."
+        }
         POWER_PROFILE => "Optional. Install power-profiles-daemon.",
         KEEP_AWAKE => "Optional. Install systemd (systemd-inhibit) or KDE's kde-inhibit.",
         _ => "",
@@ -156,7 +158,16 @@ impl HostCapabilities {
                 .as_ref()
                 .is_some_and(|node| node.exists())
         });
-        let tray = tools.find("busctl");
+        let tray_bus = tools.find("busctl");
+        let tray_library = crate::tray::appindicator_library();
+        let tray_detail = match (&tray_bus, tray_library) {
+            (Some(busctl), Some(library)) => format!("{}, {library}", busctl.display()),
+            (Some(_), None) => "libayatana-appindicator3 or libappindicator3 not found".to_owned(),
+            (None, Some(_)) => "busctl not found".to_owned(),
+            (None, None) => {
+                "busctl and libayatana-appindicator3 or libappindicator3 not found".to_owned()
+            }
+        };
         let power_profile = tools.find("powerprofilesctl");
         let keep_awake = tools
             .find("kde-inhibit")
@@ -240,7 +251,12 @@ impl HostCapabilities {
                     gpu,
                     format!("{} GPU device(s) detected", gpus.len()),
                 ),
-                capability(TRAY, "System tray", tray.is_some(), detail(&tray)),
+                capability(
+                    TRAY,
+                    "System tray",
+                    tray_bus.is_some() && tray_library.is_some(),
+                    tray_detail,
+                ),
                 capability(
                     POWER_PROFILE,
                     "Performance profile",

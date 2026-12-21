@@ -68,11 +68,11 @@ export function problemText(problem: PackageProblem): string {
       gameArchive: `${problem.path} is a game archive and cannot be loaded as a mod.`,
     } as Record<string, string>)[problem.class] ?? `${problem.path} cannot be imported.`
     case 'notX64Plugin': return `${problem.path}: ${problem.detail}.`
-    case 'hiddenExecutable': return `${problem.path} starts like a Windows program but has a data file name. It would not be listed as code when you allow the mod to run, so the package is refused.`
+    case 'hiddenExecutable': return `${problem.path} starts like a Windows or Linux program but has a data file name. It would not be listed as code when you allow the mod to run, so the package is refused.`
     case 'nestedPlugin': return `${problem.path} is below the top folder, where the runtime does not load plugins.`
     case 'caseCollision': return `${problem.paths.join(' and ')} differ only in letter case.`
     case 'invalidManifest': return `vi-mod.json: ${problem.problems.join('; ')}`
-    case 'noPlugins': return 'The package contains no .dll or .asi plugin.'
+    case 'noPlugins': return 'The package contains no .dll, .asi or .so plugin.'
   }
 }
 
@@ -220,7 +220,9 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     .filter(({ mod }) => !inProfile.has(mod.id))
   const attention = profile?.plan.issues.filter(issue => issue.kind !== 'capabilityUnavailable') ?? []
   const enabled = profile?.mods.filter(mod => mod.enabled).length ?? 0
-  const declared = installation?.availability.state === 'available' && installation.availability.contract.mechanism === 'runtime-declared'
+  const contract = installation?.availability.state === 'available' ? installation.availability.contract : null
+  const declared = contract?.mechanism === 'runtime-declared'
+  const ownPrefix = contract?.modded?.state.winePrefix !== 'not-used'
   const others = view.installations.filter(item => item.installationId !== installationId)
   const transferTarget = others.find(item => item.installationId === transferTo) ?? others[0]
   const state = !supported ? 'Organize only' : !enabled ? 'No mods enabled' : profile?.plan.deployable ? 'Ready for Play' : 'Needs attention'
@@ -296,7 +298,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
         <span className={state === 'Ready for Play' ? 'good' : state === 'Needs attention' ? 'attention' : ''}>{state}</span>
       </div>
       {supported && <p className="panel-note">Enabled mods load when Play is set to use mods. They are prepared automatically and keep their own saves.{declared
-        ? ` ${installation.name} loads them itself, as its descriptor says; modded Play gives it its own saves, Wine prefix and settings.`
+        ? ` ${installation.name} loads them itself, as its descriptor says; modded Play gives it its own saves${ownPrefix ? ', Wine prefix' : ''} and settings.`
         : ''}</p>}
       <div className="setting-list mods-profile">
         {profile?.mods.map(mod => <Row key={mod.id} title={`${mod.name}${mod.version ? ` ${mod.version}` : ''}`}

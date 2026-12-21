@@ -337,11 +337,14 @@ still launched with their reviewed pins.
 
 ## The tray icon is missing, or the launcher exits at start
 
-Install `libayatana-appindicator`. On the Arch package the launcher currently
-exits at start without it, with "Failed to load ayatana-appindicator3" in the
-terminal ([#16](https://github.com/Benflex1/VI-Launcher/issues/16)). The tray
-itself is optional; the launcher also has window controls and can be reopened
-from the application menu.
+Install `libayatana-appindicator` (`libayatana-appindicator3-1` on Debian and
+Ubuntu). Without it the launcher starts without a tray icon, prints "no system
+tray" in the terminal, and **Diagnostics** lists the system tray as missing;
+minimizing then minimizes the window instead of hiding it. Releases up to
+`v0.9.3` exit at start instead, with "Failed to load ayatana-appindicator3" in
+the terminal ([#16](https://github.com/Benflex1/VI-Launcher/issues/16)). The
+tray itself is optional; the launcher also has window controls and can be
+reopened from the application menu.
 
 ## Where to find logs
 

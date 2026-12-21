@@ -5,7 +5,14 @@
 import { invoke } from '@tauri-apps/api/core'
 
 export type Availability =
-  | { state: 'available'; contract: { adapterId: string; release: string; asiHosts: string[]; requiresConsent: boolean; mechanism?: 'cnf-native-plugins' | 'runtime-declared' } }
+  | { state: 'available'; contract: {
+    adapterId: string; release: string; asiHosts: string[]; requiresConsent: boolean; mechanism?: 'cnf-native-plugins' | 'runtime-declared'
+    /** Lower-case plugin extensions the runtime loads, e.g. ['dll', 'asi'] or ['so']. */
+    formats?: string[]
+    /** 'packages': each mod in its own folder (PengVIn's native .so packages). */
+    layout?: 'flat' | 'packages'
+    modded?: { state: { winePrefix: 'isolated' | 'not-used' } }
+  } }
   | { state: 'unavailable'; reason: string }
   | { state: 'loaderDisabled'; reason: string }
   | { state: 'noLoader'; reason: string }
