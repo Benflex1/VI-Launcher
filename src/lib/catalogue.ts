@@ -22,8 +22,13 @@ export function catalogue(runtime: Runtime): CatalogueTag[] {
     ? { id: 'unsupported', label: 'Unsupported here', tone: 'bad', detail: runtime.launchIssue }
     : { id: 'supported', label: 'Supported', tone: 'good', detail: 'Required files are present and integrity checks pass on this installation.' })
   tags.push({ id: contract.source, ...SOURCE[contract.source] })
+  if (runtime.platform === 'native-linux') {
+    tags.push({ id: 'native', label: 'Native Linux', tone: 'neutral', detail: 'Runs as a Linux program, without Wine or Proton.' })
+  }
   const mods = contract.capabilities.mods
-  if (mods.state === 'available') {
+  if (mods.state === 'available' && (mods.contract as { mechanism?: string } | null)?.mechanism === 'runtime-declared') {
+    tags.push({ id: 'mods', label: 'Mods declared', tone: 'neutral', detail: 'The runtime loads mods itself; the launcher prepares them and asks before code runs.' })
+  } else if (mods.state === 'available') {
     tags.push({ id: 'mods', label: 'Mods reviewed', tone: 'good', detail: 'A reviewed mod contract applies to this exact build.' })
   } else if (mods.state === 'unavailable') {
     tags.push({ id: 'mods-unavailable', label: 'Mods unavailable', tone: 'warn', detail: mods.reason })

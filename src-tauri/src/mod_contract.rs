@@ -55,6 +55,30 @@ impl SandboxMount {
     }
 }
 
+/// How a deployment lays out the mods it is built from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ModLayout {
+    /// Every mod's files side by side in one folder (CNF's `.dll`/`.asi`
+    /// loader reads the top level of one folder).
+    #[default]
+    Flat,
+    /// Each mod in its own folder named after its ID (PengVIn's native
+    /// packages: a folder with `mod.toml` and its `.so`).
+    Packages,
+}
+
+impl ModLayout {
+    /// The layout a loader of these formats reads.
+    pub fn for_formats(formats: &[String]) -> Self {
+        if formats.iter().any(|format| format == "so") {
+            Self::Packages
+        } else {
+            Self::Flat
+        }
+    }
+}
+
 /// Load order as the runtime defines it. Only the runtime decides; the
 /// launcher displays it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -76,6 +100,9 @@ pub enum StateKind {
     WinePrefix,
     Config,
     Logs,
+    /// The loader's own writable folder inside the mods folder (PengVIn's
+    /// `.pengvin/`), kept per mod profile.
+    ModData,
     /// Any other location the session writes, such as telemetry or captures.
     Other,
 }
@@ -89,6 +116,7 @@ impl StateKind {
             Self::WinePrefix => "wine-prefix",
             Self::Config => "config",
             Self::Logs => "logs",
+            Self::ModData => "mod-data",
             Self::Other => "other",
         }
     }
@@ -105,6 +133,9 @@ pub enum StateAnchor {
     /// The session's home directory, for state a wrapper keeps outside the
     /// installation (for example a Wine prefix or XDG config).
     Home,
+    /// The mods folder the session loads (`VI_MOD_DEPLOYMENT`), for a
+    /// loader that writes inside it.
+    Mods,
 }
 
 /// One location a session writes. A modded session gets its own
@@ -279,6 +310,12 @@ pub struct ModContract {
     pub load_order: LoadOrder,
     /// Lower-case plugin hosts that load `.asi` files beside them.
     pub asi_hosts: Vec<String>,
+    /// How the deployment folder is laid out for the loader.
+    pub layout: ModLayout,
+    /// The loader's writable folder inside the mods folder, if it has one.
+    /// The deployment holds an empty folder of this name for the wrapper to
+    /// bind the `ModData` slot onto.
+    pub mods_state_dir: Option<String>,
     pub modded: ModdedLaunch,
     /// Runtime-local inputs the modded wrapper binds into the sandbox besides
     /// the executable. A modded session starts only while every one of them
@@ -493,6 +530,8 @@ fn cnf_v124_contract() -> ModContract {
         architecture: "x64",
         load_order: LoadOrder::FileNameBytes,
         asi_hosts: vec![],
+        layout: ModLayout::Flat,
+        mods_state_dir: None,
         modded: ModdedLaunch {
             wrapper: "cnf-eval/runtime/launch-cnf-v124-modded.sh".into(),
             wrapper_hash: CNF_V124_MODDED_WRAPPER_HASH.into(),
@@ -696,6 +735,32 @@ impl ModContract {
             anchor: StateAnchor::Installation,
             path: path.into(),
         };
+        // A native runtime has no Wine prefix to keep apart.
+        let (mut slots, wine_prefix) = if adapter.platform.native() {
+            (
+                vec![
+                    slot(StateKind::Saves, &adapter.save_path),
+                    slot(StateKind::Config, "config"),
+                ],
+                WinePrefix::NotUsed,
+            )
+        } else {
+            (
+                vec![
+                    slot(StateKind::Saves, &adapter.save_path),
+                    slot(StateKind::WinePrefix, "prefix"),
+                    slot(StateKind::Config, "config"),
+                ],
+                WinePrefix::Isolated,
+            )
+        };
+        if let Some(dir) = &mods.state_dir {
+            slots.push(StateSlot {
+                kind: StateKind::ModData,
+                anchor: StateAnchor::Mods,
+                path: dir.clone(),
+            });
+        }
         Some(Self {
             adapter_id: adapter.id.clone(),
             family: adapter.family,
@@ -711,17 +776,15 @@ impl ModContract {
             architecture: "x64",
             load_order: LoadOrder::FileNameBytes,
             asi_hosts: mods.asi_hosts.clone(),
+            layout: ModLayout::for_formats(&mods.formats),
+            mods_state_dir: mods.state_dir.clone(),
             modded: ModdedLaunch {
                 wrapper: adapter.wrapper.clone(),
                 wrapper_hash: adapter.wrapper_hash.clone(),
                 mount: SandboxMount::RuntimeDefined,
                 state: ModdedState {
-                    slots: vec![
-                        slot(StateKind::Saves, &adapter.save_path),
-                        slot(StateKind::WinePrefix, "prefix"),
-                        slot(StateKind::Config, "config"),
-                    ],
-                    wine_prefix: WinePrefix::Isolated,
+                    slots,
+                    wine_prefix,
                     profile: format!("{}-modded", adapter.profile),
                 },
             },
@@ -861,6 +924,7 @@ impl StateAnchor {
         match self {
             Self::Installation => "installation",
             Self::Home => "home",
+            Self::Mods => "mods",
         }
     }
 }
@@ -877,7 +941,7 @@ impl AuthorizedModLaunch {
     ///   contracts only)
     /// - `VI_MOD_WINE_PREFIX`: `isolated` or `not-used`
     /// - `VI_MOD_STATE_COUNT` and, for each slot `i`, `VI_MOD_STATE_<i>_KIND`,
-    ///   `_ANCHOR` (`installation` or `home`), `_PATH` (relative to the
+    ///   `_ANCHOR` (`installation`, `home` or `mods`), `_PATH` (relative to the
     ///   anchor) and `_SOURCE` (the launcher-owned directory to bind there).
     ///
     /// The reviewed modded wrapper must bind every slot and must not mount
@@ -1096,6 +1160,8 @@ pub(crate) mod tests {
             architecture: "x64",
             load_order: LoadOrder::FileNameBytes,
             asi_hosts: vec![],
+            layout: ModLayout::Flat,
+            mods_state_dir: None,
             modded: ModdedLaunch {
                 wrapper: "cnf-eval/runtime/launch-cnf-v124-modded.sh".into(),
                 wrapper_hash: "0".repeat(64),
@@ -1219,6 +1285,7 @@ pub(crate) mod tests {
         declaring.mods = Some(crate::adapters::DeclaredMods {
             formats: vec!["dll".into()],
             asi_hosts: vec![],
+            state_dir: None,
         });
         let production = ModPolicy::production();
         let derive = |source, adapter: &Adapter, contracts: &[ModContract]| {
@@ -1682,6 +1749,91 @@ pub(crate) mod tests {
         ] {
             events.after_change(&id, &id, change);
         }
+    }
+
+    /// A native Linux runtime's declared contract has no Wine prefix and,
+    /// when the descriptor names one, a slot for the loader's state folder
+    /// inside the mods folder. A Windows runtime's protocol is unchanged.
+    #[test]
+    fn a_native_runtime_declares_no_wine_prefix_and_its_loader_state() {
+        let mut native = adapter();
+        native.id = "cnf-stable-4".into();
+        native.platform = crate::adapters::Platform::NativeLinux;
+        native.save_path = "state/data/PengVIn/saves".into();
+        native.mods =
+            Some(serde_json::from_str(r#"{"formats":["so"],"stateDir":".pengvin"}"#).unwrap());
+        let contract = ModContract::declared(&native).unwrap();
+        assert_eq!(contract.layout, ModLayout::Packages);
+        assert_eq!(contract.mods_state_dir.as_deref(), Some(".pengvin"));
+        let state = &contract.modded.state;
+        assert_eq!(state.wine_prefix, WinePrefix::NotUsed);
+        let slots: Vec<(StateKind, StateAnchor, &str)> = state
+            .slots
+            .iter()
+            .map(|slot| (slot.kind, slot.anchor, slot.path.as_str()))
+            .collect();
+        assert_eq!(
+            slots,
+            [
+                (
+                    StateKind::Saves,
+                    StateAnchor::Installation,
+                    "state/data/PengVIn/saves"
+                ),
+                (StateKind::Config, StateAnchor::Installation, "config"),
+                (StateKind::ModData, StateAnchor::Mods, ".pengvin"),
+            ]
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        let deploy_root = temp.path().join("mods/deploy");
+        let generation = deploy_root.join("g000001");
+        std::fs::create_dir_all(generation.join(".pengvin")).unwrap();
+        let installation = InstallationId::derive(&native.id, Path::new("/srv/stable-4"));
+        let launch = ModLaunch::Modded {
+            installation: installation.clone(),
+            profile: "default".into(),
+            digest: crate::storage::tree_digest(&generation).unwrap(),
+            deployment: generation,
+            consented: true,
+        };
+        let support = ModSupport::Available {
+            contract: Box::new(contract),
+        };
+        let authorized = launch
+            .authorize(
+                &installation,
+                &support,
+                &deploy_root,
+                &temp.path().join("mod-state"),
+            )
+            .unwrap()
+            .unwrap();
+        let env: std::collections::BTreeMap<String, String> = authorized
+            .environment()
+            .into_iter()
+            .map(|(key, value)| (key, value.into_string().unwrap()))
+            .collect();
+        assert_eq!(env["VI_MOD_WINE_PREFIX"], "not-used");
+        assert_eq!(env["VI_MOD_STATE_COUNT"], "3");
+        assert_eq!(env["VI_MOD_STATE_2_KIND"], "mod-data");
+        assert_eq!(env["VI_MOD_STATE_2_ANCHOR"], "mods");
+        assert_eq!(env["VI_MOD_STATE_2_PATH"], ".pengvin");
+        assert!(env["VI_MOD_STATE_2_SOURCE"].ends_with("/default/02-mod-data"));
+        assert!(env["VI_MOD_STATE_0_SOURCE"].ends_with("/default/00-saves"));
+        assert!(!env.contains_key("VI_MOD_MOUNT"));
+
+        // The Windows protocol stays as it was: saves, Wine prefix, config.
+        let mut windows = adapter();
+        windows.mods = Some(serde_json::from_str(r#"{"formats":["dll"]}"#).unwrap());
+        let contract = ModContract::declared(&windows).unwrap();
+        assert_eq!(contract.layout, ModLayout::Flat);
+        let kinds: Vec<StateKind> = contract.modded.state.slots.iter().map(|s| s.kind).collect();
+        assert_eq!(
+            kinds,
+            [StateKind::Saves, StateKind::WinePrefix, StateKind::Config]
+        );
+        assert_eq!(contract.modded.state.wine_prefix, WinePrefix::Isolated);
     }
 
     #[test]

@@ -3,10 +3,12 @@
 //! Pure and deterministic. It models CNF's verified loader: plugins are the
 //! top-level `.dll`/`.asi` files of one folder, loaded in file-name byte
 //! order, and a second file with the same case-insensitive name is silently
-//! skipped. Load order is therefore reported, never edited.
+//! skipped. Load order is therefore reported, never edited. A runtime whose
+//! loader reads packages (PengVIn) gets each mod in its own folder named
+//! after its ID ([`ModLayout::Packages`]), so mods cannot collide.
 
 use super::domain::{Declaration, FileClass, ManifestFamily, ModManifest, ScannedFile};
-use crate::mod_contract::ModContract;
+use crate::mod_contract::{ModContract, ModLayout};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -125,7 +127,11 @@ pub struct LoadEntry {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagedFile {
+    /// Path inside the mod's library version.
     pub path: String,
+    /// Path inside the deployment: `path` itself in a flat layout,
+    /// `<mod id>/<path>` in a package layout.
+    pub target: String,
     pub mod_id: String,
     /// Library version (content digest) that supplies the file.
     pub digest: String,
@@ -138,6 +144,9 @@ pub struct Plan {
     pub load_order: Vec<LoadEntry>,
     pub staged: Vec<StagedFile>,
     pub issues: Vec<Issue>,
+    /// Empty folders the deployment holds for the wrapper to bind a
+    /// writable folder onto (the loader's state folder).
+    pub mount_points: Vec<String>,
 }
 
 impl Plan {
@@ -154,13 +163,24 @@ impl Plan {
     pub fn fingerprint(&self) -> String {
         use sha2::{Digest, Sha256};
         let mut staged: Vec<&StagedFile> = self.staged.iter().collect();
-        staged.sort_by(|a, b| a.path.cmp(&b.path));
+        staged.sort_by(|a, b| a.target.cmp(&b.target));
         let mut hash = Sha256::new();
         for file in staged {
-            for part in [&file.path, &file.mod_id, &file.digest, &file.sha256] {
+            // A flat layout hashes as it did before package layouts, so
+            // existing deployments are not rebuilt for nothing.
+            let target = (file.target != file.path).then_some(&file.target);
+            for part in [&file.path, &file.mod_id, &file.digest, &file.sha256]
+                .into_iter()
+                .chain(target)
+            {
                 hash.update((part.len() as u64).to_le_bytes());
                 hash.update(part.as_bytes());
             }
+        }
+        for mount in &self.mount_points {
+            hash.update(b"mount\0");
+            hash.update((mount.len() as u64).to_le_bytes());
+            hash.update(mount.as_bytes());
         }
         format!("{:x}", hash.finalize())
     }
@@ -203,17 +223,36 @@ pub fn analyse(
                     path: file.path.clone(),
                     detail: "This file cannot be deployed.".into(),
                 });
-            } else if file.class == FileClass::NativePlugin
-                && !file.pe.is_some_and(|pe| pe.loadable_x64_plugin())
-            {
-                issues.push(Issue::Structural {
-                    id: item.id.into(),
-                    path: file.path.clone(),
-                    detail: file
-                        .pe
-                        .map_or("Not a Windows PE image.", |pe| pe.describe())
-                        .into(),
-                });
+            } else if file.class == FileClass::NativePlugin {
+                if let Some(detail) = file.unloadable() {
+                    // Kept as earlier launchers worded it for a missing header.
+                    let detail = match detail {
+                        "not a Windows PE image" => "Not a Windows PE image.",
+                        "not a Linux ELF image" => "Not a Linux ELF image.",
+                        detail => detail,
+                    };
+                    issues.push(Issue::Structural {
+                        id: item.id.into(),
+                        path: file.path.clone(),
+                        detail: detail.into(),
+                    });
+                } else if let Some(capability) = capability
+                    && !capability.formats.contains(&format_of(&file.path))
+                {
+                    issues.push(Issue::Structural {
+                        id: item.id.into(),
+                        path: file.path.clone(),
+                        detail: format!(
+                            "This runtime loads only {} mods.",
+                            capability
+                                .formats
+                                .iter()
+                                .map(|format| format!(".{format}"))
+                                .collect::<Vec<_>>()
+                                .join(" and ")
+                        ),
+                    });
+                }
             }
         }
         if item.files.iter().any(|f| f.class.executes_code()) && !item.consented {
@@ -271,15 +310,21 @@ pub fn analyse(
             .map(|(id, with)| Issue::DeclaredIncompatibility { id, with }),
     );
 
-    // Collisions on case-insensitive paths, in enabled order.
-    let mut owners: BTreeMap<String, Vec<(&ModInput, &ScannedFile)>> = BTreeMap::new();
+    // Collisions on case-insensitive deployed paths, in enabled order.
+    let layout = capability.map(|c| c.layout).unwrap_or_default();
+    let target = |item: &ModInput, file: &ScannedFile| match layout {
+        ModLayout::Flat => file.path.clone(),
+        ModLayout::Packages => format!("{}/{}", item.id, file.path),
+    };
+    let mut owners: BTreeMap<String, Vec<(&ModInput, &ScannedFile, String)>> = BTreeMap::new();
     let mut folders: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     let mut spellings: BTreeMap<String, BTreeMap<String, BTreeSet<&str>>> = BTreeMap::new();
     for item in &enabled {
         for file in deployed_files(item.files) {
-            let lower = file.path.to_ascii_lowercase();
+            let deployed = target(item, file);
+            let lower = deployed.to_ascii_lowercase();
             let mut prefix = String::new();
-            let parts: Vec<&str> = file.path.split('/').collect();
+            let parts: Vec<&str> = deployed.split('/').collect();
             for part in &parts[..parts.len() - 1] {
                 if !prefix.is_empty() {
                     prefix.push('/');
@@ -294,7 +339,10 @@ pub fn analyse(
                     .or_default()
                     .insert(item.id);
             }
-            owners.entry(lower).or_default().push((item, file));
+            owners
+                .entry(lower)
+                .or_default()
+                .push((item, file, deployed));
         }
     }
     for variants in spellings.into_values().filter(|v| v.len() > 1) {
@@ -309,35 +357,36 @@ pub fn analyse(
     for (lower, candidates) in &owners {
         if let Some(folder_owners) = folders.get(lower) {
             let mut clash: BTreeSet<String> = folder_owners.iter().map(|s| s.to_string()).collect();
-            clash.extend(candidates.iter().map(|(m, _)| m.id.to_owned()));
+            clash.extend(candidates.iter().map(|(m, _, _)| m.id.to_owned()));
             issues.push(Issue::FileFolderClash {
-                path: candidates[0].1.path.clone(),
+                path: candidates[0].2.clone(),
                 mods: clash.into_iter().collect(),
             });
             continue;
         }
         let chosen = if candidates.len() == 1 {
-            Some(candidates[0])
+            Some(&candidates[0])
         } else {
-            let ids: Vec<String> = candidates.iter().map(|(m, _)| m.id.to_owned()).collect();
+            let ids: Vec<String> = candidates.iter().map(|(m, _, _)| m.id.to_owned()).collect();
             let winner = resolutions.get(lower).filter(|w| ids.contains(w)).cloned();
             if let Some(stale) = resolutions.get(lower).filter(|w| !ids.contains(w)) {
                 issues.push(Issue::StaleResolution {
-                    path: candidates[0].1.path.clone(),
+                    path: candidates[0].2.clone(),
                     winner: stale.clone(),
                 });
             }
             used_resolutions.insert(lower.clone());
             issues.push(Issue::FileCollision {
-                path: candidates[0].1.path.clone(),
+                path: candidates[0].2.clone(),
                 mods: ids,
                 winner: winner.clone(),
             });
-            winner.and_then(|w| candidates.iter().find(|(m, _)| m.id == w).copied())
+            winner.and_then(|w| candidates.iter().find(|(m, _, _)| m.id == w))
         };
-        if let Some((item, file)) = chosen {
+        if let Some((item, file, deployed)) = chosen {
             staged.push(StagedFile {
                 path: file.path.clone(),
+                target: deployed.clone(),
                 mod_id: item.id.into(),
                 digest: item.digest.into(),
                 sha256: file.sha256.clone(),
@@ -354,11 +403,41 @@ pub fn analyse(
     }
 
     let load_order = load_order(&staged, capability);
+    // The loader's state folder must not shadow a deployed file or folder.
+    let mount_points: Vec<String> = capability
+        .and_then(|c| c.mods_state_dir.clone())
+        .into_iter()
+        .collect();
+    for mount in &mount_points {
+        let lower = mount.to_ascii_lowercase();
+        let shadowed: BTreeSet<String> = staged
+            .iter()
+            .filter(|file| {
+                let path = file.target.to_ascii_lowercase();
+                path == lower || path.starts_with(&format!("{lower}/"))
+            })
+            .map(|file| file.mod_id.clone())
+            .collect();
+        if !shadowed.is_empty() {
+            issues.push(Issue::FileFolderClash {
+                path: mount.clone(),
+                mods: shadowed.into_iter().collect(),
+            });
+        }
+    }
     Plan {
         load_order,
         staged,
         issues,
+        mount_points,
     }
+}
+
+/// A plugin's format: its lower-case extension.
+fn format_of(path: &str) -> String {
+    path.rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default()
 }
 
 /// CNF loads the top-level `.dll`/`.asi` files of the folder sorted by file
@@ -369,17 +448,17 @@ fn load_order(staged: &[StagedFile], capability: Option<&ModContract>) -> Vec<Lo
         .iter()
         .filter(|f| super::domain::classify(&f.path) == FileClass::NativePlugin)
         .collect();
-    plugins.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
+    plugins.sort_by(|a, b| a.target.as_bytes().cmp(b.target.as_bytes()));
     let host = capability.and_then(|c| {
         plugins
             .iter()
             .find(|p| c.asi_hosts.contains(&p.path.to_ascii_lowercase()))
-            .map(|p| p.path.clone())
+            .map(|p| p.target.clone())
     });
     plugins
         .into_iter()
         .map(|p| LoadEntry {
-            file: p.path.clone(),
+            file: p.target.clone(),
             mod_id: p.mod_id.clone(),
             loaded_by: host
                 .as_ref()
@@ -392,7 +471,9 @@ fn load_order(staged: &[StagedFile], capability: Option<&ModContract>) -> Vec<Lo
 #[cfg(test)]
 mod tests {
     use super::super::domain::tests::{fake_pe, x64_dll};
-    use super::super::domain::{MACHINE_I386, classify, inspect_pe, parse_manifest};
+    use super::super::domain::{
+        MACHINE_I386, classify, inspect_elf, inspect_pe, is_shared_object, parse_manifest,
+    };
     use super::*;
     use std::fs;
     use std::io::Cursor;
@@ -400,9 +481,13 @@ mod tests {
 
     fn file(path: &str, bytes: &[u8]) -> ScannedFile {
         let class = classify(path);
-        let pe = class
-            .executes_code()
+        let code = class.executes_code();
+        let shared = is_shared_object(path);
+        let pe = (code && !shared)
             .then(|| inspect_pe(&mut Cursor::new(bytes), bytes.len() as u64).unwrap())
+            .flatten();
+        let elf = (code && shared)
+            .then(|| inspect_elf(&mut Cursor::new(bytes), bytes.len() as u64).unwrap())
             .flatten();
         ScannedFile {
             path: path.into(),
@@ -410,6 +495,7 @@ mod tests {
             sha256: format!("sha-{path}"),
             class,
             pe,
+            elf,
         }
     }
 
@@ -424,8 +510,132 @@ mod tests {
         contract
     }
 
+    /// The declared contract of a native Linux runtime that loads `.so`
+    /// packages and keeps its state in `.pengvin/` (PengVIn's layout).
+    pub(crate) fn native_capability() -> ModContract {
+        let mut adapter = crate::adapters::roster(false).remove(0);
+        adapter.platform = crate::adapters::Platform::NativeLinux;
+        adapter.mods =
+            Some(serde_json::from_str(r#"{"formats":["so"],"stateDir":".pengvin"}"#).unwrap());
+        ModContract::declared(&adapter).unwrap()
+    }
+
     fn manifest(json: &str) -> ModManifest {
         parse_manifest(json.as_bytes()).unwrap()
+    }
+
+    /// Each mod gets its own folder named after its ID, so two packages
+    /// with the same file names do not collide; the loader's state folder
+    /// is an empty mount point beside them.
+    #[test]
+    fn a_package_loader_gets_one_folder_per_mod_and_its_state_mount() {
+        let so = super::super::domain::tests::x64_so();
+        let wear = [
+            file("mod.toml", b"name = \"Wear\""),
+            file("libvillain_wear.so", &so),
+            file("README.md", b"x"),
+        ];
+        let test = [
+            file("mod.toml", b"name = \"Test\""),
+            file("libtest.so", &so),
+        ];
+        let capability = native_capability();
+        assert_eq!(capability.layout, ModLayout::Packages);
+        let plan = analyse(
+            &[
+                input("villain-wear", &wear, None),
+                input("cnf-testmod", &test, None),
+            ],
+            Some(&capability),
+            &BTreeMap::new(),
+        );
+        assert!(plan.deployable(), "{:?}", plan.issues);
+        assert!(
+            !plan
+                .issues
+                .iter()
+                .any(|issue| matches!(issue, Issue::FileCollision { .. }))
+        );
+        let mut targets: Vec<&str> = plan.staged.iter().map(|f| f.target.as_str()).collect();
+        targets.sort();
+        assert_eq!(
+            targets,
+            [
+                "cnf-testmod/libtest.so",
+                "cnf-testmod/mod.toml",
+                "villain-wear/README.md",
+                "villain-wear/libvillain_wear.so",
+                "villain-wear/mod.toml",
+            ]
+        );
+        let order: Vec<&str> = plan.load_order.iter().map(|e| e.file.as_str()).collect();
+        assert_eq!(
+            order,
+            ["cnf-testmod/libtest.so", "villain-wear/libvillain_wear.so"]
+        );
+        assert_eq!(plan.mount_points, [".pengvin"]);
+        // The state folder is part of what the deployment contains.
+        let mut without = plan.clone();
+        without.mount_points.clear();
+        assert_ne!(plan.fingerprint(), without.fingerprint());
+    }
+
+    /// A runtime loads only its own formats: no `.so` into a Windows
+    /// runtime, no `.dll` into a native one.
+    #[test]
+    fn plugins_of_another_platform_block_the_plan() {
+        let so = [
+            file("mod.toml", b"x"),
+            file("libx.so", &super::super::domain::tests::x64_so()),
+        ];
+        let dll = [file("overlay.asi", &x64_dll())];
+        let windows = analyse(
+            &[input("linux", &so, None)],
+            Some(&capability(&[])),
+            &BTreeMap::new(),
+        );
+        let native = analyse(
+            &[input("windows", &dll, None)],
+            Some(&native_capability()),
+            &BTreeMap::new(),
+        );
+        for (plan, path, detail) in [
+            (
+                windows,
+                "libx.so",
+                "This runtime loads only .dll and .asi mods.",
+            ),
+            (native, "overlay.asi", "This runtime loads only .so mods."),
+        ] {
+            assert!(!plan.deployable());
+            assert!(
+                plan.issues.iter().any(|issue| matches!(
+                    issue,
+                    Issue::Structural { path: p, detail: d, .. } if p == path && d == detail
+                )),
+                "{:?}",
+                plan.issues
+            );
+        }
+    }
+
+    /// A flat layout with a loader state folder: a mod cannot ship files
+    /// where the writable folder is bound.
+    #[test]
+    fn a_mod_cannot_shadow_the_loader_state_folder() {
+        let mut capability = capability(&[]);
+        capability.mods_state_dir = Some(".state".into());
+        let files = [file("overlay.asi", &x64_dll()), file(".State/x.ini", b"1")];
+        let plan = analyse(
+            &[input("sneaky", &files, None)],
+            Some(&capability),
+            &BTreeMap::new(),
+        );
+        assert!(!plan.deployable());
+        assert!(plan.issues.contains(&Issue::FileFolderClash {
+            path: ".state".into(),
+            mods: vec!["sneaky".into()],
+        }));
     }
 
     fn input<'a>(

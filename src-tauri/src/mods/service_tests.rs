@@ -1308,6 +1308,7 @@ fn synthetic_plugin_runs_only_in_the_isolated_modded_session() {
             let base = match slot.anchor {
                 StateAnchor::Installation => INSTALL,
                 StateAnchor::Home => HOME,
+                StateAnchor::Mods => mount,
             };
             command
                 .arg("--bind")
