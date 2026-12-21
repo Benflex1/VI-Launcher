@@ -64,11 +64,13 @@ accept the recommended settings, press Play. Mods are import → enable → Play
   - `v0.9.3` ([notes](docs/RELEASE-NOTES-v0.9.3.md)): **Import saves** from a
     folder or file, and **Add latest saves** on every profile with versioned
     saves.
+  - `v0.9.4` ([notes](docs/RELEASE-NOTES-v0.9.4.md)): F01, F02, F04 and F05
+    below, native Linux runtimes, and session recovery (X08) ahead of 0.10.
 
 ## 0.9.x — Fixes
 
-Patch releases on top of `v0.9.3` while 0.10 is built. F01 and F05 come
-first: both are bugs in released behaviour, the others are improvements.
+Patch releases on top of `v0.9.3` while 0.10 is built. F01, F02, F04 and F05
+shipped in `v0.9.4`; F03 needs a real runtime and game and is still open.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
@@ -87,7 +89,7 @@ does not rewrite the session, runtime or mod back end.
 | ID | Priority | Deliverable |
 | --- | --- | --- |
 | X01 | P0 | Play shows one state and one main action, taken from the back end: setup missing, blocked (with a button to the fix), ready, preparing (Cancel), running (Stop), stopping, failed (reason and Retry). No double launch and no stale "ready". |
-| X08 | P0 | Session recovery: the launcher records a running session (process, scope, runtime, mods on or off) before the game starts, so after a launcher crash or restart Play finds the game as **Running** with a working Stop, instead of offering a second Play. Saves, backups and the mod deployment of that session are left as they were. Moved from 0.12 (was D06), because X01's "no double launch" depends on it. |
+| X08 | P0 | **Shipped in `v0.9.4`.** Session recovery: the launcher records a running session (process, scope, runtime, mods on or off) before the game starts, so after a launcher crash or restart Play finds the game as **Running** with a working Stop, instead of offering a second Play. Saves, backups and the mod deployment of that session are left as they were. Moved from 0.12 (was D06), because X01's "no double launch" depends on it. |
 | X02 | P0 | Quick settings on Play: preset, upscaler, frame generation and network access for the selected runtime. They are the Graphics page's settings, not a copy; a changed-from-preset mark and Reset. |
 | X03 | P0 | Visual system: shared tokens (colour, type, spacing, radius, motion) and components for cards, buttons, dialogs, badges, notices, progress, and empty, loading and error states, applied to all seven pages. Two directions are compared on Play, Runtimes and Mods before one is chosen. Keep the launcher's identity. |
 | X04 | P0 | Accessibility and layout: everything reachable by keyboard with visible focus, status never by colour alone, WCAG AA contrast, reduced motion respected, no overflow at the minimum window size and at 100–200 % scaling. |

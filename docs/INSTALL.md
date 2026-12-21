@@ -1,8 +1,8 @@
 # Installation
 
-VI Launcher v0.8.0 is a Linux desktop application. The release artifacts are
+VI Launcher v0.9.4 is a Linux desktop application. The release artifacts are
 built from the tagged commit and published on the
-[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.8.0).
+[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.9.4).
 They never contain game runtimes, game files or shaders.
 
 Source: <https://github.com/Benflex1/VI-Launcher>.
@@ -10,11 +10,11 @@ Source: <https://github.com/Benflex1/VI-Launcher>.
 ## AppImage (recommended for testing)
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.8.0/vi-launcher-0.8.0-x86_64.AppImage
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.8.0/SHA256SUMS
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.4/vi-launcher-0.9.4-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.4/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.8.0-x86_64.AppImage
-./vi-launcher-0.8.0-x86_64.AppImage
+chmod +x vi-launcher-0.9.4-x86_64.AppImage
+./vi-launcher-0.9.4-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
@@ -47,9 +47,9 @@ makepkg -si
 Or install the published package directly:
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.8.0/vi-launcher-0.8.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.4/vi-launcher-0.9.4-1-x86_64.pkg.tar.zst
 sha256sum -c SHA256SUMS --ignore-missing
-sudo pacman -U vi-launcher-0.8.0-1-x86_64.pkg.tar.zst
+sudo pacman -U vi-launcher-0.9.4-1-x86_64.pkg.tar.zst
 ```
 
 Install `libayatana-appindicator` too if you want the tray icon. Releases up to
@@ -155,7 +155,7 @@ attestations. After downloading an attested release, verify it with:
 gh attestation verify <artifact> --repo Benflex1/VI-Launcher
 ```
 
-The v0.7.0 and v0.8.0 artifacts are attested by the release workflow. Older
+Artifacts from v0.7.0 on are attested by the release workflow. Older
 v0.5.0-alpha.1 and v0.5.0-alpha.2 artifacts may predate the current run; use
 their published SHA-256 checksums and attestations where present. See [RELEASE-SECURITY.md](RELEASE-SECURITY.md) for the release
 workflow, dependency audits and remaining limitations.
