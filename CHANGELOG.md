@@ -6,6 +6,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-21
+
+See the [release notes](docs/RELEASE-NOTES-v0.9.4.md).
+
 ### Added
 
 - **Native Linux runtimes.** A descriptor with `"platform": "native-linux"`
