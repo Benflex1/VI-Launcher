@@ -8,6 +8,17 @@ Semantic Versioning once it reaches a public release.
 
 ### Added
 
+- **Native Linux runtimes.** A descriptor with `"platform": "native-linux"`
+  starts a Linux game binary without Proton or a Wine prefix. Such a runtime
+  may declare `.so` mods: each mod is deployed as its own package folder,
+  Windows plugins are refused, and an optional writable `stateDir` (such as
+  `.pengvin`) keeps the loader's state per mod profile.
+- **A launcher restart finds the running session.** Play records the session
+  it starts. If the launcher closes or crashes while the game runs, it finds
+  the session again on start, shows it on Play with a working **Stop** and
+  does not start a second one. A session that ended meanwhile is recorded as
+  **Ended**.
+
 ### Changed
 
 - **Play says when the game keeps network access.** When Network access is
