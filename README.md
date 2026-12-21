@@ -8,8 +8,8 @@
   <p>Import existing runtimes, keep their settings and saves isolated, and supervise play — without bundling game files or runtime binaries.</p>
 
   <p>
-    <a href="https://github.com/Benflex1/VI-Launcher/releases/tag/v0.8.0">
-      <img src="https://img.shields.io/badge/Download-v0.8.0-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.8.0" />
+    <a href="https://github.com/Benflex1/VI-Launcher/releases/latest">
+      <img src="https://img.shields.io/badge/Download-v0.9.3-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.9.3" />
     </a>
   </p>
 
@@ -71,7 +71,7 @@ See the [installation guide](docs/INSTALL.md) for dependencies, first-run steps 
 
 | Platform | Status |
 | --- | --- |
-| **Linux x86_64** — Wayland or X11 | **Released** (v0.9.2) — AppImage, Arch package, source build |
+| **Linux x86_64** — Wayland or X11 | **Released** (v0.9.3) — AppImage, Arch package, source build |
 | **Windows, macOS, ARM** | **Not planned** |
 
 ## Runtime support
@@ -96,7 +96,7 @@ A checksum proves transport integrity, not that a runtime is safe. Installed and
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
-- The v0.7.0 and v0.8.0 artifacts are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
+- Artifacts from v0.7.0 on are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
 - The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. An optional, off-by-default self-update of the AppImage is planned for 0.12, and runtime version choice, pinning and rollback for 0.11; see the roadmap.
 
 See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.3.md) for this build.

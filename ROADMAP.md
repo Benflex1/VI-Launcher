@@ -1,6 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Updated 17 December 2026. Baseline: `v0.9.2`, published 17 December 2026.
+Updated 21 December 2026. Baseline: `v0.9.3`, published 19 December 2026.
 The product direction behind this roadmap is in
 [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md).
 
@@ -24,8 +24,10 @@ accept the recommended settings, press Play. Mods are import → enable → Play
 
 ## How work is tracked
 
-- P0 blocks its milestone, P1 is planned, P2 is optional and moves after 1.0
-  when time runs short.
+- P0 blocks its milestone, P1 is planned, P2 is optional.
+- Only P0 items gate 1.0. A P1 or P2 item that is not done when the release
+  candidate (E01) is cut moves to *After 1.0* in that commit, so the scope of
+  1.0 is always written down and never decided by a slipped date.
 - A change is done when it is implemented, covered by the automated suite
   (`npm run check`) where that is meaningful, and documented if behaviour
   changed.
@@ -59,17 +61,22 @@ accept the recommended settings, press Play. Mods are import → enable → Play
   - `v0.9.2` ([notes](docs/RELEASE-NOTES-v0.9.2.md)): installed runtimes play
     without network, FSR for VODKA, packages that cannot be traced to their
     source are flagged.
+  - `v0.9.3` ([notes](docs/RELEASE-NOTES-v0.9.3.md)): **Import saves** from a
+    folder or file, and **Add latest saves** on every profile with versioned
+    saves.
 
 ## 0.9.x — Fixes
 
-Patch releases on top of `v0.9.2` while 0.10 is built.
+Patch releases on top of `v0.9.3` while 0.10 is built. F01 and F05 come
+first: both are bugs in released behaviour, the others are improvements.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| F01 | P0 | The Arch package starts without `libayatana-appindicator`: the tray is skipped when the library is missing, or the package requires it (#16). |
+| F01 | P0 | The launcher starts without `libayatana-appindicator`: the tray is skipped when neither appindicator library can be loaded, and Minimize falls back to minimizing the window (#16). This covers the AppImage and source builds as well as the Arch package; the library stays an optional dependency. |
 | F02 | P1 | When the game keeps network access (no bubblewrap or no namespace), Play says so, not only the session log. |
 | F03 | P1 | A real source build of VODKA and LarpCity, run end to end and played once. Until now only stand-in projects were built. |
 | F04 | P1 | A failed FSR download during a VODKA Update leaves the runtime updated and says FSR is missing, instead of failing the whole Update. |
+| F05 | P0 | Sessions in a named transient scope are supervised (#30). The CNF wrappers name their scope `cnf-<id>-<time>-<pid>.scope`, which the launcher did not recognise, so on stable-3 neither memory watchdog ran, no memory figures were recorded and Stop signalled the process group. The same change adds native Linux runtimes and `.so` package mods; those are reviewed as features, not as part of the fix. |
 
 ## 0.10 — The Play experience
 
@@ -80,6 +87,7 @@ does not rewrite the session, runtime or mod back end.
 | ID | Priority | Deliverable |
 | --- | --- | --- |
 | X01 | P0 | Play shows one state and one main action, taken from the back end: setup missing, blocked (with a button to the fix), ready, preparing (Cancel), running (Stop), stopping, failed (reason and Retry). No double launch and no stale "ready". |
+| X08 | P0 | Session recovery: the launcher records a running session (process, scope, runtime, mods on or off) before the game starts, so after a launcher crash or restart Play finds the game as **Running** with a working Stop, instead of offering a second Play. Saves, backups and the mod deployment of that session are left as they were. Moved from 0.12 (was D06), because X01's "no double launch" depends on it. |
 | X02 | P0 | Quick settings on Play: preset, upscaler, frame generation and network access for the selected runtime. They are the Graphics page's settings, not a copy; a changed-from-preset mark and Reset. |
 | X03 | P0 | Visual system: shared tokens (colour, type, spacing, radius, motion) and components for cards, buttons, dialogs, badges, notices, progress, and empty, loading and error states, applied to all seven pages. Two directions are compared on Play, Runtimes and Mods before one is chosen. Keep the launcher's identity. |
 | X04 | P0 | Accessibility and layout: everything reachable by keyboard with visible focus, status never by colour alone, WCAG AA contrast, reduced motion respected, no overflow at the minimum window size and at 100–200 % scaling. |
@@ -87,9 +95,16 @@ does not rewrite the session, runtime or mod back end.
 | X06 | P1 | After-play summary on Play: duration, how it ended, average FPS and 1 % low with their source, and a link to the full report in Diagnostics. |
 | X07 | P2 | User-facing strings kept in one place, so the launcher can be translated later. |
 
+Before X03 starts, `v0.9.3` is measured once with a script kept in the
+repository: the launcher and its WebKit processes, sampled from `/proc` for
+five minutes idle on Play and five minutes minimised, reporting median CPU
+time per minute and total PSS. The same script checks 0.10 and, with D07,
+every release after it.
+
 Gate: an end-to-end session as a new user and as a returning user, on the
-visual system; no feature lost; the launcher's idle and minimised CPU and
-memory are no higher than `v0.9.2`, measured once before the work starts.
+visual system, including a launcher killed during a session and started again
+(X08); no feature lost; idle and minimised CPU and memory no higher than the
+`v0.9.3` measurement.
 
 ## 0.11 — Runtimes and mods
 
@@ -100,7 +115,7 @@ possible.
 | --- | --- | --- |
 | R01 | P0 | Versions for installed runtimes: install a chosen release, keep the previous version, switch back to it, and pin a version so Update stops asking. Saves and the Wine prefix are kept across a switch. |
 | R02 | P0 | Update notices on each runtime card, with the upstream release notes. Checks run when the user asks or, if they opt in, on start. |
-| R05 | P0 | The runtime list comes from this repository, so adding, moving or removing a runtime needs no launcher release. An entry is data: it can only use a source kind and digest check the launcher already implements, so a list change cannot add download or build code. The launcher fetches the list when it checks for runtime updates, keeps the last copy for offline use and falls back to the compiled-in list. The list is validated against a schema and only accepted from this repository. |
+| R05 | P0 | The runtime list comes from this repository, so adding, moving or removing a runtime needs no launcher release. An entry is data: it can only use a source kind, digest check and download host the launcher already implements, so a list change cannot add download or build code or send a download to a new server; a new host needs a launcher release. No entry can turn off a check or the safety warning. The launcher fetches the list from one HTTPS address compiled into the build, when it checks for runtime updates, keeps the last valid copy for offline use and falls back to the compiled-in list. A list that fails the schema, or has a newer major schema version than the launcher knows, is ignored and the previous copy kept. |
 | R03 | P0 | Mods: installed and updates view; update a mod from a newer archive (code consent asked again for the new version); a clear explanation on runtimes where mods are organize-only. |
 | R04 | P1 | Proton: found in more places (Flatpak Steam, system packages, custom folders), and chosen in Settings instead of `host.json`. |
 | R06 | P1 | Live telemetry for modded sessions (#10). |
@@ -113,25 +128,25 @@ digest checks, save separation and network blocking are unchanged.
 
 ## 0.12 — Reliability and distribution
 
-Goal: the launcher keeps itself current safely and recovers from crashes
-without the user's help.
+Goal: the launcher keeps itself current safely, and installs, upgrades and
+uninstalls cleanly on every supported distribution family.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| D01 | P0 | Launcher self-update for the AppImage, behind an **Update automatically** setting that is off by default. Off, the launcher only reports a new release, as today. On, it downloads the release, verifies it against the release's checksum and build-provenance attestation, replaces the AppImage at the next start and keeps the previous one to go back. A failed check changes nothing. Package-manager installs do not show the setting and defer to their package manager. |
+| D01 | P0 | Launcher self-update for the AppImage, behind an **Update automatically** setting that is off by default. Off, the launcher only reports a new release, as today. On, it downloads the release, verifies it against a signature made by the release workflow with a key whose public half is compiled into the launcher (see the open question in the [product spec](docs/V1-PRODUCT-SPEC.md#9-decisions)), replaces the AppImage at the next start and keeps the previous one to go back. A failed check, a folder the launcher cannot write to, or a running session changes nothing. Package-manager installs do not show the setting and defer to their package manager. |
 | D02 | P0 | Packaging: install, upgrade and uninstall that keep user data, for the AppImage on all five supported distribution families and the Arch package on Arch. The install guide names each family's packages for Proton, `umu-run`, bubblewrap and the tray. |
-| D06 | P0 | Crash recovery: the launcher records a running session, so after a launcher crash it finds the game on restart and can stop it. |
 | D03 | P1 | Release automation: source and checksum pinning, tag checks, package smoke tests, attestations and changelog in one workflow. |
 | D04 | P1 | Hardware recommendation checked on AMD, NVIDIA and Intel graphics. |
 | D07 | P1 | Resource budget: limits for the launcher's idle and minimised CPU and memory, set from the 0.10 measurement and checked each release; no polling while minimised. |
 | D08 | P1 | Named save backups, and an optional backup after each session. |
 | D09 | P1 | Desktop shortcut to play a runtime directly. It uses the same launch checks as Play and is removed cleanly. |
 
-D05 of the previous roadmap (modded telemetry and caches) is now R06 and R07.
+D05 of the previous roadmap (modded telemetry and caches) is now R06 and R07,
+and D06 (crash recovery) is now X08 in 0.10.
 
 Gate: a self-update and a rollback with the release workflow's own
-artifacts, and no update with the setting off; a crash test with a running
-game; package tests on the five distribution families.
+artifacts, a tampered download that is refused, and no update with the
+setting off; package tests on the five distribution families.
 
 ## 1.0 — Stable Linux release
 

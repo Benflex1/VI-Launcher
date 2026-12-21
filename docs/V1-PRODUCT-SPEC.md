@@ -1,6 +1,6 @@
 # VI Launcher — v1.0 product specification
 
-Updated 17 December 2026. Baseline: `v0.9.2`. The milestones and IDs are in
+Updated 21 December 2026. Baseline: `v0.9.3`. The milestones and IDs are in
 the [roadmap](../ROADMAP.md).
 
 ## 1. Direction
@@ -62,21 +62,22 @@ These were settled during 0.9 and stay fixed through 1.0.
 - **Light process.** Automated tests plus one practical end-to-end session per
   milestone; community testing before 1.0. No per-case evidence records.
 
-## 3. Where `v0.9.2` stands
+## 3. Where `v0.9.3` stands
 
 | Area | Today | Gap to 1.0 | Roadmap |
 | --- | --- | --- | --- |
 | First run | One screen: choose the game folder; a runtime beside it is found, imported and selected with the hardware recommendation. | Missing requirements show up late, on Play. | X05 |
-| Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry. | No single state model with one main action; graphics need a page change. | X01, X02 |
+| Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry. | No single state model with one main action; graphics need a page change. A launcher that crashes or is closed during a session forgets the game, so Play offers a second launch. | X01, X02, X08 |
 | Graphics | Runtime-declared options, presets, environment variables, network access; saved at once. | No quick access from Play; no visible difference from the preset. | X02 |
-| Runtimes | One-click install of VODKA, LarpCity and VIctory Bogdy; source builds of VODKA and LarpCity; import; relocate; delete. | Newest release only: no version choice, rollback, pin or update notice. The runtime list is compiled in, so a project that moves needs a launcher release. | R01, R02, R05 |
+| Runtimes | One-click install of VODKA, LarpCity and VIctory Bogdy; source builds of VODKA and LarpCity; import; relocate; delete. Native Linux runtimes are in review (#30). | Newest release only: no version choice, rollback, pin or update notice. The runtime list is compiled in, so a project that moves needs a launcher release. | R01, R02, R05 |
 | Mods | Library, automatic Default profile, consent, conflicts, load order, profile transfer; modded Play on `cnf-v124-amd@3`, LarpCity and VODKA. | No updates view; no telemetry in modded sessions (#10); first modded session compiles its own caches (#13). | R03, R06, R07 |
-| Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive migration, disk usage. | No names on backups; no backup after play. | D08 |
+| Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive migration and import from a folder or file, disk usage. | No names on backups; no backup after play. | D08 |
 | Diagnostics | Live graphs, session timelines, FPS, 1 % and 0.1 % lows, frame-time percentiles, session comparison, redacted report. | The results are not shown after play; they have to be looked up. | X06 |
 | Look and feel | Consistent identity, but each page builds its own states. | One visual system, accessibility and scaling checks. | X03, X04 |
 | Proton | Found under the usual Steam folders; otherwise set by hand in `host.json`. | More locations and a choice in Settings. | R04 |
 | Updates | The launcher reports a newer release; it never installs one. | Optional AppImage self-update (off by default), verified, with rollback. | D01 |
-| Platform | AppImage and Arch package, tested on Arch; the Arch package needs `libayatana-appindicator` (#16). | Crash recovery for a running game; tests and install instructions for five distribution families; community testing. | F01, D02, D06, E02 |
+| Platform | AppImage and Arch package, tested on Arch; the launcher exits at start without `libayatana-appindicator` (#16). | Tests and install instructions for five distribution families; community testing. | F01, D02, E02 |
+| Supervision | Memory watchdog, scope limits and graceful Stop for wrappers that run the game in a `run-*.scope`. | Wrappers that name their scope differently (CNF stable-3) run without a watchdog and are stopped by signal (#30). | F05 |
 
 ## 4. Core journeys
 
@@ -85,8 +86,9 @@ These were settled during 0.9 and stay fixed through 1.0.
 install hint → the recommended graphics are applied → Play. Nothing else has
 to be decided now.
 
-**Daily play.** The launcher opens on the last runtime and settings. Play
-shows one state and one main action:
+**Daily play.** The launcher opens on the last runtime and settings. If a
+session from an earlier launcher start is still running, Play opens on
+**Running** with Stop (X08). Play shows one state and one main action:
 
 | State | Main action | Also shown |
 | --- | --- | --- |
@@ -140,7 +142,8 @@ the runtime did not report are shown as unavailable, never estimated.
   animates while the launcher is idle. Reduced motion is respected.
 - **Cost.** No large blurred or transparent surfaces where WebKitGTK renders
   them slowly; opaque fallbacks instead. The launcher must not use more CPU or
-  memory while idle or minimised than `v0.9.2` (measured before 0.10 starts).
+  memory while idle or minimised than `v0.9.3`, measured with the script
+  described under the 0.10 gate before 0.10 starts.
 - **Accessibility.** Keyboard operation with visible focus, WCAG AA contrast,
   status never by colour alone, native file pickers, no overflow at the
   minimum window size and at 100–200 % scaling on KDE and GNOME.
@@ -202,5 +205,25 @@ Settled by the maintainer on 17 December 2026:
 - 1.0 supports five distribution families: Arch, Ubuntu, Fedora, Debian and
   openSUSE Tumbleweed, with their derivatives.
 
-Still open: which of the two visual directions to build, decided at the start
-of X03.
+Still open:
+
+- **Which of the two visual directions to build**, decided at the start of
+  X03.
+- **How a self-update is authenticated (D01)**, decided before 0.12 starts.
+  The recommendation is a signature over `SHA256SUMS` made in the release
+  workflow with a dedicated release key, using a small, widely used format
+  such as minisign, with the public key compiled into the launcher. It works
+  offline and needs no outside trust root. Verifying GitHub's
+  build-provenance attestations inside the launcher would need a Sigstore
+  client and network access to its transparency log; attestations stay for
+  manual verification with `gh attestation verify`. A lost or leaked key
+  needs a launcher release that ships the new public key, so the key is kept
+  only as a repository secret.
+- **What happens if E02 finds fewer than five outside testers**, or none on a
+  distribution family. Either 1.0 waits, or that family is listed as
+  "maintainer tested" in the support matrix and 1.0 ships. Decided when the
+  release candidate is cut.
+- **Whether native Linux runtimes (#30) are part of 1.0.** The supervision
+  fix in #30 is (F05). If the native runtime and `.so` mod support is kept,
+  it is covered by E03's review of mod deployment like every other mod
+  path.
