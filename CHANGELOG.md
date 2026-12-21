@@ -23,6 +23,10 @@ Semantic Versioning once it reaches a public release.
   Before, these sessions had no watchdog and no memory figures.
 - The scope memory warning now starts 3 GiB below the scope's own
   `MemoryMax` instead of at a fixed 19 GiB.
+- The launcher starts without `libayatana-appindicator` instead of exiting at
+  start, on the Arch package and every other build. It runs without a tray
+  icon, **Minimize** minimizes the window, and **Diagnostics** lists the
+  system tray as missing with the library to install (#16).
 
 ## [0.9.3] - 2026-12-19
 

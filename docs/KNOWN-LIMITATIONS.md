@@ -168,10 +168,8 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 ## Packaging
 
-- The Arch package lists `libayatana-appindicator` as optional, but the
-  launcher exits at start without it
-  ([#16](https://github.com/Benflex1/VI-Launcher/issues/16); also in earlier
-  releases). Install it with `sudo pacman -S libayatana-appindicator`.
+- Without `libayatana-appindicator` (or `libappindicator3`) there is no tray
+  icon, and minimizing does not hide the launcher to the tray.
 
 ## Release pipeline
 
