@@ -1,7 +1,10 @@
 # VI Launcher v0.9.4
 
 **Release:** 2026-12-21, a regular Linux release on top of
-[v0.9.3](RELEASE-NOTES-v0.9.3.md).
+[v0.9.3](RELEASE-NOTES-v0.9.3.md). Tagged `v0.9.4` on `master`
+(`efc9bc6`). The published artifacts are the exact bytes built, attested and
+retained by release workflow run
+[`50901955420`](https://github.com/Benflex1/VI-Launcher/actions/runs/50901955420).
 
 v0.9.4 makes the launcher harder to break: it starts without the tray
 library, keeps supervising CNF's named scopes, finds a running game again
@@ -48,6 +51,21 @@ checked under Xvfb with the library removed: v0.9.3 exits with code 101 and
 this build keeps running. Session recovery was tested with a stand-in game
 process after a simulated launcher crash. No game session was played for this
 release, and the end-to-end session of the testing guide was not run.
+
+## Release checks
+
+- Release workflow run `50901955420` (tag `v0.9.4`, commit `efc9bc6`,
+  `release.yml`) passed `npm run check`, the dependency audits and the tag
+  check, built the AppImage, Arch package and source tarball, and verified
+  `SHA256SUMS` and `gh attestation verify` for all three downloaded
+  artifacts. The source tarball matches the pinned Arch checksum.
+- A manual run of the same workflow on the same commit
+  (`50897792262`) passed too.
+- The owner re-ran `sha256sum --check --strict SHA256SUMS` and
+  `gh attestation verify` on the downloaded artifacts before publishing; each
+  matched an attestation from `release.yml@refs/tags/v0.9.4`.
+- The digests GitHub records for the published assets match the published
+  `SHA256SUMS`.
 
 ## Known limitations
 
