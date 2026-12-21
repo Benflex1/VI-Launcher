@@ -50,12 +50,12 @@ Or install the published package directly:
 curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.8.0/vi-launcher-0.8.0-1-x86_64.pkg.tar.zst
 sha256sum -c SHA256SUMS --ignore-missing
 sudo pacman -U vi-launcher-0.8.0-1-x86_64.pkg.tar.zst
-sudo pacman -S --needed libayatana-appindicator
 ```
 
-Install `libayatana-appindicator` as well. The package lists it as optional,
-but the launcher currently exits at start without it
-([#16](https://github.com/Benflex1/VI-Launcher/issues/16)).
+Install `libayatana-appindicator` too if you want the tray icon. Releases up to
+`v0.9.3` exit at start without it
+([#16](https://github.com/Benflex1/VI-Launcher/issues/16)); later releases
+start without a tray instead.
 
 Hard dependencies: `webkit2gtk-4.1`, `gtk3`, `openssl`,
 `hicolor-icon-theme`. Optional dependencies: `libayatana-appindicator` (tray),

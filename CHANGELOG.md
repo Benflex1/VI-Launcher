@@ -6,6 +6,13 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Fixed
+
+- The launcher starts without `libayatana-appindicator` instead of exiting at
+  start, on the Arch package and every other build. It runs without a tray
+  icon, **Minimize** minimizes the window, and **Diagnostics** lists the
+  system tray as missing with the library to install (#16).
+
 ## [0.9.3] - 2026-12-19
 
 Tagged at `456c600`; the published artifacts are the attested bytes of
