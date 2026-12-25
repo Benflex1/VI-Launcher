@@ -1322,6 +1322,7 @@ impl Engine {
         needs::Computer {
             tools: self.tools.clone(),
             home: self.home.clone(),
+            cargo: build_tools::cargo_home(&self.home),
             data: self.data.clone(),
             system: packages::System::current(),
             nvidia: self

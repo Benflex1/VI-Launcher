@@ -449,6 +449,8 @@ fn protons(home: &Path, shared: &Path) -> Vec<Proton> {
 pub struct Computer {
     pub tools: Tools,
     pub home: PathBuf,
+    /// Where rustup puts the user's Rust.
+    pub cargo: PathBuf,
     pub data: PathBuf,
     pub system: System,
     pub nvidia: bool,
@@ -482,7 +484,7 @@ impl Computer {
 
     /// Where a build of PengVIn finds its programs.
     pub fn search(&self) -> Search {
-        Search::of(&self.home, &self.tools, &rust(&self.data))
+        Search::of(&self.cargo, &self.tools, &rust(&self.data))
     }
 
     fn own_proton(&self) -> Option<Proton> {
@@ -909,6 +911,7 @@ mod tests {
                     .in_system(at("bin"))
                     .with_own(programs(&at("data"))),
                 home: at("home"),
+                cargo: at("home/.cargo"),
                 data: at("data"),
                 system: System::of(os_release, false),
                 nvidia: false,
@@ -1508,6 +1511,7 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
         let computer = Computer {
             tools: Tools::default().with_own(programs(&data)),
             home: std::env::var("HOME").unwrap().into(),
+            cargo: crate::build_tools::cargo_home(Path::new(&std::env::var("HOME").unwrap())),
             data,
             system: System::current(),
             nvidia: false,

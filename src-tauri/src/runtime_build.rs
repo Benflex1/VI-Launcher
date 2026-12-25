@@ -1506,6 +1506,7 @@ mod tests {
         let computer = Computer {
             tools: Tools::default().with_own(needs::programs(&data)),
             home: std::env::var("HOME").unwrap().into(),
+            cargo: crate::build_tools::cargo_home(Path::new(&std::env::var("HOME").unwrap())),
             data: data.clone(),
             system: crate::packages::System::current(),
             nvidia: false,

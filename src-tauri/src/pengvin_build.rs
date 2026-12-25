@@ -516,7 +516,7 @@ ln -sfT "$build" "$data/current"
             homes: &homes,
             project: &list.entry(pengvin::ID).unwrap().repo,
             seeds: &radicle::SEEDS,
-            search: Search::of(&home, &tools, &home.join("rust")),
+            search: Search::of(&home.join(".cargo"), &tools, &home.join("rust")),
             prepare: &|| Ok(()),
             log: home.join("build.log"),
             cancel: &cancel,

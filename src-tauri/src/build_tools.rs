@@ -26,6 +26,14 @@ pub fn jobs() -> u64 {
     memory.clamp(1, 8).min(processors)
 }
 
+/// Where rustup puts the user's Rust.
+pub fn cargo_home(home: &Path) -> PathBuf {
+    std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| home.join(".cargo"))
+}
+
 /// Where a build finds its programs.
 #[derive(Clone, Debug)]
 pub struct Search {
@@ -37,11 +45,8 @@ pub struct Search {
 impl Search {
     /// PATH with rustup's folder in front, as in PengVIn's installer: a
     /// launcher started from the application menu often has a PATH without it.
-    pub fn of(home: &Path, tools: &Tools, own_rust: &Path) -> Self {
-        let cargo = std::env::var_os("CARGO_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or_else(|| home.join(".cargo"));
+    /// `cargo`: see [`cargo_home`].
+    pub fn of(cargo: &Path, tools: &Tools, own_rust: &Path) -> Self {
         Self::in_path(
             std::iter::once(cargo.join("bin"))
                 .chain(tools.folders())
