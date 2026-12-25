@@ -31,7 +31,8 @@ launcher does not distribute runtime binaries and cannot patch them.
 - No telemetry is sent. Diagnostic reports are created only on request and
   previewed before they are saved.
 - The launcher contacts the network only for explicit upstream browsing,
-  runtime installs, the list of installable runtimes and launcher update
+  runtime installs, the list of installable runtimes, the
+  [mod catalogue](docs/MOD-CATALOGUE.md) and launcher update
   notifications. The runtime list is one public file of this repository, read
   at most once an hour when a page that shows it is opened. The update check reads the public release
   list of this repository (`api.github.com/repos/Benflex1/VI-Launcher/releases`)
@@ -53,6 +54,10 @@ launcher does not distribute runtime binaries and cannot patch them.
   installed executable and wrapper as trusted; Play asks again only if they
   change later. Importing a runtime folder shows the same warning.
   The digest proves transport integrity only; the projects are not reviewed.
+- The list of mods is used only with its publisher's Ed25519 signature, whose
+  key is compiled in, and never replaced by an older one. Its pictures are
+  decoded by the launcher with size and memory limits, and the window gets a
+  newly drawn copy.
 - Sandboxing is optional. When sandboxing is explicitly requested and fails,
   the launcher reports the failure; it does not silently run unsandboxed.
 - Untrusted runtime manifests are data-only and cannot supply executable code.

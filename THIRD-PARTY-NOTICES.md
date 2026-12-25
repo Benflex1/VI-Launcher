@@ -22,6 +22,8 @@ their own upstream projects, and are covered by those projects' licenses.
 | `tauri-plugin-dialog` | Apache-2.0 OR MIT |
 | `serde`, `serde_json` | MIT OR Apache-2.0 |
 | `sha2`, `libc`, `tempfile`, `flate2`, `tar` | MIT OR Apache-2.0 |
+| `base64`, `image`, `toml` | MIT OR Apache-2.0 |
+| `ed25519-dalek` | BSD-3-Clause |
 | `zip` | MIT |
 
 ## Frontend dependencies

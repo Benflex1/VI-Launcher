@@ -116,7 +116,35 @@ export type Edit =
   | { action: 'resolve'; profile: string; path: string; winner: string | null }
   | { action: 'transferProfile'; profile: string; to: string }
 
+/** A mod in the signed list. `version` is the newest one the launcher can install. */
+export type CatalogueCard = {
+  id: string; name: string; author: string; summary: string; kind: 'mod' | 'framework'; categories: string[]
+  downloads: number; version: string; released: string; size: number
+  /** How many pictures `picture` can show. */
+  pictures: number
+}
+export type CatalogueView = {
+  /** When the publisher made the list; null before the first one was fetched. */
+  generated: string | null
+  mods: CatalogueCard[]
+  /** Why this runtime gets no list at all. */
+  unavailable: string | null
+}
+export type CataloguePage = CatalogueCard & {
+  description: string; howToUse: string; homepage: string; license: string; hotkeys: string[]
+  requires: { id: string; name: string; min: string | null }[]
+  conflicts: string[]
+  versions: { version: string; released: string; size: number; changelog: string }[]
+}
+
 export const modsApi = {
+  /** The stored list, at once. `refreshCatalogue` fetches a newer one. */
+  catalogue: (installation?: string | null) => invoke<CatalogueView>('mods_catalogue', { installation: installation ?? null }),
+  /** Asks at most once an hour; true when there is a newer list. */
+  refreshCatalogue: () => invoke<boolean>('mods_refresh_catalogue'),
+  catalogueEntry: (id: string) => invoke<CataloguePage>('mods_catalogue_entry', { id }),
+  /** A picture as a `data:` address, fetched by the back end the first time. */
+  picture: (id: string, index: number, size: 'small' | 'large') => invoke<string>('mods_picture', { id, index, size }),
   state: (installation?: string | null) => invoke<ModsView>('mods_state', { installation: installation ?? null }),
   preview: (path: string, kind: SourceKind) => invoke<PreviewView>('mods_preview', { path, kind }),
   /** Imports a previewed package and enables it in the installation's active

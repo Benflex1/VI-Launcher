@@ -9,16 +9,21 @@
 //! `transaction`, `contract`, `mod_contract`); see
 //! `docs/RUNTIME-MOD-CONTRACT.md` and `docs/MOD-MANAGEMENT-DESIGN.md`.
 //!
+//! `catalogue` and `pictures` are the list of mods the launcher can offer; they
+//! install nothing.
+//!
 //! Nothing here loads or executes a mod. Plugin bytes are only copied, hashed
 //! and their PE header is inspected; deployments stay in launcher data and
 //! reach a session only through `ModLaunch::authorize`, which refuses while
 //! no reviewed, verified mod contract exists.
 
+pub mod catalogue;
 pub mod commands;
 pub mod consent;
 pub mod deploy;
 pub mod domain;
 pub mod library;
+pub mod pictures;
 pub mod plan;
 pub mod profiles;
 pub mod service;

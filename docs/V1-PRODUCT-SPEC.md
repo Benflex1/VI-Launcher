@@ -270,6 +270,10 @@ Proposed in this revision, and settled when it is merged:
 Still open:
 
 - **Which visual direction to build**, decided at the start of X03.
+- **Which mods native runtimes get.** PengVIn's list is no longer published with
+  its maintainer's signature, and the community's copy is not signed, so neither
+  passes the rule for the browser. Proposed: the mods in PengVIn's own signed
+  source, built by the launcher (B08), and more as soon as someone signs a list.
 - **What happens if E02 finds fewer than five outside testers**, or none on a
   distribution family. Either 1.0 waits, or that family is listed as
   "maintainer tested" in the support matrix. Decided when the release candidate

@@ -4,6 +4,7 @@ const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 
 import { api } from './api'
+import { modsApi } from './mods'
 
 beforeEach(() => {
   invoke.mockReset()
@@ -28,6 +29,17 @@ describe('Tauri IPC contract', () => {
     expect(invoke).toHaveBeenNthCalledWith(3, 'launch', { kind: 'DiagnosticPlay' })
     await api.launch('Play', 'modded')
     expect(invoke).toHaveBeenLastCalledWith('launch', { kind: 'Play', session: 'modded' })
+  })
+
+  it('names mods and pictures, never an address, when browsing', async () => {
+    await modsApi.catalogue()
+    await modsApi.refreshCatalogue()
+    await modsApi.catalogueEntry('companion-pets')
+    await modsApi.picture('companion-pets', 0, 'small')
+    expect(invoke).toHaveBeenNthCalledWith(1, 'mods_catalogue', { installation: null })
+    expect(invoke).toHaveBeenNthCalledWith(2, 'mods_refresh_catalogue')
+    expect(invoke).toHaveBeenNthCalledWith(3, 'mods_catalogue_entry', { id: 'companion-pets' })
+    expect(invoke).toHaveBeenNthCalledWith(4, 'mods_picture', { id: 'companion-pets', index: 0, size: 'small' })
   })
 
   it('names the project the user saw when installing or building', async () => {

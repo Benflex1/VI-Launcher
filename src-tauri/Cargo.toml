@@ -23,6 +23,8 @@ tempfile = "3"
 tar = "0.4.46"
 flate2 = "1.1.11"
 zip = "9.9.0"
+base64 = "0.23.1"
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 tauri-plugin-dialog = { version = "2.9.0", default-features = false, features = ["xdg-portal"] }
 
 [features]
