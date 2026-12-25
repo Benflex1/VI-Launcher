@@ -6,6 +6,12 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+The setup does the work: from choosing the game to playing in two clicks,
+natively where the graphics card allows it. This is also the last version anybody
+has to install by hand.
+
 ### Added
 
 - **The launcher updates itself in one click** (D01). **Settings → Updates →

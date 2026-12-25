@@ -1,6 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Updated 25 December 2026. Baseline: `v0.9.6`, released 25 December 2026.
+Updated 25 December 2026. Baseline: `v0.10.0`, released 25 December 2026.
 The product direction is in [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md);
 what other launchers do, and how they are built, is in
 [docs/LAUNCHER-RESEARCH.md](docs/LAUNCHER-RESEARCH.md).
@@ -92,7 +92,7 @@ press Play. Find a mod, press Install.
 
 ## 0.9.x — Fixes
 
-Patch releases on top of `v0.9.6` while 0.10 is built.
+What the 0.9 patch releases left open.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
@@ -117,7 +117,6 @@ button is enough to play, natively where the graphics card allows it.
 | X02 | P0 | **Done.** Quick settings on Play: preset, upscaler, frame generation and network access. They are the Graphics page's settings, not a copy; a changed-from-preset mark, Undo and Reset. Each preset says in plain words who it is for and what it gives up. PengVIn's own settings appear there and on the Graphics page. |
 | N05 | P1 | **Done.** Native sessions are not second class: FPS, frame times and how the run ended, taken from what the runtime records. |
 | D01 | P0 | **Done.** The launcher updates itself in one click, as AppImage and as Arch package, and one command installs or updates it from a terminal. Moved here from 0.12, so that 0.10 is the last version anybody has to fetch by hand. The release's checksum list is signed with a key that is not on GitHub, and nothing without that signature is installed. The new AppImage has to start once before it takes the old one's place, and the old one is kept. A setting installs new versions by itself; it is off by default. |
-| X12 | P0 | The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The address of the runtime list (R05) keeps answering launchers released before the rename. The name is checked for trademarks first. |
 | X11 | P1 | **Done.** Shaders are prepared before the first play and after an update, with progress on Play, where the runtime has a command for it: VIctory Bogdy, and PengVIn, which does it in its own start. LarpCity has none. |
 
 Gate: on a machine or container that never had the launcher, on Arch and on
@@ -134,6 +133,7 @@ the browser is built with it once.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
+| X12 | P0 | The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The address of the runtime list (R05) keeps answering launchers released before the rename. The name is checked for trademarks first. |
 | X03 | P0 | Visual system: shared tokens (colour, type, spacing, radius, motion) and components for cards, buttons, dialogs, badges, notices, progress, and empty, loading and error states, applied to all seven pages. Two directions are compared on Play, Runtimes and Mods before one is chosen. Keep the launcher's identity. |
 | B01 | P0 | **Browse** on the Mods page: search, categories, sorting, pictures, and a page per mod with its description, licence, source and version. It opens from a local copy at once and refreshes in the background. Two catalogues: aVIary's signed registry for mods on Proton runtimes and PengVIn's catalogue for native mods. Each is checked against its publisher's signature before it is used. Pictures are fetched, size-limited and stored by the back end; the window itself still loads nothing from the internet. |
 | B02 | P0 | **Install** in one click: downloaded, checked against the SHA-256 in the catalogue, unpacked safely, put where the catalogue says and enabled. The mod's page says that a mod runs code and who publishes it, so pressing Install is the consent; no second dialog. A file without a digest, or on a host the launcher does not know, is not installed from the browser. |
