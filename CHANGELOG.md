@@ -6,8 +6,28 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+Tagged at `992ee7f`; the published artifacts are the attested bytes of
+release workflow run `51823443818`.
+See the [release notes](docs/RELEASE-NOTES-v0.10.0.md).
+
+The setup does the work: from choosing the game to playing in two clicks,
+natively where the graphics card allows it. This is also the last version anybody
+has to install by hand.
+
 ### Added
 
+- **The launcher updates itself in one click** (D01). **Settings → Updates →
+  Update and restart** downloads the new version, checks its signature, puts it in
+  place and starts it, for the AppImage and for the Arch package. An AppImage can
+  also stay current by itself, if you choose that. The AppImage it replaced is
+  kept, and one that does not start on your computer is not installed. Before,
+  the page only linked to the download.
+- **One command installs or updates the launcher:**
+  `curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install.sh | sh`.
+  It takes the pacman package on Arch and its relatives and the AppImage with a
+  menu entry everywhere else.
 - **The runtime list no longer needs a launcher update.** Which runtimes you can
   install is read from this repository when you open the Runtimes page, at most
   once an hour, so a project that is added, moves or ends shows up without a new
@@ -152,6 +172,20 @@ Semantic Versioning once it reaches a public release.
 
 - `qa/speed.py` measures start, page changes, Play and idle use of any launcher
   build against the 1.0 speed targets (D07).
+
+## [0.9.6] - 2026-12-25
+
+Tagged at `8b25f99`; the published artifacts are the attested bytes of
+release workflow run `51818808787`.
+See the [release notes](docs/RELEASE-NOTES-v0.9.6.md).
+
+### Fixed
+
+- **Playing with mods on LarpCity works more than once.** A mod with a folder of
+  its own could be played one time. After that, Play with mods ended before the
+  game started, with "Permission denied" in the session log, until all mods were
+  switched off. Installed copies are repaired when the launcher starts; nothing
+  has to be installed again.
 
 ## [0.9.5] - 2026-12-25
 

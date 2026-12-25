@@ -17,6 +17,7 @@ mod host;
 mod host_config;
 mod importer;
 mod installations;
+mod launcher_install;
 mod launcher_update;
 mod layout;
 mod migration;
@@ -539,6 +540,11 @@ fn main() -> Result<()> {
             return Ok(());
         }
         Some("--mock-smoke") => return run_mock_smoke(),
+        // An update asks this before the new version takes the old one's place.
+        Some("--version") => {
+            println!("VI Launcher {}", launcher_update::INSTALLED);
+            return Ok(());
+        }
         Some("--validate-descriptor") => return descriptor_check::run(args),
         Some("--import-legacy") => {
             let source = args
@@ -651,6 +657,8 @@ fn main() -> Result<()> {
             commands::updates::launcher_update_check,
             commands::updates::launcher_update_settings,
             commands::updates::launcher_update_dismiss,
+            commands::updates::install_launcher_update,
+            commands::updates::restart_launcher,
             commands::updates::open_release_link,
             commands::setup::import_legacy_gui,
             commands::diagnostics::diagnostic_preview,

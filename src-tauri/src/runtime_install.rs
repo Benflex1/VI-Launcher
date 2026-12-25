@@ -458,7 +458,7 @@ impl Slot {
             .map_err(|_| "Install state unavailable".to_owned())?;
         if let Some(current) = progress.as_ref() {
             return Err(format!(
-                "Another runtime ({}) is being installed. Wait until it finishes.",
+                "{} is being installed. Wait until it finishes.",
                 current.id
             ));
         }
@@ -721,7 +721,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
 }
 
 /// The SHA-256 a `SHA256SUMS.txt` (`<hex>  <name>` lines) gives for `name`.
-fn sum_for(sums: &str, name: &str) -> Option<String> {
+pub(crate) fn sum_for(sums: &str, name: &str) -> Option<String> {
     sums.lines().find_map(|line| {
         let (hex, file) = line.trim().split_once(char::is_whitespace)?;
         let file = file.trim_start().trim_start_matches('*');
@@ -2047,9 +2047,13 @@ chmod +x "$state/bin/winetricks"
 PATH="$state/bin:$PATH" once setup-done bash "$app/linux/setup.sh"
 if [[ -n "$modded" ]]; then
     local_mods="$mod_prefix/pfx/drive_c/users/steamuser/AppData/Local/larp/mods"
+    # The prepared mods are read-only, and so was every copy of them: a folder
+    # in it could not be deleted again, and no mod could save its settings.
+    if [[ -d "$local_mods" ]]; then chmod -R u+w -- "$local_mods"; fi
     rm -rf -- "$local_mods"
     mkdir -p -- "$local_mods"
     cp -R -- "$mods/." "$local_mods/"
+    chmod -R u+w -- "$local_mods"
 fi
 args=()
 if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
@@ -3624,6 +3628,16 @@ mod tests {
                 let deploy = dir.path().join("deploy");
                 fs::create_dir_all(&deploy).unwrap();
                 fs::write(deploy.join("overlay.asi"), b"MZ").unwrap();
+                // Prepared mods are read-only, folders included.
+                let folder = deploy.join("overlay");
+                fs::create_dir(&folder).unwrap();
+                fs::write(folder.join("hud.ini"), b"x=1").unwrap();
+                use std::os::unix::fs::PermissionsExt;
+                let mode = |path: &Path, mode| {
+                    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
+                };
+                mode(&folder.join("hud.ini"), 0o400);
+                mode(&folder, 0o500);
                 let state = dir.path().join("mod-state");
                 let folders = ["00-saves", "01-wine-prefix", "02-config"];
                 for folder in folders {
@@ -3653,17 +3667,20 @@ mod tests {
                             .env(format!("VI_MOD_STATE_{index}_SOURCE"), state.join(folder));
                     }
                 }
-                let output = command.output().unwrap();
-                assert!(
-                    output.status.success(),
-                    "{id}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                // setup.sh, then run.sh: both see the same state.
+                for start in 1..=2 {
+                    let output = command.output().unwrap();
+                    assert!(
+                        output.status.success(),
+                        "{id}, start {start}: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                }
+                mode(&folder, 0o700);
+                // setup.sh once, then run.sh twice: all see the same state.
                 let lines = fs::read_to_string(&log).unwrap();
                 let lines: Vec<&str> = lines.lines().collect();
-                assert_eq!(lines.len(), 2, "{id}: {lines:?}");
-                assert_eq!(lines[0], lines[1], "{id}");
+                assert_eq!(lines.len(), 3, "{id}: {lines:?}");
+                assert!(lines.iter().all(|line| *line == lines[0]), "{id}");
                 let fields: Vec<&str> = lines[1].split('|').collect();
                 let (saves, prefix, config) = (
                     state.join("00-saves"),
@@ -3687,6 +3704,8 @@ mod tests {
                             "pfx/drive_c/users/steamuser/AppData/Local/larp/mods/overlay.asi",
                         );
                         assert!(loaded.is_file());
+                        let settings = loaded.with_file_name("overlay").join("hud.ini");
+                        fs::write(settings, b"x=2").expect("a mod can save its settings");
                         assert!(config.join(".setup-done").is_file());
                         assert!(!root.join("state/.setup-done").exists());
                     }
