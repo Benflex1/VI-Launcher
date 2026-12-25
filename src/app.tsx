@@ -1,5 +1,6 @@
 import { Activity, ArrowUpCircle, Boxes, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { pickPath } from '@/lib/picker'
 import { api, type Kind, type LatestSaves, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
@@ -221,6 +222,19 @@ export function App() {
       askAgain()
     }
   })
+  /** Looks for the game first; the user is asked when there is not exactly one. */
+  const findGame = () => void run(async () => {
+    const copies = await api.findGame()
+    const folder = copies.length === 1 ? copies[0]
+      : await pickPath({ kind: 'directory', current: copies[0] ?? setup?.gameDirectory, title: 'Choose the folder with your game files' })
+    // Without a dialog, the path can be typed in the settings.
+    if (folder === undefined) setPage('Settings')
+    if (!folder) return
+    const result = await api.firstRun(folder)
+    await refreshSetup()
+    setMessage(result.gameFilesFound ? { error: false, text: `The game is in ${result.gameDirectory}.` }
+      : { error: true, text: `The game was not found in ${folder}. Choose the folder that contains game_scarlett_master.exe.` })
+  })
   /** Stop and Cancel. It has to work while a start is under way, so it does not wait its turn. */
   const stop = async () => {
     cancelled.current = true
@@ -307,7 +321,7 @@ export function App() {
     </header>
     <main ref={scroll}>
       {setup?.needsSetup && !setup.mock ? (
-        <OnboardingView setup={setup} run={run} refresh={refreshSetup}
+        <OnboardingView setup={setup} refresh={refreshSetup} update={launcherUpdate} onUpdate={setLauncherUpdate}
           onClose={() => setPage('Play')} />
       ) : (
       <div className="content" key={page}>
@@ -322,6 +336,7 @@ export function App() {
           onDiagnostics={() => setPage('Diagnostics')}
           onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}
           onCheckAgain={() => void run(async () => { await api.rescan(); await refreshSetup() })}
+          onFindGame={findGame}
           open={setPage}
           onSessionOptions={(keepAwake, performanceProfile) => void run(async () => {
             await api.sessionOptions(keepAwake, performanceProfile)

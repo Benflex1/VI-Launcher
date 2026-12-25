@@ -60,8 +60,8 @@
 ## Getting started
 
 1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/latest) and verify `SHA256SUMS`.
-2. **Obtain a runtime** from its own upstream project and install it as that project instructs.
-3. Finish the first-run setup: choose your game folder and the launcher finds the runtime next to it. You can also open the **Runtimes** tab later to install a community runtime in one click or to use a runtime folder you already have. Nothing is moved or executed during import.
+2. Have the game files on a disk of this computer. A **runtime** comes from its own project: the launcher installs one for you, or uses one you have.
+3. Finish the first-run setup: the launcher finds your game and offers the runtime for your computer. You can also open the **Runtimes** tab later to install another community runtime in one click or to use a runtime folder you already have. Nothing is moved or executed during import.
 4. Review **Graphics**; changes are saved automatically.
 5. Start **Play** and stop the session from the launcher.
 

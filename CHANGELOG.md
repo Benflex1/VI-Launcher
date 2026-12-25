@@ -52,6 +52,16 @@ Semantic Versioning once it reaches a public release.
   first and none is replaced. If it has progress of its own in the same place,
   the button is **Compare saves** and shows both before anything is added. **Not
   now** is remembered until there are newer saves.
+- **The first run finds your game** (X09) in your home folder and on your local
+  disks, and names one runtime for your computer. What is left is one question,
+  whether you trust that runtime, and Play. Before, it took seven steps. If there
+  are several copies of the game or none is found, you choose. The game's folder
+  can have any name.
+- The first-run screen asks whether to look for new versions of VI Launcher. It
+  stays off until you tick it.
+- **Find the game** on Play, when the game is not where it was: it looks for it
+  and asks for the folder only if that does not settle it. Before, the button led
+  to the settings.
 - **Native sessions show their numbers** (N05): FPS and frame time while you play
   and afterwards, how far the shaders are before the first picture, and how the
   session ended with PengVIn's own reason. **Diagnostic Play** adds the 1% lows
@@ -99,6 +109,9 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- Play says that the game is missing before the start for PengVIn and the
+  runtimes you installed, too. They used to start and fail.
+- Choosing the `GTA6-Build` folder itself in Settings works for every runtime.
 - Ubuntu 24.04 does not let umu-launcher start its container unless umu-launcher
   came from a package made for it. The setup turns on the AppArmor profile that
   Ubuntu has for this, with your password.

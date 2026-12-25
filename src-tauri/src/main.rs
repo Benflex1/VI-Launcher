@@ -11,6 +11,7 @@ mod descriptor_check;
 mod engine;
 mod execution;
 mod folders;
+mod game_folder;
 mod gpu;
 mod host;
 mod host_config;
@@ -664,6 +665,7 @@ fn main() -> Result<()> {
             commands::play::import_cnf_telemetry,
             commands::runtimes::select_runtime,
             commands::runtimes::accept_runtime,
+            commands::setup::find_game,
             commands::setup::first_run,
             commands::runtimes::import_runtime,
             commands::runtimes::runtime_catalog,

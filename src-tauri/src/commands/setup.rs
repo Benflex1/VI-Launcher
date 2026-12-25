@@ -21,6 +21,28 @@ pub(crate) fn complete_setup(app: State<'_, App>) -> Result<()> {
         .map_err(|error| format!("Cannot save setup choice: {error}"))
 }
 
+/// How long the user waits for disks that do not answer.
+const SEARCH: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// The folders that hold the game: the one that is known, or every copy on
+/// this computer's disks. Nothing is opened or changed.
+#[tauri::command]
+pub(crate) async fn find_game(app: State<'_, App>) -> Result<Vec<PathBuf>> {
+    let home = {
+        let state = engine(&app)?;
+        if state.mock {
+            return Ok(vec![]);
+        }
+        if let Some(known) = state.known_game(&pengvin::Homes::of_user(&state.home)) {
+            return Ok(vec![known]);
+        }
+        state.home.clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || game_folder::search(&home, SEARCH))
+        .await
+        .map_err(err)
+}
+
 #[tauri::command]
 pub(crate) fn first_run(app: State<'_, App>, folder: String) -> Result<FirstRun> {
     engine(&app)?.first_run(Path::new(&folder))
@@ -39,7 +61,8 @@ pub(crate) fn save_host_settings(
     let roots: Vec<PathBuf> = runtime_roots.into_iter().map(PathBuf::from).collect();
     let game = game_directory
         .filter(|value| !value.trim().is_empty())
-        .map(PathBuf::from);
+        .map(PathBuf::from)
+        .map(|game| game_folder::directory(&game, &adapters::roster(false)).unwrap_or(game));
     let config = HostConfig::save(
         &state.config.join(crate::paths::HOST_CONFIG),
         roots,
@@ -120,9 +143,10 @@ pub(crate) fn validate_directory(
             .iter()
             .flat_map(|adapter| adapter.required_files.iter())
             .collect();
-        let has_expected = required
-            .iter()
-            .any(|file| path.join(file.as_str()).is_file());
+        let has_expected = game_folder::directory(&path, &adapters::roster(false)).is_some()
+            || required
+                .iter()
+                .any(|file| path.join(file.as_str()).is_file());
         detail.insert(
             "hasExpectedLayout".into(),
             serde_json::Value::Bool(has_expected),

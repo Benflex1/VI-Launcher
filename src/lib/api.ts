@@ -430,6 +430,8 @@ export const api = {
   /** Accepts the executable with `digest` as shown; `wrapper` also accepts a changed wrapper of a user runtime. */
   accept: (id: string, digest: string, wrapper = false) => invoke<void>('accept_runtime', { id, digest, wrapper }),
   completeSetup: () => invoke<void>('complete_setup'),
+  /** The known game folder, or every copy of the game on this computer. */
+  findGame: () => invoke<string[]>('find_game'),
   firstRun: (folder: string) => invoke<FirstRun>('first_run', { folder }),
   saveHostSettings: (runtimeRoots: string[], gameDirectory: string | null) =>
     invoke<{ runtimeRoots: string[]; gameDirectory: string; execution: string }>('save_host_settings', { runtimeRoots, gameDirectory }),

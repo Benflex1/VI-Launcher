@@ -995,16 +995,24 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 .session-options p { color: var(--soft-text); font-size: 11.5px; }
 
 /* First-launch wizard and portable settings */
-.wizard-dialog { width: min(720px, calc(100vw - 32px)); }
 .wizard-body { display: grid; gap: 14px; }
 .wizard-body p { margin: 0; color: var(--soft-text); font-size: 13px; line-height: 1.55; }
-.wizard-footer { justify-content: flex-end; margin-top: 6px; }
 .wizard-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 320px; overflow: auto; }
-.wizard-list li { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: #ffffff08; }
-.wizard-list strong { font-size: 13px; }
-.wizard-list span { color: var(--soft-text); font-size: 11.5px; }
+.wizard-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-sm); background: #ffffff08; }
+.wizard-list strong { grid-column: 1; font-size: 13px; }
+.wizard-list span { grid-column: 1; color: var(--soft-text); font-size: 12px; overflow-wrap: anywhere; }
+.wizard-list span:first-child { grid-row: 1 / span 2; }
+.wizard-list button { grid-column: 2; grid-row: 1 / span 2; }
+.wizard-body div > .wizard-list { margin-top: 10px; }
+.wizard-choose { display: grid; gap: 10px; }
+.wizard-choose p { color: var(--soft-text); font-size: 13px; line-height: 1.55; }
+.wizard-body .wizard-looking { display: flex; align-items: center; gap: 10px; }
+.onboarding-content .advanced .wizard-choose { padding: 0 24px 20px; }
+.wizard-end { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px 24px; }
+.wizard-end .check { flex: 1 1 320px; align-items: flex-start; }
+.wizard-end small { display: block; margin-top: 2px; color: var(--soft-text); font-size: 12px; }
 .wizard-path-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.wizard-path-row .text-input { flex: 1 1 240px; min-width: 0; }
+.wizard-path-row .text-input { flex: 1 1 240px; min-width: 0; max-width: none; }
 .wizard-body code { color: var(--foreground); background: #ffffff12; padding: 1px 5px; border-radius: 5px; font-size: 11.5px; }
 
 /* Mods page (v0.8). Reuses the panel, row and segmented styles. */

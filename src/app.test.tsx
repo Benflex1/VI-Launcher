@@ -1,12 +1,16 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
+import { open } from '@tauri-apps/plugin-dialog'
 import { App } from './app'
 import { api } from './lib/api'
 import { modsApi } from './lib/mods'
 import { alternateRuntime, makeLatestSaves, makeLauncherUpdate, makePreflight, makeProfile, makeSession, makeSetup, makeStatus, newerRelease, runtime } from './test/fixtures'
 
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
+
 function prepare() {
+  vi.spyOn(api, 'findGame').mockResolvedValue([])
   vi.spyOn(api, 'status').mockResolvedValue(makeStatus())
   vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
   vi.spyOn(api, 'window').mockResolvedValue(undefined)
@@ -32,6 +36,36 @@ describe('Application shell', () => {
     expect(await screen.findByText('Welcome to VI Launcher')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
     expect(complete).toHaveBeenCalledOnce()
+  })
+
+  it('finds the game when it is missing, and asks only when there is not one copy', async () => {
+    prepare()
+    vi.mocked(api.status).mockResolvedValue(makeStatus({ play: { state: 'blocked', reason: 'The game folder has no game.', fix: 'gameFolder' } }))
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    const find = vi.spyOn(api, 'findGame').mockResolvedValue(['/srv/VI'])
+    const found = { gameDirectory: '/srv/VI', gameFilesFound: true, runtime: runtime.id, imported: false }
+    const use = vi.spyOn(api, 'firstRun').mockResolvedValue(found)
+    render(<App />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Find the game' }))
+    expect(await screen.findByText('The game is in /srv/VI.')).toBeInTheDocument()
+    expect(open).not.toHaveBeenCalled()
+
+    find.mockResolvedValue([])
+    vi.mocked(open).mockResolvedValueOnce('/srv/Empty')
+    use.mockResolvedValue({ ...found, gameDirectory: '/srv/Empty', gameFilesFound: false })
+    await userEvent.click(screen.getByRole('button', { name: 'Find the game' }))
+    expect(await screen.findByText(/not found in \/srv\/Empty/)).toBeInTheDocument()
+    expect(use).toHaveBeenLastCalledWith('/srv/Empty')
+
+    // Closing the dialog changes nothing; without one, the path can be typed.
+    vi.mocked(open).mockResolvedValueOnce(null)
+    await userEvent.click(screen.getByRole('button', { name: 'Find the game' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Find the game' })).toBeEnabled())
+    vi.mocked(open).mockRejectedValueOnce(new Error('no portal'))
+    await userEvent.click(screen.getByRole('button', { name: 'Find the game' }))
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+    expect(use).toHaveBeenCalledTimes(2)
   })
 
   it('imports and selects a runtime from the Runtimes tab, then shows it on Play', async () => {

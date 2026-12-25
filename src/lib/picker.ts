@@ -10,11 +10,12 @@ interface PickOptions {
 }
 
 /**
- * Opens a narrowly-scoped native picker. Returns the chosen absolute path, or
- * null when the user cancels (the existing value must be left unchanged).
- * Falls back to manual entry in mock/dev where the dialog plugin is unavailable.
+ * Opens a narrowly-scoped native picker. Returns the chosen absolute path,
+ * null when the user cancels (the existing value must be left unchanged), or
+ * undefined when no dialog can be shown, as in mock mode or without a desktop
+ * portal. A path can then still be typed.
  */
-export async function pickPath({ kind, current, title }: PickOptions): Promise<string | null> {
+export async function pickPath({ kind, current, title }: PickOptions): Promise<string | null | undefined> {
   try {
     const directory = kind === 'directory'
     const filters =
@@ -38,7 +39,6 @@ export async function pickPath({ kind, current, title }: PickOptions): Promise<s
     if (typeof selected === 'string' && selected) return selected
     return null
   } catch {
-    // Dialog unavailable (mock mode, unsupported platform). Manual entry remains.
-    return null
+    return undefined
   }
 }

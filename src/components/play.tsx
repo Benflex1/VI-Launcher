@@ -38,6 +38,7 @@ interface Props {
   /** Gets what the runtime needs. `command` is the one that was shown for packages. */
   onSetUp: (command: string | null) => void
   onCheckAgain: () => void
+  onFindGame: () => void
   open: (page: 'Runtimes' | 'Mods' | 'Saves' | 'Settings') => void
 }
 
@@ -66,7 +67,7 @@ const labels: Record<PlayState['state'], string> = {
   setupMissing: 'Needs attention', failed: 'Needs attention', blocked: 'Needs attention',
 }
 
-export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods, onSetUp, onCheckAgain, open }: Props) {
+export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, open }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const required = new Set(runtime?.requires ?? [])
@@ -131,7 +132,7 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
           {graphicsSummary.map(part => <span key={part}>{part}</span>)}
         </div>}
         <div className="actions hero-actions">
-          <MainAction play={play} pending={play.state === 'setupMissing' ? pending : undecided} ending={ending} onStop={onStop} onCheckAgain={onCheckAgain} open={open} onSetUp={onSetUp}
+          <MainAction play={play} pending={play.state === 'setupMissing' ? pending : undecided} ending={ending} onStop={onStop} onCheckAgain={onCheckAgain} onFindGame={onFindGame} open={open} onSetUp={onSetUp}
             onPlay={() => onPlay(session)} onAcceptAndPlay={() => onAcceptAndPlay(session)} />
           {active && <Button size="lg" variant="outline" onClick={onDiagnostics}><Activity /> Live diagnostics</Button>}
           {canPlay && runtime?.detailedTiming && <Button size="lg" variant="outline" onClick={() => onDiagnosticPlay(session)}
@@ -257,10 +258,10 @@ function Cancel({ disabled, onClick }: { disabled: boolean; onClick: () => void 
 }
 
 /** The one thing to do next. */
-function MainAction({ play, pending, ending, onPlay, onAcceptAndPlay, onSetUp, onStop, onCheckAgain, open }: {
+function MainAction({ play, pending, ending, onPlay, onAcceptAndPlay, onSetUp, onStop, onCheckAgain, onFindGame, open }: {
   play: PlayState; pending: boolean; ending: boolean
   onPlay: () => void; onAcceptAndPlay: () => void
-} & Pick<Props, 'onSetUp' | 'onStop' | 'onCheckAgain' | 'open'>) {
+} & Pick<Props, 'onSetUp' | 'onStop' | 'onCheckAgain' | 'onFindGame' | 'open'>) {
   const main = { size: 'lg', className: 'play-button', disabled: pending } as const
   switch (play.state) {
     case 'ready': return <Button {...main} onClick={onPlay}><Play fill="currentColor" /> Play</Button>
@@ -274,7 +275,7 @@ function MainAction({ play, pending, ending, onPlay, onAcceptAndPlay, onSetUp, o
     </Button>
     case 'blocked': switch (play.fix) {
       case 'accept': return <Button {...main} onClick={onAcceptAndPlay}><ShieldCheck /> Accept &amp; Play</Button>
-      case 'gameFolder': return <Button {...main} onClick={() => open('Settings')}><FolderOpen /> Choose the folder</Button>
+      case 'gameFolder': return <Button {...main} onClick={onFindGame}><FolderOpen /> Find the game</Button>
       case 'runtimes': return <Button {...main} onClick={() => open('Runtimes')}><Boxes /> Choose a runtime</Button>
       case 'checkAgain': return <Button {...main} onClick={onCheckAgain}><RefreshCw /> Check again</Button>
       case null: return <Button {...main} disabled><Play fill="currentColor" /> Play</Button>

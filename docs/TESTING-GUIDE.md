@@ -39,7 +39,7 @@ skipped (with the reason) for each line.
 
 | # | Step | Expected |
 | --- | --- | --- |
-| 1 | Start with no launcher data and choose your game folder | One screen; a bundled runtime beside the game is found and selected; nothing is executed |
+| 1 | Start with no launcher data | One screen; the game is found, and a runtime beside it or the one for this computer is offered; nothing is executed before you trust it. Count the decisions until the game runs: three at most |
 | 2 | Play, then Stop | The session starts with telemetry; Stop ends only the launcher's own processes |
 | 3 | Runtimes: install a runtime (LarpCity, for example), then Play it | A warning asks you to make sure it is safe; the download shows progress and the runtime is selected; Play starts it without asking again |
 | 4 | Graphics: change the preset | The change is saved at once and used by the next Play |
