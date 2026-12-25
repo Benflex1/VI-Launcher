@@ -113,18 +113,18 @@ impl Progress {
         (&self.phase, self.completed.into(), self.total.into())
     }
 
+    /// Whether something is left to do. A total of 0 is not known yet.
+    pub fn unfinished(&self) -> bool {
+        self.total == 0 || self.completed < self.total
+    }
+
     fn parse(line: &str) -> Option<Self> {
         let fields = line.strip_prefix("VI_PROGRESS ")?;
         let mut fields = fields.splitn(3, ' ');
         let completed = fields.next()?.parse().ok()?;
         let total = fields.next()?.parse().ok()?;
         let phase = fields.next()?.trim();
-        if total == 0
-            || total > 1_000_000
-            || completed > total
-            || phase.is_empty()
-            || phase.len() > 80
-        {
+        if total > 1_000_000 || completed > total || phase.is_empty() || phase.len() > 80 {
             return None;
         }
         Some(Self {
@@ -350,6 +350,8 @@ struct Stream {
     since_real: Option<u64>,
     generated_evidence: bool,
     progress: Option<Progress>,
+    /// When the last preparation ended.
+    prepared: Option<Instant>,
     network: Option<NetworkAccess>,
     failure: Option<String>,
     total_us: u64,
@@ -369,9 +371,22 @@ struct Stream {
 }
 
 impl Stream {
+    /// Whether the session still prepares something for the game.
+    fn prepares(&self) -> bool {
+        self.progress.as_ref().is_some_and(Progress::unfinished)
+    }
+
+    fn progress(&mut self, progress: Option<Progress>) {
+        let before = self.prepares();
+        self.progress = progress;
+        if before && !self.prepares() {
+            self.prepared = Some(Instant::now());
+        }
+    }
+
     fn push(&mut self, line: String) {
         if let Some(progress) = Progress::parse(&line) {
-            self.progress = Some(progress);
+            self.progress(Some(progress));
         }
         if let Some(network) = NetworkAccess::parse(&line) {
             self.network = Some(network);
@@ -379,10 +394,8 @@ impl Stream {
         if let Some(failure) = told_failure(&line) {
             self.failure = Some(failure);
         }
-        let at_ms = || {
-            self.time_origin
-                .map_or(0, |time| elapsed_ms(time.elapsed()))
-        };
+        let origin = self.time_origin;
+        let at_ms = || origin.map_or(0, |time| elapsed_ms(time.elapsed()));
         if self.parser == telemetry::Parser::Cnf {
             if let Some(report) = telemetry::perf_report(&line) {
                 if let Some(fps) = report.real_fps
@@ -400,13 +413,13 @@ impl Stream {
         if self.parser == telemetry::Parser::Pengvin {
             match self.pengvin.read(&line) {
                 Some(pengvin_log::Said::Shaders { done, total }) => {
-                    self.progress = (done < total).then(|| Progress {
+                    self.progress((done < total).then(|| Progress {
                         phase: "Preparing shaders".into(),
                         completed: done,
                         total,
-                    });
+                    }));
                 }
-                Some(pengvin_log::Said::FirstPicture) => self.progress = None,
+                Some(pengvin_log::Said::FirstPicture) => self.progress(None),
                 Some(pengvin_log::Said::Report(report)) => {
                     self.report = Some((Instant::now(), report));
                 }
@@ -2230,16 +2243,19 @@ impl Active {
             } else {
                 START_LIMIT
             };
-            let waited = self.started.elapsed() >= limit;
-            let tells = {
+            let (prepares, prepared, tells) = {
                 let stream = self.stream.lock().unwrap();
-                (stream.parser == telemetry::Parser::Pengvin).then(|| stream.pengvin.shown())
+                let tells =
+                    (stream.parser == telemetry::Parser::Pengvin).then(|| stream.pengvin.shown());
+                (stream.prepares(), stream.prepared, tells)
             };
+            let waited = !prepares && prepared.unwrap_or(self.started).elapsed() >= limit;
             self.playing = self.summary.metrics.real_fps.is_some()
                 || match tells {
-                    // Its program prepares shaders before it runs the game,
-                    // which can take minutes the first time.
-                    Some(shown) => shown || waited && self.summary.progress.is_none(),
+                    Some(shown) => shown || waited,
+                    // The program that prepares the shaders can be the one
+                    // that runs the game, and can take many minutes.
+                    None if prepares => false,
                     None => {
                         self.game_pid().is_some()
                             || self.game_process.is_none()
@@ -3115,6 +3131,20 @@ mod tests {
         assert!(!active.playing());
         active.summary.network = None;
         assert!(active.playing());
+        // Its shaders are prepared by the program that runs the game.
+        active.playing = false;
+        active.executable = "sleep".into();
+        let says = |active: &Active, line: &str| active.stream.lock().unwrap().push(line.into());
+        for line in ["VI_PROGRESS 0 0 Looking", "VI_PROGRESS 8 9 Preparing"] {
+            says(&active, line);
+            assert!(!active.playing());
+        }
+        // The wait for the game starts when they are done.
+        active.executable = "vi-test-no-such".into();
+        says(&active, "VI_PROGRESS 9 9 Preparing");
+        assert!(!active.playing());
+        active.executable = "sleep".into();
+        assert!(active.playing());
         active.stop().unwrap();
         finish(&mut active);
     }
@@ -3154,6 +3184,18 @@ mod tests {
                 "VI_PROGRESS 2 9 Unpacking",
                 false,
                 preparing(Task::Start, "Unpacking", 2, 9),
+            ),
+            (
+                LaunchKind::Play,
+                "VI_PROGRESS 0 0 Looking for shaders",
+                false,
+                preparing(Task::Start, "Looking for shaders", 0, 0),
+            ),
+            (
+                LaunchKind::Play,
+                "VI_PROGRESS 9 9 Preparing shaders",
+                false,
+                preparing(Task::Start, "Starting the game", 0, 0),
             ),
             (LaunchKind::DiagnosticPlay, "", true, PlayState::Running),
             // The game has to wait for this one, whatever runs in it.

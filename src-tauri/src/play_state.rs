@@ -97,10 +97,10 @@ impl PlayState {
             return Self::Running;
         }
         let (phase, received, total) = match &session.progress {
-            Some(progress) => progress.parts(),
-            None if shaders => ("Starting", 0, 0),
-            None if session.waits_for_umu() => ("Getting what umu-launcher needs", 0, 0),
-            None => ("Starting the game", 0, 0),
+            Some(progress) if shaders || progress.unfinished() => progress.parts(),
+            _ if shaders => ("Starting", 0, 0),
+            _ if session.waits_for_umu() => ("Getting what umu-launcher needs", 0, 0),
+            _ => ("Starting the game", 0, 0),
         };
         Self::Preparing {
             task: if shaders { Task::Shaders } else { Task::Start },

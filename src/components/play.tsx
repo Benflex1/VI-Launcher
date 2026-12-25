@@ -110,6 +110,8 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
           ? [active.runtime, play.state === 'running' && active.metrics.realFps !== null && `${metric(active.metrics.realFps)} FPS`, `${duration(active.seconds)} elapsed`].filter(Boolean).join(' · ')
           : runtime ? `${runtime.revision} · ${mode ? size(mode.output) : 'Default output'}` : 'Choose an audited Xbox Series runtime.'}</p>
         {play.state === 'preparing' && <InstallState progress={play} />}
+        {play.state === 'preparing' && play.phase.startsWith('Preparing shaders')
+          && <p className="hero-note">Only the first time with a new version or graphics driver. Cancel keeps what is done.</p>}
         {play.state === 'running' && active?.kind === 'Benchmark' &&
           <progress className="task-progress" aria-label="Task progress" max={active.progress?.total}
             value={active.progress?.completed} />}

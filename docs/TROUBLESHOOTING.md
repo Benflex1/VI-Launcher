@@ -190,6 +190,12 @@ folder field.
 - **Shader cache: Not built yet** means the runtime has not compiled shaders
   in its cache folder yet. The first start of a new or updated runtime is slow
   while it builds them.
+- **Preparing shaders** takes minutes on the first Play of VIctory Bogdy, and after
+  an update of it or of the graphics driver: about five on a Ryzen 7 7800X3D with
+  a Radeon RX 7900 XTX, longer on a slower processor. **Cancel** keeps what is done.
+  If it never ends or the computer does not cope with it, choose **Leave to the
+  game** for **Shaders** on the Graphics page. When it stops early, the session log
+  says so, and the game starts and makes the rest itself.
 - An install that stopped with "Its layout changed" found a package the
   launcher cannot start yet. Nothing was changed; import the runtime folder
   with your own descriptor instead.

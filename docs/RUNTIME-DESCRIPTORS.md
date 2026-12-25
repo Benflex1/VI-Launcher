@@ -156,6 +156,22 @@ every other wrapper. A wrapper for PengVIn answers it with
 `--set run.performance_history=true`, and the launcher reads the capture PengVIn
 names at the end of the session.
 
+## Showing what a start prepares
+
+A wrapper that prepares something before the game, such as shaders, says how far
+it is on standard output or standard error:
+
+```bash
+echo "VI_PROGRESS 0 0 Looking for shaders in the game"   # total not known yet
+echo "VI_PROGRESS 6400 25985 Preparing shaders"
+echo "VI_PROGRESS 1 1 Preparing shaders"                 # over, the game is next
+```
+
+The numbers are what is done and the total (at most 1,000,000), then the text
+for Play (at most 80 bytes). Until a line has two equal numbers, Play says that
+the game is being prepared and offers **Cancel**, even when the runtime's program
+is running already. So always end with such a line, also after a failure.
+
 ## Saying why a start failed
 
 A wrapper that cannot start its runtime prints one line and exits with an error:
@@ -404,6 +420,12 @@ F10), and the output resolution and frame generation as
 `VICTORY_LINUX_CACHE` and `VICTORY_LINUX_LOGS`, and runs
 `linux/setup.sh --install-compiler` first, which fetches Microsoft's shader
 compiler once.
+
+Before the game it runs `linux/play.sh --prepare`, once for each
+`victory-amd.exe` and graphics driver, unless **Shaders** on the Graphics page
+says **Leave to the game**. `state/cache/.vi-shaders` records what was prepared;
+delete it to prepare again. A preparation that is stopped goes on with the next
+Play. After one that fails the game starts anyway and makes the rest itself.
 
 LarpCity and VODKA load mods themselves, so their descriptors declare
 `"mods"`. With mods on Play, the wrapper uses the launcher's folders: the
