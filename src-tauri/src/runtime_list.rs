@@ -61,6 +61,14 @@ impl Source {
         }
     }
 
+    /// Where the host describes the project itself.
+    pub fn project_api(self, repo: &str) -> String {
+        match self {
+            Self::GitHub => format!("https://api.github.com/repos/{repo}"),
+            _ => format!("{}/api/v1/repos/{repo}", self.web()),
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::GitHub => "GitHub",

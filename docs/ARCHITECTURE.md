@@ -124,6 +124,9 @@ install came from, so an installed copy never depends on the list, and
 `consent` refuses an install or update whose project page is not the one the
 user saw and trusted.
 
+`runtime_source.rs` asks a project's host about the project itself when it
+refuses an install, and remembers *blocked* and *gone* for that project page.
+
 `runtime_install.rs` installs an entry. It reads the newest
 release from the project's host through `curl` (HTTPS only, redirects included),
 takes the asset's name and size from the response and its SHA-256 from GitHub's

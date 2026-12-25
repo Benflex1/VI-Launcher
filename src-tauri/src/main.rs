@@ -30,6 +30,7 @@ mod runtime_build;
 mod runtime_install;
 mod runtime_list;
 mod runtime_profile;
+mod runtime_source;
 mod session;
 mod sidecar;
 mod staging;

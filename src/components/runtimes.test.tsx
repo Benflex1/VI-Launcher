@@ -130,6 +130,30 @@ describe('Runtime installs', () => {
     expect(screen.getByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
   })
 
+  it('says when a host no longer offers a project, and lets the user try again', async () => {
+    const reason = 'GitHub has blocked this project, so it cannot be installed or updated.'
+    const listed = { ...vodka, buildable: true }
+    const install = vi.spyOn(api, 'installRuntime').mockRejectedValueOnce('Could not get VODKA: GitHub has blocked the project. Nothing was installed.')
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    const page = runtimesPage({ catalog: [listed] })
+    vi.mocked(api.runtimeCatalog).mockResolvedValueOnce([listed]).mockResolvedValue([{ ...listed, unavailable: reason }])
+    render(page)
+    await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
+    await userEvent.click(screen.getByRole('button', { name: 'I trust it, install' }))
+    expect(await screen.findByText('No longer available')).toBeInTheDocument()
+    expect(screen.getByText(reason)).toBeInTheDocument()
+    expect(screen.getByText(/Nothing was installed/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /(Install|Update|Build) VODKA/ })).toBeNull()
+    expect(screen.queryByText(/skuza-oss/)).toBeNull()
+
+    install.mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: false })
+    vi.mocked(api.runtimeCatalog).mockResolvedValue([{ ...listed, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }])
+    await userEvent.click(screen.getByRole('button', { name: 'Try VODKA again' }))
+    await userEvent.click(screen.getByRole('button', { name: 'I trust it, install' }))
+    expect(await screen.findByRole('button', { name: 'Update VODKA' })).toBeInTheDocument()
+    expect(screen.queryByText('No longer available')).toBeNull()
+  })
+
   it('updates an installed runtime without asking again', async () => {
     const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })

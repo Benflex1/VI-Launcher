@@ -10,7 +10,8 @@ import { BusyButton, formatBytes, Notice, WebLink } from './shared'
  * again when the project of an installed runtime moved. Some can also be built
  * from source on this computer, so nothing comes from the release package.
  * Delete removes an install and everything in its folder; it is all that is
- * left for a runtime whose project ended.
+ * left for a runtime whose project ended. A project its host does not offer any
+ * more can still be tried again, because that may change.
  *
  * The known list is shown at once and refreshed in the background.
  */
@@ -112,46 +113,49 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     {message && <Notice error={message.error}>{message.text}</Notice>}
     {!catalog && !message && <p className="panel-note">Reading the runtime list…</p>}
     <div className="setting-list runtime-catalog">
-      {catalog?.map(runtime => <div className="setting-row" key={runtime.id}>
-        <div>
-          <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}{runtime.installed.built ? ' · built' : ''}</span>}
-            {runtime.retired && <span className="status-chip attention tag">No longer available</span>}</strong>
-          <p>{runtime.retired ?? `${runtime.summary}${runtime.note ? ` ${runtime.note}` : ''}`}</p>
-          {runtime.installed?.sourceWarning && <p className="source-warning" role="note" aria-label={`Source of ${runtime.name}`}>
-            <ShieldAlert size={14} aria-hidden /> {runtime.installed.sourceWarning}
-          </p>}
-          {!runtime.retired && runtime.installed?.extrasWarning && <p className="source-warning" role="note" aria-label={`Missing files of ${runtime.name}`}>
-            <TriangleAlert size={14} aria-hidden /> {runtime.installed.extrasWarning}
-          </p>}
-          {!runtime.retired && Boolean(runtime.unmet?.length) && <p className="source-warning" role="note" aria-label={`Requirements of ${runtime.name}`}>
-            <TriangleAlert size={14} aria-hidden /> It needs {runtime.unmet?.join(' and ')}, which this computer does not have.
-          </p>}
-          {!runtime.retired && <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
-            {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
-          </WebLink>}
-          {installing === runtime.id && <InstallState progress={progress}
-            onCancel={buildRunning ? () => void api.cancelRuntimeInstall().catch(error => setMessage({ text: String(error), error: true })) : undefined} />}
+      {catalog?.map(runtime => {
+        const ended = runtime.retired ?? runtime.unavailable
+        return <div className="setting-row" key={runtime.id}>
+          <div>
+            <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}{runtime.installed.built ? ' · built' : ''}</span>}
+              {ended && <span className="status-chip attention tag">No longer available</span>}</strong>
+            <p>{ended ?? `${runtime.summary}${runtime.note ? ` ${runtime.note}` : ''}`}</p>
+            {runtime.installed?.sourceWarning && <p className="source-warning" role="note" aria-label={`Source of ${runtime.name}`}>
+              <ShieldAlert size={14} aria-hidden /> {runtime.installed.sourceWarning}
+            </p>}
+            {!ended && runtime.installed?.extrasWarning && <p className="source-warning" role="note" aria-label={`Missing files of ${runtime.name}`}>
+              <TriangleAlert size={14} aria-hidden /> {runtime.installed.extrasWarning}
+            </p>}
+            {!ended && Boolean(runtime.unmet?.length) && <p className="source-warning" role="note" aria-label={`Requirements of ${runtime.name}`}>
+              <TriangleAlert size={14} aria-hidden /> It needs {runtime.unmet?.join(' and ')}, which this computer does not have.
+            </p>}
+            {!ended && <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
+              {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
+            </WebLink>}
+            {installing === runtime.id && <InstallState progress={progress}
+              onCancel={buildRunning ? () => void api.cancelRuntimeInstall().catch(error => setMessage({ text: String(error), error: true })) : undefined} />}
+          </div>
+          <span className="actions">
+            {!runtime.retired && <BusyButton size="sm" variant={runtime.installed || ended ? 'outline' : 'default'} busy={installing === runtime.id}
+              disabled={busy || asking} aria-label={ended ? `Try ${runtime.name} again` : `${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
+              onClick={() => start(runtime, Boolean(runtime.installed?.built))}>
+              {ended ? <><RefreshCw /> Try again</> : runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
+            </BusyButton>}
+            {!ended && runtime.buildable && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
+              disabled={busy || asking} onClick={() => setBuilding(runtime)}>
+              <Hammer /> Build from source
+            </Button>}
+            {runtime.installed?.built && <Button size="sm" variant="ghost" aria-label={`Remove build files of ${runtime.name}`}
+              disabled={busy || asking} onClick={() => void removeBuildFiles(runtime)}>
+              Remove build files
+            </Button>}
+            {(runtime.installed || runtime.present) && <Button size="sm" variant="ghost" aria-label={`Delete ${runtime.name}`}
+              disabled={busy || asking} onClick={() => setDeleting(runtime)}>
+              <Trash2 /> Delete
+            </Button>}
+          </span>
         </div>
-        <span className="actions">
-          {!runtime.retired && <BusyButton size="sm" variant={runtime.installed ? 'outline' : 'default'} busy={installing === runtime.id}
-            disabled={busy || asking} aria-label={`${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
-            onClick={() => start(runtime, Boolean(runtime.installed?.built))}>
-            {runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
-          </BusyButton>}
-          {runtime.buildable && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
-            disabled={busy || asking} onClick={() => setBuilding(runtime)}>
-            <Hammer /> Build from source
-          </Button>}
-          {runtime.installed?.built && <Button size="sm" variant="ghost" aria-label={`Remove build files of ${runtime.name}`}
-            disabled={busy || asking} onClick={() => void removeBuildFiles(runtime)}>
-            Remove build files
-          </Button>}
-          {(runtime.installed || runtime.present) && <Button size="sm" variant="ghost" aria-label={`Delete ${runtime.name}`}
-            disabled={busy || asking} onClick={() => setDeleting(runtime)}>
-            <Trash2 /> Delete
-          </Button>}
-        </span>
-      </div>)}
+      })}
     </div>
     {building && <div className="install-warning" role="alertdialog" aria-label={`Build ${building.name} from source?`}>
       <Hammer size={20} aria-hidden />

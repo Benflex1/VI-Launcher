@@ -351,6 +351,8 @@ export type CatalogRuntime = {
   unmet?: string[]
   /** Why it can no longer be installed, updated or built: its project ended or left the list. */
   retired?: string | null
+  /** Why its host does not offer the project any more. Unlike `retired`, trying again may help. */
+  unavailable?: string | null
 }
 export type InstallProgress = { id: string; phase: string; received: number; total: number }
 export type InstallOutcome = { id: string; tag: string; unchanged: boolean }

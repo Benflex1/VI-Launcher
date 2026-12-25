@@ -49,6 +49,14 @@ stays as it is.
 **Removing an entry** has the same effect as retiring it, without a reason.
 Prefer `retired`.
 
+**Before the list says so:** when an install or update is refused, the launcher
+asks the project's host about the project itself. If the host answers that it is
+blocked or gone, the card says **No longer available**, with the reason and
+**Try again**. That ends when the host answers again or the list names a new
+home. A missing release, a rate limit or a host that is down do not count, and
+nothing is asked before the user presses a button. The launcher never looks for
+a mirror.
+
 ## In the launcher
 
 - The list is read when a page that shows it is opened, at most once an hour,

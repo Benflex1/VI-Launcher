@@ -230,7 +230,7 @@ async fn install_or_build(
     let _slot = runtime_install::Slot::claim(&entry.id)?;
     let cancel = runtime_install::install_token();
     let (entry, release, staged) = tauri::async_runtime::spawn_blocking(move || {
-        let release = runtime_install::fetch_release(&tools, &entry)?;
+        let release = runtime_source::release(&tools, &data, &entry)?;
         let root = runtime_install::root(&data, &entry.id);
         let installed = runtime_install::installed(&data, &entry.id);
         let (mut release, staged) =

@@ -25,6 +25,7 @@ use crate::archive::{self, Format, Policy};
 use crate::cancel::CancelToken;
 use crate::gpu::GpuVendor;
 use crate::runtime_list::{self, Entry, Kind, List, Source, safe_name};
+use crate::runtime_source;
 use crate::staging::StagingArea;
 use crate::storage;
 use crate::tools::Tools;
@@ -171,6 +172,9 @@ pub struct CatalogView {
     pub present: bool,
     /// Why it can no longer be installed, updated or built.
     pub retired: Option<String>,
+    /// Why its host does not offer the project any more. Trying again is
+    /// possible, unlike for a retired one.
+    pub unavailable: Option<String>,
     /// The project page the installed copy came from, when the list now names
     /// another one. Updating needs the user's trust in the new project.
     pub moved_from: Option<String>,
@@ -258,6 +262,7 @@ pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogV
             build_fetches: entry.build().is_some_and(|recipe| !recipe.pins.is_empty()),
             present: fs::symlink_metadata(root(data, &entry.id)).is_ok(),
             retired: entry.retired.clone(),
+            unavailable: runtime_source::reason(data, entry),
             moved_from: project(data, &entry.id).filter(|project| *project != url),
             unmet: entry.needs.unmet(gpu, runtime_list::cpu_has),
             url,
@@ -283,6 +288,7 @@ pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogV
             build_fetches: false,
             present: true,
             retired: Some(UNLISTED.into()),
+            unavailable: None,
             moved_from: None,
             unmet: vec![],
             id,
@@ -686,13 +692,41 @@ pub(crate) fn curl(tools: &Tools, purpose: &str) -> Result<std::process::Command
     Ok(command)
 }
 
+/// Why a document could not be read, with the host's status when it answered.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    pub status: Option<u16>,
+    pub message: String,
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Self {
+        Self {
+            status: None,
+            message,
+        }
+    }
+}
+
+impl From<Refused> for String {
+    fn from(refused: Refused) -> Self {
+        refused.message
+    }
+}
+
+/// The status in the message of `curl --fail`.
+fn refused_status(stderr: &str) -> Option<u16> {
+    let (_, status) = stderr.split_once("returned error: ")?;
+    status.get(..3)?.parse().ok()
+}
+
 /// Reads a small document (an API answer or a checksum file).
 pub(crate) fn fetch_text(
     tools: &Tools,
     entry: &Entry,
     url: &str,
     accept: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Refused> {
     let output = curl(tools, "Installing runtimes")?
         .args([
             "--max-time",
@@ -706,16 +740,17 @@ pub(crate) fn fetch_text(
         .output()
         .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
     if !output.status.success() {
-        return Err(network_error(
-            &String::from_utf8_lossy(&output.stderr),
-            entry,
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Refused {
+            status: refused_status(&stderr),
+            message: network_error(&stderr, entry),
+        });
     }
     Ok(output.stdout)
 }
 
 /// Asks the project's host for the release an install of `entry` would take.
-pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
+pub(crate) fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, Refused> {
     match entry.source {
         Source::GitHub => {
             let body = fetch_text(
@@ -724,7 +759,7 @@ pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
                 &api_url(entry),
                 "Accept: application/vnd.github+json",
             )?;
-            parse_release(entry, &body)
+            Ok(parse_release(entry, &body)?)
         }
         Source::Gtahub | Source::LarpCity => {
             let body = fetch_text(tools, entry, &api_url(entry), "Accept: application/json")?;
@@ -749,11 +784,12 @@ pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
 
 fn network_error(stderr: &str, entry: &Entry) -> String {
     let host = entry.source.name();
-    let reason = if stderr.contains("403") || stderr.contains("429") {
+    let status = refused_status(stderr);
+    let reason = if matches!(status, Some(403 | 429)) {
         format!("{host} refused the request because of its rate limit. Try again in an hour.")
-    } else if stderr.contains("451") {
+    } else if status == Some(451) {
         format!("{host} blocks the project.")
-    } else if stderr.contains("404") {
+    } else if status == Some(404) {
         format!("{host} did not find the release.")
     } else if stderr.contains("resolve host") || stderr.contains("connect") {
         format!("{host} could not be reached. Check the network connection.")
