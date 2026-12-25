@@ -1,6 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Updated 25 December 2026. Baseline: `v0.9.5`, published 25 December 2026.
+Updated 25 December 2026. Baseline: `v0.9.6`, released 25 December 2026.
 The product direction is in [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md);
 what other launchers do, and how they are built, is in
 [docs/LAUNCHER-RESEARCH.md](docs/LAUNCHER-RESEARCH.md).
@@ -87,10 +87,12 @@ press Play. Find a mod, press Install.
     `.so` mods from a descriptor, and session recovery (X08).
   - `v0.9.5` ([notes](docs/RELEASE-NOTES-v0.9.5.md)): VODKA, whose project
     ended, is no longer offered; an installed copy keeps working (F06).
+  - `v0.9.6` ([notes](docs/RELEASE-NOTES-v0.9.6.md)): LarpCity starts again
+    with a mod that has a folder of its own.
 
 ## 0.9.x — Fixes
 
-Patch releases on top of `v0.9.5` while 0.10 is built.
+Patch releases on top of `v0.9.6` while 0.10 is built.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
