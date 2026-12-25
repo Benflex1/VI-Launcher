@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
@@ -169,6 +169,17 @@ describe('Play page session states', () => {
     await waitFor(() => expect(api.preflight).toHaveBeenCalled())
     expect(screen.queryByRole('region', { name: 'Before you play' })).not.toBeInTheDocument()
     expect(screen.queryByText(/memory cap/)).not.toBeInTheDocument()
+  })
+})
+
+describe('Graphics summary', () => {
+  it('names the place once when the runtime has its own settings', () => {
+    const there = 'Set in PengVIn'
+    const own = { ...runtime, modes: runtime.modes.map(mode => ({ ...mode, output: there, internal: 'Set by PengVIn', upscaler: there, quality: there, frameGeneration: there })) }
+    render(playPage({ runtime: own }))
+    const summary = screen.getByLabelText('Current graphics mode')
+    expect(within(summary).getAllByText(/PengVIn/)).toHaveLength(1)
+    expect(screen.getByText('Set by PengVIn')).toBeInTheDocument()
   })
 })
 

@@ -37,6 +37,10 @@ describe('Tauri IPC contract', () => {
     expect(invoke).toHaveBeenNthCalledWith(1, 'install_runtime', { id: 'larpcity', project: 'https://git.larpcity.xyz/larpcity/larp', trusted: false })
     expect(invoke).toHaveBeenNthCalledWith(2, 'build_runtime', { id: 'larpcity', project: 'https://git.larpcity.xyz/larpcity/larp', trusted: true })
     expect(invoke).toHaveBeenNthCalledWith(3, 'refresh_runtime_catalog')
+    await api.foundRuntimes()
+    await api.useFoundRuntime('pengvin')
+    expect(invoke).toHaveBeenNthCalledWith(4, 'found_runtimes')
+    expect(invoke).toHaveBeenNthCalledWith(5, 'use_found_runtime', { id: 'pengvin' })
   })
 
   it('passes graphics settings and destructive confirmations', async () => {

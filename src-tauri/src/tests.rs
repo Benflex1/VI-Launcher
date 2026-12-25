@@ -3368,3 +3368,134 @@ fn a_built_runtime_installs_like_a_download_and_names_its_source() {
             .is_file()
     );
 }
+
+/// A launcher on a computer where PengVIn's installer has run and the game was
+/// played once.
+fn with_pengvin(home: &Path) -> (Engine, pengvin::Homes, PathBuf) {
+    let homes = pengvin::tests::install(home, "a-1");
+    let folder = fs::canonicalize(home.join(".local/share/PengVIn")).unwrap();
+    let slot = folder.join("saves/7952987A/saves/1/v1");
+    fs::create_dir_all(&slot).unwrap();
+    fs::write(slot.join("save.dat"), b"played").unwrap();
+    let engine = test_engine(home, home.join("data"), false).unwrap();
+    (engine, homes, folder)
+}
+
+fn tree(folder: &Path) -> Vec<String> {
+    let mut found = vec![];
+    let mut pending = vec![folder.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            if entry.file_type().unwrap().is_dir() {
+                pending.push(entry.path());
+            }
+            found.push(entry.path().display().to_string());
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn pengvin_is_used_where_it_is_with_its_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, homes, folder) = with_pengvin(dir.path());
+    let before = tree(&folder);
+    assert!(state.found_pengvin(&homes).unwrap().is_ok());
+
+    assert_eq!(state.use_pengvin(&homes).unwrap(), "pengvin");
+    let runtime = state.adapter("pengvin").unwrap().clone();
+    assert_eq!(runtime.root, folder);
+    let view = runtime.view(&folder, &state.acceptance(&runtime));
+    assert_eq!(view.launch_issue, None, "trusted by the confirmation");
+    assert_eq!(state.profile("pengvin").unwrap(), folder.join("saves"));
+    assert_eq!(tree(&folder), before, "nothing is written into its folder");
+    // It is in use, so it is not offered again, also after a restart.
+    assert!(state.found_pengvin(&homes).is_none());
+    drop(state);
+    let mut state = test_engine(dir.path(), dir.path().join("data"), false).unwrap();
+    assert!(state.found_pengvin(&homes).is_none());
+    assert!(!state.refresh_pengvin(&homes).unwrap());
+
+    // PengVIn updated itself: Play asks about the new program.
+    pengvin::tests::install(dir.path(), "b-2");
+    assert!(!state.refresh_pengvin(&homes).unwrap());
+    let runtime = state.adapter("pengvin").unwrap().clone();
+    let view = runtime.view(&folder, &state.acceptance(&runtime));
+    assert!(view.launch_issue.unwrap().contains("executable"));
+}
+
+#[test]
+fn another_pengvin_profile_brings_its_own_saves_and_backups() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, homes, folder) = with_pengvin(dir.path());
+    state.use_pengvin(&homes).unwrap();
+
+    let saves = folder.join("profiles/night/saves");
+    fs::create_dir_all(&saves).unwrap();
+    let config = dir.path().join(".config/PengVIn");
+    fs::write(
+        config.join("config.toml"),
+        format!("[profile.night.paths]\nsaves = \"{}\"\n", saves.display()),
+    )
+    .unwrap();
+    fs::write(config.join("gui.json"), br#"{"profile":"night"}"#).unwrap();
+    assert!(state.refresh_pengvin(&homes).unwrap());
+    let runtime = state.adapter("pengvin").unwrap().clone();
+    assert_eq!(runtime.profile, "pengvin-night");
+    assert_eq!(state.profile("pengvin-night").unwrap(), saves);
+    let view = runtime.view(&folder, &state.acceptance(&runtime));
+    assert_eq!(
+        view.launch_issue, None,
+        "the launcher's own wrapper changed"
+    );
+
+    // A program that was not accepted is not accepted on the way.
+    pengvin::tests::install(dir.path(), "b-2");
+    fs::write(config.join("gui.json"), b"{}").unwrap();
+    assert!(state.refresh_pengvin(&homes).unwrap());
+    let runtime = state.adapter("pengvin").unwrap().clone();
+    assert_eq!(runtime.profile, "pengvin");
+    let view = runtime.view(&folder, &state.acceptance(&runtime));
+    assert!(view.launch_issue.unwrap().contains("executable"));
+
+    // Saves the launcher cannot protect: the last known folder stays.
+    fs::write(
+        config.join("config.toml"),
+        "[paths]\nsaves = \"/mnt/other\"\n",
+    )
+    .unwrap();
+    assert!(!state.refresh_pengvin(&homes).unwrap());
+    assert_eq!(state.profile("pengvin").unwrap(), folder.join("saves"));
+}
+
+#[test]
+fn a_descriptor_the_user_wrote_for_pengvin_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, homes, folder) = with_pengvin(dir.path());
+    // One for another copy, under the same name.
+    let mut own = pengvin::descriptor(&pengvin::find(&homes).unwrap().unwrap());
+    own["provenance"] = "Written by hand".into();
+    let copy = dir.path().join("copy");
+    pengvin::tests::executable(&copy.join("current/pengvin"), "#!/bin/sh\n");
+    storage::write_json(&copy.join("vi-runtime.json"), &own).unwrap();
+    state.import_runtime(&copy, None).unwrap();
+    let known = state.config.join("runtimes/pengvin.json");
+    let written = fs::read(&known).unwrap();
+
+    let error = state.use_pengvin(&homes).unwrap_err();
+    assert!(
+        error.contains("A different descriptor named pengvin"),
+        "{error}"
+    );
+    assert!(!state.refresh_pengvin(&homes).unwrap());
+    assert_eq!(fs::read(&known).unwrap(), written);
+
+    // A runtime that already uses PengVIn's folder: nothing to offer.
+    fs::remove_file(&known).unwrap();
+    own["id"] = "my-pengvin".into();
+    let descriptor = dir.path().join("mine.json");
+    storage::write_json(&descriptor, &own).unwrap();
+    state.import_runtime(&folder, Some(&descriptor)).unwrap();
+    assert!(state.found_pengvin(&homes).is_none());
+}

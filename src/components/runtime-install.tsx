@@ -1,6 +1,6 @@
-import { Download, ExternalLink, Hammer, RefreshCw, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react'
+import { Check, Download, ExternalLink, Hammer, RefreshCw, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, type CatalogRuntime, type InstallOutcome, type InstallProgress } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type InstallProgress } from '@/lib/api'
 import { Button } from './ui/button'
 import { BusyButton, formatBytes, Notice, WebLink } from './shared'
 
@@ -13,7 +13,9 @@ import { BusyButton, formatBytes, Notice, WebLink } from './shared'
  * left for a runtime whose project ended. A project its host does not offer any
  * more can still be tried again, because that may change.
  *
- * The known list is shown at once and refreshed in the background.
+ * The known list is shown at once and refreshed in the background. A runtime
+ * that another installer put on this computer comes first; it is used where it
+ * is, and nothing of it is changed.
  */
 export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   disabled: boolean
@@ -21,6 +23,8 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   onDeleted?: () => Promise<void> | void
 }) {
   const [catalog, setCatalog] = useState<CatalogRuntime[] | null>(null)
+  const [found, setFound] = useState<FoundRuntime[]>([])
+  const [using, setUsing] = useState<FoundRuntime | null>(null)
   const [confirming, setConfirming] = useState<{ runtime: CatalogRuntime; build: boolean } | null>(null)
   const [building, setBuilding] = useState<CatalogRuntime | null>(null)
   const [buildRunning, setBuildRunning] = useState(false)
@@ -30,8 +34,10 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
 
   const load = () => api.runtimeCatalog().then(setCatalog).catch(error => setMessage({ text: String(error), error: true }))
+  const look = () => api.foundRuntimes().then(setFound).catch(() => undefined)
   useEffect(() => {
     void load()
+    void look()
     api.refreshRuntimeCatalog().then(changed => { if (changed) void load() }).catch(() => undefined)
   }, [])
   useEffect(() => {
@@ -65,6 +71,22 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
       setBuildRunning(false)
       setProgress(null)
       void load()
+    }
+  }
+
+  const use = async (runtime: FoundRuntime) => {
+    setUsing(null)
+    setMessage(null)
+    setInstalling(runtime.id)
+    try {
+      const id = await api.useFoundRuntime(runtime.id)
+      await onInstalled({ id, tag: '', unchanged: false }, true)
+      setMessage({ error: false, text: `${runtime.name} is ready and selected, with its saves. Press Play to start it.` })
+    } catch (error) {
+      setMessage({ text: String(error), error: true })
+    } finally {
+      setInstalling(null)
+      void look()
     }
   }
 
@@ -103,7 +125,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   }
 
   const busy = Boolean(installing) || disabled
-  const asking = confirming !== null || deleting !== null || building !== null
+  const asking = confirming !== null || deleting !== null || building !== null || using !== null
   return <section className="panel padded" aria-label="Install a runtime">
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
@@ -113,6 +135,17 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     {message && <Notice error={message.error}>{message.text}</Notice>}
     {!catalog && !message && <p className="panel-note">Reading the runtime list…</p>}
     <div className="setting-list runtime-catalog">
+      {found.map(runtime => <div className="setting-row" key={`found-${runtime.id}`}>
+        <div>
+          <strong>{runtime.name}<span className="status-chip good tag">Found on this computer</span></strong>
+          <p>{runtime.problem ?? `A native Linux runtime, already installed in ${runtime.root}. It is used there with its saves and settings; nothing in that folder is changed. Mods come from the Mods page.`}</p>
+        </div>
+        {!runtime.problem && <span className="actions">
+          <BusyButton size="sm" busy={installing === runtime.id} disabled={busy || asking} onClick={() => setUsing(runtime)}>
+            <Check /> Use {runtime.name}
+          </BusyButton>
+        </span>}
+      </div>)}
       {catalog?.map(runtime => {
         const ended = runtime.retired ?? runtime.unavailable
         return <div className="setting-row" key={runtime.id}>
@@ -157,7 +190,9 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
         </div>
       })}
     </div>
-    {building && <div className="install-warning" role="alertdialog" aria-label={`Build ${building.name} from source?`}>
+    {using && <TrustWarning name={using.name} confirm="I trust it, use it"
+      onConfirm={() => void use(using)} onCancel={() => setUsing(null)} />}
+    {building && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Build ${building.name} from source?`}>
       <Hammer size={20} aria-hidden />
       <div>
         <strong>Build {building.name} from source</strong>
@@ -178,7 +213,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
       movedFrom={confirming.runtime.installed && confirming.runtime.movedFrom}
       confirm={confirming.build ? 'I trust it, build' : 'I trust it, install'}
       onConfirm={() => void install(confirming.runtime, confirming.build, true)} onCancel={() => setConfirming(null)} />}
-    {deleting && <div className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
+    {deleting && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
       <Trash2 size={20} aria-hidden />
       <div>
         <strong>Delete {deleting.name} and everything in its folder?</strong>
@@ -199,10 +234,15 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
  * The one confirmation before a runtime first runs: nobody reviewed it, it
  * runs with the user's permissions, and the user must make sure it is safe.
  */
+/** A question opens below the list, so it may start outside the window. */
+function bringIntoView(question: HTMLElement | null) {
+  question?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+}
+
 export function TrustWarning({ name, url, movedFrom, confirm, onConfirm, onCancel }: {
   name: string; url?: string; movedFrom?: string | null; confirm: string; onConfirm: () => void; onCancel: () => void
 }) {
-  return <div className="install-warning" role="alertdialog" aria-label={`Trust ${name}?`}>
+  return <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Trust ${name}?`}>
     <ShieldAlert size={20} aria-hidden />
     <div>
       <strong>Make sure {name} is safe before you use it</strong>

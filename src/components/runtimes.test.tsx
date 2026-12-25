@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type CatalogRuntime } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { RuntimesPage } from './runtimes'
 import { alternateRuntime, makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
@@ -16,9 +16,11 @@ function runtimesPage(overrides: {
   open?: (page: 'Graphics' | 'Saves') => void
   onInstalled?: (outcome: import('@/lib/api').InstallOutcome, fresh: boolean) => Promise<void>
   catalog?: CatalogRuntime[]
+  found?: FoundRuntime[]
 } = {}) {
   vi.spyOn(api, 'runtimeCatalog').mockResolvedValue(overrides.catalog ?? [])
   vi.spyOn(api, 'refreshRuntimeCatalog').mockResolvedValue(false)
+  vi.spyOn(api, 'foundRuntimes').mockResolvedValue(overrides.found ?? [])
   return <RuntimesPage
     setup={overrides.setup ?? makeSetup()}
     pending={false}
@@ -128,6 +130,31 @@ describe('Runtime installs', () => {
     expect(screen.getByRole('button', { name: 'Remove build files of VODKA' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Delete VODKA' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
+  })
+
+  it('uses a runtime another installer made, after one question', async () => {
+    const pengvin = { id: 'pengvin', name: 'PengVIn', root: '/home/player/.local/share/PengVIn', problem: null }
+    const onInstalled = vi.fn().mockResolvedValue(undefined)
+    const use = vi.spyOn(api, 'useFoundRuntime').mockResolvedValue('pengvin')
+    render(runtimesPage({ found: [pengvin], catalog: [larpcity], onInstalled }))
+    expect(await screen.findByText('Found on this computer')).toBeInTheDocument()
+    expect(screen.getByText(/already installed in \/home\/player\/.local\/share\/PengVIn/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Use PengVIn' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/Make sure PengVIn is safe/)
+    expect(use).not.toHaveBeenCalled()
+    vi.mocked(api.foundRuntimes).mockResolvedValue([])
+    await userEvent.click(screen.getByRole('button', { name: 'I trust it, use it' }))
+    expect(use).toHaveBeenCalledWith('pengvin')
+    expect(onInstalled).toHaveBeenCalledWith({ id: 'pengvin', tag: '', unchanged: false }, true)
+    expect(await screen.findByText(/ready and selected, with its saves/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Found on this computer')).toBeNull())
+  })
+
+  it('says why a found runtime cannot be used', async () => {
+    const problem = 'PengVIn keeps its saves in /mnt/nas, outside its own folder, where VI Launcher cannot back them up.'
+    render(runtimesPage({ found: [{ id: 'pengvin', name: 'PengVIn', root: null, problem }] }))
+    expect(await screen.findByText(problem)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Use PengVIn' })).toBeNull()
   })
 
   it('says when a host no longer offers a project, and lets the user try again', async () => {

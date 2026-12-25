@@ -66,7 +66,7 @@ earlier setup is **imported**. Neither can:
 | `name`, `revision`, `provenance` | Shown in the UI. `provenance` should say where the build came from. |
 | `wrapper`, `wrapperHash` | Launch script, relative to the installation, and an optional SHA-256 pin (empty string for none). |
 | `binary`, `binaryHash` | Runtime executable and an optional SHA-256 pin. |
-| `cacheRoot`, `cacheCompatibility` | Shader cache folder and the key that decides whether caches can be shared. |
+| `cacheRoot`, `cacheCompatibility` | Shader cache folder and the key that decides whether caches can be shared. An empty `cacheRoot` says that the runtime keeps its cache somewhere else by itself: the launcher then neither measures it nor asks for a warm-up. |
 | `profile`, `savePath` | Save profile name and its folder, relative to the installation. |
 | `modes`, `presets`, `options` | Graphics modes, named presets and launch options. A `Recommended` or `Balanced` preset is required. |
 | `marker`, `rayTracing`, `shaderSet`, `recording`, `benchmark`, `shaderPreparation`, `updateReview` | Optional feature blocks. Use `null` when absent. |
@@ -79,6 +79,10 @@ include:
 - `requiredFiles`;
 - `requires`;
 - `conflictProcesses`;
+- `wrapperScript`, the launch script itself, for a runtime whose folder must
+  stay as it is. No file is read at `wrapper` then. The script starts with
+  `#!` and has at most 128 KiB; its digest is trusted and checked like that of
+  a wrapper file;
 - `nativeInstall`.
 
 ## Rules
@@ -206,6 +210,35 @@ Like every wrapper, a native one may start the game in a transient
 `exec`ing into it or by starting it as a child and waiting. The launcher
 finds the scope either way, samples its memory, warns 3 GiB below its
 `MemoryMax`, and stops the session by killing the scope.
+
+### PengVIn's own installation
+
+When PengVIn's installer has put PengVIn on this computer, the Runtimes page and
+the first-run setup offer **Use PengVIn**. The launcher writes a descriptor to
+`~/.config/vi-launcher/runtimes/pengvin.json` and nothing else: PengVIn's folder
+stays as it is, and PengVIn's own launcher and updates keep working.
+
+| Descriptor field | Value |
+| --- | --- |
+| Installation folder | `$XDG_DATA_HOME/PengVIn` (normally `~/.local/share/PengVIn`) |
+| `binary` | `current/pengvin`, which always leads to the newest build |
+| `savePath` | The save folder of the settings profile picked in PengVIn, in PengVIn's `config.toml` |
+| `profile` | `pengvin`, or `pengvin-<name>` for another settings profile, so their backups stay apart |
+| `wrapperScript` | Written by the launcher |
+
+- The wrapper passes the settings profile and the save folder to `pengvin run`,
+  so the game always plays the saves the launcher backs up.
+- Picking another profile in PengVIn changes the descriptor the next time the
+  launcher starts, or with **Rescan**.
+- When PengVIn updates itself, the executable is another one and Play asks once
+  whether you trust it.
+- With mods off, no mods are loaded, also not the ones in PengVIn's own mods
+  folder. With mods on, the session has the mods, saves and settings of the
+  launcher's mod profile. Those settings start as a copy of PengVIn's.
+- The wrapper starts the game in a scope of its own and hides the desktop's
+  session bus from it. PengVIn would otherwise ask systemd for another scope,
+  where Stop and the memory warning do not reach the game.
+- A `pengvin.json` you wrote yourself is never replaced.
 
 ## Installed runtimes
 

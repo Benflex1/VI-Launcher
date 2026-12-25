@@ -38,13 +38,20 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
     const option = runtime?.options.find(option => option.id === id)
     return option?.values[settings?.options[id] ?? option.default]
   }
-  const graphicsSummary = currentMode && [
+  // A runtime with its own settings names the place they are set, once.
+  const setElsewhere = currentMode !== undefined && currentMode.upscaler !== 'Off'
+    && currentMode.quality === currentMode.upscaler && currentMode.frameGeneration === currentMode.upscaler
+  const graphicsSummary = currentMode && [...new Set([
     currentMode.output.replace('x', ' × '),
     optionLabel('display'),
     optionLabel('console'),
-    currentMode.quality === 'Fixed' ? currentMode.upscaler : `${currentMode.upscaler} ${currentMode.quality}`,
-    currentMode.frameGeneration === 'Off' ? 'Frame generation off' : `${currentMode.frameGeneration} ${optionLabel('fg-generator') ?? 'frame generation'}`,
-  ].filter((part): part is string => Boolean(part))
+    ...(setElsewhere ? [currentMode.upscaler] : [
+      currentMode.quality === 'Fixed' ? currentMode.upscaler : `${currentMode.upscaler} ${currentMode.quality}`,
+      currentMode.frameGeneration === 'Off' ? 'Frame generation off' : `${currentMode.frameGeneration} ${optionLabel('fg-generator') ?? 'frame generation'}`,
+    ]),
+  ].filter((part): part is string => Boolean(part)))]
+  const renderSize = !currentMode ? 'Preset applies on next launch'
+    : setElsewhere ? currentMode.internal : `${currentMode.internal} internal render`
   const preflight = usePreflight(runtime?.id, Boolean(active))
   const [logOpen, setLogOpen] = useState(false)
   const blocking = preflight?.checks.find(check => check.state === 'Fail')
@@ -130,12 +137,12 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
         {runtime.presets.Recommended && settings.preset !== 'Recommended'
           ? <button type="button" className="field-hint field-action" onClick={() => onPreset('Recommended')}
             disabled={pending || Boolean(active)}>Use Recommended</button>
-          : <p className="field-hint">{currentMode ? `${currentMode.internal} internal render` : 'Preset applies on next launch'}</p>}
+          : <p className="field-hint">{renderSize}</p>}
       </div>
       <ModsField mods={mods} on={setup.playWithMods} onChange={onPlayWithMods} disabled={pending || Boolean(active)} />
       <div className="launch-field launch-cache">
         <span className="field-label"><HardDrive size={15} /> Shader cache</span>
-        <strong className="field-value"><i className={runtime.cache === 'Present' || runtime.cache === 'Synthetic' ? 'live' : 'warn'} />{runtime.cache}</strong>
+        <strong className="field-value"><i className={['Present', 'Synthetic', 'Kept by the runtime'].includes(runtime.cache) ? 'live' : 'warn'} />{runtime.cache}</strong>
         {runtime.shaderPreparation
           ? <button type="button" className="field-hint field-action" disabled={pending || Boolean(active || issue)} onClick={onPrepare}>Prepare shaders</button>
           : <p className="field-hint" title={runtime.cacheCompatibility}>{preflight?.cache?.files

@@ -86,6 +86,7 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **VIctory Flatpak layouts** | Import-only |
 | **LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on GTAHub). LarpCity can instead be built from source on your computer (needs rustup, clang, lld, llvm, cargo-xwin and directx-shader-compiler). User-supplied: make sure you trust the project first |
+| **PengVIn**, installed by its own installer | Found on this computer and used in one click, with its saves and settings. Its folder is not changed. User-supplied: make sure you trust it first |
 
 A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.
 
