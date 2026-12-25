@@ -127,6 +127,11 @@ user saw and trusted.
 `runtime_source.rs` asks a project's host about the project itself when it
 refuses an install, and remembers *blocked* and *gone* for that project page.
 
+`pengvin.rs` finds an installation made by PengVIn's own installer and writes
+the descriptor for it, wrapper included. `Engine::use_pengvin` imports it like a
+folder the user chose; `Engine::refresh_pengvin` renews it at start and on
+Rescan. Both leave a descriptor with another provenance alone.
+
 `runtime_install.rs` installs an entry. It reads the newest
 release from the project's host through `curl` (HTTPS only, redirects included),
 takes the asset's name and size from the response and its SHA-256 from GitHub's

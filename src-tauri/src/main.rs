@@ -21,6 +21,7 @@ mod migration;
 mod mod_contract;
 mod mods;
 mod paths;
+mod pengvin;
 mod platform;
 mod preflight;
 mod recommend;
@@ -545,6 +546,10 @@ fn main() -> Result<()> {
                     for problem in problems {
                         eprintln!("Could not refresh the launch files of {problem}");
                     }
+                    let homes = pengvin::Homes::of_user(&engine.home);
+                    if let Err(problem) = engine.refresh_pengvin(&homes) {
+                        eprintln!("Could not refresh the launch files of PengVIn: {problem}");
+                    }
                     engine
                 }
                 Err(error) => {
@@ -641,6 +646,8 @@ fn main() -> Result<()> {
             commands::runtimes::import_runtime,
             commands::runtimes::runtime_catalog,
             commands::runtimes::refresh_runtime_catalog,
+            commands::runtimes::found_runtimes,
+            commands::runtimes::use_found_runtime,
             commands::runtimes::open_runtime_folder,
             commands::runtimes::open_web_link,
             commands::runtimes::runtime_install_progress,

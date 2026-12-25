@@ -205,7 +205,7 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
     let (checks, cache, fresh) = tauri::async_runtime::spawn_blocking(move || {
         let fresh = memo.is_none();
         let cache = memo.unwrap_or_else(|| {
-            (!mock)
+            (!mock && !adapter.cache_root.is_empty())
                 .then(|| preflight::cache_details(&adapter.root.join(&adapter.cache_root)))
                 .flatten()
         });

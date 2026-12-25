@@ -241,6 +241,10 @@ pub fn shader_cache(adapter: &Adapter, status: &str, details: Option<&CacheDetai
                 adapter.cache_compatibility
             ),
         ),
+        crate::adapters::OWN_CACHE => (
+            State::Ok,
+            "The runtime keeps its own shader cache.".to_owned(),
+        ),
         _ => (
             State::Warn,
             "Not warmed yet. Expect stutter while shaders compile during the first minutes."

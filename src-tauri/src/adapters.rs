@@ -386,8 +386,13 @@ pub struct Adapter {
     pub upstream: Option<String>,
     pub wrapper: String,
     pub wrapper_hash: String,
+    /// The launch wrapper itself, for a runtime whose folder stays as its own
+    /// installer made it. `wrapper` is only its name then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrapper_script: Option<String>,
     pub binary: String,
     pub binary_hash: String,
+    /// Empty when the runtime keeps its shader cache outside its folder.
     pub cache_root: String,
     pub cache_compatibility: String,
     pub profile: String,
@@ -597,9 +602,11 @@ fn descriptor_paths(adapter: &Adapter) -> Vec<&str> {
     let mut paths = vec![
         adapter.wrapper.as_str(),
         adapter.binary.as_str(),
-        adapter.cache_root.as_str(),
         adapter.save_path.as_str(),
     ];
+    if !adapter.cache_root.is_empty() {
+        paths.push(&adapter.cache_root);
+    }
     if let Some(marker) = &adapter.marker {
         paths.push(&marker.path);
     }
@@ -629,6 +636,12 @@ fn descriptor_paths(adapter: &Adapter) -> Vec<&str> {
     paths
 }
 
+/// The largest wrapper that is read and run.
+const MAX_WRAPPER: usize = 128 * 1024;
+
+/// The cache status of a runtime that keeps its shader cache elsewhere.
+pub const OWN_CACHE: &str = "Kept by the runtime";
+
 /// Validates a user-supplied descriptor before it can be discovered or
 /// launched. Built-in reviewed descriptors are trusted by origin and are not
 /// subject to this check.
@@ -642,6 +655,14 @@ pub fn validate_user_descriptor(adapter: &Adapter) -> Result<(), String> {
         if !safe_relative(relative) {
             return Err(format!("descriptor has an unsafe path: {relative}"));
         }
+    }
+    if let Some(script) = &adapter.wrapper_script
+        && (!script.starts_with("#!") || script.len() > MAX_WRAPPER || script.contains('\0'))
+    {
+        return Err(
+            "descriptor wrapperScript must be a script of at most 128 KiB that starts with #!"
+                .into(),
+        );
     }
     if let Some(LaunchRoot::Home(relative)) = &adapter.launch_root
         && !safe_relative(relative)
@@ -920,6 +941,9 @@ impl Adapter {
                 return "Incompatible";
             }
         }
+        if self.cache_root.is_empty() {
+            return OWN_CACHE;
+        }
         let populated = |part| {
             fs::read_dir(games.join(&self.cache_root).join(part))
                 .is_ok_and(|mut entries| entries.any(|entry| entry.is_ok()))
@@ -959,15 +983,28 @@ impl Adapter {
 
     /// The launch wrapper's bytes, as they would run, and their digest.
     fn read_wrapper(&self, root: &Path) -> Result<(Vec<u8>, String), String> {
+        if let Some(script) = &self.wrapper_script {
+            let bytes = script.clone().into_bytes();
+            let digest = format!("{:x}", Sha256::digest(&bytes));
+            return Ok((bytes, digest));
+        }
         let path = root.join(&self.wrapper);
         let file = crate::storage::regular_file(&path)
             .map_err(|error| format!("Cannot read launch wrapper {}: {error}", self.wrapper))?;
         let mut bytes = Vec::new();
-        file.take(128 * 1024)
+        file.take(MAX_WRAPPER as u64)
             .read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
         let digest = format!("{:x}", Sha256::digest(&bytes));
         Ok((bytes, digest))
+    }
+
+    /// The digest a user accepts for the launch wrapper.
+    pub fn wrapper_digest(&self, root: &Path) -> Option<String> {
+        match &self.wrapper_script {
+            Some(_) => self.read_wrapper(root).ok().map(|(_, digest)| digest),
+            None => hash_file(&root.join(&self.wrapper)).ok(),
+        }
     }
 
     pub fn view(

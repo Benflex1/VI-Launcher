@@ -8,7 +8,9 @@ pub(crate) fn rescan_runtimes(app: State<'_, App>) -> Result<()> {
     if state.active.is_some() {
         return Err("Stop the session before rescanning runtimes".into());
     }
-    state.refresh()
+    state.refresh()?;
+    let homes = pengvin::Homes::of_user(&state.home);
+    state.refresh_pengvin(&homes).map(|_| ())
 }
 
 #[tauri::command]
@@ -157,6 +159,54 @@ pub(crate) async fn refresh_runtime_catalog(app: State<'_, App>) -> Result<bool>
     tauri::async_runtime::spawn_blocking(move || runtime_list::refresh(&tools, &data))
         .await
         .map_err(err)
+}
+
+/// A runtime another installer put on this computer.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FoundRuntime {
+    id: &'static str,
+    name: &'static str,
+    /// Where it is, when it can be used.
+    root: Option<PathBuf>,
+    /// Why the launcher cannot use it.
+    problem: Option<String>,
+}
+
+/// Runtimes of other installers that no runtime of the launcher uses yet.
+/// Nothing is started or changed to find them.
+#[tauri::command]
+pub(crate) fn found_runtimes(app: State<'_, App>) -> Result<Vec<FoundRuntime>> {
+    let state = engine(&app)?;
+    let homes = pengvin::Homes::of_user(&state.home);
+    Ok(state
+        .found_pengvin(&homes)
+        .map(|found| {
+            let (root, problem) = match found {
+                Ok(found) => (Some(found.root), None),
+                Err(problem) => (None, Some(problem)),
+            };
+            FoundRuntime {
+                id: pengvin::ID,
+                name: "PengVIn",
+                root,
+                problem,
+            }
+        })
+        .into_iter()
+        .collect())
+}
+
+/// Uses a found runtime where it is, after the user confirmed the safety
+/// warning for it.
+#[tauri::command]
+pub(crate) fn use_found_runtime(app: State<'_, App>, id: String) -> Result<String> {
+    let mut state = engine(&app)?;
+    if id != pengvin::ID {
+        return Err("Unknown runtime".into());
+    }
+    let homes = pengvin::Homes::of_user(&state.home);
+    state.use_pengvin(&homes)
 }
 
 /// Cancels the build in progress, if any. Downloads are not cancelled.

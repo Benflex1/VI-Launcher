@@ -19,6 +19,13 @@ Semantic Versioning once it reaches a public release.
   offers **Try again** (R09). Before, one message said so, or only that no
   release was found, and the card went on offering it. Installed copies keep
   working.
+- **Use the PengVIn you already have.** An installation made by PengVIn's own
+  installer shows up on the Runtimes page and in the first-run setup, and
+  **Use PengVIn** selects it with its saves and settings (N01). Before, that
+  took a hand-written `vi-runtime.json` and script. PengVIn's folder is not
+  changed, and its own launcher and updates keep working.
+- A runtime descriptor can carry its launch script (`wrapperScript`), for a
+  runtime whose folder must stay as it is.
 - A runtime's card says when it needs a processor feature or graphics card this
   computer does not have.
 
@@ -34,6 +41,9 @@ Semantic Versioning once it reaches a public release.
 - **The launcher no longer animates while you do nothing.** The background
   picture drifted all the time, which kept the processor or graphics card busy
   on every page, also beside a running game.
+- The question before an install, a build or a delete scrolls into view. It
+  could open below the visible part of the page, so the button seemed to do
+  nothing.
 - An update that finds nothing new to download saves what it learned about the
   package, for example that its release tag can be checked again. The card kept
   the old warning before.

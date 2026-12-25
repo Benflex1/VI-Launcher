@@ -10,6 +10,7 @@ const run = async (action: () => Promise<void>) => { await action() }
 describe('First-time setup', () => {
   beforeEach(() => {
     vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([])
+    vi.spyOn(api, 'foundRuntimes').mockResolvedValue([])
     vi.spyOn(api, 'refreshRuntimeCatalog').mockResolvedValue(false)
   })
 

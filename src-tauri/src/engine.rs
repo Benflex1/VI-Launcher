@@ -518,15 +518,9 @@ impl Engine {
         let data = self.data.clone();
         self.importing(|engine| {
             let previous = fs::read(&existing).ok();
-            if let Some(bytes) = &previous {
-                let ours = serde_json::from_slice::<serde_json::Value>(bytes)
-                    .ok()
-                    .and_then(|value| {
-                        value["provenance"]
-                            .as_str()
-                            .map(runtime_install::ours)
-                    })
-                    .unwrap_or(false);
+            if previous.is_some() {
+                let ours = descriptor_provenance(&existing)
+                    .is_some_and(|text| runtime_install::ours(&text));
                 if !ours {
                     return Err(format!(
                         "A runtime named {} that VI Launcher did not install was imported earlier. Remove {} first. Nothing was installed.",
@@ -647,6 +641,90 @@ impl Engine {
             }
         }
         (refreshed, problems)
+    }
+
+    /// PengVIn's own installation, when there is one and no runtime uses its
+    /// folder yet.
+    pub(crate) fn found_pengvin(&self, homes: &pengvin::Homes) -> Option<Result<pengvin::Found>> {
+        if self.mock {
+            return None;
+        }
+        let used = |root: &Path| {
+            self.adapters
+                .iter()
+                .any(|runtime| storage::canonical_or_given(&runtime.root) == root)
+        };
+        pengvin::find(homes).filter(|found| !found.as_ref().is_ok_and(|found| used(&found.root)))
+    }
+
+    /// Uses PengVIn's own installation as a runtime and selects it. Called
+    /// after the user confirmed the safety warning, so it is trusted as it is
+    /// now. Only the launcher's own descriptor is written.
+    pub(crate) fn use_pengvin(&mut self, homes: &pengvin::Homes) -> Result<String> {
+        let found = pengvin::find(homes)
+            .ok_or("PengVIn was not found any more. Nothing was changed.")??;
+        let descriptors = self.config.join("runtimes");
+        let known = descriptors.join(format!("{}.json", pengvin::ID));
+        let data = self.data.clone();
+        self.importing(|engine| {
+            // One written here earlier is replaced; any other is refused below.
+            if descriptor_provenance(&known).is_some_and(|text| pengvin::ours(&text)) {
+                fs::remove_file(&known).map_err(err)?;
+            }
+            let staged = tempfile::tempdir_in(&data).map_err(err)?;
+            let descriptor = staged.path().join("vi-runtime.json");
+            storage::write_json(&descriptor, &pengvin::descriptor(&found)).map_err(err)?;
+            let id = engine.import_runtime_locked(&found.root, Some(&descriptor))?;
+            engine.trust_runtime(&id)?;
+            Ok(id)
+        })
+    }
+
+    /// Follows a changed PengVIn: another profile picked in its launcher, or a
+    /// newer wrapper of this launcher. A program that changed is not accepted
+    /// here; Play asks about it. Returns whether the descriptor changed.
+    pub(crate) fn refresh_pengvin(&mut self, homes: &pengvin::Homes) -> Result<bool> {
+        if self.mock || self.active.is_some() {
+            return Ok(false);
+        }
+        let known = self
+            .config
+            .join("runtimes")
+            .join(format!("{}.json", pengvin::ID));
+        let Some(Ok(found)) = pengvin::find(homes) else {
+            return Ok(false);
+        };
+        let Some(runtime) = self
+            .adapters
+            .iter()
+            .find(|runtime| {
+                runtime.id == pengvin::ID
+                    && runtime.trust == Trust::User
+                    && pengvin::ours(&runtime.provenance)
+                    && storage::canonical_or_given(&runtime.root) == found.root
+            })
+            .cloned()
+        else {
+            return Ok(false);
+        };
+        let fresh = pengvin::descriptor(&found);
+        if storage::json::<serde_json::Value>(&known).is_ok_and(|now| now == fresh) {
+            return Ok(false);
+        }
+        // Only the wrapper the user trusted may be replaced by a trusted one.
+        let accepted = self.registry.accepted(&runtime).and_then(|accepted| {
+            let trusted = accepted.wrapper_sha256.is_some()
+                && accepted.wrapper_sha256 == runtime.wrapper_digest(&runtime.root);
+            trusted.then(|| accepted.sha256.clone())
+        });
+        storage::write_json(&known, &fresh).map_err(err)?;
+        self.refresh()?;
+        if let Some(program) = accepted {
+            let runtime = self.adapter(pengvin::ID)?.clone();
+            let wrapper = runtime.wrapper_digest(&runtime.root);
+            self.registry.accept(&runtime, &program, wrapper)?;
+        }
+        Ok(true)
     }
 
     /// Runs one import under the operation lease and reports the selection.
@@ -1377,7 +1455,7 @@ impl Engine {
         let wrapper_digest = if runtime.trust == Trust::Official {
             None
         } else if wrapper {
-            adapters::hash_file(&runtime.path(&runtime.wrapper)).ok()
+            runtime.wrapper_digest(&runtime.root)
         } else {
             self.registry
                 .accepted(&runtime)
@@ -1408,6 +1486,12 @@ impl Engine {
         self.prefs.settings.insert(id.to_owned(), settings);
         Ok(())
     }
+}
+
+/// Where the runtime of a stored descriptor says it came from.
+fn descriptor_provenance(path: &Path) -> Option<String> {
+    let descriptor: serde_json::Value = storage::json(path).ok()?;
+    descriptor["provenance"].as_str().map(str::to_owned)
 }
 
 /// Removes per-session trace and log files whose session left the history.

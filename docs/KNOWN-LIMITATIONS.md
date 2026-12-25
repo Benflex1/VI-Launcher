@@ -175,6 +175,13 @@ items are recorded in the [changelog](../CHANGELOG.md).
   sealed mods folder and logs a warning each modded start. That record only
   feeds PengVIn's own launcher; mod state, data and logs go to the writable
   `.pengvin` folder and are kept per mod profile.
+- **beta:** a PengVIn whose saves were moved outside its own folder cannot be
+  used, because save backups never leave the runtime's folder. Neither can one
+  that runs in a Distrobox, as PengVIn's installer sets it up on SteamOS and
+  similar systems. The Runtimes page says so in both cases.
+- **beta:** PengVIn started from VI Launcher does not reach the desktop's
+  session bus, so what it does over that bus does not work there. Its graphics
+  settings are changed in PengVIn, not on the Graphics page (N03).
 
 ## Packaging
 

@@ -354,6 +354,14 @@ export type CatalogRuntime = {
   /** Why its host does not offer the project any more. Unlike `retired`, trying again may help. */
   unavailable?: string | null
 }
+/** A runtime another installer put on this computer, which the launcher can use where it is. */
+export type FoundRuntime = {
+  id: string
+  name: string
+  root: string | null
+  /** Why the launcher cannot use it. */
+  problem: string | null
+}
 export type InstallProgress = { id: string; phase: string; received: number; total: number }
 export type InstallOutcome = { id: string; tag: string; unchanged: boolean }
 
@@ -401,6 +409,9 @@ export const api = {
   runtimeCatalog: () => invoke<CatalogRuntime[]>('runtime_catalog'),
   /** Fetches the runtime list, at most hourly. True when it changed. */
   refreshRuntimeCatalog: () => invoke<boolean>('refresh_runtime_catalog'),
+  foundRuntimes: () => invoke<FoundRuntime[]>('found_runtimes'),
+  /** Uses a found runtime. The user has just confirmed the safety warning for it. */
+  useFoundRuntime: (id: string) => invoke<string>('use_found_runtime', { id }),
   installProgress: () => invoke<InstallProgress | null>('runtime_install_progress'),
   /** Installs or updates a listed runtime to its project's newest release.
    * `project` is the page the user was shown; `trusted` says that they just
