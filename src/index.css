@@ -111,9 +111,7 @@ button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-v
   filter: blur(34px) saturate(1.25) brightness(.62);
   opacity: .6;
   transition: filter 1s var(--ease), opacity 1s var(--ease);
-  animation: drift 70s ease-in-out infinite alternate;
 }
-@keyframes drift { from { transform: scale(1.02); } to { transform: scale(1.08) translate3d(-1%, -.5%, 0); } }
 .backdrop::after {
   content: '';
   position: absolute;

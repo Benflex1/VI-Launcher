@@ -6,6 +6,17 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The launcher no longer animates while you do nothing.** The background
+  picture drifted all the time, which kept the processor or graphics card busy
+  on every page, also beside a running game.
+
+### Internal
+
+- `qa/speed.py` measures start, page changes, Play and idle use of any launcher
+  build against the 1.0 speed targets (D07).
+
 ## [0.9.6] - 2026-12-25
 
 See the [release notes](docs/RELEASE-NOTES-v0.9.6.md).

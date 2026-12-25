@@ -24,6 +24,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:layout": "node qa/layout-check.mjs",
+    "speed": "python3 qa/speed.py",
     "check": "npm run version:check && npm run build && npm run test && cargo fmt --manifest-path src-tauri/Cargo.toml -- --check && cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings && cargo test --locked --manifest-path src-tauri/Cargo.toml && cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke"
   },
   "dependencies": {
