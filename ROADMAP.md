@@ -92,7 +92,7 @@ Patch releases on top of `v0.9.4` while 0.10 is built.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| F06 | P0 | VODKA, which its developer ended on 24 December 2026, is not offered any more. Whoever has it installed sees **No longer available**, keeps playing, and can delete it. |
+| F06 | P0 | VODKA, which its developer ended on 24 December 2026, is not offered any more. Whoever has it installed sees **No longer available**, keeps playing, and can delete it. Vodka Continued, a fork by another developer, is offered as a runtime of its own. |
 | F03 | P1 | A real source build of LarpCity, run end to end and played once. Until now only stand-in projects were built. VODKA is dropped from this item, because the project has ended. |
 
 ## 0.10 — Native, and nothing to set up
@@ -113,6 +113,7 @@ button is enough to play, natively where the graphics card allows it.
 | N04 | P0 | Saves follow the user. Switching between a Proton and a native runtime offers *Continue with your latest saves* in one click, in both directions, with the existing backup and add-only rules. |
 | X02 | P0 | Quick settings on Play: preset, upscaler, frame generation and network access. They are the Graphics page's settings, not a copy; a changed-from-preset mark, Undo and Reset. Each preset says in plain words who it is for and what it gives up. PengVIn's own settings appear there and on the Graphics page. |
 | N05 | P1 | Native sessions are not second class: FPS, frame times and how the run ended, taken from what the runtime records. |
+| X12 | P0 | The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The name is checked for trademarks first. |
 | X11 | P1 | Shaders are prepared before the first play and after an update, with progress on Play, where the runtime has a command for it. |
 
 Gate: on a machine or container that never had the launcher, on Arch and on

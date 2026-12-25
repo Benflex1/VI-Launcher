@@ -88,7 +88,7 @@ packages are missing.
 | First run | One screen: choose the game folder; a runtime beside it is found, imported and selected with the hardware recommendation. | Missing Proton, `umu-run` or packages are the user's job. | X09, X10 |
 | Native runtimes | Start from a hand-written descriptor, with `.so` mods and state per mod profile. | No install, no detection of an existing PengVIn, no in-game numbers, saves moved by hand. | N01–N05 |
 | Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry, session recovery. | No single state model with one main action; graphics need a page change. | X01, X02, X11 |
-| Runtimes | One-click install of LarpCity and VIctory Bogdy; VODKA ended on 24 December; source builds; import; relocate; delete. | The list is compiled in, so a project that ended stays offered. Newest release only: no version choice, rollback, pin or update notice. | F06, R05, R09, R01, R02 |
+| Runtimes | One-click install of LarpCity and VIctory Bogdy; VODKA ended on 24 December, and the fork Vodka Continued takes its place; source builds; import; relocate; delete. | The list is compiled in, so a project that ended stays offered. Newest release only: no version choice, rollback, pin or update notice. | F06, R05, R09, R01, R02 |
 | Mods | Library, profiles, consent, conflicts, load order, profile transfer; modded Play on `cnf-v124-amd@3`, LarpCity, VODKA and native runtimes that declare it. | No browser, no downloads, no automatic loaders, no update notice; consent per version. | B01–B09, R06, R07 |
 | Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive import and migration, disk usage. | Changing runtime does not bring the saves along. No names on backups. | N04, D08 |
 | Diagnostics | Live graphs, timelines, FPS, 1 % and 0.1 % lows, percentiles, session comparison, redacted report. | The results are not shown after play. | X06 |
@@ -222,6 +222,9 @@ Settled on 25 December 2026:
 - A mod browser is part of 1.0.
 - The launcher does the work instead of handing it to the user.
 - The mod browser shows no community ratings.
+- The launcher is renamed **Pierhead** (X12) once the name has been checked for
+  trademarks. Another launcher is called VILauncher, and guides already treat
+  the two names as one project.
 - **Mod consent moves to the Install button** (B02, B05). Today it is given
   separately for each exact version on each installation. From the browser,
   Install is the consent, and it stays valid for updates from the same
@@ -241,9 +244,6 @@ Proposed in this revision, and settled when it is merged:
 Still open:
 
 - **Which visual direction to build**, decided at the start of X03.
-- **The name.** Another launcher is called VILauncher, and guides already treat
-  the two names as one project. Keep or change is decided before 0.11, because
-  package names (D10) follow it.
 - **What happens if E02 finds fewer than five outside testers**, or none on a
   distribution family. Either 1.0 waits, or that family is listed as
   "maintainer tested" in the support matrix. Decided when the release candidate
