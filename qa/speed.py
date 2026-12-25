@@ -291,6 +291,15 @@ class Session:
         for process in (self.bus, self.server):
             process.terminate()
             process.wait()
+        # The desktop's document portal mounts a folder here and ends with the
+        # bus, but not at once. The folder cannot be deleted before that.
+        mount = str(self.folder / "run" / "doc")
+        deadline = time.monotonic() + 3
+        while mount in Path("/proc/self/mounts").read_text():
+            if time.monotonic() > deadline:
+                subprocess.run(["fusermount3", "-u", "-z", mount], check=False)
+                break
+            time.sleep(0.05)
 
 
 class Launcher:

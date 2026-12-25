@@ -186,7 +186,8 @@ The script runs the launcher in a virtual X server that renders in software, so
 a desktop with a graphics card is faster, and the idle figure is mostly the
 drawing a graphics card would do. "Dropped from memory" is the closest it gets
 to a reboot without administrator rights: libraries that other programs use
-stay loaded.
+stay loaded. Memory moves with what else is running, 262 to 311 MiB for
+`v0.9.4` on the same day, so two builds are compared one right after the other.
 
 After `v0.9.5` the background picture stands still, which takes the idle figure
 to 2.5 % of one core. Going back to Play stays just above its target until X01,
