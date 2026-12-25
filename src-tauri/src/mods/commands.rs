@@ -4,7 +4,7 @@
 //!
 //! None of these commands launches anything or changes how a session starts.
 
-use super::catalogue::{self, Asset, Catalogue, Entry, Kind};
+use super::catalogue::{self, Asset, Catalogue, Entry, Kind, Version};
 use super::domain::{self, Availability, ManifestFamily};
 use super::library::SourceKind;
 use super::offer::{self, Offer};
@@ -317,6 +317,17 @@ struct VersionNotes {
     changelog: String,
 }
 
+impl VersionNotes {
+    fn of(version: &Version) -> Self {
+        Self {
+            version: version.version.clone(),
+            released: version.released.clone(),
+            size: version.asset.size,
+            changelog: version.changelog.clone(),
+        }
+    }
+}
+
 /// A mod's own page.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -354,16 +365,7 @@ impl ModPage {
                 })
                 .collect(),
             conflicts: entry.conflicts.iter().filter_map(|id| name(id)).collect(),
-            versions: entry
-                .versions
-                .iter()
-                .map(|version| VersionNotes {
-                    version: version.version.clone(),
-                    released: version.released.clone(),
-                    size: version.asset.size,
-                    changelog: version.changelog.clone(),
-                })
-                .collect(),
+            versions: entry.versions.iter().map(VersionNotes::of).collect(),
         }
     }
 }
@@ -467,6 +469,51 @@ pub(crate) async fn mods_offer(
     blocking(move || {
         let (catalogue, _) = listed(&data, &id)?;
         ModService::new(&data).offer(&targets, &catalogue, &installation, &id)
+    })
+    .await
+}
+
+/// A newer version of an installed mod.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UpdateView {
+    offer: Offer,
+    /// Whether it can be installed without a look at the mod's page first.
+    plain: bool,
+    /// What changed since the installed version, newest first.
+    notes: Vec<VersionNotes>,
+}
+
+/// The newer versions of the mods Play loads, from the stored list. Needs no
+/// network.
+#[tauri::command]
+pub(crate) async fn mods_updates(
+    app: State<'_, App>,
+    installation: String,
+) -> Result<Vec<UpdateView>> {
+    let (data, targets) = {
+        let state = engine(app.inner())?;
+        (state.data.clone(), targets(&state))
+    };
+    blocking(move || {
+        let Some(catalogue) = catalogue::current(&data) else {
+            return Ok(vec![]);
+        };
+        let updates = ModService::new(&data).updates(&targets, &catalogue, &installation)?;
+        Ok(updates
+            .into_iter()
+            .map(|update| UpdateView {
+                notes: catalogue
+                    .entry(&update.offer.id)
+                    .map(|entry| entry.versions.iter().take(update.since))
+                    .into_iter()
+                    .flatten()
+                    .map(VersionNotes::of)
+                    .collect(),
+                plain: update.plain,
+                offer: update.offer,
+            })
+            .collect())
     })
     .await
 }

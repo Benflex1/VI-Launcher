@@ -81,6 +81,10 @@ export type ProfileModView = {
   consent: ConsentState | null; declaration: Declaration | null; plugins: string[]; missing: boolean; newer: string | null
   /** Its settings files in the profile's mods folder; one that ends with `/` is a folder. */
   settings: string[]
+  /** What an update from the list replaced; the user can go back to it once. */
+  previous: { version: string | null } | null
+  /** The user keeps it on its version, so no update is offered. */
+  locked: boolean
 }
 export type LoadEntry = { file: string; modId: string; loadedBy?: string }
 export type PlanView = { issues: IssueView[]; loadOrder: LoadEntry[]; staged: number; deployable: boolean }
@@ -113,8 +117,9 @@ export type ConsentRequest = { subject: ConsentSubject; identity: string; state:
 export type InstallRequest = {
   path: string; kind: SourceKind; digest: string; id: string | null; installation: string | null; allowCode: boolean
 }
-/** `issues` are the blocking issues enabling it would add; it then stays disabled. */
-export type Installed = { name: string; profile: string | null; enabled: boolean; issues: IssueView[] }
+/** `issues` are the blocking issues enabling it would add; it then stays disabled.
+ * With `kept` it was an update that was not made for them: the old version is still on. */
+export type Installed = { name: string; profile: string | null; enabled: boolean; issues: IssueView[]; kept: boolean }
 export type IntegrityProblem = { digest: string; id: string; problem: string }
 
 export type Edit =
@@ -124,6 +129,8 @@ export type Edit =
   | { action: 'select'; profile: string | null }
   | { action: 'addMod'; profile: string; digest: string }
   | { action: 'updateMod'; profile: string; digest: string }
+  | { action: 'goBack'; profile: string; modId: string }
+  | { action: 'setLocked'; profile: string; modId: string; locked: boolean }
   | { action: 'setEnabled'; profile: string; modId: string; enabled: boolean }
   | { action: 'removeMod'; profile: string; modId: string }
   | { action: 'resolve'; profile: string; path: string; winner: string | null }
@@ -147,12 +154,16 @@ export type CataloguePage = CatalogueCard & {
   description: string; howToUse: string; homepage: string; license: string; hotkeys: string[]
   requires: { id: string; name: string; min: string | null }[]
   conflicts: string[]
-  versions: { version: string; released: string; size: number; changelog: string }[]
+  versions: VersionNotes[]
 }
+/** A listed version and what its author says about it. */
+export type VersionNotes = { version: string; released: string; size: number; changelog: string }
 /** One mod an install downloads, or only turns on (`download` is 0 and `digest` set). */
 export type OfferStep = {
   id: string; name: string; author: string; homepage: string; license: string; version: string | null
-  download: number; replaces: { version: string | null; listed: boolean } | null
+  download: number
+  /** `movedFrom` is the page of the project that published it before, if that was another one. */
+  replaces: { version: string | null; listed: boolean; movedFrom: string | null } | null
   digest: string | null; asset: string | null
 }
 /** Everything pressing Install does. `identity` goes back unchanged. */
@@ -165,6 +176,14 @@ export type Offer = {
   turnsOff: { id: string; name: string }[]
   sharedHotkeys: { key: string; with: string }[]
 }
+/** A newer version of a mod that Play loads. */
+export type Update = {
+  offer: Offer
+  /** It only brings new versions of what the user has allowed. Otherwise they look at it first. */
+  plain: boolean
+  /** What changed since the installed version, newest first. */
+  notes: VersionNotes[]
+}
 
 export const modsApi = {
   /** The stored list, at once. `refreshCatalogue` fetches a newer one. */
@@ -174,11 +193,13 @@ export const modsApi = {
   catalogueEntry: (id: string) => invoke<CataloguePage>('mods_catalogue_entry', { id }),
   /** What installing a mod does, or the reason why it cannot be installed. */
   offer: (installation: string, id: string) => invoke<Offer>('mods_offer', { installation, id }),
+  /** From the stored list, without network. */
+  updates: (installation: string) => invoke<Update[]>('mods_updates', { installation }),
+  openSettings: (installation: string, profile: string, id: string, path: string) => invoke<void>('mods_open_settings', { installation, profile, id, path }),
   /**
    * Installs exactly what the offer said. Watched and cancelled like a runtime's
    * install (`api.installProgress`, `api.cancelRuntimeInstall`).
    */
-  openSettings: (installation: string, profile: string, id: string, path: string) => invoke<void>('mods_open_settings', { installation, profile, id, path }),
   acceptOffer: ({ installation, id, identity }: Offer) => invoke<Installed>('mods_accept_offer', { installation, id, identity }),
   /** A picture as a `data:` address, fetched by the back end the first time. */
   picture: (id: string, index: number, size: 'small' | 'large') => invoke<string>('mods_picture', { id, index, size }),
@@ -272,14 +293,38 @@ export function narrow(mods: CatalogueCard[], { text, kind, sort }: Filter) {
     .sort((a, b) => (words.length ? Number(has(b.name)) - Number(has(a.name)) : 0) || order(a, b))
 }
 
-/** Whether Play has a listed mod: the listed version, an older one, or the user's own copy. */
+/** Whether Play has a listed mod: the listed version, an older one that may be
+ * updated or that the user keeps, or the user's own copy. */
 export function presence({ profile, library }: { profile?: ProfileView; library: LibraryModView[] }, card: { id: string; version: string }) {
   const mod = profile?.mods.find(mod => mod.id === card.id)
   if (!mod) return 'none' as const
   const own = !library.flatMap(mod => mod.versions).find(version => version.digest === mod.digest)?.source.asset
-  return own ? 'own' as const : mod.version !== card.version ? 'older' as const : mod.enabled ? 'on' as const : 'off' as const
+  return own ? 'own' as const : mod.version !== card.version ? mod.locked ? 'held' as const : 'older' as const : mod.enabled ? 'on' as const : 'off' as const
 }
 export type Presence = ReturnType<typeof presence>
+
+/** An address the way people write it. */
+export const address = (url: string) => url.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '')
+
+const names = new Intl.ListFormat('en-GB')
+/** "One, two and three". */
+export const listing = (items: string[]) => names.format(items)
+
+/** What is new about an update that is not plain. */
+export function newAbout({ offer }: Update, profile?: ProfileView) {
+  return [
+    ...offer.steps.flatMap(({ id, name, homepage, download, replaces }) => {
+      if (!replaces) return `It also ${download ? 'installs' : 'turns on'} ${name}.`
+      if (replaces.movedFrom) return `${name} now comes from ${address(homepage)}, no longer from ${address(replaces.movedFrom)}.`
+      if (!replaces.listed) return `It replaces your own copy of ${name}.`
+      const mod = profile?.mods.find(mod => mod.id === id)
+      if (mod?.locked) return `It updates ${name}, which you keep on its version.`
+      if (mod && !mod.enabled) return `It also turns on ${name}.`
+      return mod?.consent === 'required' || mod?.consent === 'changedSinceConsent' ? `${name} may not run its code now, and would again.` : []
+    }),
+    ...offer.turnsOff.map(({ name }) => `It turns off ${name}, which does not work with it.`),
+  ]
+}
 
 /** What came along with a mod and what nothing else in the profile needs. */
 export function leftOver({ profile, library }: { profile?: ProfileView; library: LibraryModView[] }, removed: string) {

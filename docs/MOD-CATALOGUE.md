@@ -82,12 +82,48 @@ downloaded twice, and an update can tell it from your own copy of the same mod.
 A launcher from before this change cannot read these records and shows the mods
 as missing; they are back with the newer one.
 
+## Updates
+
+The Mods page compares the mods that are on with the stored list. It offers an
+update when the listed version is newer than the installed one, or when the same
+version was published with another file. There is none for a mod that is off,
+that is your own copy, that the user keeps on its version, or whose new version
+does not work on the runtime.
+
+An update is an install with the same offer and the same checks. **Update** and
+**Update all** make only those that are plain: new versions, from the projects
+the user already trusts, of mods that may run their code now. An update needs a
+look at the mod's page, which says what is different, when
+
+- a mod comes from another project than before,
+- another mod is installed, turned on or turned off with it,
+- it would replace your own copy of a mod, or one you keep on its version, or
+- you withdrew the consent for its code.
+
+*Update all* works out each offer when its turn comes, because the one before may
+have changed it. One that fails does not stop the others. Cancelling leaves the
+finished ones as they are. When the new version of a mod that is on would block
+Play, the old version stays on and the page gives the reason.
+
+**One step back.** The version that an update replaced stays in the library, and
+**Go back to …** on the mod's page returns to it. Its consent is still there. The
+mod then stays on that version until the user updates it or turns off
+**Stay on …**. The version before that one is deleted, unless another profile or
+runtime uses it.
+
+Settings files stay through updates and steps back, in the profile's own mods
+folder.
+
+A launcher from before this change cannot read mod profiles with an updated mod
+or one that stays on its version. It says so and plays without mods; nothing is
+lost, and the newer launcher reads them again.
+
 ## What is contacted, and when
 
 | When | Where |
 | --- | --- |
-| The browser is opened, at most once an hour | `raw.githubusercontent.com`: first the 88-byte signature, and the list (3 MB, less when compressed) only when the signature changed. `api.github.com` when the first serves a list and a signature that do not belong together, which happens for some minutes after a publication. |
-| A mod is installed | `github.com` and the server it sends release files from, for the files in the offer |
+| The browser is opened, or the Mods page with mods from the list, at most once an hour | `raw.githubusercontent.com`: first the 88-byte signature, and the list (3 MB, less when compressed) only when the signature changed. `api.github.com` when the first serves a list and a signature that do not belong together, which happens for some minutes after a publication. |
+| A mod is installed or updated | `github.com` and the server it sends release files from, for the files in the offer |
 | A picture is shown for the first time, and again after 30 days | `raw.githubusercontent.com`, only for addresses in the signed list |
 
 The requests say nothing about the user. The page opens from the stored copy and

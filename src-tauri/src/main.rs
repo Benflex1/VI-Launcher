@@ -698,6 +698,7 @@ fn main() -> Result<()> {
             mods::commands::mods_catalogue_entry,
             mods::commands::mods_picture,
             mods::commands::mods_offer,
+            mods::commands::mods_updates,
             mods::commands::mods_accept_offer,
             mods::commands::mods_open_settings,
             mods::commands::mods_preview,

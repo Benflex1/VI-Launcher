@@ -138,6 +138,16 @@ pub struct ProfileModView {
     pub newer: Option<String>,
     /// Its settings files, inside the mod profile's folder.
     pub settings: Vec<String>,
+    /// The version to go back to.
+    pub previous: Option<Earlier>,
+    /// It stays on this version.
+    pub locked: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Earlier {
+    pub version: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -308,6 +318,16 @@ pub enum Edit {
         profile: String,
         mod_id: String,
     },
+    /// Takes the last change of a mod's version back.
+    GoBack {
+        profile: String,
+        mod_id: String,
+    },
+    SetLocked {
+        profile: String,
+        mod_id: String,
+        locked: bool,
+    },
     Resolve {
         profile: String,
         path: String,
@@ -345,6 +365,9 @@ pub struct Installed {
     pub enabled: bool,
     /// Blocking issues enabling it would add; it stays disabled.
     pub issues: Vec<IssueView>,
+    /// It was an update of a mod that is on. The profile still has the version
+    /// from before, enabled.
+    pub kept: bool,
 }
 
 impl Installed {
@@ -371,6 +394,7 @@ impl Installed {
                     blocking: true,
                 })
                 .collect(),
+            kept: false,
         }
     }
 }
@@ -530,11 +554,13 @@ impl ModService {
             for (installation, entry) in &document.installations {
                 for profile in entry.profiles.values() {
                     for item in &profile.mods {
-                        used.entry(item.digest.as_str()).or_default().push(UsedBy {
-                            installation_id: installation.clone(),
-                            profile: profile.name.clone(),
-                            detached: !attached.contains(installation.as_str()),
-                        });
+                        for digest in std::iter::once(&item.digest).chain(&item.previous) {
+                            used.entry(digest.as_str()).or_default().push(UsedBy {
+                                installation_id: installation.clone(),
+                                profile: profile.name.clone(),
+                                detached: !attached.contains(installation.as_str()),
+                            });
+                        }
                     }
                 }
             }
@@ -622,7 +648,8 @@ impl ModService {
                                     .find(|r| r.digest == item.digest && r.id == item.id);
                                 let newest = records
                                     .iter()
-                                    .filter(|r| r.id == item.id)
+                                    // The list's own updates are `updates`.
+                                    .filter(|r| r.id == item.id && r.source.asset.is_none())
                                     .max_by_key(|r| (r.imported_at, r.digest.clone()));
                                 ProfileModView {
                                     id: item.id.clone(),
@@ -656,6 +683,14 @@ impl ModService {
                                         .filter(|_| contract.is_some_and(writes_beside_mods))
                                         .map(|r| files::settings(&self.state_root(key, id), r))
                                         .unwrap_or_default(),
+                                    previous: item
+                                        .previous
+                                        .as_ref()
+                                        .and_then(|had| records.iter().find(|r| r.digest == *had))
+                                        .map(|r| Earlier {
+                                            version: r.version.clone(),
+                                        }),
+                                    locked: item.locked,
                                 }
                             })
                             .collect();
@@ -829,6 +864,18 @@ impl ModService {
             Edit::RemoveMod { profile, mod_id } => {
                 document.remove_mod(installation, &profile, &mod_id, now)?
             }
+            Edit::GoBack { profile, mod_id } => {
+                document.go_back(installation, &profile, &mod_id, now)?;
+                let mods = &document.installations[installation].profiles[&profile].mods;
+                for item in mods.iter().filter(|item| item.id == mod_id) {
+                    record(&item.digest)?;
+                }
+            }
+            Edit::SetLocked {
+                profile,
+                mod_id,
+                locked,
+            } => document.set_locked(installation, &profile, &mod_id, locked)?,
             Edit::Resolve {
                 profile,
                 path,
@@ -987,6 +1034,7 @@ impl ModService {
                 profile: None,
                 enabled: false,
                 issues: vec![],
+                kept: false,
             });
         };
         let key = target.installation.as_str();

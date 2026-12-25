@@ -366,7 +366,7 @@ fn below<'a>(url: &'a str, host: &str) -> Option<Vec<&'a str>> {
 }
 
 /// `owner/name` of a project's page on GitHub.
-fn project(homepage: &str) -> Option<String> {
+pub(super) fn project(homepage: &str) -> Option<String> {
     match below(homepage, "github.com")?.as_slice() {
         [owner, name] => Some(format!("{owner}/{name}").to_ascii_lowercase()),
         _ => None,

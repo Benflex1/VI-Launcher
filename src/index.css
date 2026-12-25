@@ -474,6 +474,8 @@ summary::-webkit-details-marker { display: none; }
 .mod-side { grid-column: 2; grid-row: 1; position: sticky; top: 0; display: grid; gap: 14px; padding: 20px; background: var(--card); border-radius: var(--card-radius); }
 .mod-install, .mod-text { display: grid; gap: 14px; }
 .mod-install > p { color: var(--muted); font-size: 13px; }
+.keep { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.keep .toggle { justify-content: space-between; color: var(--text); }
 .mod-side > .facts { grid-template-columns: auto minmax(0, 1fr); padding: 4px 0 0; background: none; border-top: 1px solid var(--line); border-radius: 0; font-size: 13px; }
 .mod-side .facts :is(dt, dd) { padding: 8px 0; }
 .mod-side .facts dt { padding-right: 18px; }

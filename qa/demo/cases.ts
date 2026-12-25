@@ -1,6 +1,7 @@
 import type { LauncherUpdate, PlayState, Setup } from '@/lib/api'
 import { makeLatestSaves, makeLauncherUpdate, makePreflight, makeStatus, newerRelease } from '@/test/fixtures'
 import { active, catalog, found, history, larp, logs, mods, setup } from './answers'
+import { updates } from './mods'
 import type { Hand } from './main'
 
 type Case = { answers?: Record<string, unknown>; show?: (hand: Hand) => Promise<unknown> }
@@ -18,6 +19,9 @@ const firstRun = { ...withSetup({ needsSetup: true, runtimes: [], installations:
 const missing = { downloads: [{ name: 'umu-launcher', size: 0 }], packages: ['bubblewrap', 'zstd'], command: 'pkexec pacman -S --needed --noconfirm bubblewrap zstd', help: null, optional: false }
 
 /** CineCam brought Hookline along. */
+/** The mods as they were before `updates`. */
+const older = { ...mods, profiles: { ...mods.profiles!, profiles: mods.profiles!.profiles.map(profile => ({ ...profile, mods: profile.mods.map(mod => ({
+  ...mod, enabled: true, version: updates.find(update => update.offer.id === mod.id)?.offer.steps[0].replaces?.version ?? mod.version })) })) } }
 const needing = { ...mods, library: [
   ...mods.library.map(mod => mod.id === 'cinecam' ? { ...mod, versions: mod.versions.map(version => ({ ...version, manifest: { requires: ['hookline'] } })) } : mod),
   { ...mods.library[0], id: 'hookline', name: 'Hookline', versions: mods.library[0].versions.map(version => ({ ...version, digest: 'hookline' })) },
@@ -60,6 +64,12 @@ export const cases: Record<string, Case> = {
   'mods-import': on('Mods', async hand => { await hand.press('Choose archive…'); await hand.see('Let this mod run code') }, { 'plugin:dialog|open': '/home/lucia/Downloads/bank-heist-1.2.zip' }),
   'mods-empty': on('Mods', async hand => { await hand.press('Installed'); await hand.see('No mods installed') }, { mods_state: { ...mods, library: [], profiles: { ...mods.profiles!, profiles: mods.profiles!.profiles.map(profile => ({ ...profile, mods: [] })) } } }),
   'mods-left': on('Mods', async hand => { await hand.press('Remove CineCam'); await hand.see('Nothing else needs') }, { mods_state: needing }),
+  'mods-updates': on('Mods', async hand => { await hand.see('3 updates'); await hand.press('What is new') }, { mods_updates: updates, mods_state: older }),
+  'mods-updating': on('Mods', async hand => { await hand.press('Update 2 mods'); await hand.see('Downloading') },
+    { mods_updates: updates, mods_state: older, mods_accept_offer: never, runtime_install_progress: { id: 'mod:cinecam', phase: 'Downloading CineCam', received: 610 * 1024, total: 1900 * 1024 } }),
+  'mod-moved': on('Mods', async hand => { await hand.press('Look at Chaos VI'); await hand.see('no longer from') },
+    { mods_updates: updates, mods_state: older, mods_offer: updates[2].offer }),
+  'mod-back': on('Mods', async hand => { await hand.press('Companion Pets 1.1.3'); await hand.see('Go back to') }),
   browse: on('Mods', async hand => { await hand.press('Browse'); await hand.see('Storm Season') }),
   'browse-one': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Storm Season'); await hand.see('Also installs'); await hand.press('Earlier versions') }),
   'browse-installing': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Dial In'); await hand.see('Also installs'); await hand.press('Install'); await hand.see('Downloading') },

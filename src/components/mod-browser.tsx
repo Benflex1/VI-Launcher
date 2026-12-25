@@ -1,16 +1,29 @@
-import { ArrowUpCircle, Download, LoaderCircle, Search } from 'lucide-react'
+import { ArrowUpCircle, Download, LoaderCircle, Search, Undo2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import {
-  issueText, kindName, kindsOf, lines, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type Offer, type OfferStep, type Presence,
+  address, issueText, kindName, kindsOf, lines, listing, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type Installed, type Offer, type OfferStep, type Presence,
+  type ProfileModView, type Update, type VersionNotes,
 } from '@/lib/mods'
 import { Button } from './ui/button'
 import { InstallState, useInstallProgress } from './needs'
-import { Empty, formatBytes, Notice, Page, Section, Select, State, WebLink } from './shared'
+import { Empty, formatBytes, Notice, Page, Section, Select, State, Toggle, WebLink } from './shared'
 
 // ───────── The one install that can run ─────────
 
 export type ModInstalls = ReturnType<typeof useModInstalls>
+type Installing = { id: string; name: string; /** An update, and which one of how many. */ update?: [number, number] }
+
+export const installingText = ({ name, update }: Installing) =>
+  update ? `Updating ${name}${update[1] > 1 ? `, ${update[0]} of ${update[1]}` : ''}` : `Installing ${name}`
+
+const reasons = ({ issues }: Installed, offer: Offer) =>
+  issues.map(issue => issueText(issue, id => id === offer.id ? offer.name : offer.steps.find(step => step.id === id)?.name ?? id)).join(' ')
+/** What the mod itself becomes: the last step. */
+const change = (offer: Offer) => {
+  const { version, replaces } = offer.steps[offer.steps.length - 1]
+  return { version, had: replaces?.listed ? replaces.version : null }
+}
 
 /** The app holds it, so an install goes on while other pages are open. */
 export function useModInstalls({ say, onInstalled }: {
@@ -19,19 +32,24 @@ export function useModInstalls({ say, onInstalled }: {
   /** The profile changed. Resolves to whether Play starts with mods. */
   onInstalled: () => Promise<boolean>
 }) {
-  const [installing, setInstalling] = useState<{ id: string; name: string } | null>(null)
+  const [installing, setInstalling] = useState<Installing | null>(null)
   /** Goes up when an install ended, so that a page reads its lists again. */
   const [ended, setEnded] = useState(0)
   const progress = useInstallProgress(installing !== null)
+  const cancelled = useRef(false)
+  const stays = (result: Installed, offer: Offer) =>
+    `${result.name} stays on ${change(offer).had}, because ${change(offer).version} does not go with your other mods. ${reasons(result, offer)}`
   return {
     installing, progress, ended,
     install: async (offer: Offer) => {
-      setInstalling({ id: offer.id, name: offer.name })
+      const { version, had } = change(offer)
+      setInstalling({ id: offer.id, name: offer.name, update: had ? [1, 1] : undefined })
       try {
-        const { name, enabled, issues } = await modsApi.acceptOffer(offer)
+        const result = await modsApi.acceptOffer(offer)
         const withMods = await onInstalled()
-        if (enabled) say(`${name} is installed. ${withMods ? 'The next Play loads it.' : 'Play starts without mods; switch them on there to use it.'}`)
-        else say(`${name} is installed but stays off. ${issues.map(issue => issueText(issue, id => id === offer.id ? offer.name : offer.steps.find(step => step.id === id)?.name ?? id)).join(' ')}`, true)
+        if (result.kept) say(stays(result, offer), true)
+        else if (result.enabled) say(`${result.name} is ${had ? `updated to ${version}` : 'installed'}. ${withMods ? 'The next Play loads it.' : 'Play starts without mods; switch them on there to use it.'}`)
+        else say(`${result.name} is installed but stays off. ${reasons(result, offer)}`, true)
       } catch (error) {
         say(String(error), true)
       } finally {
@@ -39,7 +57,45 @@ export function useModInstalls({ say, onInstalled }: {
         setEnded(count => count + 1)
       }
     },
-    cancel: () => void api.cancelRuntimeInstall().catch(error => say(String(error), true)),
+    /** One after the other. One that fails does not keep the others from theirs. */
+    updateAll: async (updates: Update[]) => {
+      const done: string[] = []
+      const problems: string[] = []
+      cancelled.current = false
+      for (const [index, { offer: { id, name, installation } }] of updates.entries()) {
+        if (cancelled.current) break
+        setInstalling({ id, name, update: [index + 1, updates.length] })
+        try {
+          // What came before may have changed what this one does, or done it.
+          const update = (await modsApi.updates(installation)).find(update => update.offer.id === id)
+          if (update && !update.plain) problems.push(`${name} needs a look first.`)
+          if (update?.plain) {
+            const result = await modsApi.acceptOffer(update.offer)
+            if (result.kept) problems.push(stays(result, update.offer))
+            else done.push(name)
+          } else if (!update) done.push(name)
+        } catch (error) {
+          if (!cancelled.current) problems.push(`${name}: ${error}`)
+        }
+      }
+      try {
+        await onInstalled()
+      } catch (error) {
+        problems.push(String(error))
+      }
+      const rest = updates.length - done.length - problems.length
+      say([
+        done.length ? `Updated ${listing(done)}.` : '',
+        cancelled.current && rest > 0 ? `Cancelled. ${done.length ? 'The others are' : 'Your mods are'} as before.` : '',
+        ...problems,
+      ].filter(Boolean).join(' '), problems.length > 0)
+      setInstalling(null)
+      setEnded(count => count + 1)
+    },
+    cancel: () => {
+      cancelled.current = true
+      void api.cancelRuntimeInstall().catch(error => say(String(error), true))
+    },
   }
 }
 
@@ -49,9 +105,10 @@ export type ModList = ReturnType<typeof useModList>
 
 /**
  * The listed mods for an installation. The stored list is there at once; a
- * newer one is only looked for while the user browses.
+ * newer one is only looked for with `fresh`: while the user browses, or to
+ * find updates for the mods they have from it.
  */
-export function useModList(installation: string | null | undefined, browsing: boolean) {
+export function useModList(installation: string | null | undefined, fresh: boolean) {
   const [list, setList] = useState<CatalogueView | null>(null)
   const [looking, setLooking] = useState(false)
   const [problem, setProblem] = useState('')
@@ -66,11 +123,11 @@ export function useModList(installation: string | null | undefined, browsing: bo
     }
     const look = async () => {
       setProblem('')
-      setLooking(browsing)
+      setLooking(fresh)
       try {
         const { unavailable } = await read()
         // Nothing is fetched for a runtime that has no list.
-        if (browsing && !unavailable && await modsApi.refreshCatalogue()) await read()
+        if (fresh && !unavailable && await modsApi.refreshCatalogue()) await read()
       } catch (error) {
         if (current) setProblem(String(error))
       } finally {
@@ -79,8 +136,21 @@ export function useModList(installation: string | null | undefined, browsing: bo
     }
     void look()
     return () => { current = false }
-  }, [installation, browsing, round])
+  }, [installation, fresh, round])
   return { list, looking, problem, again: useCallback(() => setRound(round => round + 1), []) }
+}
+
+/** Updates for the mods Play loads, worked out again when one of `after` changes. */
+export function useModUpdates(installation: string | null, ...after: unknown[]) {
+  const [updates, setUpdates] = useState<Update[]>([])
+  useEffect(() => {
+    if (!installation) return
+    let current = true
+    // They only help; without them the page still does everything else.
+    modsApi.updates(installation).catch(() => []).then(updates => { if (current) setUpdates(updates) })
+    return () => { current = false }
+  }, [installation, ...after])
+  return updates.filter(update => update.offer.installation === installation)
 }
 
 // ───────── Pictures ─────────
@@ -173,6 +243,7 @@ function Mark({ presence }: { presence: Presence }) {
   switch (presence) {
     case 'on': return <State tone="good">Installed</State>
     case 'off': return <span>Installed, off</span>
+    case 'held': return <span>Installed, older</span>
     case 'older': return <span className="newer"><ArrowUpCircle aria-hidden />Update</span>
     case 'own': return <span>Your own copy</span>
     case 'none': return null
@@ -269,19 +340,25 @@ const stepText = ({ name, version, author, download, replaces }: OfferStep) => {
 }
 
 /** Everything about a mod, and what installing it does before it is done. */
-export function ModDetails({ id, card, installation, powers, presence, installs, locked, back, manage, settings, say }: {
+export function ModDetails({ id, card, installation, powers, presence, installed, installs, locked, back, manage, goBack, hold, settings, say }: {
   id: string
   card: CatalogueCard | undefined
   installation: string | null
   /** What its code may do there. */
   powers: string
   presence: Presence
+  /** What Play has of it. */
+  installed: ProfileModView | undefined
   installs: ModInstalls
   /** Why nothing can be installed now, or false. */
   locked: string | false
   back: { label: string; open: () => void }
   /** Shows the installed mods. */
   manage: () => void
+  /** Returns to the version before the last update. */
+  goBack: () => void
+  /** Keeps it on its version, or not any more. */
+  hold: (on: boolean) => void
   /** Links to its settings files, when it has some. */
   settings: ReactNode
   say: (text: string) => void
@@ -309,8 +386,16 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
   const name = mod?.name ?? card?.name ?? id
   const main = offer?.steps.find(step => step.id === id)
   const along = offer?.steps.filter(step => step.id !== id) ?? []
-  const verb = presence === 'older' ? `Update to ${main?.version ?? 'the newest version'}` : main && !main.download ? 'Turn on' : 'Install'
-  const [newest, ...older] = mod?.versions ?? []
+  const verb = presence === 'older' || presence === 'held' ? `Update to ${main?.version ?? 'the newest version'}` : main && !main.download ? 'Turn on' : 'Install'
+  const versions = mod?.versions ?? []
+  // Everything since the installed version is new; without one, the newest.
+  const since = Math.max(1, versions.findIndex(version => version.version === installed?.version))
+  const fresh = versions.slice(0, since).filter(version => version.changelog)
+  const older = versions.slice(since).filter(version => version.changelog)
+  const keeping = installed && presence !== 'own' && installing?.id !== id && <div className="keep">
+    <Toggle checked={installed.locked} disabled={Boolean(locked) || installing !== null} onChange={event => hold(event.target.checked)}>Stay on {installed.version ?? 'this version'}</Toggle>
+    {installed.previous && <Button size="sm" variant="secondary" disabled={Boolean(locked) || installing !== null} onClick={goBack}><Undo2 /> Go back to {installed.previous.version ?? 'the version before'}</Button>}
+  </div>
   return <Page title={name} back={back} layout="wide">
     {problem && <Notice error>{problem}</Notice>}
     {!mod && !problem && <Empty title="Reading what is known about it…" />}
@@ -319,7 +404,7 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
         <div className="mod-install" role="group" aria-label="Install">
         {installing?.id === id ? <InstallState progress={progress} onCancel={installs.cancel} />
           : presence === 'on' ? <>
-            <State tone="good">Installed. {card && card.version ? `Version ${card.version}` : ''}</State>
+            <State tone="good">Installed. {installed?.version ? `Version ${installed.version}` : ''}</State>
             <Button variant="secondary" onClick={manage}>Show installed mods</Button>
           </> : <>
             <Button className="btn-large" disabled={!offer || Boolean(locked) || installing !== null} onClick={() => { if (offer) void installs.install(offer) }}><Download /> {verb}</Button>
@@ -329,6 +414,8 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
               <ul className="what" aria-label="What this does">
                 {offer.download > 0 && <li>Downloads {formatBytes(offer.download)}{along.some(step => step.download) ? ' in all' : ''}</li>}
                 {main?.replaces && <li>{stepText(main)}</li>}
+                {offer.steps.map(({ id, name, homepage, replaces }) => replaces?.movedFrom &&
+                  <li key={id} className="warn">{name} now comes from {address(homepage)}, no longer from {address(replaces.movedFrom)}</li>)}
                 {along.map(step => <li key={step.id}>{stepText(step)}</li>)}
                 {offer.turnsOff.map(other => <li key={other.id} className="warn">Turns off {other.name}, which does not work with it</li>)}
                 {offer.sharedHotkeys.map(({ key, with: other }) => <li key={`${key}/${other}`} className="warn">{key} is used by {other} too</li>)}
@@ -336,6 +423,7 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
               <p>A mod is a program of its own. On this runtime it {powers}. aVIary's curators review the list; VI Launcher does not check the code. Install it only if you trust {mod.author}.</p>
             </>}
           </>}
+        {keeping}
         </div>
         <dl className="facts">
           <dt>By</dt><dd>{mod.author}</dd>
@@ -347,7 +435,7 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
           {mod.conflicts.length > 0 && <><dt>Not with</dt><dd>{mod.conflicts.join(', ')}</dd></>}
           {mod.downloads > 0 && <><dt>Downloads</dt><dd>{mod.downloads.toLocaleString()}</dd></>}
           <dt>Licence</dt><dd>{mod.license}</dd>
-          <dt>Page</dt><dd><WebLink href={mod.homepage} onError={say}>{mod.homepage.replace(/^https:\/\/(www\.)?/, '')}</WebLink></dd>
+          <dt>Page</dt><dd><WebLink href={mod.homepage} onError={say}>{address(mod.homepage)}</WebLink></dd>
         </dl>
       </aside>
       <div className="mod-main">
@@ -356,10 +444,12 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
         <p className="lead">{mod.summary}</p>
         {mod.description && <p className="text lined">{mod.description}</p>}
         {mod.howToUse && <Section title="How to use it"><p className="text lined">{mod.howToUse}</p></Section>}
-        {newest?.changelog && <Section title={`What is new in ${newest.version}`}><Notes text={newest.changelog} /></Section>}
-        {older.some(version => version.changelog) && <details className="more">
+        {fresh.map(version => <Section key={version.version} title={`What is new in ${version.version}`} aside={fresh.length > 1 && <span>{day(version.released)}</span>}>
+          <Notes text={version.changelog} />
+        </Section>)}
+        {older.length > 0 && <details className="more">
           <summary>Earlier versions</summary>
-          {older.filter(version => version.changelog).map(version => <Section key={version.version} title={version.version} aside={<span>{day(version.released)}</span>}>
+          {older.map(version => <Section key={version.version} title={version.version} aside={<span>{day(version.released)}</span>}>
             <Notes text={version.changelog} />
           </Section>)}
         </details>}
@@ -367,6 +457,16 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
       </div>
     </div>}
   </Page>
+}
+
+/** What the updates change, for reading before they are made. */
+export function UpdateNotes({ updates }: { updates: Update[] }) {
+  const noted = updates.flatMap(({ offer, notes }) => notes.filter(note => note.changelog).map(note => ({ name: offer.name, id: offer.id, ...note })))
+  return noted.length > 0 && <details className="more">
+    <summary>What is new</summary>
+    {noted.map(({ id, name, version, released, changelog }: VersionNotes & { id: string; name: string }) =>
+      <Section key={`${id}/${version}`} title={`${name} ${version}`} aside={<span>{day(released)}</span>}><Notes text={changelog} /></Section>)}
+  </details>
 }
 
 function Notes({ text }: { text: string }) {

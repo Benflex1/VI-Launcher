@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import type { CatalogueCard, CataloguePage, CatalogueView, Offer } from '@/lib/mods'
+import type { CatalogueCard, CataloguePage, CatalogueView, Offer, Update } from '@/lib/mods'
 
 /** Mods that do not exist, with pictures made for this check. */
 const files = import.meta.glob<string>('./pictures/*.webp', { eager: true, query: '?url', import: 'default' })
@@ -45,7 +45,21 @@ const offer = (id: string): Offer => {
   return { installation: 'larpcity.1', id, name: mod.name, identity: 'i', steps: [step(cards[2]), step(mod)], download: mod.size + cards[2].size, turnsOff: [], sharedHotkeys: [{ key: 'F7', with: 'CineCam' }] }
 }
 
+
+const update = (id: string, had: string, changelog: string, more: Partial<Offer['steps'][number]> = {}, plain = true): Update => {
+  const { name, version, released, size } = cards.find(card => card.id === id)!
+  const step = { ...offer(id).steps[1], homepage: `https://github.com/example/${id}`, replaces: { version: had, listed: true, movedFrom: null }, ...more }
+  return { plain, offer: { ...offer(id), steps: [step], download: size, sharedHotkeys: [] }, notes: [{ version, released, size, changelog }] }
+}
+/** Two that can be made at once and one that somebody else publishes now. */
+export const updates: Update[] = [
+  update('cinecam', '2.3.1', '## Changed\n\n- Rails can cross each other.\n- The camera stays above the water.\n\n## Fixed\n\n- Slow motion ended after a cut.'),
+  update('controller-icons', '2.9', '- Shows the paddles on the back.'),
+  update('chaos-vi', '1.7', '- Forty new surprises.', { homepage: 'https://github.com/chaos-crew/chaos-vi', replaces: { version: '1.7', listed: true, movedFrom: 'https://github.com/marlow/chaos-vi' } }, false),
+]
+
 export const modAnswers: Record<string, unknown> = {
+  mods_updates: [],
   mods_catalogue: list,
   mods_refresh_catalogue: false,
   mods_catalogue_entry: ({ id }: { id: string }) => page(id),

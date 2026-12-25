@@ -7,13 +7,13 @@
 import { ArrowRightLeft, FileArchive, FolderOpen, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './ui/button'
-import { Browse, ModDetails, ModPicture, SearchField, useModList, type ModInstalls, type Place } from './mod-browser'
+import { Browse, installingText, ModDetails, ModPicture, SearchField, UpdateNotes, useModList, useModUpdates, type ModInstalls, type Place } from './mod-browser'
 import { InstallState } from './needs'
 import { Empty, formatBytes, formatDate, Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
 import { pickPath } from '@/lib/picker'
 import {
-  declarationLabel, issueText, leftOver, modsApi, powers, presence, problemText, type Availability, type CatalogueCard, type ConsentRequest, type ConsentState, type Edit, type Filter, type Installed,
-  type InstallationView, type IntegrityProblem, type LibraryModView, type ModsView, type PreviewView, type ProfileModView, type ProfileView, type SourceKind, type VersionView,
+  declarationLabel, issueText, leftOver, listing, modsApi, newAbout, powers, presence, problemText, type Availability, type CatalogueCard, type ConsentRequest, type ConsentState, type Edit, type Filter, type Installed,
+  type InstallationView, type IntegrityProblem, type LibraryModView, type ModsView, type PreviewView, type ProfileModView, type ProfileView, type SourceKind, type Update, type VersionView,
 } from '@/lib/mods'
 
 const consentLabel: Record<ConsentState, string> = {
@@ -194,9 +194,13 @@ export function ModsPage({ pending, running, installs, run, say }: {
     : null
 
   const tab = chosen ?? (!view || !supported || profile?.mods.length ? 'Installed' : 'Browse')
-  const listed = useModList(view ? installationId : undefined, Boolean(view) && tab === 'Browse')
+  /** Whether there can be updates: Play has mods from the list. */
+  const follows = Boolean(profile?.mods.some(mod => library.some(({ versions }) => versions.some(version => version.digest === mod.digest && version.source.asset))))
+  const listed = useModList(view ? installationId : undefined, Boolean(view) && (tab === 'Browse' || follows))
+  const updates = useModUpdates(follows ? installationId : null, view, listed.list)
   const cards = new Map(listed.list?.mods.map(card => [card.id, card]) ?? [])
-  const has = (card: Pick<CatalogueCard, 'id' | 'version'>) => presence({ profile, library }, card)
+  const has = (card: Pick<CatalogueCard, 'id' | 'version'>) =>
+    updates.some(update => update.offer.id === card.id) ? 'older' : presence({ profile, library }, card)
 
   if (!view) return <Page title="Mods">
     {loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading the mod library…" />}
@@ -218,7 +222,10 @@ export function ModsPage({ pending, running, installs, run, say }: {
   if (details) {
     const card = cards.get(details.id)
     return <ModDetails key={details.id} id={details.id} card={card} installation={installationId} powers={powers(installation?.availability)} installs={installs} say={say}
-      presence={card ? has(card) : 'none'} settings={settingsOf(inProfile.get(details.id))}
+      presence={card ? has(card) : 'none'} installed={inProfile.get(details.id)}
+      goBack={() => { if (profile) void edit({ action: 'goBack', profile: profile.id, modId: details.id }, 'Went back. It stays on that version until you update it.') }}
+      hold={locked => { if (profile) void edit({ action: 'setLocked', profile: profile.id, modId: details.id, locked }, locked ? 'It stays on this version' : 'Updates are offered again') }}
+      settings={settingsOf(inProfile.get(details.id))}
       locked={running ? 'Mods cannot change while the game runs.' : view.problem ? 'Mod profiles cannot be read, so nothing can be installed.' : !installationId ? 'Set up a runtime first.' : false}
       back={{ label: details.from === 'Browse' ? 'Back to all mods' : 'Back to your mods', open: () => setDetails(null) }}
       manage={() => { setChosen('Installed'); setDetails(null) }} />
@@ -247,10 +254,10 @@ export function ModsPage({ pending, running, installs, run, say }: {
         ? <Notice error>{installed.name} is installed but stays disabled: {installed.issues.map(issue => issueText(issue, nameOf)).join(' ')}</Notice>
         : <Notice>{installed.name} was added to the library.</Notice>)}
 
-    {installs.installing && <div className="question" role="group" aria-label={`Installing ${installs.installing.name}`}>
-      <strong>Installing {installs.installing.name}</strong>
+    {installs.installing ? <div className="question" role="group" aria-label={installingText(installs.installing)}>
+      <strong>{installingText(installs.installing)}</strong>
       <InstallState progress={installs.progress} onCancel={installs.cancel} />
-    </div>}
+    </div> : updates.length > 0 && <Updates updates={updates} profile={profile} locked={locked} update={installs.updateAll} look={id => setDetails({ id, from: 'Installed' })} />}
     {left && <div className="question" role="group" aria-label="Not needed any more">
       <strong>Nothing else needs {left.mods.map(mod => mod.name).join(' and ')}</strong>
       <p>{left.mods.length === 1 ? 'It was' : 'They were'} only there for {left.name}.</p>
@@ -275,6 +282,9 @@ export function ModsPage({ pending, running, installs, run, say }: {
         {profile?.mods.map(mod => <ModLine key={mod.id} mod={mod} card={cards.get(mod.id)} settings={settingsOf(mod)}
           open={cards.has(mod.id) && has(cards.get(mod.id)!) !== 'own' ? () => setDetails({ id: mod.id, from: 'Installed' }) : undefined}>
           <span className="actions">
+            {updates.filter(update => update.offer.id === mod.id).map(update => <Button key={mod.id} size="sm" variant="secondary" disabled={locked || installs.installing !== null}
+              aria-label={`${update.plain ? 'Update' : 'Look at the update of'} ${mod.name}`} title={`To ${update.offer.steps.at(-1)?.version}`}
+              onClick={() => { if (update.plain) void installs.install(update.offer); else setDetails({ id: mod.id, from: 'Installed' }) }}>Update{!update.plain && '…'}</Button>)}
             {mod.newer && <Button size="sm" variant="secondary" disabled={locked} aria-label={`Update ${mod.name}`}
               onClick={() => void edit({ action: 'updateMod', profile: profile.id, digest: mod.newer! }, 'Updated; allow its code again')}>Update</Button>}
             {mod.consent && mod.consent !== 'notRequired' && <Button size="sm" variant={mod.consent === 'granted' ? 'quiet' : 'secondary'} disabled={locked}
@@ -448,9 +458,25 @@ function ModLine({ mod, card, settings, open, children }: { mod: ProfileModView;
     <ModPicture mod={open && card ? card : { id: mod.id, pictures: 0, categories: ['tools'] }} />
     <div>{open ? <button type="button" className="mod-name" onClick={open}>{name}</button> : <strong>{name}</strong>}
       <p>{mod.missing ? `Missing from the library (${short(mod.digest)})`
-        : `${mod.plugins.join(', ') || 'no plugins'}${mod.declaration && mod.declaration !== 'thisRelease' ? `, ${declarationLabel[mod.declaration]}` : ''}`}{settings && <>, settings in {settings}</>}</p></div>
+        : `${mod.plugins.join(', ') || 'no plugins'}${mod.declaration && mod.declaration !== 'thisRelease' ? `, ${declarationLabel[mod.declaration]}` : ''}`}{mod.locked && ', stays on this version'}{settings && <>, settings in {settings}</>}</p></div>
     {children}
   </div>
+}
+
+/** What is newer than what Play loads, and everything to do about it. */
+function Updates({ updates, profile, locked, update, look }: {
+  updates: Update[]; profile: ProfileView | undefined; locked: boolean; update: (updates: Update[]) => Promise<void>; look: (id: string) => void
+}) {
+  const plain = updates.filter(update => update.plain)
+  const versioned = ({ offer }: Update) => `${offer.name} ${offer.steps.at(-1)?.version ?? ''}`
+  return <section className="section question" aria-label="Updates">
+    <div className="section-title"><h2>{updates.length} update{updates.length === 1 ? '' : 's'}</h2>
+      {plain.length > 0 && <Button disabled={locked} onClick={() => void update(plain)}>{updates.length === 1 ? 'Update' : plain.length === updates.length ? 'Update all' : `Update ${plain.length} mod${plain.length === 1 ? '' : 's'}`}</Button>}
+    </div>
+    {plain.length > 0 && <p>{listing(plain.map(versioned))}. Settings and saves stay, and each mod can go back to the version before.</p>}
+    {updates.filter(update => !update.plain).map(update => <p key={update.offer.id}>{versioned(update)} needs a look first. {newAbout(update, profile).join(' ')} <button type="button" className="link" onClick={() => look(update.offer.id)}>Look at {update.offer.name}</button></p>)}
+    <UpdateNotes updates={updates} />
+  </section>
 }
 
 type Addable = { mod: LibraryModView; version: VersionView }
