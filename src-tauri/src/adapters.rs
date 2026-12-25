@@ -1205,7 +1205,7 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
         let mut sample = roster.remove(0);
         sample.id = "mock".into();
         sample.family = Family::Mock;
-        sample.name = "CNF · Mock runtime".into();
+        sample.name = "CNF mock runtime".into();
         sample.revision = "Synthetic dataset".into();
         sample.provenance = "VI Launcher development fixture".into();
         sample.cache_compatibility = "Mock adapter v1".into();

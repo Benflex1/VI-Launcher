@@ -1791,7 +1791,7 @@ pub(crate) fn session_notification(summary: &Summary) -> Option<(String, String)
             "Benchmark finished".into(),
             summary.metrics.real_fps.map_or_else(
                 || summary.runtime.clone(),
-                |fps| format!("{} · {fps:.1} FPS", summary.runtime),
+                |fps| format!("{}: {fps:.1} FPS", summary.runtime),
             ),
         )),
         _ => None,

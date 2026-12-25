@@ -96,7 +96,7 @@ export function optionControl(runtime: Runtime, settings: Settings, option: Opti
         value, label, settings: changed(runtime, { ...settings, options: { ...settings.options, [option.id]: value } }),
       })),
     ...(option.requiresFrameGeneration && currentMode(runtime, settings).frameGeneration === 'Off'
-      && { unavailable: 'Unavailable · frame generation off' }),
+      && { unavailable: 'Unavailable, frame generation off' }),
   }
 }
 
@@ -142,30 +142,13 @@ export function quickControls(runtime: Runtime, settings: Settings): Control[] {
 const keptElsewhere = (mode: Mode) => mode.upscaler !== 'Off'
   && mode.quality === mode.upscaler && mode.frameGeneration === mode.upscaler
 
-/** The graphics settings in a few words, for the top of Play. */
-export function summary(runtime: Runtime, settings: Settings): string[] {
-  const mode = currentMode(runtime, settings)
-  const label = (id: string) => {
-    const option = runtime.options.find(option => option.id === id)
-    return option?.values[optionValue(settings, option)]
-  }
-  /** What the user chose in place of the runtime's default. */
-  const chosen = (id: string) => {
-    const option = runtime.options.find(option => option.id === id)
-    return option && optionValue(settings, option) !== option.default ? label(id) : undefined
-  }
-  const withFrames = (generated: string) => generated === 'Off' ? 'Frame generation off' : `${generated} frame generation`
-  const generated = chosen('frame-generation')
-  const own = [chosen('upscaler'), generated && withFrames(generated)].filter(Boolean)
-  return [...new Set([
-    chosen('resolution') ?? (keptElsewhere(mode) && own.length ? undefined : size(mode.output)),
-    label('display'),
-    label('console'),
-    ...(keptElsewhere(mode) ? own.length ? own : [mode.upscaler] : [
-      mode.quality === 'Fixed' ? mode.upscaler : `${mode.upscaler} ${mode.quality}`,
-      mode.frameGeneration === 'Off' ? 'Frame generation off' : `${mode.frameGeneration} ${label('fg-generator') ?? 'frame generation'}`,
-    ]),
-  ].filter((part): part is string => Boolean(part)))]
+/** The size of the picture, unless the runtime or the game decides it. */
+export function resolution(runtime: Runtime, settings: Settings): string | undefined {
+  const own = runtime.options.find(option => option.id === 'resolution')
+  const value = own && optionValue(settings, own)
+  if (own && value && value !== own.default) return own.values[value]
+  const { output } = currentMode(runtime, settings)
+  return /\d/.test(output) ? size(output) : undefined
 }
 
 const audience: Record<Named, string> = {

@@ -97,7 +97,7 @@ describe('Mods page on an unsupported installation', () => {
     const attention = await screen.findByRole('region', { name: 'Needs attention' })
     expect(within(attention).getByText(/shared\/config.ini is supplied by HUD and Overlay/)).toBeInTheDocument()
     expect(within(attention).queryByText(/This installation cannot load mods/)).not.toBeInTheDocument()
-    expect(screen.getByText('1. hud.dll · 2. overlay.asi')).toBeInTheDocument()
+    expect(screen.getByText('1. hud.dll, 2. overlay.asi')).toBeInTheDocument()
     // Only unusual compatibility declarations are mentioned.
     expect(screen.queryByText(/Declared for this release/)).not.toBeInTheDocument()
   })
@@ -219,7 +219,7 @@ describe('Execution consent', () => {
       identity: 'e'.repeat(64), state: 'changedSinceConsent',
       subject: { modId: 'hud', name: 'HUD', digest: HUD, codeFiles: [{ path: 'hud.dll', sha256: 'f'.repeat(64), machine: 0x8664 }], declared: null },
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Changed · review again: HUD' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Changed, review again: HUD' }))
     const dialog = await screen.findByRole('dialog', { name: 'Allow native code' })
     expect(within(dialog).getByText(/does not carry over/)).toBeInTheDocument()
   })
@@ -242,7 +242,7 @@ describe('A supported installation', () => {
     expect(within(mods).getByText('Ready for Play')).toBeInTheDocument()
     expect(within(mods).getByText(/prepared automatically/)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Needs attention' })).not.toBeInTheDocument()
-    expect(screen.getByText(/1 files · .*Rebuilt automatically when the enabled mods change/)).toBeInTheDocument()
+    expect(screen.getByText(/1 files, .*Rebuilt automatically when the enabled mods change/)).toBeInTheDocument()
     const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
     await userEvent.selectOptions(screen.getByLabelText('Mod profile'), 'night')
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'night' })
@@ -334,7 +334,7 @@ describe('Library and installation changes', () => {
     const adopt = vi.spyOn(modsApi, 'adopt').mockResolvedValue(2)
     expect(await screen.findByText('Profiles of missing installations')).toBeInTheDocument()
     expect(screen.getByText(/never deleted automatically/)).toBeInTheDocument()
-    expect(screen.getByText(/^\/srv\/games\/moved · 1 profile · 2 enabled mods · 1 code consent/)).toBeInTheDocument()
+    expect(screen.getByText(/^\/srv\/games\/moved, 1 profile, 2 enabled mods, 1 code consent/)).toBeInTheDocument()
     expect(screen.getByText(/delete its profiles here first/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Move here' }))
     const dialog = await screen.findByRole('dialog')

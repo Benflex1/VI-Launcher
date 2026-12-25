@@ -1,25 +1,24 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api, type LauncherUpdate } from '@/lib/api'
-import { LauncherUpdates } from './launcher-updates'
-import { UpdatesPage } from './library'
-import { makeLauncherUpdate, newerRelease, runtime } from '@/test/fixtures'
+import { UpdatesPage } from './launcher-updates'
+import { makeLauncherUpdate, newerRelease } from '@/test/fixtures'
 
 const run = async (action: () => Promise<void>) => { await action() }
 const available = (overrides: Partial<LauncherUpdate> = {}) =>
   makeLauncherUpdate({ status: 'available', available: newerRelease, lastChecked: 1_800_000_000, ...overrides })
 
 function mount(update: LauncherUpdate | null, onUpdate = vi.fn(), mock = false) {
-  render(<LauncherUpdates update={update} onUpdate={onUpdate} run={run} pending={false} mock={mock} />)
+  render(<UpdatesPage update={update} onUpdate={onUpdate} run={run} pending={false} mock={mock} back={vi.fn()} />)
   return onUpdate
 }
 
 describe('Launcher update notifications', () => {
   it('shows installed and available versions with notes and official links', async () => {
     mount(available())
-    expect(screen.getByText('0.5.0-alpha.2 · pre-release')).toBeInTheDocument()
-    expect(screen.getByText('0.6.0-beta.1 · pre-release')).toBeInTheDocument()
+    expect(screen.getByText('0.5.0-alpha.2, pre-release')).toBeInTheDocument()
+    expect(screen.getByText('0.6.0-beta.1, pre-release')).toBeInTheDocument()
     expect(screen.getByText(/First public beta/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /View release/ })).toBeInTheDocument()
     expect(screen.getByText('VI-Launcher-x86_64.AppImage')).toBeInTheDocument()
@@ -58,8 +57,7 @@ describe('Launcher update notifications', () => {
 
   it('reports an up-to-date launcher', () => {
     mount(makeLauncherUpdate({ status: 'upToDate', lastChecked: 1_800_000_000, channel: 'stable', installed: '0.6.0', installedPrerelease: false }))
-    expect(screen.getByText('None — you are up to date')).toBeInTheDocument()
-    expect(screen.getByText(/newest stable release/)).toBeInTheDocument()
+    expect(screen.getByText('None, you are up to date')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /View release/ })).not.toBeInTheDocument()
   })
 
@@ -69,10 +67,10 @@ describe('Launcher update notifications', () => {
       'api.github.com is limiting requests from this connection (HTTP 403). Wait up to an hour and try again.',
       'GitHub returned an unexpected answer. Try again later.',
     ]) {
-      const { unmount } = render(<LauncherUpdates update={available({ error })} onUpdate={vi.fn()} run={run} pending={false} mock={false} />)
+      const { unmount } = render(<UpdatesPage update={available({ error })} onUpdate={vi.fn()} run={run} pending={false} mock={false} back={vi.fn()} />)
       expect(screen.getByRole('alert')).toHaveTextContent(error)
       expect(screen.getByRole('alert')).toHaveTextContent('last successful check')
-      expect(screen.getByText('0.6.0-beta.1 · pre-release')).toBeInTheDocument()
+      expect(screen.getByText('0.6.0-beta.1, pre-release')).toBeInTheDocument()
       unmount()
     }
   })
@@ -99,7 +97,7 @@ describe('Launcher update notifications', () => {
     expect(text).toMatch(/no identifiers, versions, usage data or paths/)
     expect(text).toMatch(/no telemetry/)
     expect(text).toMatch(/Nothing is downloaded or run/)
-    expect(screen.getByText('Network use.').closest('p')).toHaveClass('flow')
+    expect(screen.getByText('Network use.').closest('p')).toHaveClass('text')
     expect(screen.getByRole('checkbox')).not.toBeChecked()
   })
 
@@ -126,10 +124,10 @@ describe('Launcher update notifications', () => {
     expect(screen.getByText(/<img src=x/)).toBeInTheDocument()
   })
 
-  it('is part of the Updates page', async () => {
-    render(<UpdatesPage mock={false} pending={false} run={run}
-      launcherUpdate={available()} onLauncherUpdate={vi.fn()} />)
-    const panel = await screen.findByRole('region', { name: /VI Launcher/ })
-    expect(within(panel).getByText('0.6.0-beta.1 · pre-release')).toBeInTheDocument()
+  it('leads back to Settings', async () => {
+    const back = vi.fn()
+    render(<UpdatesPage update={available()} onUpdate={vi.fn()} run={run} pending={false} mock={false} back={back} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Settings' }))
+    expect(back).toHaveBeenCalledOnce()
   })
 })

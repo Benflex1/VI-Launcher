@@ -1,9 +1,10 @@
-import { ChevronDown, CircleAlert, FolderOpen, LoaderCircle, X } from 'lucide-react'
+import { clsx } from 'clsx'
+import { Ban, Check, ChevronDown, ChevronLeft, CircleAlert, CircleX, FolderOpen, Info, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Button } from './ui/button'
-import { cn } from '@/lib/utils'
 import { api, type Session } from '@/lib/api'
 import { pickPath, type PickKind } from '@/lib/picker'
+import { cover, picture, sceneOf } from '@/lib/scenes'
 
 export type Run = (action: () => Promise<void>, label?: string) => Promise<void>
 
@@ -19,21 +20,73 @@ export const formatDate = (seconds: number) => new Date(seconds * 1000).toLocale
   dateStyle: 'medium', timeStyle: 'short',
 })
 
-export const duration = (seconds: number) => seconds >= 60
-  ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${seconds}s`
+export const duration = (seconds: number) => {
+  const minutes = Math.floor(seconds / 60)
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+    : minutes ? `${minutes} min ${seconds % 60} s` : `${seconds} s`
+}
 
 export const metric = (value: number | null | undefined, unit = '') => value == null
   ? '—' : `${value.toFixed(1)}${unit && ` ${unit}`}`
 
-export function Header({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
-  return <header className="page-header">
-    <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
-    {actions && <div className="actions">{actions}</div>}
-  </header>
+/** A page: its title bar, which also moves the window, and what it shows. */
+export function Page({ title, back, actions, tabs, layout, children }: {
+  title: string
+  /** Where the page was opened from. */
+  back?: { label: string; open: () => void }
+  actions?: ReactNode
+  /** The parts of the page, under its title. */
+  tabs?: ReactNode
+  /** `fixed`: its parts scroll by themselves. */
+  layout?: 'wide' | 'fixed'
+  children: ReactNode
+}) {
+  return <>
+    <header className="bar" data-drag>
+      {back && <Button className="back" variant="quiet" size="icon" aria-label={back.label} title={back.label} onClick={back.open}><ChevronLeft /></Button>}
+      <h1>{title}</h1>
+      {actions}
+    </header>
+    {tabs}
+    <div className={clsx('page', layout && `page-${layout}`)}>{children}</div>
+  </>
+}
+
+/** A part of a page. `aside` stands at the end of its heading. */
+export function Section({ title, label = title, aside, children }: {
+  title?: string; label?: string; aside?: ReactNode; children?: ReactNode
+}) {
+  return <section className="section" aria-label={label}>
+    {title && <div className="section-title"><h2>{title}</h2>{aside}</div>}
+    {children}
+  </section>
+}
+
+const symbols = { good: Check, warn: TriangleAlert, bad: CircleX, ended: Ban }
+
+/** What something is in: a word and a symbol, never only a colour. */
+export function State({ tone, children }: { tone: keyof typeof symbols; children: ReactNode }) {
+  const Symbol = symbols[tone]
+  return <span className={clsx('state', tone)}><Symbol aria-hidden /><span>{children}</span></span>
+}
+
+/** The picture of a runtime, small. */
+export function Cover({ runtime }: { runtime: string }) {
+  return <span className="cover" aria-hidden style={{ backgroundImage: cover(sceneOf(runtime)) }} />
+}
+
+/** The name of what the details are about, on the picture of its runtime. */
+export function Banner({ runtime, children }: { runtime: string; children: ReactNode }) {
+  return <header className="banner" style={{ backgroundImage: picture(sceneOf(runtime)) }}>{children}</header>
+}
+
+/** On or off, saved at once. */
+export function Toggle({ children, ...props }: ComponentProps<'input'>) {
+  return <label className="toggle">{children}<input type="checkbox" {...props} /></label>
 }
 
 export function Select({ className, children, ...props }: ComponentProps<'select'>) {
-  return <span className={cn('select-wrap', className)}>
+  return <span className={clsx('select-wrap', className)}>
     <select {...props}>{children}</select><ChevronDown size={15} aria-hidden />
   </span>
 }
@@ -67,20 +120,20 @@ export function PathField({ value, onChange, onPick, kind = 'directory', placeho
   return <span className="path-field">
     <input className="text-input" aria-label={ariaLabel} value={value} placeholder={placeholder}
       disabled={disabled} onChange={event => onChange(event.target.value)} />
-    <Button type="button" size="sm" variant="outline" disabled={disabled || picking}
-      onClick={browse} title={`Browse for ${ariaLabel}`}>
-      <FolderOpen size={14} /> Browse
+    <Button variant="secondary" disabled={disabled || picking} onClick={browse} title={`Browse for ${ariaLabel}`}>
+      <FolderOpen /> Browse
     </Button>
   </span>
 }
 
-export function Row({ title, description, children }: { title: string; description?: string; children?: ReactNode }) {
-  return <div className="setting-row"><div><strong>{title}</strong>{description && <p>{description}</p>}</div>{children}</div>
+export function Row({ title, description, children }: { title: string; description?: ReactNode; children?: ReactNode }) {
+  return <div className="row"><div><strong>{title}</strong>{description && <p>{description}</p>}</div>{children}</div>
 }
 
 export function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
-  return <div className={cn('notice', error && 'notice-error')} role={error ? 'alert' : 'status'}>
-    <CircleAlert size={16} aria-hidden /><span>{children}</span>
+  const Symbol = error ? CircleAlert : Info
+  return <div className={clsx('notice', error && 'notice-error')} role={error ? 'alert' : 'status'}>
+    <Symbol aria-hidden /><span>{children}</span>
   </div>
 }
 
@@ -89,7 +142,7 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 }
 
 export function BusyButton({ busy, children, ...props }: ComponentProps<typeof Button> & { busy?: boolean }) {
-  return <Button {...props} disabled={props.disabled || busy}>{busy && <LoaderCircle className="animate-spin" />}{children}</Button>
+  return <Button {...props} disabled={props.disabled || busy}>{busy && <LoaderCircle className="spin" />}{children}</Button>
 }
 
 /** Shows the saved log of a finished session in a modal dialog. */
@@ -106,15 +159,15 @@ export function SessionLogDialog({ session, onClose }: { session: Session; onClo
     return () => { current = false }
   }, [session.id])
   const shown = lines?.filter(line => line.toLowerCase().includes(filter.toLowerCase())) ?? []
-  return <dialog ref={dialog} className="confirm-dialog log-dialog" onClose={onClose} aria-label="Session log">
+  return <dialog ref={dialog} className="dialog dialog-wide" onClose={onClose} aria-label="Session log">
     <div className="section-title"><h2>Session log</h2>
-      <Button variant="ghost" size="icon" aria-label="Close log" onClick={() => dialog.current?.close()}><X /></Button>
+      <Button variant="quiet" size="icon" aria-label="Close log" onClick={() => dialog.current?.close()}><X /></Button>
     </div>
-    <p>{session.runtime} · {formatDate(session.started)} · {session.outcome}{lines ? ` · last ${lines.length} lines` : ''}</p>
+    <p>{session.runtime}, {formatDate(session.started)}, {session.outcome}{lines ? `, last ${lines.length} lines` : ''}</p>
     {session.explanation && <Notice error>{session.explanation}</Notice>}
     {problem ? <Notice error>{problem}</Notice> : <>
       <input aria-label="Filter log" className="text-input" placeholder="Filter log" value={filter} onChange={event => setFilter(event.target.value)} />
-      <pre tabIndex={0}>{lines === null ? 'Reading log…' : shown.length ? shown.join('\n') : filter ? 'No matching log lines.' : 'The log is empty.'}</pre>
+      <pre className="log" tabIndex={0}>{lines === null ? 'Reading log…' : shown.length ? shown.join('\n') : filter ? 'No matching log lines.' : 'The log is empty.'}</pre>
     </>}
   </dialog>
 }

@@ -1,43 +1,49 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
+import { useRuntimeInstalls } from './runtime-install'
 import { RuntimesPage } from './runtimes'
-import { alternateRuntime, makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
+import { alternateRuntime, makeSetup, runtime } from '@/test/fixtures'
 
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
 
-function runtimesPage(overrides: {
+type Overrides = {
   setup?: ReturnType<typeof makeSetup>
   select?: (id: string) => void
+  refresh?: () => void
   importRuntime?: (folder: string, descriptor?: string) => void
   open?: (page: 'Graphics' | 'Saves') => void
-  onInstalled?: (outcome: import('@/lib/api').InstallOutcome, fresh: boolean) => Promise<void>
-  catalog?: CatalogRuntime[]
-  found?: FoundRuntime[]
-} = {}) {
-  vi.spyOn(api, 'runtimeCatalog').mockResolvedValue(overrides.catalog ?? [])
-  vi.spyOn(api, 'refreshRuntimeCatalog').mockResolvedValue(false)
-  vi.spyOn(api, 'foundRuntimes').mockResolvedValue(overrides.found ?? [])
-  return <RuntimesPage
-    setup={overrides.setup ?? makeSetup()}
-    pending={false}
-    active={false}
-    select={overrides.select ?? vi.fn()}
-    refresh={vi.fn()}
-    installation={vi.fn()}
-    importRuntime={overrides.importRuntime ?? vi.fn()}
-    onInstalled={overrides.onInstalled ?? vi.fn().mockResolvedValue(undefined)}
-    open={overrides.open ?? vi.fn()}
-  />
+  onInstalled?: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
 }
+
+/** The app holds the installs and tells how they ended. */
+function Page({ setup = makeSetup(), select = vi.fn(), refresh = vi.fn(), importRuntime = vi.fn(), open = vi.fn(), onInstalled = async () => undefined }: Overrides) {
+  const [said, setSaid] = useState('')
+  const installs = useRuntimeInstalls({ say: setSaid, onInstalled, onDeleted: refresh })
+  return <><RuntimesPage setup={setup} installs={installs} pending={false} active={false} select={select} refresh={refresh}
+    installation={vi.fn()} importRuntime={importRuntime} open={open} /><p>{said}</p></>
+}
+
+function runtimesPage({ catalog = [], found = [], ...overrides }: Overrides & { catalog?: CatalogRuntime[]; found?: FoundRuntime[] } = {}) {
+  vi.spyOn(api, 'runtimeCatalog').mockResolvedValue(catalog)
+  vi.spyOn(api, 'refreshRuntimeCatalog').mockResolvedValue(false)
+  vi.spyOn(api, 'foundRuntimes').mockResolvedValue(found)
+  return <Page {...overrides} />
+}
+
+const entry = (name: string) => within(screen.getByRole('group', { name: 'All runtimes' })).findByRole('button', { name: new RegExp(`^${name}`) })
+/** Opens an entry of the list. */
+const show = async (name: string) => { await userEvent.click(await entry(name)) }
 
 describe('Runtime import and selection', () => {
   it('passes the selected folder and optional descriptor to the backend', async () => {
     const importRuntime = vi.fn()
     render(runtimesPage({ importRuntime }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use one from a folder' }))
     await userEvent.type(screen.getByLabelText('Runtime folder'), '/srv/New Runtime')
     await userEvent.click(screen.getByRole('button', { name: 'Import runtime' }))
     expect(screen.getByRole('alertdialog')).toHaveTextContent(/Make sure the runtime in \/srv\/New Runtime is safe/)
@@ -50,6 +56,7 @@ describe('Runtime import and selection', () => {
     vi.mocked(pickPath).mockResolvedValue('/srv/Runtime')
     const importRuntime = vi.fn()
     render(runtimesPage({ importRuntime }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use one from a folder' }))
     await userEvent.click(screen.getByRole('button', { name: /Choose folder/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'I trust it, import' }))
     expect(importRuntime).toHaveBeenCalledWith('/srv/Runtime', undefined, true)
@@ -61,6 +68,7 @@ describe('Runtime import and selection', () => {
       setup: makeSetup({ runtimes: [runtime, alternateRuntime], prefs: { selected: runtime.id, settings: {} } }),
       select,
     }))
+    await show(alternateRuntime.name)
     await userEvent.click(screen.getByRole('button', { name: 'Use this runtime' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
   })
@@ -81,6 +89,7 @@ describe('Runtime installs', () => {
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.0', unchanged: false })
     vi.spyOn(api, 'installProgress').mockResolvedValue(null)
     render(runtimesPage({ onInstalled, catalog: [vodka, larpcity] }))
+    await show('VODKA')
     await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
     const warning = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
     expect(warning).toHaveTextContent('Make sure VODKA is safe before you use it')
@@ -98,9 +107,11 @@ describe('Runtime installs', () => {
       installed: { tag: 'v2.4.0', asset: 'victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip', sha256: 'a'.repeat(64), installedAt: 1, sourceWarning: warning },
     }
     render(runtimesPage({ catalog: [bogdy, larpcity] }))
+    await show('VIctory Bogdy')
     const alert = await screen.findByRole('note', { name: 'Source of VIctory Bogdy' })
     expect(alert).toHaveTextContent(warning)
-    expect(screen.queryByRole('note', { name: 'Source of LarpCity' })).not.toBeInTheDocument()
+    await show('LarpCity')
+    expect(screen.queryByRole('note', { name: /^Source of/ })).not.toBeInTheDocument()
   })
 
   it('says on the card when an update could not add FSR', async () => {
@@ -110,8 +121,10 @@ describe('Runtime installs', () => {
       installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1, extrasWarning: warning },
     }
     render(runtimesPage({ catalog: [vodka, larpcity] }))
+    await show('VODKA')
     expect(await screen.findByRole('note', { name: 'Missing files of VODKA' })).toHaveTextContent(warning)
-    expect(screen.queryByRole('note', { name: 'Missing files of LarpCity' })).not.toBeInTheDocument()
+    await show('LarpCity')
+    expect(screen.queryByRole('note', { name: /^Missing files of/ })).not.toBeInTheDocument()
   })
 
   it('keeps an installed runtime whose project ended, without install, update, build or its dead link', async () => {
@@ -123,13 +136,15 @@ describe('Runtime installs', () => {
       },
     }
     render(runtimesPage({ catalog: [retired, larpcity] }))
-    expect(await screen.findByText('No longer available')).toBeInTheDocument()
+    expect(await entry('VODKA')).toHaveTextContent('v0.7.6, built here, no longer available')
+    await show('VODKA')
     expect(screen.getByText(/Your copy keeps working/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /(Install|Update|Build) VODKA/ })).toBeNull()
     expect(screen.queryByText(/skuza-oss/)).toBeNull()
     expect(screen.queryByText(/Update tries again/)).toBeNull()
     expect(screen.getByRole('button', { name: 'Remove build files of VODKA' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Delete VODKA' })).toBeInTheDocument()
+    await show('LarpCity')
     expect(screen.getByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
   })
 
@@ -138,7 +153,8 @@ describe('Runtime installs', () => {
     const onInstalled = vi.fn().mockResolvedValue(undefined)
     const use = vi.spyOn(api, 'useFoundRuntime').mockResolvedValue('pengvin')
     render(runtimesPage({ found: [pengvin], catalog: [larpcity], onInstalled }))
-    expect(await screen.findByText('Found on this computer')).toBeInTheDocument()
+    expect(await entry('PengVIn')).toHaveTextContent('Found here')
+    await show('PengVIn')
     expect(screen.getByText(/already installed in \/home\/player\/.local\/share\/PengVIn/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Use PengVIn' }))
     expect(screen.getByRole('alertdialog')).toHaveTextContent(/Make sure PengVIn is safe/)
@@ -148,7 +164,7 @@ describe('Runtime installs', () => {
     expect(use).toHaveBeenCalledWith('pengvin')
     expect(onInstalled).toHaveBeenCalledWith({ id: 'pengvin', tag: '', unchanged: false }, true)
     expect(await screen.findByText(/ready and selected, with its saves/)).toBeInTheDocument()
-    await waitFor(() => expect(screen.queryByText('Found on this computer')).toBeNull())
+    await waitFor(() => expect(screen.queryByText('Found here')).toBeNull())
   })
 
   it('builds PengVIn after saying what that takes, shows how far it is, and can cancel', async () => {
@@ -161,11 +177,12 @@ describe('Runtime installs', () => {
     const cancel = vi.spyOn(api, 'cancelRuntimeInstall').mockResolvedValue(undefined)
     vi.spyOn(api, 'installProgress').mockResolvedValue({ id: 'pengvin', phase: 'Building', received: 120, total: 557 })
     render(runtimesPage({ catalog: [pengvin] }))
+    await show('PengVIn')
     await userEvent.click(await screen.findByRole('button', { name: 'Install PengVIn' }))
     expect(screen.getByRole('alertdialog')).toHaveTextContent(/about 5 to 10 minutes and 6 GB/)
     await userEvent.click(screen.getByRole('button', { name: 'I trust it, install' }))
     expect(build).toHaveBeenCalledWith('pengvin', pengvin.url, true, undefined)
-    expect(await screen.findByText(/Building · part 120 of 557/)).toBeInTheDocument()
+    expect(await screen.findByText(/Building, part 120 of 557/)).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toHaveAttribute('value', '120')
     await userEvent.click(screen.getByRole('button', { name: 'Cancel the install' }))
     expect(cancel).toHaveBeenCalled()
@@ -185,14 +202,17 @@ describe('Runtime installs', () => {
   it('says which runtime to take on this computer, and why', async () => {
     const why = 'It runs directly on Linux, without Proton, and supports your AMD card.'
     render(runtimesPage({ catalog: [{ ...larpcity, id: 'pengvin', name: 'PengVIn', installed: null, recommended: why }, { ...vodka, retired: null }] }))
-    expect(await screen.findByText('Recommended for this computer')).toBeInTheDocument()
-    expect(screen.getByText(why)).toBeInTheDocument()
+    expect(await entry('PengVIn')).toHaveTextContent('Recommended')
+    await show('PengVIn')
+    expect(screen.getByText(`Recommended for this computer. ${why}`)).toBeInTheDocument()
+    await show('VODKA')
     expect(screen.getByRole('button', { name: 'Install VODKA' })).toBeEnabled()
   })
 
   it('says why a found runtime cannot be used', async () => {
     const problem = 'PengVIn keeps its saves in /mnt/nas, outside its own folder, where VI Launcher cannot back them up.'
     render(runtimesPage({ found: [{ id: 'pengvin', name: 'PengVIn', root: null, problem }] }))
+    await show('PengVIn')
     expect(await screen.findByText(problem)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Use PengVIn' })).toBeNull()
   })
@@ -205,6 +225,7 @@ describe('Runtime installs', () => {
     const page = runtimesPage({ catalog: [listed] })
     vi.mocked(api.runtimeCatalog).mockResolvedValueOnce([listed]).mockResolvedValue([{ ...listed, unavailable: reason }])
     render(page)
+    await show('VODKA')
     await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
     await userEvent.click(screen.getByRole('button', { name: 'I trust it, install' }))
     expect(await screen.findByText('No longer available')).toBeInTheDocument()
@@ -228,7 +249,7 @@ describe('Runtime installs', () => {
     }
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.0', unchanged: false })
     render(runtimesPage({ catalog: [{ ...vodka, missing }, { ...larpcity, missing }] }))
-
+    await show('VODKA')
     await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
     const question = screen.getByRole('alertdialog')
     expect(question).toHaveTextContent('downloads GE-Proton (')
@@ -237,6 +258,7 @@ describe('Runtime installs', () => {
     await waitFor(() => expect(install).toHaveBeenCalledWith('vodka', vodka.url, true, missing.command))
 
     // An update asks only because something is missing, not for trust again.
+    await show('LarpCity')
     await userEvent.click(await screen.findByRole('button', { name: 'Update LarpCity' }))
     const update = screen.getByRole('alertdialog', { name: 'Update LarpCity?' })
     expect(update).not.toHaveTextContent('Nobody reviewed')
@@ -248,6 +270,7 @@ describe('Runtime installs', () => {
     const missing: Missing = { downloads: [], packages: ['gcc', 'git'], command: null, help: 'Install gcc and git with your distribution\'s package manager.', optional: false }
     const install = vi.spyOn(api, 'installRuntime')
     render(runtimesPage({ catalog: [{ ...vodka, missing }] }))
+    await show('VODKA')
     await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
     const question = screen.getByRole('alertdialog')
     expect(question).toHaveTextContent("It also needs gcc and git. Install gcc and git with your distribution's package manager.")
@@ -264,7 +287,8 @@ describe('Runtime installs', () => {
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })
     vi.spyOn(api, 'installProgress').mockResolvedValue(null)
     render(runtimesPage({ catalog: [installed] }))
-    expect(await screen.findByText('v0.7.6')).toBeInTheDocument()
+    await show('VODKA')
+    expect(await entry('VODKA')).toHaveTextContent('v0.7.6')
     await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     expect(install).toHaveBeenCalledWith('vodka', vodka.url, false, undefined)
@@ -281,6 +305,7 @@ describe('Runtime installs', () => {
       packages: ['clang', 'lld'], command: 'dnf install -y clang lld', help: 'Run this in a terminal: sudo dnf …', optional: false,
     }
     render(runtimesPage({ onInstalled, catalog: [{ ...vodka, buildMissing }] }))
+    await show('VODKA')
     await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
     const question = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
     expect(question).toHaveTextContent('5 to 10 minutes and 6 GB')
@@ -297,6 +322,7 @@ describe('Runtime installs', () => {
   it('asks before a build replaces a download, also when nothing is missing', async () => {
     const build = vi.spyOn(api, 'buildRuntime').mockResolvedValue({ id: 'larpcity', tag: 'v1.3.1', unchanged: false })
     render(runtimesPage({ catalog: [{ ...larpcity, buildFiles: true }] }))
+    await show('LarpCity')
     // A build that was cancelled left them.
     expect(await screen.findByRole('button', { name: 'Remove build files of LarpCity' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Build LarpCity from source' }))
@@ -314,7 +340,8 @@ describe('Runtime installs', () => {
     const removeFiles = vi.spyOn(api, 'removeBuildFiles').mockResolvedValue(3 * 1024 * 1024 * 1024)
     vi.spyOn(api, 'installProgress').mockResolvedValue(null)
     render(runtimesPage({ catalog: [built] }))
-    expect(await screen.findByText('v0.7.6 · built')).toBeInTheDocument()
+    expect(await entry('VODKA')).toHaveTextContent('v0.7.6, built here')
+    await show('VODKA')
     await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
     await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, false, undefined))
     expect(install).not.toHaveBeenCalled()
@@ -328,6 +355,7 @@ describe('Runtime installs', () => {
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'larpcity', tag: 'v1.4.0', unchanged: false })
     vi.spyOn(api, 'installProgress').mockResolvedValue(null)
     render(runtimesPage({ catalog: [moved] }))
+    await show('LarpCity')
     await userEvent.click(await screen.findByRole('button', { name: 'Update LarpCity' }))
     const warning = screen.getByRole('alertdialog', { name: 'Trust LarpCity?' })
     expect(warning).toHaveTextContent('Your copy came from git.larpcity.xyz/larpcity/larp')
@@ -340,6 +368,7 @@ describe('Runtime installs', () => {
   it('says before an install that the computer lacks something', async () => {
     const unmet = ['an AMD (Radeon RX 6000 or newer) graphics card']
     render(runtimesPage({ catalog: [{ ...larpcity, movedFrom: 'https://old.example/larp', unmet }] }))
+    await show('LarpCity')
     await userEvent.click(await screen.findByRole('button', { name: 'Update LarpCity' }))
     const warning = screen.getByRole('alertdialog', { name: 'Trust LarpCity?' })
     expect(warning).toHaveTextContent('needs an AMD (Radeon RX 6000 or newer) graphics card, which this computer does not have')
@@ -351,33 +380,36 @@ describe('Runtime installs', () => {
     let answer: (changed: boolean) => void = () => undefined
     vi.spyOn(api, 'refreshRuntimeCatalog').mockReturnValue(new Promise(resolve => { answer = resolve }))
     render(page)
-    expect(await screen.findByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
+    expect(await entry('LarpCity')).toBeInTheDocument()
     vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([larpcity, vodka])
     answer(true)
-    expect(await screen.findByRole('button', { name: 'Install VODKA' })).toBeInTheDocument()
+    expect(await entry('VODKA')).toHaveTextContent('Not installed')
   })
 
   it('keeps the known list without a message when it cannot be refreshed', async () => {
     const page = runtimesPage({ catalog: [larpcity] })
     vi.spyOn(api, 'refreshRuntimeCatalog').mockRejectedValue('offline')
     render(page)
-    expect(await screen.findByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
+    expect(await entry('LarpCity')).toBeInTheDocument()
     expect(screen.queryByText(/offline/)).toBeNull()
   })
 
   it('says what the computer lacks for a runtime', async () => {
     render(runtimesPage({ catalog: [{ ...vodka, unmet: ['a processor with AVX2', 'an AMD graphics card'] }, larpcity] }))
+    await show('VODKA')
     expect(await screen.findByRole('note', { name: 'Requirements of VODKA' }))
       .toHaveTextContent('It needs a processor with AVX2 and an AMD graphics card, which this computer does not have.')
-    expect(screen.queryByRole('note', { name: 'Requirements of LarpCity' })).toBeNull()
+    await show('LarpCity')
+    expect(screen.queryByRole('note', { name: /^Requirements of/ })).toBeNull()
   })
 
   it('cancels a running build', async () => {
     vi.spyOn(api, 'buildRuntime').mockReturnValue(new Promise(() => undefined))
-    vi.spyOn(api, 'installProgress').mockResolvedValue({ id: 'vodka', phase: 'Building · Compiling larp-gpu', received: 3, total: 0 })
+    vi.spyOn(api, 'installProgress').mockResolvedValue({ id: 'vodka', phase: 'Building, Compiling larp-gpu', received: 3, total: 0 })
     const cancel = vi.spyOn(api, 'cancelRuntimeInstall').mockResolvedValue(undefined)
     const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
     render(runtimesPage({ catalog: [installed] }))
+    await show('VODKA')
     await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
     await userEvent.click(within(screen.getByRole('alertdialog', { name: 'Build VODKA from source?' })).getByRole('button', { name: 'Build' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel the install' }))
@@ -387,10 +419,10 @@ describe('Runtime installs', () => {
   it('deletes an install and everything in its folder after asking', async () => {
     const refresh = vi.fn()
     const remove = vi.spyOn(api, 'deleteRuntime').mockResolvedValue(undefined)
-    vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([larpcity, vodka])
-    render(<RuntimesPage setup={makeSetup()} pending={false} active={false} select={vi.fn()} refresh={refresh}
-      installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
+    render(runtimesPage({ refresh, catalog: [larpcity, vodka] }))
+    await show('VODKA')
     expect(screen.queryByRole('button', { name: 'Delete VODKA' })).toBeNull()
+    await show('LarpCity')
     await userEvent.click(await screen.findByRole('button', { name: 'Delete LarpCity' }))
     const warning = screen.getByRole('alertdialog', { name: 'Delete LarpCity?' })
     expect(warning).toHaveTextContent(/saves, settings, Proton prefix and caches/)
@@ -405,14 +437,14 @@ describe('Runtime installs', () => {
 describe('Runtime cards', () => {
   it('asks nothing for a trusted build and has no trust to manage', () => {
     render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, accepted: true }] }) }))
-    expect(screen.getByText(/Ready · you trusted this build/)).toBeInTheDocument()
+    expect(screen.getByText(/You trusted this build/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Accept|trust/i })).toBeNull()
   })
 
-  it('leaves a changed executable to Play instead of offering an accept button', () => {
+  it('leaves a changed executable to Play instead of offering an accept button', async () => {
     render(runtimesPage({ setup: makeSetup({ runtimes: [{ ...runtime, trust: 'user', hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'Changed' }] }) }))
     expect(screen.getByText(/Its files changed since you trusted it/)).toBeInTheDocument()
-    expect(screen.queryByText('Changed')).toBeNull()
+    expect(await entry(runtime.name)).toHaveTextContent('Changed')
     expect(screen.getByText(/Play asks once before it runs/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Accept/ })).toBeNull()
   })
@@ -422,21 +454,20 @@ describe('Runtime cards', () => {
     const folder = vi.spyOn(api, 'openRuntimeFolder').mockResolvedValue(undefined)
     const installed = {
       ...runtime, id: 'larpcity', name: 'LarpCity', trust: 'user' as const, accepted: true, version: 'v1.3.1',
-      provenance: 'Installed by VI Launcher from https://github.com/larpcity/larp/releases/tag/v1.3.1 · larp.zip · SHA-256 abc',
+      provenance: 'Installed by VI Launcher from https://github.com/larpcity/larp/releases/tag/v1.3.1, larp.zip, SHA-256 abc',
       upstream: 'https://github.com/larpcity/larp',
     }
     render(runtimesPage({ setup: makeSetup({ runtimes: [installed], prefs: { selected: 'larpcity', settings: {} } }), open }))
     const card = screen.getByRole('article', { name: 'LarpCity' })
-    expect(within(card).getByText('Installed from github.com/larpcity/larp')).toBeInTheDocument()
-    expect(within(card).getByText('In use')).toBeInTheDocument()
-    expect(within(card).getByRole('link', { name: /Release notes/ })).toHaveAttribute('href', 'https://github.com/larpcity/larp/releases/tag/v1.3.1')
-    expect(within(card).getByRole('link', { name: /Project page/ })).toHaveAttribute('href', 'https://github.com/larpcity/larp')
+    expect(within(card).getByText(/^In use and ready/)).toBeInTheDocument()
+    expect(within(card).getByRole('link', { name: /What is new in/ })).toHaveAttribute('href', 'https://github.com/larpcity/larp/releases/tag/v1.3.1')
+    expect(within(card).getByRole('link', { name: 'github.com/larpcity/larp' })).toHaveAttribute('href', 'https://github.com/larpcity/larp')
     await userEvent.click(within(card).getByRole('button', { name: /Graphics/ }))
     expect(open).toHaveBeenCalledWith('Graphics')
     await userEvent.click(within(card).getByRole('button', { name: /Open folder/ }))
     expect(folder).toHaveBeenCalledWith('larpcity')
     const web = vi.spyOn(api, 'openWebLink').mockResolvedValue(undefined)
-    await userEvent.click(within(card).getByRole('link', { name: /Project page/ }))
+    await userEvent.click(within(card).getByRole('link', { name: 'github.com/larpcity/larp' }))
     expect(web).toHaveBeenCalledWith('https://github.com/larpcity/larp')
   })
 
@@ -448,8 +479,8 @@ describe('Runtime cards', () => {
     }
     render(runtimesPage({ setup: makeSetup({ runtimes: [built] }) }))
     const card = screen.getByRole('article', { name: 'VODKA' })
-    expect(within(card).getByText('Built from source of github.com/skuza-oss/vodka')).toBeInTheDocument()
-    expect(within(card).getByRole('link', { name: /Release notes/ })).toHaveAttribute('href', 'https://github.com/skuza-oss/vodka/releases/tag/v0.7.6')
+    expect(within(card).getByText(/built from source here/)).toHaveTextContent('github.com/skuza-oss/vodka')
+    expect(within(card).getByRole('link', { name: /What is new in/ })).toHaveAttribute('href', 'https://github.com/skuza-oss/vodka/releases/tag/v0.7.6')
   })
 
   it('shows why a runtime cannot launch', () => {
@@ -472,8 +503,8 @@ describe('Missing installations', () => {
     const setup = makeSetup({
       detached: [{ installationId: 'cnf-v130-import.00000000000000dd', runtimeId: 'cnf-v130-import', root: '/srv/games/alt', backups: 0, accepted: false }],
     })
-    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
-      refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
+    render(runtimesPage({ setup, refresh }))
+    await show('Missing installations')
 
     await userEvent.click(screen.getByRole('button', { name: 'Forget' }))
     expect(screen.getByText(/Backups and files are kept/)).toBeInTheDocument()
@@ -494,11 +525,10 @@ describe('Missing installations', () => {
       ],
       detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 2, accepted: true }],
     })
-    render(<RuntimesPage setup={setup} pending={false} active={false} select={vi.fn()}
-      refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />)
+    render(runtimesPage({ setup, refresh }))
+    await show('Missing installations')
 
-    expect(screen.getByText('Missing installations')).toBeInTheDocument()
-    expect(screen.getByText(/2 backups · trusted/)).toBeInTheDocument()
+    expect(screen.getByText(/2 backups, trusted/)).toBeInTheDocument()
     const target = screen.getByLabelText('New location of /srv/games/old')
     expect(screen.queryByRole('option', { name: '/srv/games/other' })).not.toBeInTheDocument()
     await userEvent.selectOptions(target, '/srv/games/moved')
@@ -518,14 +548,13 @@ describe('Missing installations', () => {
       detached: [{ installationId: `${runtime.id}.00000000000000cc`, runtimeId: runtime.id, root: '/srv/games/old', backups: 0, accepted: true }],
     })
     const after = makeSetup({ installations, detached: [] })
-    const page = (setup: typeof before, refresh: () => void) => <RuntimesPage setup={setup} pending={false} active={false}
-      select={vi.fn()} refresh={refresh} installation={vi.fn()} importRuntime={vi.fn()} onInstalled={vi.fn()} open={vi.fn()} />
-    const view = render(page(before, () => view.rerender(page(after, vi.fn()))))
+    const view = render(runtimesPage({ setup: before, refresh: () => view.rerender(runtimesPage({ setup: after })) }))
+    await show('Missing installations')
 
     await userEvent.selectOptions(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')
     await userEvent.click(screen.getByRole('button', { name: 'Relocate' }))
 
-    await waitFor(() => expect(screen.queryByText('Missing installations')).not.toBeInTheDocument())
+    expect(await screen.findByText('Nothing is missing now')).toBeInTheDocument()
     expect(screen.getByText(/trust were kept/)).toBeInTheDocument()
   })
 })

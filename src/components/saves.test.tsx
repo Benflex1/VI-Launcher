@@ -2,14 +2,15 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
-import { SavesPage, UpdatesPage } from './library'
-import { alternateRuntime, makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
+import { SavesPage } from './saves'
+import { makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
 import { pickPath } from '@/lib/picker'
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn(async () => null) }))
 
 const run = async (action: () => Promise<void>) => { await action() }
-
+/** Opens an entry of the list. */
+const show = async (name: string) => userEvent.click(await within(screen.getByRole('group', { name: 'All saves' })).findByRole('button', { name: new RegExp(`^${name}`) }))
 
 describe('Destructive save confirmations', () => {
   function savesPage() {
@@ -31,38 +32,41 @@ describe('Destructive save confirmations', () => {
     const restore = vi.spyOn(api, 'restore').mockResolvedValue(makeBackup())
     render(savesPage())
     await userEvent.click(await screen.findByRole('button', { name: 'Restore' }))
-    expect(await screen.findByText('Restore cnf?')).toBeInTheDocument()
+    expect(await screen.findByText(`Restore ${runtime.name}?`)).toBeInTheDocument()
     expect(restore).not.toHaveBeenCalled()
-    await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Restore these saves' }))
     await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf', '100-fixture'))
   })
 })
 
 describe('Modded saves', () => {
   it('restores a modded backup into its mod profile and offers modded saves with a warning', async () => {
-    const modded = makeProfile({ id: 'cnf-v124-modded-default', runtime: ['CNF with mods · Default'], modded: true })
-    const candidate = makeProfile({ id: 'cnf-candidate', isolated: true, acceptsSaves: true })
+    const modded = makeProfile({ id: 'cnf-v124-modded-default', runtime: ['CNF with mods, Default'], modded: true })
+    const candidate = makeProfile({ id: 'cnf-candidate', runtime: ['Candidate'], isolated: true, acceptsSaves: true })
     vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), candidate, modded], [
       makeBackup({ id: '7-modded', profile: 'cnf-v124-modded-default' }),
     ]])
     const restore = vi.spyOn(api, 'restore').mockResolvedValue(makeBackup())
     render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
-    expect(await screen.findByText('Mods')).toBeInTheDocument()
+    await show('CNF with mods, Default')
+    expect(screen.getByText('With mods')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Confirm restore' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Restore these saves' }))
     await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf-v124-modded-default', '7-modded'))
 
     // Adding the latest saves suggests vanilla saves; modded ones can be chosen.
+    expect(screen.queryByRole('button', { name: /Add latest saves/ })).toBeNull()
+    await show('Candidate')
     const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0, overridable: 0 })
     await userEvent.click(screen.getByRole('button', { name: /Add latest saves/ }))
     const source = await screen.findByRole('combobox', { name: 'Source profile', hidden: true })
     expect(within(source).getAllByRole('option', { hidden: true }).map(option => option.getAttribute('value')))
       .toEqual(['cnf', 'cnf-v124-modded-default'])
     expect(source).toHaveValue('cnf')
-    expect(screen.queryByText(/made with mods/)).toBeNull()
+    expect(screen.queryByText(/were made with mods/)).toBeNull()
     await userEvent.selectOptions(source, 'cnf-v124-modded-default')
     await waitFor(() => expect(plan).toHaveBeenCalledWith('cnf-v124-modded-default', 'cnf-candidate', false))
-    expect(screen.getByText(/made with mods/)).toBeInTheDocument()
+    expect(screen.getByText(/were made with mods/)).toBeInTheDocument()
   })
 })
 
@@ -77,9 +81,12 @@ describe('Adding saves', () => {
     })
     const migrate = vi.spyOn(api, 'migrateSaves').mockResolvedValue({ plan: { items: [], additions: 1, overridable: 0 }, backup: null, copied: 1 })
     render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
-    const buttons = await screen.findAllByRole('button', { name: /Add latest saves/ })
-    expect(buttons).toHaveLength(1)
-    await userEvent.click(buttons[0])
+    for (const name of [runtime.name, 'Victory HWRT']) {
+      await show(name)
+      expect(screen.queryByRole('button', { name: /Add latest saves/ })).toBeNull()
+    }
+    await show('VODKA')
+    await userEvent.click(screen.getByRole('button', { name: /Add latest saves/ }))
     await waitFor(() => expect(plan).toHaveBeenCalledWith('cnf', 'vodka', false))
     await userEvent.click(await screen.findByRole('button', { name: 'Add 1 save', hidden: true }))
     await waitFor(() => expect(migrate).toHaveBeenCalledWith('cnf', 'vodka', false))
@@ -90,6 +97,7 @@ describe('Adding saves', () => {
     vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), fresh], []])
     const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 3, overridable: 0 })
     render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    await show('PengVIn')
     await userEvent.click(await screen.findByRole('button', { name: /Add latest saves/ }))
     await waitFor(() => expect(plan).toHaveBeenCalledWith('cnf', 'pengvin', false))
     expect(screen.getByRole('button', { name: /Import saves/, hidden: true })).toBeEnabled()
@@ -104,6 +112,7 @@ describe('Adding saves', () => {
       : { items: [kept], additions: 0, overridable: 1 })
     const migrate = vi.spyOn(api, 'migrateSaves').mockResolvedValue({ plan: { items: [], additions: 1, overridable: 1 }, backup: null, copied: 1 })
     render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    await show('VIctory Bogdy')
     await userEvent.click(await screen.findByRole('button', { name: /Add latest saves/ }))
     expect(await screen.findByRole('button', { name: 'Nothing to add', hidden: true })).toBeDisabled()
     expect(screen.queryByRole('alert', { hidden: true })).toBeNull()
@@ -132,7 +141,7 @@ describe('Importing saves', () => {
     expect(plan).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: /Choose folder/, hidden: true }))
     await waitFor(() => expect(plan).toHaveBeenCalledWith('/home/user/Downloads/saves', 'cnf', false))
-    expect(await screen.findByText(/SARC0015~f3ad35e1a05a7da0 · add as v4/)).toBeInTheDocument()
+    expect(await screen.findByText(/SARC0015~f3ad35e1a05a7da0, add as v4/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Add 1 save', hidden: true }))
     await waitFor(() => expect(save).toHaveBeenCalledWith('/home/user/Downloads/saves', 'cnf', false))
   })
@@ -167,9 +176,21 @@ describe('Backup ownership', () => {
     })
     render(<SavesPage setup={setup} pending={false} running={false} run={run} onSetup={vi.fn()} />)
 
-    expect(await screen.findByText(/\/srv\/games\/a · active/)).toBeInTheDocument()
+    expect(await screen.findByText(/\/srv\/games\/a, active/)).toBeInTheDocument()
     expect(screen.getByText(/\/srv\/games\/b$/)).toBeInTheDocument()
-    expect(screen.getByText(/\/srv\/games\/old · missing/)).toBeInTheDocument()
+    expect(screen.getByText(/\/srv\/games\/old, missing/)).toBeInTheDocument()
     expect(screen.getAllByText(/Installation:/)).toHaveLength(3)
+  })
+})
+
+describe('Saves without a profile', () => {
+  it('keeps the backups of a runtime that is gone', async () => {
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile()], [makeBackup({ id: '9-gone', profile: 'vodka' })]])
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    await show('vodka')
+    expect(screen.getByText('Only backups are left')).toBeInTheDocument()
+    // There is nothing to restore into, but nothing is lost either.
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled()
   })
 })

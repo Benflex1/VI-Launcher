@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ChevronRight, Import, LoaderCircle, Play } from 'lucide-react'
+import { Import, LoaderCircle, Play } from 'lucide-react'
 import { api, type FirstRun, type LauncherUpdate, type LegacyReport, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
-import { Header, Notice, PathField } from './shared'
-import { InstallRuntimes } from './runtime-install'
+import { FirstRuntime, type RuntimeInstalls } from './runtime-install'
+import { Notice, PathField, Section } from './shared'
 
 interface Props {
   setup: Setup
+  installs: RuntimeInstalls
   refresh: () => Promise<void>
   update: LauncherUpdate | null
   onUpdate: (update: LauncherUpdate) => void
@@ -21,9 +22,8 @@ interface Props {
  * them, so that nobody misses it. It is not a modal: it replaces the page area
  * until setup is finished or skipped.
  */
-export function OnboardingView({ setup, refresh, update, onUpdate, onClose }: Props) {
+export function OnboardingView({ setup, installs, refresh, update, onUpdate, onClose }: Props) {
   const [busy, setBusy] = useState(false)
-  const [installing, setInstalling] = useState(false)
   const [error, setError] = useState('')
   /** Copies of the game on this computer; null while they are looked for. */
   const [copies, setCopies] = useState<string[] | null>(null)
@@ -35,6 +35,8 @@ export function OnboardingView({ setup, refresh, update, onUpdate, onClose }: Pr
   const [decided, setDecided] = useState(false)
   const chosen = useRef(false)
   const closing = useRef(false)
+  const installing = installs.installing !== null
+  useEffect(() => { if (installing) setDecided(true) }, [installing])
 
   const guard = async (work: () => Promise<void>) => {
     setBusy(true)
@@ -111,83 +113,75 @@ export function OnboardingView({ setup, refresh, update, onUpdate, onClose }: Pr
     void finish()
   }, [decided, ready, busy, installing, finish])
 
-  return (
-    <div className="content onboarding-content" key="onboarding">
-      <Header title="Welcome to VI Launcher" description="VI Launcher finds your game and sets everything else up."
-        actions={<Button variant="outline" size="sm" disabled={busy || installing} onClick={() => void finish()}>Skip setup</Button>} />
+  return <div className="stage welcome">
+    <div className="stage-main">
+      <h1 className="headline">Welcome to VI Launcher</h1>
+      <div className="steps">
+        {error && <Notice error>{error}</Notice>}
+        {setup.unsupportedHost && <Notice error>{setup.unsupportedHost}</Notice>}
 
-      {error && <Notice error>{error}</Notice>}
-      {setup.unsupportedHost && <Notice error>{setup.unsupportedHost}</Notice>}
+        {setup.legacyData && !report && <Section title="Existing setup found">
+          <p className="text">Data from a previous installation was found at <code>{setup.legacyData}</code>. Import its settings, saves, backups and history without changing the original.</p>
+          <div className="actions"><Button disabled={busy} onClick={importLegacy}><Import /> Import existing setup</Button></div>
+        </Section>}
+        {report && <Notice>Imported {report.backups} backups, {report.traces} session traces and {report.logs} logs. The original folder was not modified.</Notice>}
 
-      {setup.legacyData && !report && <section className="panel padded">
-        <div className="section-title"><h3><Import size={16} /> Existing setup found</h3></div>
-        <p className="panel-note flow">Data from a previous installation was found at <code>{setup.legacyData}</code>. Import its settings, saves, backups and history without changing the original.</p>
-        <div className="actions">
-          <Button disabled={busy} onClick={importLegacy}><Import /> Import existing setup</Button>
-        </div>
-      </section>}
-      {report && <Notice>Imported {report.backups} backups, {report.traces} session traces and {report.logs} logs. The original folder was not modified.</Notice>}
+        <Section title="Your game">
+          {looking && <p className="state" role="status"><LoaderCircle className="spin" aria-hidden /> Looking for your game on this computer…</p>}
+          {result && <dl className="facts" aria-label="Setup result">
+            <dt>Folder</dt><dd>{result.gameFilesFound ? result.gameDirectory
+              : `The game was not found in ${result.gameDirectory}. Choose the folder that contains game_scarlett_master.exe.`}
+              {result.gameFilesFound && !choosing && <Button size="sm" variant="quiet" disabled={busy || installing} onClick={() => setChoosing(true)}>Choose another folder</Button>}</dd>
+            {selected && <><dt>Runtime</dt><dd>{selected.name}{result.imported ? `, found in ${selected.root}` : ''}</dd></>}
+            {selected && recommendation.preset && <><dt>Graphics</dt><dd>{recommendation.preset}. {recommendation.reason}</dd></>}
+          </dl>}
 
-      <section className="panel padded wizard-body" aria-label="Your game">
-        {looking && <p className="wizard-looking" role="status"><LoaderCircle size={15} className="animate-spin" aria-hidden /> Looking for your game on this computer…</p>}
-        {result && <ul className="wizard-list" aria-label="Setup result">
-          <li><strong>Game</strong><span>{result.gameFilesFound ? result.gameDirectory
-            : `The game was not found in ${result.gameDirectory}. Choose the folder that contains game_scarlett_master.exe.`}</span>
-            {result.gameFilesFound && !choosing && <Button size="sm" variant="ghost" disabled={busy || installing} onClick={() => setChoosing(true)}>Choose another folder</Button>}</li>
-          {selected && <li><strong>Runtime</strong><span>{selected.name}{result.imported ? ` · found in ${selected.root}` : ''}</span></li>}
-          {selected && recommendation.preset && <li><strong>Graphics</strong>
-            <span>{recommendation.preset} · {recommendation.reason}</span></li>}
-        </ul>}
+          {several && <>
+            <p>Which copy of the game do you want to play?</p>
+            <ul className="files" aria-label="Copies of the game">
+              {copies?.map(path => <li key={path}><span>{path}</span>
+                <Button size="sm" variant="secondary" disabled={busy} aria-label={`Use ${path}`} onClick={() => choose(path)}>Use this one</Button></li>)}
+            </ul>
+          </>}
 
-        {several && <div>
-          <strong>Which copy of the game do you want to play?</strong>
-          <ul className="wizard-list" aria-label="Copies of the game">
-            {copies?.map(path => <li key={path}><span>{path}</span>
-              <Button size="sm" variant="outline" disabled={busy} aria-label={`Use ${path}`} onClick={() => choose(path)}>Use this one</Button></li>)}
-          </ul>
-        </div>}
+          {(looking || several || choosing || !result?.gameFilesFound) && <>
+            <p className="text">{looking || several || choosing ? 'Or choose the folder yourself.' : result ? 'Choose the folder with your game files.' : 'Your game was not found on this computer. Choose the folder with your game files.'} Nothing in it is run or changed.</p>
+            <form onSubmit={event => { event.preventDefault(); choose(folder) }}>
+              <PathField ariaLabel="Game folder" placeholder="/path/to/game" value={folder} onChange={setFolder} onPick={choose}
+                disabled={busy || installing} title="Choose the folder with your game files" />
+              <Button type="submit" variant="secondary" disabled={busy || installing || !folder.trim()}>Use folder</Button>
+            </form>
+          </>}
+        </Section>
 
-        {(looking || several || choosing || !result?.gameFilesFound) && <form className="wizard-choose" onSubmit={event => { event.preventDefault(); choose(folder) }}>
-          <div><strong>{looking || several || choosing ? 'Or choose the folder yourself' : 'Where is your game?'}</strong>
-            <p>The folder with your game files. Nothing in it is run or changed.</p></div>
-          <div className="wizard-path-row">
-            <PathField ariaLabel="Game folder" placeholder="/path/to/game" value={folder} onChange={setFolder} onPick={choose}
-              disabled={busy || installing} title="Choose the folder with your game files" />
-            <Button type="submit" variant="outline" disabled={busy || installing || !folder.trim()}>Use folder</Button>
-          </div>
-        </form>}
-      </section>
-
-      {(installing || (!selected && !looking)) && !setup.mock && <>
-        <InstallRuntimes suggest disabled={busy} onBusy={setInstalling} onInstalled={async outcome => {
-          setDecided(true)
-          await api.select(outcome.id)
-          await refresh()
-        }} />
-        {!installing && <details className="panel advanced">
-          <summary>I already have a runtime <ChevronRight size={14} aria-hidden /></summary>
-          <form className="wizard-choose" onSubmit={event => { event.preventDefault(); void importRuntime(runtimeFolder) }}>
-            <p>Choose its folder. VI Launcher looks for a supported runtime in it and in the folders above.</p>
-            <div className="wizard-path-row">
+        {(installing || (!selected && !looking)) && !setup.mock && <>
+          <FirstRuntime installs={installs} disabled={busy} />
+          {!installing && <details className="more">
+            <summary>I already have a runtime</summary>
+            <p className="text">Choose its folder. VI Launcher looks for a supported runtime in it and in the folders above.</p>
+            <form onSubmit={event => { event.preventDefault(); void importRuntime(runtimeFolder) }}>
               <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={runtimeFolder}
                 onChange={setRuntimeFolder} onPick={path => void importRuntime(path)} disabled={busy} title="Choose the folder of a runtime" />
-              <Button type="submit" variant="outline" disabled={busy || !runtimeFolder.trim()}>Add runtime</Button>
-            </div>
-          </form>
-        </details>}
-      </>}
+              <Button type="submit" variant="secondary" disabled={busy || !runtimeFolder.trim()}>Add runtime</Button>
+            </form>
+          </details>}
+        </>}
 
-      <div className="wizard-end">
-        {update && <label className="check">
-          <input type="checkbox" checked={update.autoCheck} onChange={event => {
-            const autoCheck = event.target.checked
-            void api.launcherUpdateSettings(autoCheck, update.channel).then(onUpdate).catch(e => setError(String(e)))
-          }} />
-          <span>Tell me about new versions of VI Launcher
-            <small>It asks GitHub once a day while it is open and sends nothing about you.</small></span>
-        </label>}
-        {selected && !installing && <Button disabled={busy} onClick={() => void finish()}><Play fill="currentColor" /> Continue to Play</Button>}
+        <div className="steps-end">
+          {update && <label className="check">
+            <input type="checkbox" checked={update.autoCheck} onChange={event => {
+              const autoCheck = event.target.checked
+              void api.launcherUpdateSettings(autoCheck, update.channel).then(onUpdate).catch(e => setError(String(e)))
+            }} />
+            <span>Tell me about new versions of VI Launcher
+              <small>It asks GitHub once a day while it is open and sends nothing about you.</small></span>
+          </label>}
+          <div className="actions">
+            {selected && !installing && <Button disabled={busy} onClick={() => void finish()}><Play fill="currentColor" /> Continue to Play</Button>}
+            <Button variant="quiet" disabled={busy || installing} onClick={() => void finish()}>Skip setup</Button>
+          </div>
+        </div>
       </div>
     </div>
-  )
+  </div>
 }

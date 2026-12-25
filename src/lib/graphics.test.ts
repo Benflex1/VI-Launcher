@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Option, Runtime, Settings } from './api'
-import { availablePresets, changedFrom, modeControl, optionControl, presetNote, quickControls, resolvePreset, summary } from './graphics'
+import { availablePresets, changedFrom, modeControl, optionControl, presetNote, quickControls, resolution, resolvePreset } from './graphics'
 import { runtime as fixture } from '@/test/fixtures'
 
 const option = (id: string, label: string, values: Record<string, string>, fallback: string): Option =>
@@ -119,13 +119,10 @@ describe('Quick controls', () => {
   })
 })
 
-describe('The summary on Play', () => {
-  it('names what was chosen in place of the runtime\'s own settings', () => {
-    expect(summary(own, start(own))).toEqual(['Set in PengVIn'])
-    let settings = choose(own, start(own), 'upscaler', 'dlss')
-    expect(summary(own, settings)).toEqual(['NVIDIA DLSS'])
-    settings = choose(own, settings, 'frame-generation', 'lite')
-    expect(summary(own, choose(own, settings, 'resolution', '1920x1080'))).toEqual(['1920 × 1080', 'NVIDIA DLSS', 'DLSS Lite frame generation'])
-    expect(summary(cnf, start(cnf))).toEqual(['2560 × 1440', 'Series X', 'AMD FSR Quality', '2× AMD FSR'])
+describe('The resolution on Play', () => {
+  it('is the one chosen, and nothing while the runtime keeps it to itself', () => {
+    expect(resolution(own, start(own))).toBeUndefined()
+    expect(resolution(own, choose(own, start(own), 'resolution', '1920x1080'))).toBe('1920 × 1080')
+    expect(resolution(cnf, start(cnf))).toBe('2560 × 1440')
   })
 })

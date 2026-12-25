@@ -48,7 +48,7 @@ pub(crate) fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView
             })
             .map_or(saves.mod_profile.as_str(), |profile| profile.name.as_str());
         profiles.push(Profile {
-            runtime: vec![format!("{} with mods · {name}", saves.runtime.name)],
+            runtime: vec![format!("{} with mods, {name}", saves.runtime.name)],
             isolated: false,
             accepts_saves: false,
             modded: true,

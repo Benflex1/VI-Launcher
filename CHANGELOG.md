@@ -8,6 +8,12 @@ Semantic Versioning once it reaches a public release.
 
 ### Added
 
+- **A new look** (X03). Every runtime has its own place on the coast: its picture
+  fills the window on Play and marks the runtime on every other page. The pages
+  are now on the left, Play has one large button with the runtime, mods and
+  quick settings below it, and one colour marks what is on or comes next.
+  Runtimes and Saves show a list with the details of one entry beside it. Questions
+  about a runtime open there, in place of the buttons they answer.
 - **The runtime list no longer needs a launcher update.** Which runtimes you can
   install is read from this repository when you open the Runtimes page, at most
   once an hour, so a project that is added, moves or ends shows up without a new
@@ -108,6 +114,10 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- *Keep the screen awake* and the *performance power profile* moved from Play to
+  **Settings → While you play**, and the checks of your computer to **Settings →
+  This computer**. The left side of every page says whether something is missing
+  and leads there.
 - Settings that are exactly those of a preset are shown as that preset. *Custom*
   is listed only while it applies.
 - Play waits for a graphics change that is still being saved, and does not start
@@ -153,6 +163,9 @@ Semantic Versioning once it reaches a public release.
 
 ### Internal
 
+- The layout check opens the real pages with example data in 35 states and five
+  window widths, and measures contrast on the pixels behind each text (X03).
+  Tailwind, five more packages and two fonts are gone.
 - `qa/speed.py` measures start, page changes, Play and idle use of any launcher
   build against the 1.0 speed targets (D07).
 

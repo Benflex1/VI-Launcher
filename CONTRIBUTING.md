@@ -112,7 +112,7 @@ cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke
-node qa/layout-check.mjs
+npm run test:layout
 npm audit --audit-level=high
 cargo audit --file src-tauri/Cargo.lock
 ```

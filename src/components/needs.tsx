@@ -51,13 +51,13 @@ export function InstallState({ progress, onCancel }: { progress: Omit<InstallPro
   const measured = progress !== null && progress.total > 0
   const amount = !measured ? '…'
     // Some downloads are only known in percent.
-    : progress.phase.startsWith('Downloading') && progress.total > 100 ? ` · ${formatBytes(progress.received)} of ${formatBytes(progress.total)}`
-      : progress.phase === 'Building' ? ` · part ${progress.received} of ${progress.total}`
-        : ` · ${Math.floor(100 * progress.received / progress.total)}%`
-  return <div className="install-progress">
+    : progress.phase.startsWith('Downloading') && progress.total > 100 ? `, ${formatBytes(progress.received)} of ${formatBytes(progress.total)}`
+      : progress.phase === 'Building' ? `, part ${progress.received} of ${progress.total}`
+        : `, ${Math.floor(100 * progress.received / progress.total)}%`
+  return <div className="progress">
     <span>{progress?.phase ?? 'Starting'}{amount}
-      {onCancel && <Button size="sm" variant="ghost" aria-label="Cancel the install" onClick={onCancel}>Cancel</Button>}</span>
-    <progress className="task-progress" aria-label="Install progress"
+      {onCancel && <Button size="sm" variant="quiet" aria-label="Cancel the install" onClick={onCancel}>Cancel</Button>}</span>
+    <progress aria-label="Install progress"
       max={measured ? progress.total : undefined} value={measured ? progress.received : undefined} />
   </div>
 }
