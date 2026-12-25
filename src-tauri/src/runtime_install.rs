@@ -137,8 +137,9 @@ impl Source {
 enum Launch {
     /// larp release package with its own `linux/run.sh` (LarpCity).
     LarpLinux,
-    /// VODKA portable package with `linux/run.sh`.
-    Vodka,
+    /// VODKA portable package with `linux/run.sh`, and the forks that keep
+    /// its scripts under another program name.
+    Vodka { exe: &'static str },
     /// VIctory Bogdy's Windows package with its own `linux/play.sh`.
     Bogdy,
 }
@@ -154,6 +155,9 @@ pub struct Entry {
     /// `None` takes the newest non-prerelease release; a tag names a rolling
     /// release that is replaced in place upstream.
     tag: Option<&'static str>,
+    /// What a runtime release's tag has before the version number on a Gitea
+    /// forge, which tells it from the project's other releases.
+    tag_prefix: &'static str,
     asset: Asset,
     launch: Launch,
     pub(crate) source: Source,
@@ -162,6 +166,9 @@ pub struct Entry {
     /// Files its package lacks, fetched from their publishers and checked
     /// against pinned digests, for downloads and builds alike.
     pub extras: &'static [crate::runtime_build::Pin],
+    /// Why it can no longer be installed, for a project that ended. An
+    /// installed copy keeps working and stays listed until it is deleted.
+    retired: Option<&'static str>,
 }
 
 impl Entry {
@@ -171,7 +178,7 @@ impl Entry {
     }
 }
 
-pub const CATALOG: [Entry; 3] = [
+pub const CATALOG: [Entry; 4] = [
     Entry {
         id: "vodka",
         name: "VODKA",
@@ -179,11 +186,15 @@ pub const CATALOG: [Entry; 3] = [
         summary: "Portable runtime with its own Linux scripts.",
         note: None,
         tag: None,
+        tag_prefix: "v",
         asset: Asset::Exact("vodka-win64.zip"),
-        launch: Launch::Vodka,
+        launch: Launch::Vodka { exe: "vodka.exe" },
         source: Source::GitHub,
         build: Some(&crate::runtime_build::VODKA),
         extras: crate::runtime_build::VODKA_FSR,
+        retired: Some(
+            "Its developer ended the project on 24 December 2026, so there are no more updates. An installed copy keeps working. Vodka Continued, by another developer, goes on from its last version.",
+        ),
     },
     Entry {
         id: "larpcity",
@@ -194,6 +205,7 @@ pub const CATALOG: [Entry; 3] = [
             "From LarpCity's own forge, git.larpcity.xyz, checked against the SHA-256 the project publishes with each release.",
         ),
         tag: None,
+        tag_prefix: "v",
         asset: Asset::Pattern {
             prefix: "larp-",
             suffix: "-linux-linux-FULL.zip",
@@ -202,6 +214,7 @@ pub const CATALOG: [Entry; 3] = [
         source: Source::LarpCity,
         build: Some(&crate::runtime_build::LARPCITY),
         extras: &[],
+        retired: None,
     },
     Entry {
         id: "victory-bogdy",
@@ -212,6 +225,7 @@ pub const CATALOG: [Entry; 3] = [
             "From GTAHub, checked against the SHA-256 the project publishes with each release. Needs a processor with AVX2, umu-run, and cabextract for the shader compiler it fetches on first Play. Linux support is experimental upstream.",
         ),
         tag: None,
+        tag_prefix: "v",
         asset: Asset::Split {
             prefix: "victory-bogdy-",
             suffix: "-windows-x64-x86-64-v3.zip",
@@ -220,6 +234,28 @@ pub const CATALOG: [Entry; 3] = [
         source: Source::Gtahub,
         build: None,
         extras: &[],
+        retired: None,
+    },
+    // An entry of its own, not a new address for VODKA: another developer
+    // publishes it, and an update never asks for trust again.
+    Entry {
+        id: "vodka-continued",
+        name: "Vodka Continued",
+        repo: "ClemEsBot1/vodka-continued",
+        summary: "Goes on from the last VODKA version, by another developer.",
+        note: Some(
+            "From GTAHub, checked against the SHA-256 the project publishes with each release. Made for NVIDIA RTX cards; AMD Radeon RX 6000 and newer, and Linux, are experimental upstream. Needs a processor with AVX2, umu-run, and cabextract for the shader compiler it fetches on first Play.",
+        ),
+        tag: None,
+        tag_prefix: "vodka-continued-",
+        asset: Asset::Exact("vodka-continued-win64.zip"),
+        launch: Launch::Vodka {
+            exe: "vodka-continued.exe",
+        },
+        source: Source::Gtahub,
+        build: None,
+        extras: crate::runtime_build::VODKA_FSR,
+        retired: None,
     },
 ];
 
@@ -244,6 +280,15 @@ pub fn entry(id: &str) -> Result<&'static Entry, String> {
         .iter()
         .find(|entry| entry.id == id)
         .ok_or_else(|| format!("{id} is not a runtime VI Launcher can install"))
+}
+
+/// The entry to install, update or build; a retired one is refused.
+pub fn offered(id: &str) -> Result<&'static Entry, String> {
+    let entry = entry(id)?;
+    match entry.retired {
+        Some(why) => Err(format!("{} is no longer available. {why}", entry.name)),
+        None => Ok(entry),
+    }
 }
 
 /// The release an install takes.
@@ -325,6 +370,8 @@ pub struct CatalogView {
     /// Something of an install is left to delete, even without a complete
     /// install record.
     pub present: bool,
+    /// Why it can no longer be installed, updated or built.
+    pub retired: Option<&'static str>,
 }
 
 pub fn root(data: &Path, id: &str) -> PathBuf {
@@ -351,6 +398,7 @@ pub fn remove(data: &Path, id: &str) -> Result<(), String> {
     }
 }
 
+/// The runtimes to list: those on offer, and retired ones that are installed.
 pub fn catalog(data: &Path) -> Vec<CatalogView> {
     CATALOG
         .iter()
@@ -361,9 +409,11 @@ pub fn catalog(data: &Path) -> Vec<CatalogView> {
             summary: entry.summary,
             note: entry.note,
             installed: installed(data, entry.id),
-            buildable: entry.build.is_some(),
+            buildable: entry.build.is_some() && entry.retired.is_none(),
             present: fs::symlink_metadata(root(data, entry.id)).is_ok(),
+            retired: entry.retired,
         })
+        .filter(|view| view.retired.is_none() || view.present)
         .collect()
 }
 
@@ -577,7 +627,7 @@ const SUMS: &str = "SHA256SUMS.txt";
 
 /// Picks the newest runtime release from a Gitea release list:
 /// not a draft or prerelease, a version tag (`v2.4.0`, not the project's
-/// `launcher-v1.7.3`), with exactly one package, complete in numbered parts
+/// `launcher-v1.7.3`; see [`Entry::tag_prefix`]), with exactly one package, complete in numbered parts
 /// for a split archive, and the project's `SHA256SUMS.txt`. The digest is
 /// left empty for [`sum_for`] to fill in from that file.
 fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
@@ -595,8 +645,8 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
             release["draft"].as_bool() != Some(true)
                 && release["prerelease"].as_bool() != Some(true)
                 && release["tag_name"].as_str().is_some_and(|tag| {
-                    let mut chars = tag.chars();
-                    chars.next() == Some('v') && chars.next().is_some_and(|c| c.is_ascii_digit())
+                    tag.strip_prefix(entry.tag_prefix)
+                        .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
                 })
         })
         .ok_or_else(|| {
@@ -1143,14 +1193,14 @@ pub fn stage_bytes(
 fn binary(entry: &Entry) -> String {
     match entry.launch {
         Launch::LarpLinux => "bin/larp.exe".into(),
-        Launch::Vodka => "vodka.exe".into(),
+        Launch::Vodka { exe } => exe.into(),
         Launch::Bogdy => "victory-amd.exe".into(),
     }
 }
 
 fn linux_script(entry: &Entry) -> Option<&'static str> {
     match entry.launch {
-        Launch::LarpLinux | Launch::Vodka => Some("linux/run.sh"),
+        Launch::LarpLinux | Launch::Vodka { .. } => Some("linux/run.sh"),
         Launch::Bogdy => Some("linux/play.sh"),
     }
 }
@@ -1294,8 +1344,8 @@ struct GameSettings {
 impl GameSettings {
     fn of(launch: Launch) -> Option<Self> {
         match launch {
-            // skuza-oss/vodka v0.7.6.
-            Launch::Vodka => Some(Self {
+            // skuza-oss/vodka v0.7.6, and Vodka Continued 1.0.2.
+            Launch::Vodka { .. } => Some(Self {
                 resolutions: &[
                     "3840x2400",
                     "3840x2160",
@@ -1631,7 +1681,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
     let larpcity = entry.launch == Launch::LarpLinux;
     // LarpCity and VODKA load native mods themselves; their wrappers follow
     // the modded-session protocol (PRELUDE).
-    let mods = matches!(entry.launch, Launch::LarpLinux | Launch::Vodka)
+    let mods = matches!(entry.launch, Launch::LarpLinux | Launch::Vodka { .. })
         .then(|| json!({ "formats": ["dll", "asi"], "asiHosts": ["vicehook.dll"] }));
     let mut options = vec![console];
     let mut groups = json!([]);
@@ -2075,7 +2125,7 @@ offline bash "$app/linux/play.sh" --console "$console" "$exe"
 fn wrapper_script(entry: &Entry, release: &Release) -> String {
     let body = match entry.launch {
         Launch::LarpLinux => LARP_LINUX,
-        Launch::Vodka => VODKA,
+        Launch::Vodka { .. } => VODKA,
         Launch::Bogdy => BOGDY,
     };
     let settings = if GameSettings::of(entry.launch).is_some() {
@@ -2748,9 +2798,101 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let view = catalog(data.path());
         let ids: Vec<_> = view.iter().map(|item| item.id).collect();
-        assert_eq!(ids, ["vodka", "larpcity", "victory-bogdy"]);
+        assert_eq!(ids, ["larpcity", "victory-bogdy", "vodka-continued"]);
         let bogdy = view.iter().find(|item| item.id == "victory-bogdy").unwrap();
         assert_eq!(bogdy.url, "https://git.gtahub.st/ByBogdy/victory-bogdy");
+    }
+
+    /// Vodka Continued tags its releases `vodka-continued-1.0.2`. Its older
+    /// `v0.9.2-vram…` releases hold another package and are never taken, and
+    /// it is an entry of its own, so nobody's VODKA is updated to it.
+    #[test]
+    fn vodka_continued_takes_its_own_releases_and_program() {
+        let fork = entry("vodka-continued").unwrap();
+        let release = |tag: &str, zip: &str, prerelease: bool| {
+            json!({
+                "tag_name": tag, "draft": false, "prerelease": prerelease,
+                "assets": [{ "name": zip, "size": 9 }, { "name": SUMS, "size": 9 }]
+            })
+        };
+        let package = "vodka-continued-win64.zip";
+        let list = json!([
+            release("vodka-continued-1.1.0", package, true),
+            release("vodka-continued-launcher-2.0.0", package, false),
+            release("vodka-continued-1.0.2", package, false),
+            release("v0.9.2-vram.1.2.3", "vodka-win64.zip", false),
+        ]);
+        let found = parse_gitea(fork, &serde_json::to_vec(&list).unwrap()).unwrap();
+        assert_eq!(
+            (found.tag.as_str(), found.asset.as_str()),
+            ("vodka-continued-1.0.2", package)
+        );
+        let old = json!([release("v0.9.2-vram.1.2.3", "vodka-win64.zip", false)]);
+        let error = parse_gitea(fork, &serde_json::to_vec(&old).unwrap()).unwrap_err();
+        assert!(error.contains("no runtime release"), "{error}");
+
+        let data = tempfile::tempdir().unwrap();
+        let zip = zip_bytes(&[
+            ("vodka-continued.exe", Some(b"MZ")),
+            ("linux/run.sh", Some(b"#!/bin/bash\n")),
+        ]);
+        let mut release = sample(package, &zip);
+        release.tag = "vodka-continued-1.0.2".into();
+        let staged = stage_bytes(data.path(), fork, &release, &zip).unwrap();
+        let root = place(data.path(), fork, &release, staged).unwrap();
+        let descriptor: Value = storage::json(&root.join(DESCRIPTOR)).unwrap();
+        assert_eq!(descriptor["binary"], "app/vodka-continued.exe");
+        assert_eq!(descriptor["id"], "vodka-continued");
+        assert!(installed(data.path(), "vodka").is_none());
+    }
+
+    /// Installs the newest release of each runtime on offer into
+    /// `VI_TEST_INSTALL_DIR`, an empty disposable folder. Runs nothing.
+    #[test]
+    #[ignore = "downloads from the runtimes' forges; set VI_TEST_INSTALL_DIR"]
+    fn live_runtimes_on_offer_install() {
+        let data = PathBuf::from(std::env::var("VI_TEST_INSTALL_DIR").unwrap());
+        let only = std::env::var("VI_TEST_RUNTIME").ok();
+        let tools = Tools::default();
+        for entry in CATALOG.iter().filter(|entry| entry.retired.is_none()) {
+            if only.as_ref().is_some_and(|id| id != entry.id) {
+                continue;
+            }
+            let release = fetch_release(&tools, entry).unwrap();
+            let staged = download_and_stage(&tools, &data, entry, &release).unwrap();
+            let root = place(&data, entry, &release, staged).unwrap();
+            assert!(root.join("app").join(binary(entry)).is_file());
+            println!("{} {} at {}", entry.name, release.tag, root.display());
+        }
+    }
+
+    /// VODKA's developer ended the project. It is not offered, installed or
+    /// built any more; an installed copy, or what is left of one, stays listed
+    /// with the reason, so it can be deleted.
+    #[test]
+    fn a_retired_runtime_is_listed_only_where_it_is_installed() {
+        let data = tempfile::tempdir().unwrap();
+        let listed = || {
+            catalog(data.path())
+                .into_iter()
+                .find(|item| item.id == "vodka")
+        };
+        assert!(listed().is_none());
+        let error = offered("vodka").unwrap_err();
+        assert!(error.contains("no longer available"), "{error}");
+        assert!(offered("larpcity").is_ok() && offered("vodka-continued").is_ok());
+        assert!(entry("vodka").is_ok(), "it can still be deleted");
+
+        fs::create_dir_all(root(data.path(), "vodka")).unwrap();
+        let left = listed().unwrap();
+        assert!(left.present && left.installed.is_none());
+        assert!(!left.buildable);
+        assert!(left.retired.unwrap().contains("developer ended"));
+        assert!(
+            catalog(data.path())
+                .iter()
+                .all(|item| item.id == "vodka" || item.retired.is_none())
+        );
     }
 
     /// The parts are joined in order before the digest is checked, and the
@@ -3435,14 +3577,14 @@ mod tests {
     }
 
     #[test]
-    fn only_vodka_and_larpcity_can_be_built_and_pins_are_well_formed() {
+    fn only_larpcity_can_be_built_and_pins_are_well_formed() {
         let data = tempfile::tempdir().unwrap();
         let buildable: Vec<_> = catalog(data.path())
             .into_iter()
             .filter(|item| item.buildable)
             .map(|item| item.id)
             .collect();
-        assert_eq!(buildable, ["vodka", "larpcity"]);
+        assert_eq!(buildable, ["larpcity"]);
         for pin in crate::runtime_build::LARPCITY.pins {
             let file = pin.path.rsplit('/').next().unwrap();
             assert!(pin.url.starts_with("https://raw.githubusercontent.com/"));

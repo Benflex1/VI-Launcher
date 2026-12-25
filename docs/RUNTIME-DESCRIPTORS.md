@@ -208,18 +208,20 @@ finds the scope either way, samples its memory, warns 3 GiB below its
 
 ## Installed runtimes
 
-The Runtimes page installs the newest release of VODKA from GitHub, of
-LarpCity from its own forge (`git.larpcity.xyz`) and of VIctory Bogdy from
-GTAHub (`git.gtahub.st`) into `~/.local/share/vi-launcher/runtimes/<id>`. A
-GitHub download must match the SHA-256 GitHub records for the file. The two
-Gitea forges record none, so the launcher
-reads the `SHA256SUMS.txt` the project publishes in the same release, joins
-the numbered parts (`.zip.001`, `.zip.002`, …) and checks the joined package
-against it. Only runtime releases (tags such as `v2.4.0`) are considered,
-never the project's own launcher releases or prereleases.
+The Runtimes page installs the newest release of LarpCity from its own forge
+(`git.larpcity.xyz`) and of VIctory Bogdy and Vodka Continued from GTAHub
+(`git.gtahub.st`) into `~/.local/share/vi-launcher/runtimes/<id>`. These Gitea
+forges record no SHA-256, so the launcher reads the `SHA256SUMS.txt` the project
+publishes in the same release, joins the numbered parts (`.zip.001`,
+`.zip.002`, …) and checks the joined package against it. Only runtime releases
+(tags such as `v2.4.0` or `vodka-continued-1.0.2`) are considered, never the
+project's own launcher releases or prereleases.
 
 larp-amd, MiniXS and VIctory-xmem are no longer offered because their
-projects are no longer available from their publishers.
+projects are no longer available from their publishers. VODKA, which its
+developer ended on 24 December 2026, is listed only where it is installed, so
+it can be deleted. Vodka Continued has an ID of its own because another
+developer publishes it.
 
 **Delete** on the Runtimes page removes `runtimes/<id>` (package, saves,
 settings, Proton prefix and caches), the descriptor an install wrote, the
@@ -234,7 +236,7 @@ alone.
 | `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script. |
 | `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and the save layout `7952987A/saves` with numbered versions. |
 | `vi-install.json` | The installed tag, file name and SHA-256. A built install also records `built`: the source ref and commit it was built from. `sourceWarning` says why a package cannot be traced to its tag, when its `build-info.json` names another commit than the tag's, uncommitted changes or another program. |
-| `pins/` | Files a package lacks, fetched from their publishers and checked against pinned SHA-256 digests: AMD FSR 2.4.0 for VODKA, copied into `app/fsr/`, where its `linux/run.sh` finds them. |
+| `pins/` | Files a package lacks, fetched from their publishers and checked against pinned SHA-256 digests: AMD FSR 2.4.0 for Vodka Continued and VODKA, copied into `app/fsr/`, where its `linux/run.sh` finds them. |
 | `build/` | Only for **Build from source**: `src/` (the git checkout and its `target/`), `pins/` (verified DLSS and FSR downloads), `git.log` and `build.log`. Removed by **Remove build files**; the next build starts over. |
 
 The descriptor is imported like any other. Confirming the safety warning

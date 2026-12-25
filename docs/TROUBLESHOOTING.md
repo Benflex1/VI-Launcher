@@ -160,9 +160,9 @@ folder field.
   Proton Experimental, when nothing else is installed.
 - To use a specific Proton, write its folder to
   `~/.local/share/vi-launcher/runtimes/<id>/state/proton-path`.
-- The first Play runs the runtime's one-time setup (for VODKA and LarpCity the
-  Microsoft shader compiler, for VIctory Bogdy the same through `curl` and
-  `cabextract`). It needs the
+- The first Play runs the runtime's one-time setup (for LarpCity the
+  Microsoft shader compiler, for VIctory Bogdy and Vodka Continued the same
+  through `curl` and `cabextract`). It needs the
   network; a failed step is retried on the next Play.
 - LarpCity starts in a window: choose borderless in its settings menu (F10)
   or press Alt+Enter; the game remembers the choice. Settings the menu marks
@@ -220,10 +220,18 @@ session that ended in the meantime appears in **Diagnostics → Sessions** as
 this boot, matched by process ID and start time, so it never stops an
 unrelated program.
 
-## VODKA says AMD FSR could not be downloaded
+## VODKA says "No longer available"
 
-VODKA's package ships no AMD FSR, so installs and updates fetch it from AMD.
-When that download fails or a file does not match its pinned SHA-256, VODKA is
+Its developer ended the project on 24 December 2026, so the launcher cannot
+install, update or build it. Your copy keeps playing. To go on with a version
+that is still developed, install **Vodka Continued** (another developer's fork)
+and choose **Add latest saves** on its profile on the Saves page. Delete VODKA
+once you no longer need it; that also deletes its own saves.
+
+## Vodka Continued says AMD FSR could not be downloaded
+
+Its package ships no AMD FSR, so installs and updates fetch it from AMD.
+When that download fails or a file does not match its pinned SHA-256, it is
 still installed or updated, its card on **Runtimes** says FSR is missing, and
 FSR settings use the game's own upscaler. Choose **Update** to try again once
 AMD's site can be reached. A file that does not match is deleted, never used;
@@ -279,8 +287,8 @@ still active. Report a reproducible orphan with the session log and the output o
   launcher) cannot be verified and is refused instead of replacing live saves.
 - To try another runtime without starting over, use **Add latest saves** on
   its profile. It is offered on every profile with versioned saves (all CNF
-  profiles, imported runtimes and installed VODKA, LarpCity and VIctory
-  Bogdy), not on VIctory hwrt. An install from an older launcher gets it at
+  profiles, imported runtimes and installed LarpCity, VODKA, Vodka Continued
+  and VIctory Bogdy), not on VIctory hwrt. An install from an older launcher gets it at
   the next start, unless its executable or wrapper changed since you trusted
   it; choose Update on the Runtimes page then.
 - To bring in saves from elsewhere (another computer, an old install, a
@@ -326,9 +334,9 @@ unredacted reports to a public issue.
 - Mods load on a runtime with a verified mod contract (today CNF v1.2.4-amd,
   `cnf-v124-amd@3`, while its executable, wrappers and protected files are
   the reviewed ones) and on runtimes that load mods themselves (installed
-  LarpCity and VODKA). Elsewhere Play says the runtime cannot load mods and
+  LarpCity, VODKA and Vodka Continued). Elsewhere Play says the runtime cannot load mods and
   starts without them.
-- The first modded Play of LarpCity or VODKA sets up a separate Wine prefix
+- The first modded Play of one of those three sets up a separate Wine prefix
   (the shader compiler again), so it takes longer. Modded saves are separate
   from vanilla saves and appear on the Saves page tagged **Mods**.
 - With **Mods** set to On, Play prepares the active profile first. If a mod

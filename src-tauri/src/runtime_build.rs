@@ -92,9 +92,10 @@ macro_rules! fsr {
     };
 }
 
-/// AMD FidelityFX SDK 2.4.0 for VODKA, whose package ships none: the same
-/// files LarpCity ships and VODKA's own `scripts/get-runtimes.ps1` pins, in
-/// the `fsr/` folder its `linux/run.sh` looks in beside `vodka.exe`.
+/// AMD FidelityFX SDK 2.4.0 for VODKA and Vodka Continued, whose packages
+/// ship none: the same files LarpCity ships and their own
+/// `scripts/get-runtimes.ps1` pins, in the `fsr/` folder their
+/// `linux/run.sh` looks in beside the program.
 pub const VODKA_FSR: &[Pin] = &[
     Pin {
         path: "fsr/LICENSE.md",

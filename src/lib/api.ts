@@ -343,6 +343,8 @@ export type CatalogRuntime = {
   present?: boolean
   /** It can be built from source instead of downloaded. */
   buildable: boolean
+  /** Why it can no longer be installed, updated or built: its project ended. */
+  retired?: string | null
 }
 export type InstallProgress = { id: string; phase: string; received: number; total: number }
 export type InstallOutcome = { id: string; tag: string; unchanged: boolean }

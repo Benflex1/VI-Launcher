@@ -9,12 +9,19 @@ items are recorded in the [changelog](../CHANGELOG.md).
 ## Product scope
 
 - **Runtime installs: three projects, newest release only.** The Runtimes
-  page installs the newest release of VODKA, LarpCity or VIctory Bogdy in one
-  click, or imports a runtime folder you already have. Accepted
-  limitations:
-  - nobody reviews these projects. A GitHub download must match the SHA-256
-    that GitHub records for the release file. LarpCity comes from its own
-    forge (`git.larpcity.xyz`) and VIctory Bogdy from GTAHub. Neither
+  page installs the newest release of LarpCity, VIctory Bogdy or Vodka
+  Continued in one click, or imports a runtime folder you already have.
+  Accepted limitations:
+  - VODKA is no longer offered: GitHub blocked its repository on 22 December
+    2026 and its developer ended the project two days later. An installed copy
+    keeps working without updates and can be deleted on the Runtimes page;
+  - Vodka Continued is a fork of VODKA by another developer, so it installs
+    as a runtime of its own and asks for trust. **Add latest saves** on the
+    Saves page copies your VODKA saves to it. Its developer tests on one
+    Windows PC with an NVIDIA card; as of 1.0.2 nobody had reported playing it
+    on Linux, and AMD cards are experimental;
+  - nobody reviews these projects. LarpCity comes from its own
+    forge (`git.larpcity.xyz`), the other two from GTAHub. Neither
     records digests: each package is checked against the `SHA256SUMS.txt`
     the project publishes beside it, which proves the parts arrived intact
     and match what the project announced, not that it is safe. The launcher
@@ -25,9 +32,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
     removes an install with its saves, settings, Proton prefix and caches;
     backups of its saves stay on the Saves page;
   - the generated wrappers need `umu-run` (umu-launcher) and a Proton
-    install. VIctory Bogdy also needs a processor with AVX2, and `curl` and
-    `cabextract` for the shader compiler it fetches on first Play; its Linux
-    support is experimental upstream;
+    install. VIctory Bogdy and Vodka Continued also need a processor with
+    AVX2, and `curl` and `cabextract` for the shader compiler they fetch on
+    first Play; their Linux support is experimental upstream;
   - the game plays without network unless **Network access** on the Graphics
     page allows it. Blocking it needs bubblewrap with unprivileged user
     namespaces (off by default on Ubuntu 24.04); otherwise the game keeps
@@ -39,9 +46,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
     package without one is not checked;
   - a new upstream package layout can break an install until the launcher
     is updated. The install then stops with a message and changes nothing;
-  - the Graphics page offers the game settings of LarpCity, VODKA and
-    VIctory Bogdy.
-- **Build from source (VODKA and LarpCity).** Accepted limitations:
+  - the Graphics page offers the game settings of LarpCity, VODKA, Vodka
+    Continued and VIctory Bogdy.
+- **Build from source (LarpCity).** Accepted limitations:
   - the launcher does not install the toolchain. The build needs Rust
     (rustup), clang, lld, llvm, cargo-xwin and directx-shader-compiler, and
     stops with the project's own `--check-deps` output when one is missing.
@@ -61,7 +68,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
   v1.2.4-amd, through the verified contract `cnf-v124-amd@3`, and only while
   the installation has the exact reviewed executable, wrappers and protected
   runtime files. A runtime you trusted can declare that it loads mods itself;
-  installed LarpCity and VODKA do. Their modded Play gets separate saves, Wine
+  installed LarpCity, VODKA and Vodka Continued do. Their modded Play gets separate saves, Wine
   prefix and settings, but no sandbox and no review: the separation relies on
   the runtime's wrapper. Every other runtime is organize-only.
   Accepted limitations of modded sessions:
