@@ -7,9 +7,9 @@ import { BusyButton, formatBytes, Notice, WebLink } from './shared'
 /**
  * One-click installs of community runtimes. Each install takes the project's
  * newest release; the user confirms that they trust the project first.
- * VODKA and LarpCity can also be built from source on this computer, so
- * nothing comes from the release package. Delete removes an install and
- * everything in its folder.
+ * LarpCity can also be built from source on this computer, so nothing comes
+ * from the release package. Delete removes an install and everything in its
+ * folder; it is all that is left for a runtime whose project ended.
  */
 export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   disabled: boolean
@@ -101,35 +101,35 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   return <section className="panel padded" aria-label="Install a runtime">
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
-      One click downloads the newest release of a community runtime, checks it against the SHA-256 that GitHub
-      records for the file (or, on the project's own forge, that the project publishes with it), and sets it up. VODKA and
-      LarpCity can instead be built from their source on this computer. VI Launcher does not review these projects.
+      One click downloads the newest release of a community runtime, checks it against the SHA-256 the
+      project publishes with it, and sets it up. LarpCity can instead be built from its source on this computer. VI Launcher does not review these projects.
     </p>
     {message && <Notice error={message.error}>{message.text}</Notice>}
     {!catalog && !message && <p className="panel-note">Reading the runtime list…</p>}
     <div className="setting-list runtime-catalog">
       {catalog?.map(runtime => <div className="setting-row" key={runtime.id}>
         <div>
-          <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}{runtime.installed.built ? ' · built' : ''}</span>}</strong>
-          <p>{runtime.summary}{runtime.note ? ` ${runtime.note}` : ''}</p>
+          <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}{runtime.installed.built ? ' · built' : ''}</span>}
+            {runtime.retired && <span className="status-chip attention tag">No longer available</span>}</strong>
+          <p>{runtime.retired ?? `${runtime.summary}${runtime.note ? ` ${runtime.note}` : ''}`}</p>
           {runtime.installed?.sourceWarning && <p className="source-warning" role="note" aria-label={`Source of ${runtime.name}`}>
             <ShieldAlert size={14} aria-hidden /> {runtime.installed.sourceWarning}
           </p>}
-          {runtime.installed?.extrasWarning && <p className="source-warning" role="note" aria-label={`Missing files of ${runtime.name}`}>
+          {!runtime.retired && runtime.installed?.extrasWarning && <p className="source-warning" role="note" aria-label={`Missing files of ${runtime.name}`}>
             <TriangleAlert size={14} aria-hidden /> {runtime.installed.extrasWarning}
           </p>}
-          <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
+          {!runtime.retired && <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
             {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
-          </WebLink>
+          </WebLink>}
           {installing === runtime.id && <InstallState progress={progress}
             onCancel={buildRunning ? () => void api.cancelRuntimeInstall().catch(error => setMessage({ text: String(error), error: true })) : undefined} />}
         </div>
         <span className="actions">
-          <BusyButton size="sm" variant={runtime.installed ? 'outline' : 'default'} busy={installing === runtime.id}
+          {!runtime.retired && <BusyButton size="sm" variant={runtime.installed ? 'outline' : 'default'} busy={installing === runtime.id}
             disabled={busy || asking} aria-label={`${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
             onClick={() => runtime.installed ? void install(runtime) : setConfirming({ runtime, build: false })}>
             {runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
-          </BusyButton>
+          </BusyButton>}
           {runtime.buildable && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
             disabled={busy || asking} onClick={() => setBuilding(runtime)}>
             <Hammer /> Build from source

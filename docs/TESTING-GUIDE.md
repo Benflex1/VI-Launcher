@@ -8,9 +8,9 @@ Verify a downloaded release before running it; see
 [INSTALL.md](INSTALL.md#verification) for checksums and attestations.
 If a checksum or attestation does not match, stop and report it.
 
-The Runtimes tab installs the newest release of five community runtimes, or
+The Runtimes tab installs the newest release of two community runtimes, or
 imports a runtime folder you already have. Mods load on CNF v1.2.4-amd with the verified contract
-`cnf-v124-amd@3` and on installed LarpCity and VODKA, which load mods themselves; every other runtime is organize-only.
+`cnf-v124-amd@3` and on an installed LarpCity or VODKA, which load mods themselves; every other runtime is organize-only.
 
 ## Use disposable state
 
@@ -39,7 +39,7 @@ skipped (with the reason) for each line.
 | --- | --- | --- |
 | 1 | Start with no launcher data and choose your game folder | One screen; a bundled runtime beside the game is found and selected; nothing is executed |
 | 2 | Play, then Stop | The session starts with telemetry; Stop ends only the launcher's own processes |
-| 3 | Runtimes: install a runtime (VODKA is the smallest), then Play it | A warning asks you to make sure it is safe; the download shows progress and the runtime is selected; Play starts it without asking again |
+| 3 | Runtimes: install a runtime (LarpCity, for example), then Play it | A warning asks you to make sure it is safe; the download shows progress and the runtime is selected; Play starts it without asking again |
 | 4 | Graphics: change the preset | The change is saved at once and used by the next Play |
 | 5 | Mods: install a mod archive, allowing its code | It appears enabled in the Default profile |
 | 6 | Play with Mods on | The mod loads; vanilla saves are untouched. With Mods off, Play starts without it |

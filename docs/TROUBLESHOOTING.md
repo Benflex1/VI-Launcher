@@ -160,9 +160,9 @@ folder field.
   Proton Experimental, when nothing else is installed.
 - To use a specific Proton, write its folder to
   `~/.local/share/vi-launcher/runtimes/<id>/state/proton-path`.
-- The first Play runs the runtime's one-time setup (for VODKA and LarpCity the
-  Microsoft shader compiler, for VIctory Bogdy the same through `curl` and
-  `cabextract`). It needs the
+- The first Play runs the runtime's one-time setup (for LarpCity the
+  Microsoft shader compiler, for VIctory Bogdy the same through `curl`
+  and `cabextract`). It needs the
   network; a failed step is retried on the next Play.
 - LarpCity starts in a window: choose borderless in its settings menu (F10)
   or press Alt+Enter; the game remembers the choice. Settings the menu marks
@@ -220,14 +220,13 @@ session that ended in the meantime appears in **Diagnostics → Sessions** as
 this boot, matched by process ID and start time, so it never stops an
 unrelated program.
 
-## VODKA says AMD FSR could not be downloaded
+## VODKA says "No longer available"
 
-VODKA's package ships no AMD FSR, so installs and updates fetch it from AMD.
-When that download fails or a file does not match its pinned SHA-256, VODKA is
-still installed or updated, its card on **Runtimes** says FSR is missing, and
-FSR settings use the game's own upscaler. Choose **Update** to try again once
-AMD's site can be reached. A file that does not match is deleted, never used;
-if the mismatch stays, report it.
+Its developer ended the project on 24 December 2026, so the launcher cannot
+install, update or build it. Your copy keeps playing, without updates and
+without a new try at AMD FSR files that could not be downloaded. Delete it on
+the Runtimes page once you no longer need it; that also deletes its saves, so
+copy them to another runtime with **Add latest saves** first.
 
 ## Stop leaves a process
 
@@ -279,7 +278,7 @@ still active. Report a reproducible orphan with the session log and the output o
   launcher) cannot be verified and is refused instead of replacing live saves.
 - To try another runtime without starting over, use **Add latest saves** on
   its profile. It is offered on every profile with versioned saves (all CNF
-  profiles, imported runtimes and installed VODKA, LarpCity and VIctory
+  profiles, imported runtimes and installed LarpCity, VODKA and VIctory
   Bogdy), not on VIctory hwrt. An install from an older launcher gets it at
   the next start, unless its executable or wrapper changed since you trusted
   it; choose Update on the Runtimes page then.

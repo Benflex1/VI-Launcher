@@ -3269,16 +3269,19 @@ fn deleting_an_installed_runtime_clears_everything_but_its_backups() {
         runtime_install::catalog(data)
             .into_iter()
             .find(|item| item.id == "vodka")
-            .unwrap()
     };
-    assert!(listed(&data).present && listed(&data).installed.is_some());
+    let before = listed(&data).unwrap();
+    assert!(before.present && before.installed.is_some());
 
     state.delete_runtime(vodka).unwrap();
     assert!(!root.exists());
     assert!(!descriptor.exists());
     assert!(state.adapter("vodka").is_err());
     assert!(state.registry.detached().is_empty());
-    assert!(!listed(&data).present && listed(&data).installed.is_none());
+    assert!(
+        listed(&data).is_none(),
+        "a retired runtime is gone for good"
+    );
     assert!(
         data.join("backups").join(&backup.id).is_dir(),
         "backups stay"

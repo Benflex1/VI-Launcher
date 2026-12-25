@@ -94,8 +94,8 @@ tooling and timestamps; compare the published SHA-256 instead.
 1. Choose the folder with your game files. VI Launcher looks for a supported
    runtime in and around it, imports it and selects it. Nothing there is moved,
    run or changed.
-2. If no supported runtime is found, install one in one click (VODKA,
-   LarpCity, larp-amd, MiniXS or VIctory-xmem, newest release), or choose the
+2. If no supported runtime is found, install one in one click (LarpCity
+   or VIctory Bogdy, newest release), or choose the
    folder of a runtime you installed. Supported reviewed layouts are recognised from the selected
    folder or its installation root. For any other build, place a
    `vi-runtime.json` descriptor in the folder and select it. Its wrapper should

@@ -43,7 +43,7 @@
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
 - **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. The only network request the launcher makes by itself is the optional, off-by-default launcher update check, which reads the public release list of this repository and sends no identifiers.
-- **Mods without the bookkeeping.** Install a mod archive in one step; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load on runtimes with a verified mod contract and on trusted runtimes that load mods themselves, such as LarpCity and VODKA.
+- **Mods without the bookkeeping.** Install a mod archive in one step; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load on runtimes with a verified mod contract and on trusted runtimes that load mods themselves, such as LarpCity.
 
 ## Features
 
@@ -85,14 +85,14 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | **Supported reviewed layout without a descriptor** | The folder or its installation root is recognised on import; nothing is executed and reviewed pins still apply |
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **VIctory Flatpak layouts** | Import-only |
-| **VODKA, LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 GitHub records (VODKA) or the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on GTAHub). VODKA and LarpCity can instead be built from source on your computer (needs rustup, clang, lld, llvm, cargo-xwin and directx-shader-compiler). User-supplied: make sure you trust the project first |
+| **LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on GTAHub). LarpCity can instead be built from source on your computer (needs rustup, clang, lld, llvm, cargo-xwin and directx-shader-compiler). User-supplied: make sure you trust the project first |
 
 A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.
 
 ## Release status and limitations
 
 - Linux x86_64 only. Windows is not planned.
-- Runtime installs cover three community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
+- Runtime installs cover two community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
