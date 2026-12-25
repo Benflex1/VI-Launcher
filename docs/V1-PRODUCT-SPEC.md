@@ -163,8 +163,9 @@ the runtime did not report are shown as unavailable, never estimated.
 
 ## 6. Look and feel
 
-- **Direction.** Polished, modern and premium. Every runtime has its own place on
-  a subtropical coast. Play is that picture, filling the window, with one large
+- **Direction.** Polished, modern and premium. Every runtime has its own place in
+  an invented beach city in Florida at sunset, photographic and in motion: a
+  strip, a race on the bay, an airboat in the wetlands. Play is that picture, filling the window, with one large
   button; the other pages are a quiet dark sheet lying on it, so that lists and
   numbers are easy to read. One typeface, and one warm accent for what is on or
   comes next. Pages with several things of a kind are a list with details

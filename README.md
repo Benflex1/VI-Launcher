@@ -27,7 +27,7 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/play.webp" alt="Play page: a picture of the coast at night, the Play button, the runtime, mods and quick settings" /></td>
+    <td width="50%"><img src="docs/screenshots/play.webp" alt="Play page: a white convertible on a beach street at sunset, the Play button, the runtime, mods and quick settings" /></td>
     <td width="50%"><img src="docs/screenshots/runtimes.webp" alt="Runtimes page: a list of runtimes with their pictures, and the details of the selected one" /></td>
   </tr>
   <tr>

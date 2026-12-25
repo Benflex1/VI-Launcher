@@ -170,7 +170,7 @@ export function useModUpdates(installation: string | null, ...after: unknown[]) 
 
 const stills = new Set(['gameplay', 'vehicles', 'characters', 'camera', 'music', 'menus', 'tools', 'coop'])
 const alike: Record<string, string> = { trainers: 'menus', multiplayer: 'coop' }
-/** A still life for a mod without a picture of its own. */
+/** The picture of its kind, for a mod without one of its own. */
 export const still = (kinds: string[]) =>
   `/kinds/${kinds.map(kind => alike[kind] ?? kind).find(kind => stills.has(kind)) ?? 'gameplay'}.webp`
 
@@ -209,7 +209,7 @@ function usePicture(at: RefObject<Element | null>, mod: Pick<CatalogueCard, 'id'
   return address ?? (!pictures || failed ? still(mod.categories) : null)
 }
 
-/** The first picture of a mod, or the still life of its kind. */
+/** The first picture of a mod, or the one of its kind. */
 export function ModPicture({ mod }: { mod: Pick<CatalogueCard, 'id' | 'pictures' | 'categories'> }) {
   const at = useRef<HTMLSpanElement>(null)
   const address = usePicture(at, mod, 0, 'small')

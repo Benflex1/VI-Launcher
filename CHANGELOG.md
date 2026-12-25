@@ -34,8 +34,8 @@ Semantic Versioning once it reaches a public release.
   the new ones off, takes the updated ones back to the version before and starts
   again; another one plays without mods. Each session now keeps the names and
   versions of the mods it loaded, and a report about it shows them.
-- **A new look** (X03). Every runtime has its own place on the coast: its picture
-  fills the window on Play and marks the runtime on every other page. The pages
+- **A new look** (X03). Every runtime has its own place in a beach city at sunset:
+  its picture fills the window on Play and marks the runtime on every other page. The pages
   are now on the left, Play has one large button with the runtime, mods and
   quick settings below it, and one colour marks what is on or comes next.
   Runtimes and Saves show a list with the details of one entry beside it. Questions
