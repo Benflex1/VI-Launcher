@@ -38,7 +38,7 @@ function has(mods: Record<string, { needs?: string[]; own?: boolean; version?: s
     manifest: { schema: 1, id, name: id, version, authors: [], license: null, description: null, homepage: null, runtimes: [], requires: needs, conflicts: [] }, usedBy: [], deployed: false,
   }] }))
   const profile = { mods: Object.entries(mods).map(([id, { version = '1.0', enabled = true }]) => ({
-    id, digest: `d-${id}`, enabled, name: id, version, consent: 'granted', declaration: null, plugins: [], missing: false, newer: null,
+    id, digest: `d-${id}`, enabled, name: id, version, consent: 'granted', declaration: null, plugins: [], missing: false, newer: null, previous: null, locked: false,
   })) } as unknown as ProfileView
   return { profile, library }
 }

@@ -9,7 +9,7 @@
 //! [`ModService::accept`], which puts the result into the library and the
 //! profile, needs it.
 
-use super::catalogue::{Asset, Catalogue, Entry, Tried, compare};
+use super::catalogue::{Asset, Catalogue, Entry, Tried, compare, project};
 use super::library::ModRecord;
 use super::package;
 use super::profiles::{ModProfiles, ProfileMod};
@@ -37,6 +37,9 @@ pub struct Replaced {
     pub version: Option<String>,
     /// Whether it came from the list, and not from the user's own disk.
     pub listed: bool,
+    /// The page of the project that published it, when that is another one than
+    /// now. The user trusted that one and not yet the new one.
+    pub moved_from: Option<String>,
 }
 
 /// One mod an install puts in place, or only turns on.
@@ -83,6 +86,17 @@ pub struct Offer {
     pub turns_off: Vec<Named>,
     /// Said, but no reason to stop.
     pub shared_hotkeys: Vec<SharedHotkey>,
+}
+
+/// A newer version of a mod that is installed and on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Update {
+    pub offer: Offer,
+    /// Whether it only brings new versions of what the user has allowed: from
+    /// the same projects, with no other mod that comes along or goes off.
+    pub plain: bool,
+    /// How many of the listed versions are newer than the installed one.
+    pub since: usize,
 }
 
 /// The files of an offer, downloaded, checked and unpacked. They are deleted
@@ -198,6 +212,76 @@ impl ModService {
         id: &str,
     ) -> Result<Offer, String> {
         let target = Self::target(targets, installation)?;
+        let (document, records) = (self.profiles()?, self.library.records());
+        Self::work_out(target, catalogue, &document, &records, id)
+    }
+
+    /// The newer versions of the mods Play loads. A mod the user keeps on its
+    /// version has none, nor one whose new version cannot be installed.
+    pub fn updates(
+        &self,
+        targets: &[Target],
+        catalogue: &Catalogue,
+        installation: &str,
+    ) -> Result<Vec<Update>, String> {
+        let target = Self::target(targets, installation)?;
+        let (document, records) = (self.profiles()?, self.library.records());
+        let Some(entry) = document.installations.get(installation) else {
+            return Ok(vec![]);
+        };
+        let Some(profile) = entry.active() else {
+            return Ok(vec![]);
+        };
+        let mods = &entry.profiles[profile].mods;
+        let used = |id: &str| {
+            let item = mods.iter().find(|item| item.id == id)?;
+            let record = records.iter().find(|record| record.digest == item.digest)?;
+            Some((item, record))
+        };
+        let update = |item: &ProfileMod| {
+            let (_, record) = used(&item.id)?;
+            let asset = record.source.asset.as_ref()?;
+            let has = record.version.as_deref()?;
+            let listed = catalogue.entry(&item.id)?;
+            let newest = listed.newest();
+            // The same number again is a file that was published anew.
+            if newest.asset.sha256 == *asset || compare(&newest.version, has) == Ordering::Less {
+                return None;
+            }
+            let offer = Self::work_out(target, catalogue, &document, &records, &item.id).ok()?;
+            let known = |step: &Step| {
+                step.replaces
+                    .as_ref()
+                    .is_some_and(|had| had.listed && had.moved_from.is_none())
+                    && used(&step.id).is_some_and(|(item, record)| {
+                        item.enabled && !item.locked && entry.consent.granted(record)
+                    })
+            };
+            Some(Update {
+                plain: offer.turns_off.is_empty() && offer.steps.iter().all(known),
+                since: listed
+                    .versions
+                    .iter()
+                    .take_while(|version| compare(&version.version, has) == Ordering::Greater)
+                    .count(),
+                offer,
+            })
+        };
+        Ok(mods
+            .iter()
+            .filter(|item| item.enabled && !item.locked)
+            .filter_map(update)
+            .collect())
+    }
+
+    fn work_out(
+        target: &Target,
+        catalogue: &Catalogue,
+        document: &ModProfiles,
+        records: &[ModRecord],
+        id: &str,
+    ) -> Result<Offer, String> {
+        let installation = target.installation.as_str();
         if let Some(reason) = target.availability.reason() {
             return Err(reason.to_owned());
         }
@@ -217,8 +301,6 @@ impl ModService {
             }
         }
 
-        let document = self.profiles()?;
-        let records = self.library.records();
         let present: Vec<Present> = document
             .installations
             .get(installation)
@@ -273,9 +355,16 @@ impl ModService {
                 replaces: had
                     .and_then(|had| had.record)
                     .filter(|had| Some(&had.digest) != known.map(|record| &record.digest))
-                    .map(|record| Replaced {
-                        version: record.version.clone(),
-                        listed: record.source.asset.is_some(),
+                    .map(|record| {
+                        let listed = record.source.asset.is_some();
+                        let from = record.manifest.as_ref();
+                        let from = from.and_then(|manifest| manifest.homepage.clone());
+                        Replaced {
+                            version: record.version.clone(),
+                            listed,
+                            moved_from: from
+                                .filter(|from| listed && project(from) != project(&item.homepage)),
+                        }
                     }),
                 digest: known.map(|record| record.digest.clone()),
                 asset: known.is_none().then(|| asset.to_owned()),
@@ -396,7 +485,8 @@ impl ModService {
     /// Installs what was downloaded for an offer, if that is still what
     /// installing the mod does: into the library, into the profile Play uses,
     /// allowed to run and enabled. The profile changes at the end and at once,
-    /// or not at all.
+    /// or not at all. An update of a mod that is on and would stop being so
+    /// is not made.
     pub fn accept(
         &self,
         targets: &[Target],
@@ -435,10 +525,20 @@ impl ModService {
 
         let mut document: ModProfiles = self.profiles()?;
         let profile = Self::active_profile(&mut document, installation, now)?;
+        let was_on = document.installations[installation].profiles[&profile]
+            .mods
+            .iter()
+            .any(|item| item.id == offer.id && item.enabled);
         for other in &offer.turns_off {
             document.set_enabled(installation, &profile, &other.id, false, now)?;
         }
         let issues = self.enrol(&mut document, target, &profile, &records, true, now)?;
+        if !issues.is_empty() && was_on {
+            let saved = self.profiles()?;
+            let mut installed = Installed::of(&saved, installation, &profile, &offer.name, issues);
+            installed.kept = true;
+            return Ok(installed);
+        }
         if !issues.is_empty() {
             // It did not get its turn, so the others keep theirs.
             for other in &offer.turns_off {
@@ -446,6 +546,7 @@ impl ModService {
             }
         }
         self.save(&document)?;
+        self.tidy(&records);
         Ok(Installed::of(
             &document,
             installation,
@@ -453,6 +554,18 @@ impl ModService {
             &offer.name,
             issues,
         ))
+    }
+
+    /// Deletes earlier versions of just installed mods that came from the list
+    /// and that nothing uses any more. What cannot be deleted now is with the
+    /// next update.
+    fn tidy(&self, installed: &[ModRecord]) {
+        for old in self.library.records() {
+            let earlier = |new: &ModRecord| new.id == old.id && new.digest != old.digest;
+            if old.source.asset.is_some() && installed.iter().any(earlier) {
+                let _ = self.remove_version(&old.digest);
+            }
+        }
     }
 }
 
@@ -633,6 +746,143 @@ mod tests {
             let contract = self.target.availability.contract().unwrap();
             self.service.prepare(&self.target.installation, contract, 9)
         }
+    }
+
+    impl World {
+        /// The updates as `id plain since`.
+        fn updates(&self) -> Vec<String> {
+            let targets = std::slice::from_ref(&self.target);
+            self.service
+                .updates(targets, &catalogue(self.mods.clone()), HERE)
+                .unwrap()
+                .iter()
+                .map(|update| {
+                    let plain = if update.plain { "plain" } else { "look" };
+                    format!("{} {plain} {}", update.offer.id, update.since)
+                })
+                .collect()
+        }
+
+        fn edit(&self, edit: Value) -> Result<(), String> {
+            let targets = std::slice::from_ref(&self.target);
+            let edit = serde_json::from_value(edit).unwrap();
+            self.service.edit(targets, HERE, edit, 8)
+        }
+
+        fn library(&self) -> Vec<String> {
+            let records = self.service.library.records();
+            records
+                .iter()
+                .map(|record| format!("{} {}", record.id, record.version.clone().unwrap()))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn updates_are_offered_for_mods_that_are_on_and_may_change() {
+        let mut world = World::new();
+        for id in ["pets", "radio", "camera"] {
+            world.plugin(id, "1.0.0");
+            world.install(id).unwrap();
+        }
+        world.import("own", json!({ "version": "1.0.0" }));
+        assert!(world.updates().is_empty());
+
+        for id in ["pets", "radio", "camera", "own"] {
+            world.plugin(id, "1.2.0");
+        }
+        world.edit(json!({ "action": "setEnabled", "profile": "default", "modId": "camera", "enabled": false })).unwrap();
+        assert_eq!(world.updates(), ["pets plain 1", "radio plain 1"]);
+        let lock = |on: bool| json!({ "action": "setLocked", "profile": "default", "modId": "radio", "locked": on });
+        world.edit(lock(true)).unwrap();
+        assert_eq!(world.updates(), ["pets plain 1"]);
+        world.edit(lock(false)).unwrap();
+
+        // Known not to work here, or older than what is installed.
+        world.plugin("pets", "1.3.0")["versions"][0]["builds"] = json!({ "larpcity": "broken" });
+        world.plugin("radio", "0.9.0");
+        assert!(world.updates().is_empty());
+    }
+
+    #[test]
+    fn an_update_that_brings_something_new_asks_for_a_look() {
+        let mut world = World::new();
+        for id in ["pets", "radio", "helper"] {
+            world.plugin(id, "1.0.0");
+        }
+        world.install("pets").unwrap();
+        world.install("radio").unwrap();
+
+        world.plugin("pets", "1.1.0")["requires"] = needs("helper", "1.0");
+        assert_eq!(world.updates(), ["pets look 1"], "another mod comes along");
+        world.plugin("pets", "1.1.0")["conflicts"] = json!(["radio"]);
+        assert_eq!(world.updates(), ["pets look 1"], "another mod goes off");
+
+        let moved = world.plugin("pets", "1.1.0");
+        moved["homepage"] = "https://github.com/another/pets".into();
+        moved["versions"][0]["asset"]["url"] =
+            "https://github.com/another/pets/releases/download/v1.1.0/pets.zip".into();
+        assert_eq!(
+            world.updates(),
+            ["pets look 1"],
+            "somebody else publishes it"
+        );
+        let offer = world.offer("pets").unwrap();
+        let replaces = offer.steps[0].replaces.clone().unwrap();
+        assert_eq!(
+            replaces.moved_from.as_deref(),
+            Some("https://github.com/someone/pets")
+        );
+
+        world.plugin("pets", "1.1.0");
+        assert_eq!(world.updates(), ["pets plain 1"]);
+        let targets = std::slice::from_ref(&world.target);
+        world.service.revoke(targets, HERE, "pets").unwrap();
+        assert_eq!(world.updates(), ["pets look 1"], "it may not run any more");
+    }
+
+    #[test]
+    fn an_update_can_be_taken_back_once_and_then_stays() {
+        let mut world = World::new();
+        for number in ["1.0.0", "1.1.0", "1.2.0"] {
+            world.plugin("pets", number);
+            world.install("pets").unwrap();
+            assert_eq!(world.state(), [format!("pets {number}")]);
+        }
+        assert_eq!(
+            world.library(),
+            ["pets 1.1.0", "pets 1.2.0"],
+            "one step is kept"
+        );
+        let back = json!({ "action": "goBack", "profile": "default", "modId": "pets" });
+        world.edit(back.clone()).unwrap();
+        assert_eq!(world.state(), ["pets 1.1.0"]);
+        world.prepare().expect("its code was allowed before");
+        assert!(world.updates().is_empty(), "it stays on that version");
+        assert!(world.edit(back).is_err(), "there is only one step");
+
+        // Until the user wants the new one again, which is still there.
+        let offer = world.offer("pets").unwrap();
+        assert_eq!(offer.download, 0);
+        world.accept(&world.download(offer).unwrap()).unwrap();
+        assert_eq!(world.state(), ["pets 1.2.0"]);
+        assert!(!world.profile().mods[0].locked);
+    }
+
+    #[test]
+    fn an_update_that_would_switch_a_mod_off_is_not_made() {
+        let mut world = World::new();
+        let radio: &[(&str, &[u8])] = &[("mods/radio.dll", &x64_dll()), ("mods/list.txt", b"a")];
+        world.publish("radio", "1.0.0", radio);
+        world.plugin("pets", "1.0.0");
+        world.install("radio").unwrap();
+        world.install("pets").unwrap();
+        let pets: &[(&str, &[u8])] = &[("mods/pets.dll", &x64_dll()), ("mods/list.txt", b"b")];
+        world.publish("pets", "1.1.0", pets);
+        let done = world.install("pets").unwrap();
+        assert!(done.kept && !done.enabled && !done.issues.is_empty());
+        assert_eq!(world.state(), ["radio 1.0.0", "pets 1.0.0"]);
+        world.prepare().unwrap();
     }
 
     /// What a modded Play gets to load and to write in.
@@ -1018,49 +1268,52 @@ mod tests {
     /// `cargo test -- --ignored the_published_mods` downloads a sample of the
     /// listed mods, each into an empty folder, and prepares it for a session
     /// of the reviewed runtime. Nothing is run.
-    #[test]
-    #[ignore = "uses the network"]
-    fn the_published_mods_can_be_installed() {
-        use crate::mods::catalogue::{current, refresh};
-        use crate::tools::Tools;
-        use std::sync::Mutex;
-        const SAMPLE: usize = 6;
-        const LARGEST: u64 = 5_000_000;
+    /// The real list and a place for the files of its mods.
+    struct Published {
+        folder: tempfile::TempDir,
+        tools: crate::tools::Tools,
+        list: Catalogue,
+        target: Target,
+        /// Loaders are needed by many: one download is enough.
+        once: std::sync::Mutex<()>,
+    }
 
-        let temp = tempfile::tempdir().unwrap();
-        let tools = Tools::new(BTreeMap::new());
-        refresh(&tools, temp.path()).unwrap();
-        let list = current(temp.path()).unwrap();
-        let mut target = target();
-        target.availability = Availability::Available {
-            contract: Box::new(crate::mod_contract::reviewed_contracts().remove(0)),
-        };
-        let fitting: Vec<&Entry> = list
-            .entries
-            .iter()
-            .filter(|entry| fits(&list, entry, Some(&target)).is_ok())
-            .collect();
-        let sample: Vec<&Entry> = fitting
-            .iter()
-            .filter(|entry| entry.newest().asset.size <= LARGEST)
-            .step_by(SAMPLE)
-            .copied()
-            .collect();
-        let install = |entry: &Entry| -> Result<(), String> {
-            let data = tempfile::tempdir().unwrap();
-            let service = ModService::new(data.path());
-            let targets = std::slice::from_ref(&target);
-            let offer = service.offer(targets, &list, HERE, &entry.id)?;
+    impl Published {
+        fn new() -> Self {
+            use crate::mods::catalogue::{current, refresh};
+            let folder = tempfile::tempdir().unwrap();
+            let tools = crate::tools::Tools::new(BTreeMap::new());
+            refresh(&tools, folder.path()).unwrap();
+            let mut target = target();
+            target.availability = Availability::Available {
+                contract: Box::new(crate::mod_contract::reviewed_contracts().remove(0)),
+            };
+            Self {
+                list: Catalogue::clone(&current(folder.path()).unwrap()),
+                folder,
+                tools,
+                target,
+                once: std::sync::Mutex::new(()),
+            }
+        }
+
+        fn fitting(&self) -> Vec<&Entry> {
+            let fits = |entry: &&Entry| fits(&self.list, entry, Some(&self.target)).is_ok();
+            self.list.entries.iter().filter(fits).collect()
+        }
+
+        /// Installs the version in `list`, turned on and ready for Play.
+        fn install(&self, service: &ModService, list: &Catalogue, id: &str) -> Result<(), String> {
+            let targets = std::slice::from_ref(&self.target);
+            let offer = service.offer(targets, list, HERE, id)?;
             let cancel = CancelToken::new();
-            // Loaders are needed by many: one download is enough.
-            static ONCE: Mutex<()> = Mutex::new(());
-            let get = |_: &Step, asset: &Asset, file: &Path, _: u64| {
-                let kept = temp.path().join(&asset.sha256);
-                let shared = kept.exists() || entry.newest().asset != *asset;
-                let _turn = shared.then(|| ONCE.lock().unwrap());
+            let get = |step: &Step, asset: &Asset, file: &Path, _: u64| {
+                let kept = self.folder.path().join(&asset.sha256);
+                let shared = kept.exists() || step.id != id;
+                let _turn = shared.then(|| self.once.lock().unwrap());
                 let explain = |error: &str| error.to_owned();
                 crate::runtime_install::fetch_file(
-                    &tools,
+                    &self.tools,
                     &asset.url,
                     asset.size,
                     &kept,
@@ -1070,16 +1323,23 @@ mod tests {
                 )?;
                 fs::copy(kept, file).map(|_| ()).map_err(|e| e.to_string())
             };
-            let download = service.fetch(&list, offer, &cancel, get)?;
-            let done = service.accept(targets, &list, &download, 1)?;
+            let download = service.fetch(list, offer, &cancel, get)?;
+            let done = service.accept(targets, list, &download, 1)?;
             if !done.enabled {
                 return Err(serde_json::to_string(&done.issues).unwrap());
             }
-            let contract = target.availability.contract().unwrap();
-            service.prepare(&target.installation, contract, 2)
-        };
-        let left = Mutex::new(sample.iter());
-        let problems = Mutex::new(vec![]);
+            let contract = self.target.availability.contract().unwrap();
+            service.prepare(&self.target.installation, contract, 2)
+        }
+    }
+
+    /// Tries every one of `sample`, some at a time. Returns what went wrong.
+    fn try_all(
+        sample: &[&Entry],
+        check: impl Fn(&Entry) -> Result<(), String> + Sync,
+    ) -> Vec<String> {
+        let left = std::sync::Mutex::new(sample.iter());
+        let problems = std::sync::Mutex::new(vec![]);
         std::thread::scope(|threads| {
             for _ in 0..6 {
                 threads.spawn(|| {
@@ -1087,21 +1347,113 @@ mod tests {
                         let Some(entry) = left.lock().unwrap().next() else {
                             break;
                         };
-                        if let Err(error) = install(entry) {
-                            problems
-                                .lock()
-                                .unwrap()
-                                .push(format!("{}: {error}", entry.id));
+                        if let Err(error) = check(entry) {
+                            let problem = format!("{}: {error}", entry.id);
+                            problems.lock().unwrap().push(problem);
                         }
                     }
                 });
             }
         });
-        let problems = problems.into_inner().unwrap();
+        problems.into_inner().unwrap()
+    }
+
+    #[test]
+    #[ignore = "uses the network"]
+    fn published_mods_can_be_updated_and_taken_back() {
+        const SAMPLE: usize = 12;
+        const LARGEST: u64 = 2_000_000;
+
+        let published = Published::new();
+        let several = |entry: &&Entry| {
+            entry.versions.len() > 1
+                && entry.versions[..2]
+                    .iter()
+                    .all(|version| version.asset.size <= LARGEST)
+        };
+        let sample: Vec<_> = published
+            .fitting()
+            .into_iter()
+            .filter(several)
+            .step_by(SAMPLE)
+            .collect();
+        let problems = try_all(&sample, |entry| {
+            let data = tempfile::tempdir().unwrap();
+            let service = ModService::new(data.path());
+            let targets = std::slice::from_ref(&published.target);
+            let mut before = published.list.clone();
+            let then = before
+                .entries
+                .iter_mut()
+                .find(|other| other.id == entry.id)
+                .unwrap();
+            then.versions.remove(0);
+            published.install(&service, &before, &entry.id)?;
+
+            let has = || {
+                let document = service.profiles().unwrap();
+                let digest = document.installations[HERE].profiles["default"]
+                    .mods
+                    .iter()
+                    .find(|item| item.id == entry.id)
+                    .unwrap()
+                    .digest
+                    .clone();
+                service
+                    .library
+                    .records()
+                    .into_iter()
+                    .find(|record| record.digest == digest)
+                    .unwrap()
+                    .version
+                    .unwrap()
+            };
+            let updates = service.updates(targets, &published.list, HERE)?;
+            let Some(update) = updates.iter().find(|update| update.offer.id == entry.id) else {
+                return Err("no update".into());
+            };
+            println!(
+                "{} {} to {}, plain: {}",
+                entry.id,
+                has(),
+                entry.newest().version,
+                update.plain
+            );
+            published.install(&service, &published.list, &entry.id)?;
+            assert_eq!(has(), entry.newest().version);
+            let back = json!({ "action": "goBack", "profile": "default", "modId": entry.id });
+            service.edit(targets, HERE, serde_json::from_value(back).unwrap(), 3)?;
+            assert_ne!(has(), entry.newest().version);
+            let contract = published.target.availability.contract().unwrap();
+            service.prepare(&published.target.installation, contract, 4)
+        });
+        println!("{} tried, went wrong: {problems:#?}", sample.len());
+        assert!(problems.len() * 5 < sample.len());
+    }
+
+    #[test]
+    #[ignore = "uses the network"]
+    fn the_published_mods_can_be_installed() {
+        const SAMPLE: usize = 6;
+        const LARGEST: u64 = 5_000_000;
+
+        let published = Published::new();
+        let fitting = published.fitting();
+        let small = |entry: &&Entry| entry.newest().asset.size <= LARGEST;
+        let sample: Vec<_> = fitting
+            .iter()
+            .copied()
+            .filter(small)
+            .step_by(SAMPLE)
+            .collect();
+        let problems = try_all(&sample, |entry| {
+            let data = tempfile::tempdir().unwrap();
+            published.install(&ModService::new(data.path()), &published.list, &entry.id)
+        });
         println!(
             "{} of {} mods fit; {} tried, not installed: {problems:#?}",
             fitting.len(),
-            list.entries.len(),
+            published.list.entries.len(),
             sample.len()
         );
         assert!(problems.len() * 5 < sample.len());

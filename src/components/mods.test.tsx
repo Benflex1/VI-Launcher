@@ -22,8 +22,8 @@ const version = (digest: string, overrides: Partial<VersionView> = {}): VersionV
 const profile = (overrides: Partial<ProfileView> = {}): ProfileView => ({
   id: 'default', name: 'Default', created: 1_765_000_000, updated: 1_765_000_000,
   mods: [
-    { id: 'overlay', digest: OVERLAY, enabled: true, name: 'Overlay', version: '1.0', consent: 'required', declaration: 'thisRelease', plugins: ['overlay.asi'], missing: false, newer: null, settings: [] },
-    { id: 'hud', digest: HUD, enabled: false, name: 'HUD', version: null, consent: 'changedSinceConsent', declaration: 'silent', plugins: ['hud.dll'], missing: false, newer: null, settings: [] },
+    { id: 'overlay', digest: OVERLAY, enabled: true, name: 'Overlay', version: '1.0', consent: 'required', declaration: 'thisRelease', plugins: ['overlay.asi'], missing: false, newer: null, settings: [], previous: null, locked: false },
+    { id: 'hud', digest: HUD, enabled: false, name: 'HUD', version: null, consent: 'changedSinceConsent', declaration: 'silent', plugins: ['hud.dll'], missing: false, newer: null, settings: [], previous: null, locked: false },
   ],
   plan: {
     issues: [
@@ -86,9 +86,10 @@ beforeEach(() => {
   vi.restoreAllMocks()
   vi.spyOn(modsApi, 'catalogue').mockResolvedValue({ generated: null, mods: [], unavailable: null })
   vi.spyOn(modsApi, 'refreshCatalogue').mockResolvedValue(false)
+  vi.spyOn(modsApi, 'updates').mockResolvedValue([])
 })
 
-const installed = (overrides: Partial<Installed> = {}): Installed => ({ name: 'my-overlay', profile: 'Default', enabled: true, issues: [], ...overrides })
+const installed = (overrides: Partial<Installed> = {}): Installed => ({ name: 'my-overlay', profile: 'Default', enabled: true, issues: [], kept: false, ...overrides })
 
 describe('Mods page on an unsupported installation', () => {
   it('says once why mods do not load and that Play starts without them', async () => {

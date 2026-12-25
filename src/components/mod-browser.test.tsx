@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
-import { modsApi, type CatalogueCard, type CataloguePage, type CatalogueView, type ModsView, type Offer, type OfferStep } from '@/lib/mods'
+import { modsApi, type CatalogueCard, type CataloguePage, type CatalogueView, type ModsView, type Offer, type OfferStep, type Update } from '@/lib/mods'
 import { still, useModInstalls } from './mod-browser'
 import { ModsPage } from './mods'
 
@@ -23,7 +23,7 @@ const step = (id: string, more: Partial<OfferStep> = {}): OfferStep => ({
 })
 const offer = (more: Partial<Offer> = {}): Offer => ({ installation: HERE, id: 'storm', name: 'Storm Season', identity: 'exactly-this', steps: [step('hook'), step('storm')], download: 4096, turnsOff: [], sharedHotkeys: [], ...more })
 
-type Have = { id: string; version?: string; enabled?: boolean; needs?: string[] }
+type Have = { id: string; version?: string; enabled?: boolean; needs?: string[]; previous?: string; locked?: boolean }
 function view(have: Have[] = [], supported = true): ModsView {
   return {
     problem: null, detached: [], installation: HERE,
@@ -34,7 +34,7 @@ function view(have: Have[] = [], supported = true): ModsView {
       manifest: { schema: 1, id, name: id, version, authors: [], license: null, description: null, homepage: null, runtimes: [], requires: needs, conflicts: [] }, usedBy: [], deployed: false,
     }] })),
     profiles: { installationId: HERE, supported, selected: null, profiles: [{ id: 'default', name: 'Default', created: 0, updated: 0,
-      mods: have.map(({ id, version = '1.6', enabled = true }) => ({ id, digest: `d-${id}`, enabled, name: cards.find(card => card.id === id)!.name, version, consent: 'granted', declaration: null, plugins: [`${id}.asi`], missing: false, newer: null, settings: [] })),
+      mods: have.map(({ id, version = '1.6', enabled = true, previous, locked = false }) => ({ id, digest: `d-${id}`, enabled, name: cards.find(card => card.id === id)!.name, version, consent: 'granted', declaration: null, plugins: [`${id}.asi`], missing: false, newer: null, settings: [], previous: previous ? { version: previous } : null, locked })),
       plan: { issues: [], loadOrder: [], staged: 1, deployable: true }, deployment: null, deploymentProblem: null }] },
   }
 }
@@ -55,6 +55,7 @@ beforeEach(() => {
   vi.spyOn(modsApi, 'refreshCatalogue').mockResolvedValue(false)
   vi.spyOn(modsApi, 'catalogueEntry').mockImplementation(async id => page(id))
   vi.spyOn(modsApi, 'offer').mockResolvedValue(offer())
+  vi.spyOn(modsApi, 'updates').mockResolvedValue([])
   vi.spyOn(modsApi, 'picture').mockImplementation(async (id, index, size) => `data:image/jpeg;base64,${id}${index}${size}`)
   vi.spyOn(api, 'installProgress').mockResolvedValue(null)
 })
@@ -70,14 +71,23 @@ describe('Browsing', () => {
     expect(modsApi.catalogue).toHaveBeenCalledWith(HERE)
   })
 
-  it('shows installed mods first when there are some, and asks for no newer list then', async () => {
-    vi.mocked(modsApi.state).mockResolvedValue(view([{ id: 'radio' }]))
-    render(<Page />)
+  it('shows installed mods first when there are some, and looks for updates only for those from the list', async () => {
+    const own = view([{ id: 'radio' }])
+    delete own.library[0].versions[0].source.asset
+    vi.mocked(modsApi.state).mockResolvedValue(own)
+    const { unmount } = render(<Page />)
     expect(await screen.findByRole('button', { name: 'Installed, 1' })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByLabelText('Enable Dial In')).toBeChecked()
     expect(modsApi.refreshCatalogue).not.toHaveBeenCalled()
+    expect(modsApi.updates).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Browse' }))
     await waitFor(() => expect(modsApi.refreshCatalogue).toHaveBeenCalledOnce())
+    unmount()
+
+    vi.mocked(modsApi.state).mockResolvedValue(view([{ id: 'radio' }]))
+    render(<Page />)
+    await waitFor(() => expect(modsApi.refreshCatalogue).toHaveBeenCalledTimes(2))
+    expect(modsApi.updates).toHaveBeenCalledWith(HERE)
   })
 
   it('narrows, sorts and says when nothing matches', async () => {
@@ -146,7 +156,7 @@ describe('Browsing', () => {
 describe('A mod\'s page', () => {
   it('says everything an install does before the button is pressed', async () => {
     vi.mocked(modsApi.offer).mockResolvedValue(offer({
-      steps: [step('hook', { replaces: { version: '1.0', listed: true } }), step('radio', { download: 0, digest: 'd' }), step('storm', { replaces: { version: '0.9', listed: false } })],
+      steps: [step('hook', { replaces: { version: '1.0', listed: true, movedFrom: null } }), step('radio', { download: 0, digest: 'd' }), step('storm', { replaces: { version: '0.9', listed: false, movedFrom: null } })],
       turnsOff: [{ id: 'sun', name: 'Always Sunny' }], sharedHotkeys: [{ key: 'F7', with: 'CineCam' }],
     }))
     render(<Page />)
@@ -174,7 +184,7 @@ describe('A mod\'s page', () => {
   it('installs exactly the offer in one click, without another question', async () => {
     const accept = vi.spyOn(modsApi, 'acceptOffer').mockImplementation(async () => {
       vi.mocked(modsApi.state).mockResolvedValue(view([{ id: 'hook' }, { id: 'storm' }]))
-      return { name: 'Storm Season', profile: 'Default', enabled: true, issues: [] }
+      return { name: 'Storm Season', profile: 'Default', enabled: true, issues: [], kept: false }
     })
     render(<Page />)
     await open('Storm Season')
@@ -206,8 +216,8 @@ describe('A mod\'s page', () => {
   })
 
   it('says when Play would not load it, and why a mod stays off', async () => {
-    vi.spyOn(modsApi, 'acceptOffer').mockResolvedValueOnce({ name: 'Storm Season', profile: 'Default', enabled: true, issues: [] })
-      .mockResolvedValueOnce({ name: 'Storm Season', profile: 'Default', enabled: false, issues: [{ kind: 'declaredIncompatibility', id: 'storm', with: 'hook', blocking: true }] })
+    vi.spyOn(modsApi, 'acceptOffer').mockResolvedValueOnce({ name: 'Storm Season', profile: 'Default', enabled: true, issues: [], kept: false })
+      .mockResolvedValueOnce({ name: 'Storm Season', profile: 'Default', enabled: false, issues: [{ kind: 'declaredIncompatibility', id: 'storm', with: 'hook', blocking: true }], kept: false })
     render(<Page withMods={false} />)
     await open('Storm Season')
     await userEvent.click(await screen.findByRole('button', { name: 'Install' }))
@@ -232,7 +242,7 @@ describe('A mod\'s page', () => {
   it('offers the update of an older version and turns on one that is off', async () => {
     vi.mocked(modsApi.state).mockResolvedValue(view([{ id: 'storm', version: '1.5' }, { id: 'hook', enabled: false }]))
     vi.mocked(modsApi.offer).mockImplementation(async (_, id) => id === 'storm'
-      ? offer({ steps: [step('storm', { replaces: { version: '1.5', listed: true } })] }) : offer({ id: 'hook', name: 'Hookline', download: 0, steps: [step('hook', { download: 0, digest: 'd' })] }))
+      ? offer({ steps: [step('storm', { replaces: { version: '1.5', listed: true, movedFrom: null } })] }) : offer({ id: 'hook', name: 'Hookline', download: 0, steps: [step('hook', { download: 0, digest: 'd' })] }))
     render(<Page />)
     await userEvent.click(await screen.findByRole('button', { name: 'Storm Season 1.5' }))
     expect(await screen.findByRole('button', { name: 'Update to 1.6' })).toBeEnabled()
@@ -247,6 +257,112 @@ describe('A mod\'s page', () => {
     expect(await screen.findByRole('img', { name: 'Storm Season, picture 1 of 2' })).toHaveAttribute('src', 'data:image/jpeg;base64,storm0large')
     await userEvent.click(screen.getByRole('button', { name: 'Picture 2' }))
     expect(await screen.findByRole('img', { name: 'Storm Season, picture 2 of 2' })).toHaveAttribute('src', 'data:image/jpeg;base64,storm1large')
+  })
+})
+
+/** A newer version of an installed mod. */
+const update = (id: string, more: Partial<Offer> = {}, plain = true): Update => ({
+  offer: offer({ id, name: cards.find(card => card.id === id)!.name, identity: `new-${id}`, steps: [step(id, { replaces: { version: '1.0', listed: true, movedFrom: null } })], ...more }), plain,
+  notes: [{ version: '1.6', released: '2026-12-24', size: 2048, changelog: `- ${id} got better` }],
+})
+const done = (name: string, more = {}) => ({ name, profile: 'Default', enabled: true, issues: [], kept: false, ...more })
+
+describe('Updates', () => {
+  const three = [{ id: 'storm', version: '1.0' }, { id: 'radio', version: '1.0' }, { id: 'hook', version: '1.0' }]
+  const updates = async () => within(await screen.findByRole('region', { name: 'Updates' }))
+
+  it('names them, says what is new and makes one on its own', async () => {
+    vi.mocked(modsApi.state).mockResolvedValue(view(three))
+    vi.mocked(modsApi.updates).mockResolvedValue([update('storm'), update('radio')])
+    const accept = vi.spyOn(modsApi, 'acceptOffer').mockResolvedValue(done('Dial In'))
+    render(<Page />)
+    const panel = await updates()
+    expect(panel.getByRole('heading', { name: '2 updates' })).toBeInTheDocument()
+    expect(panel.getByText(/^Storm Season 1\.6 and Dial In 1\.6\./)).toBeInTheDocument()
+    expect(panel.getByText('radio got better')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Update Hookline' })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Update Dial In' }))
+    expect(accept).toHaveBeenCalledExactlyOnceWith(update('radio').offer)
+    expect(await screen.findByText('Dial In is updated to 1.6. The next Play loads it.')).toBeInTheDocument()
+  })
+
+  it('makes all of them one after the other, each as it is by then', async () => {
+    vi.mocked(modsApi.state).mockResolvedValue(view(three))
+    const all = [update('hook'), update('storm'), update('radio')]
+    vi.mocked(modsApi.updates).mockResolvedValue(all)
+    const accept = vi.spyOn(modsApi, 'acceptOffer').mockImplementation(async ({ id, name }) => {
+      if (id === 'hook') {
+        // Hookline fails, and Storm Season is another offer now.
+        vi.mocked(modsApi.updates).mockResolvedValue([update('hook'), update('storm', { identity: 'newer' }), update('radio')])
+        throw 'The download was damaged.'
+      }
+      return done(name)
+    })
+    render(<Page />)
+    await userEvent.click((await updates()).getByRole('button', { name: 'Update all' }))
+    expect(await screen.findByText('Updated Storm Season and Dial In. Hookline: The download was damaged.')).toBeInTheDocument()
+    expect(accept.mock.calls.map(([{ id, identity }]) => `${id} ${identity}`)).toEqual(['hook new-hook', 'storm newer', 'radio new-radio'])
+  })
+
+  it('stops when it is cancelled and says what was done', async () => {
+    vi.mocked(modsApi.state).mockResolvedValue(view(three))
+    vi.mocked(modsApi.updates).mockResolvedValue([update('hook'), update('storm'), update('radio')])
+    let fail = (_: string) => {}
+    const accept = vi.spyOn(modsApi, 'acceptOffer').mockResolvedValueOnce(done('Hookline')).mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    vi.spyOn(api, 'cancelRuntimeInstall').mockImplementation(async () => { fail('Cancelled. Nothing was installed.') })
+    render(<Page />)
+    await userEvent.click((await updates()).getByRole('button', { name: 'Update all' }))
+    const busy = await screen.findByRole('group', { name: 'Updating Storm Season, 2 of 3' })
+    expect(screen.queryByRole('region', { name: 'Updates' })).toBeNull()
+    await userEvent.click(within(busy).getByRole('button', { name: 'Cancel the install' }))
+    expect(await screen.findByText('Updated Hookline. Cancelled. The others are as before.')).toBeInTheDocument()
+    expect(accept).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves out one that brings something new, says what, and leads to its page', async () => {
+    vi.mocked(modsApi.state).mockResolvedValue(view([three[0], { ...three[1], locked: true }]))
+    const moved = step('storm', { homepage: 'https://github.com/other/storm', replaces: { version: '1.0', listed: true, movedFrom: 'https://github.com/example/storm' } })
+    const look = update('storm', { steps: [step('hook'), step('radio', { replaces: { version: '1.0', listed: true, movedFrom: null } }), moved], turnsOff: [{ id: 'sun', name: 'Always Sunny' }] }, false)
+    vi.mocked(modsApi.updates).mockResolvedValue([look])
+    vi.mocked(modsApi.offer).mockResolvedValue(look.offer)
+    render(<Page />)
+    const panel = await updates()
+    expect(panel.getByText(/^Storm Season 1\.6 needs a look first/)).toHaveTextContent(
+      'It also installs Hookline. It updates Dial In, which you keep on its version. Storm Season now comes from github.com/other/storm, no longer from github.com/example/storm. It turns off Always Sunny, which does not work with it.')
+    expect(panel.queryByRole('button', { name: /^Update/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Look at the update of Storm Season' }))
+    expect(await screen.findByRole('button', { name: 'Update to 1.6' })).toBeEnabled()
+    expect(screen.getByText('Storm Season now comes from github.com/other/storm, no longer from github.com/example/storm')).toBeInTheDocument()
+  })
+
+  it('says why the old version stays when the new one does not go with the others', async () => {
+    vi.mocked(modsApi.state).mockResolvedValue(view(three))
+    vi.mocked(modsApi.updates).mockResolvedValue([update('storm')])
+    vi.spyOn(modsApi, 'acceptOffer').mockResolvedValue(done('Storm Season', { enabled: false, kept: true, issues: [{ kind: 'fileCollision', path: 'list.txt', mods: ['radio', 'storm'], winner: null, blocking: true }] }))
+    render(<Page />)
+    await userEvent.click((await updates()).getByRole('button', { name: 'Update' }))
+    expect(await screen.findByText(/^Storm Season stays on 1\.0, because 1\.6 does not go with your other mods\. list\.txt is supplied by/)).toBeInTheDocument()
+  })
+
+  it('goes back one version and keeps a mod on it', async () => {
+    vi.mocked(modsApi.state).mockResolvedValue(view([{ id: 'storm', previous: '1.5' }]))
+    const edit = vi.spyOn(modsApi, 'edit').mockImplementation(async (_, change) => {
+      const back = change.action === 'goBack' || (change.action === 'setLocked' && change.locked)
+      vi.mocked(modsApi.state).mockResolvedValue(view([{ id: 'storm', version: '1.5', locked: back }]))
+    })
+    render(<Page />)
+    await userEvent.click(await screen.findByRole('button', { name: /^Storm Season/ }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Go back to 1.5' }))
+    expect(edit).toHaveBeenLastCalledWith(HERE, { action: 'goBack', profile: 'default', modId: 'storm' })
+    expect(await screen.findByRole('checkbox', { name: 'Stay on 1.5' })).toBeChecked()
+    expect(screen.queryByRole('button', { name: /^Go back to/ })).toBeNull()
+    // It can still be updated on purpose.
+    expect(await screen.findByRole('button', { name: 'Update to 1.6' })).toBeEnabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Back to your mods' }))
+    expect(screen.getByText(/stays on this version/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Storm Season/ }))
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Stay on 1.5' }))
+    expect(edit).toHaveBeenLastCalledWith(HERE, { action: 'setLocked', profile: 'default', modId: 'storm', locked: false })
   })
 })
 

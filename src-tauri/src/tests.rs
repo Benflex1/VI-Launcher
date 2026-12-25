@@ -2649,6 +2649,8 @@ fn relocation_through_the_engine_disarms_mods_only_for_a_changed_executable() {
                     id: "overlay".into(),
                     digest: "a".repeat(64),
                     enabled: true,
+                    previous: None,
+                    locked: false,
                 }],
                 resolutions: Default::default(),
                 created: 1,

@@ -52,6 +52,12 @@ pub struct ProfileMod {
     /// The library version this profile uses.
     pub digest: String,
     pub enabled: bool,
+    /// The version it used before, to go back to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<String>,
+    /// The user wants to stay on this version.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,7 +243,9 @@ impl ModProfiles {
                 }
                 let mut seen = BTreeSet::new();
                 for item in &profile.mods {
-                    if !domain::valid_id(&item.id) || !domain::valid_digest(&item.digest) {
+                    let mut digests = std::iter::once(&item.digest).chain(&item.previous);
+                    if !domain::valid_id(&item.id) || !digests.all(|one| domain::valid_digest(one))
+                    {
                         problems.push(format!("profile '{id}' has an invalid mod entry"));
                     }
                     if !seen.insert(item.id.as_str()) {
@@ -258,13 +266,15 @@ impl ModProfiles {
         problems
     }
 
-    /// Every library digest any profile refers to. A library version in this
-    /// set must not be removed.
+    /// Every library digest any profile refers to, also to go back to. A
+    /// library version in this set must not be removed.
     pub fn referenced_digests(&self) -> BTreeSet<String> {
         self.installations
             .values()
             .flat_map(|entry| entry.profiles.values())
-            .flat_map(|profile| profile.mods.iter().map(|item| item.digest.clone()))
+            .flat_map(|profile| &profile.mods)
+            .flat_map(|item| std::iter::once(&item.digest).chain(&item.previous))
+            .cloned()
             .collect()
     }
 
@@ -435,30 +445,80 @@ impl ModProfiles {
             id: record.id.clone(),
             digest: record.digest.clone(),
             enabled: false,
+            previous: None,
+            locked: false,
         });
         profile.updated = now;
         Ok(())
     }
 
-    /// Switches a mod to another library version of the same mod ID. The
-    /// enabled flag is kept; consent is not, because it is bound to the
-    /// previous version's identity.
+    /// Switches a mod to another library version of the same mod ID, and
+    /// remembers the one it had before an update from the list. The enabled flag is kept; consent is not,
+    /// because it is bound to the previous version's identity.
     pub fn update_mod(
         &mut self,
         installation: &str,
         profile: &str,
         record: &ModRecord,
         now: u64,
-    ) -> Result<String, String> {
+    ) -> Result<(), String> {
         let profile = self.profile(installation, profile)?;
         let item = profile
             .mods
             .iter_mut()
             .find(|item| item.id == record.id)
             .ok_or("That mod is not in this profile")?;
-        let previous = std::mem::replace(&mut item.digest, record.digest.clone());
+        if item.digest != record.digest {
+            let had = std::mem::replace(&mut item.digest, record.digest.clone());
+            // Versions from disk stay in the library until the user removes
+            // them there, and can be chosen there.
+            item.previous = record.source.asset.is_some().then_some(had);
+            item.locked = false;
+            profile.updated = now;
+        }
+        Ok(())
+    }
+
+    /// Takes the last change of a mod's version back and stays there, or the
+    /// next update would undo it.
+    pub fn go_back(
+        &mut self,
+        installation: &str,
+        profile: &str,
+        mod_id: &str,
+        now: u64,
+    ) -> Result<(), String> {
+        let profile = self.profile(installation, profile)?;
+        let item = profile
+            .mods
+            .iter_mut()
+            .find(|item| item.id == mod_id)
+            .ok_or("That mod is not in this profile")?;
+        item.digest = item
+            .previous
+            .take()
+            .ok_or("There is no earlier version to go back to")?;
+        item.locked = true;
         profile.updated = now;
-        Ok(previous)
+        Ok(())
+    }
+
+    /// Keeps a mod on its version, or lets it be updated again.
+    pub fn set_locked(
+        &mut self,
+        installation: &str,
+        profile: &str,
+        mod_id: &str,
+        locked: bool,
+    ) -> Result<(), String> {
+        let item = self
+            .profile(installation, profile)?
+            .mods
+            .iter_mut()
+            .find(|item| item.id == mod_id)
+            .ok_or("That mod is not in this profile")?;
+        item.locked = locked;
+        Ok(())
     }
 
     pub fn set_enabled(
@@ -647,7 +707,8 @@ mod tests {
         assert!(doc.add_mod(A, "p", &v2, 2).is_err());
         doc.set_enabled(A, "p", "overlay", true, 3).unwrap();
         doc.installations.get_mut(A).unwrap().consent.grant(&v1, 3);
-        assert_eq!(doc.update_mod(A, "p", &v2, 4).unwrap(), v1.digest);
+        doc.update_mod(A, "p", &v2, 4).unwrap();
+        assert_eq!(doc.installations[A].profiles["p"].mods[0].digest, v2.digest);
         let item = &doc.installations[A].profiles["p"].mods[0];
         assert!(item.enabled && item.digest == v2.digest);
         assert!(!doc.installations[A].consent.granted(&v2));

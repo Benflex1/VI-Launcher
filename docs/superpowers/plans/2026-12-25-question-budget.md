@@ -15,7 +15,7 @@
 | First run | Browse, pick the folder, Find, Install, *I trust it*, Continue, Play: 7 | *I trust it*, Play: 2. With several copies of the game, or none found: 3 |
 | Play again | Play: 1 | 1 |
 | Add a mod | From disk: choose, tick, Install | Unchanged. The browser (B02) brings it to 1; the owner decided that archives from disk keep their own consent |
-| Update mods | From disk, each mod | Unchanged until B05 |
+| Update mods | From disk, each mod | Unchanged. With B05, *Update all*: 1, for mods from the list |
 
 ## Rules
 

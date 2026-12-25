@@ -16,6 +16,13 @@ Semantic Versioning once it reaches a public release.
   keys are shared. An install goes on while you use other pages and can be
   cancelled. When you remove a mod, the launcher offers to remove what only that
   mod needed.
+- **Update mods in one click** (B05). The Mods page says which of your mods from
+  the list have a newer version and what is new in it. **Update all** makes the
+  updates one after the other, and your settings stay. An update that brings
+  something new, such as another publisher or another mod, is left out and says
+  so; you look at it first. When a new version does not go with your other mods,
+  the old one stays. On a mod's page you can go back to the version before, or
+  keep the mod on its version.
 - **A new look** (X03). Every runtime has its own place on the coast: its picture
   fills the window on Play and marks the runtime on every other page. The pages
   are now on the left, Play has one large button with the runtime, mods and

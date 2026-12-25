@@ -1,5 +1,5 @@
 import type { CatalogRuntime, DiskUsage, FoundRuntime, Metrics, Runtime, Session, SessionTrace, Setup } from '@/lib/api'
-import type { ModsView, PreviewView } from '@/lib/mods'
+import type { ModsView, PreviewView, ProfileModView } from '@/lib/mods'
 import { modAnswers } from './mods'
 import { makeBackup, makeLauncherUpdate, makePreflight, makeProfile, makeSession, makeSetup, makeStatus, runtime as fixture } from '@/test/fixtures'
 
@@ -99,8 +99,8 @@ export const catalog: CatalogRuntime[] = [
 ]
 export const found: FoundRuntime[] = []
 
-const mod = (id: string, name: string, version: string, enabled = true, settings: string[] = []) => ({
-  id, name, version, enabled, digest: id.padEnd(64, '0'), consent: 'granted' as const, declaration: 'thisRelease' as const, plugins: [`${id}.asi`], missing: false, newer: null, settings,
+const mod = (id: string, name: string, version: string, enabled = true, settings: string[] = [], more: Partial<ProfileModView> = {}) => ({
+  id, name, version, enabled, digest: id.padEnd(64, '0'), consent: 'granted' as const, declaration: 'thisRelease' as const, plugins: [`${id}.asi`], missing: false, newer: null, settings, previous: null, locked: false, ...more,
 })
 export const mods: ModsView = {
   problem: null, detached: [], installation: 'larpcity.1',
@@ -116,7 +116,7 @@ export const mods: ModsView = {
   })),
   profiles: { installationId: 'larpcity.1', supported: true, selected: 'default', profiles: [
     { id: 'default', name: 'Default', created: at(20, 15), updated: at(24, 15),
-      mods: [mod('cinecam', 'CineCam', '2.4.0'), mod('companion-pets', 'Companion Pets', '1.1.3', true, ['companion-pets.ini']), mod('controller-icons', 'Controller Icons', '2.9'), mod('chaos-vi', 'Chaos VI', '1.8', false, ['chaos-vi/effects.ini', 'chaos-vi/timer.ini'])],
+      mods: [mod('cinecam', 'CineCam', '2.4.0'), mod('companion-pets', 'Companion Pets', '1.1.3', true, ['companion-pets.ini'], { previous: { version: '1.1.0' } }), mod('controller-icons', 'Controller Icons', '2.9'), mod('chaos-vi', 'Chaos VI', '1.8', false, ['chaos-vi/effects.ini', 'chaos-vi/timer.ini'])],
       plan: { issues: [], loadOrder: [{ file: 'cinecam.asi', modId: 'cinecam' }, { file: 'companion-pets.asi', modId: 'companion-pets' }], staged: 34, deployable: true },
       deployment: null, deploymentProblem: null },
     { id: 'chaos', name: 'Chaos night', created: at(21, 15), updated: at(21, 15), mods: [], plan: { issues: [], loadOrder: [], staged: 0, deployable: true }, deployment: null, deploymentProblem: null },
