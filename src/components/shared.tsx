@@ -58,9 +58,11 @@ export function Select({ className, children, ...props }: ComponentProps<'select
 
 /** Text input with an optional native Browse button. Cancelling the dialog
  * leaves the current value untouched; manual typing always remains available. */
-export function PathField({ value, onChange, kind = 'directory', placeholder, ariaLabel, disabled, title }: {
+export function PathField({ value, onChange, onPick, kind = 'directory', placeholder, ariaLabel, disabled, title }: {
   value: string
   onChange: (value: string) => void
+  /** A path chosen in the dialog, which is a decision, unlike one being typed. */
+  onPick?: (value: string) => void
   kind?: PickKind
   placeholder?: string
   ariaLabel: string
@@ -72,7 +74,10 @@ export function PathField({ value, onChange, kind = 'directory', placeholder, ar
     setPicking(true)
     try {
       const chosen = await pickPath({ kind, current: value, title })
-      if (chosen) onChange(chosen)
+      if (chosen) {
+        onChange(chosen)
+        onPick?.(chosen)
+      }
     } finally {
       setPicking(false)
     }

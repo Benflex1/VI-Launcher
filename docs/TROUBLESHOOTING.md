@@ -42,8 +42,12 @@ Folders are chosen with the file picker, so they always exist.
   but game data and saves cannot be written there.
 - **"supports 64-bit Intel/AMD (x86_64) Linux only."** The launcher runs on other
   systems for inspection but supported runtimes are not expected to launch.
-- **No runtime was detected.** On the first-run screen choose the folder of
-  an installed runtime, or use the **Runtimes** tab later. Import
+- **The game was not found.** The search looks for `game_scarlett_master.exe` and
+  `shaders.rpf` in the same folder, up to five folders below your home folder or
+  a local disk. It leaves out hidden folders, links and network drives, and ends
+  after six seconds. Choose the folder yourself if the game is somewhere else.
+- **No runtime was detected.** On the first-run screen open **I already have a
+  runtime** and choose its folder, or use the **Runtimes** tab later. Import
   never executes the folder.
 
 ## A host configuration (`host.json`) error at startup

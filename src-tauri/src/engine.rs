@@ -331,8 +331,16 @@ impl Engine {
         Ok((adapters, registry))
     }
 
-    /// First run: the user points at their game. The game directory is the
-    /// chosen folder or the nearest parent with a runtime's game files. A
+    /// The game folder that is known without a search: the one in use, or the
+    /// one PengVIn uses.
+    pub(crate) fn known_game(&self, homes: &pengvin::Homes) -> Option<PathBuf> {
+        std::iter::once(self.game_directory.clone())
+            .chain(pengvin::game(homes, &self.home))
+            .find(|folder| game_folder::inside(folder))
+    }
+
+    /// First run: the folder with the game, found by the search or chosen. The
+    /// game directory is that folder or the nearest parent with the game. A
     /// runtime is taken from the configured folders when one is already
     /// known, otherwise looked for near the game and imported; it is selected
     /// and starts from the hardware recommendation. Nothing in either folder
@@ -345,7 +353,7 @@ impl Engine {
             return Err("Choose the folder that contains your game.".into());
         }
         let templates = adapters::roster(false);
-        let found_game = layout::game_directory(folder, &templates);
+        let found_game = game_folder::directory(folder, &templates);
         let game = match &found_game {
             Some(game) => game.clone(),
             None => fs::canonicalize(folder).map_err(err)?,
@@ -1238,7 +1246,7 @@ impl Engine {
         obstacle
     }
 
-    fn look_for_obstacles(&self) -> Option<PlayState> {
+    pub(crate) fn look_for_obstacles(&self) -> Option<PlayState> {
         let Ok(adapter) = self.adapter(&self.prefs.selected) else {
             return Some(PlayState::Blocked {
                 reason: "No runtime is chosen yet.".into(),
@@ -1250,12 +1258,18 @@ impl Engine {
         }
         let view = adapter.view(&adapter.root, &self.acceptance(adapter));
         let changed = view.needs_acceptance || view.wrapper_changed;
+        let kind = self.kind_of(&adapter.id);
+        let mut game_files = preflight::lacking_game_files(adapter, &self.game_directory);
+        // The scripts of these runtimes look for the game themselves, so their
+        // descriptors name no files.
+        if game_files.is_empty() && kind.is_some() && !game_folder::inside(&self.game_directory) {
+            game_files.push(game_folder::PROGRAM.into());
+        }
         Obstacles {
             name: &adapter.name,
             unusable: view.launch_issue.filter(|_| !changed),
-            game_files: preflight::lacking_game_files(adapter, &self.game_directory),
-            missing: self
-                .kind_of(&adapter.id)
+            game_files,
+            missing: kind
                 .and_then(|(kind, root)| self.computer().missing(kind, needs::Step::Play(&root))),
             capabilities: execution::lacks(
                 self.execution,

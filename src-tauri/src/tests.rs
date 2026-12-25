@@ -1482,6 +1482,54 @@ fn first_run_finds_the_game_and_the_runtime_beside_it() {
     assert_eq!(again.runtime.as_deref(), Some(adapter.id.as_str()));
 }
 
+/// PengVIn takes the game from any folder. The launcher knows which one it was
+/// set to, and says before the start when the game is not where it should be.
+#[test]
+fn a_native_runtime_takes_the_game_from_a_folder_of_any_name() {
+    use play_state::{Fix, PlayState};
+    let root = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(root.path()).unwrap();
+    let (mut state, homes, _) = with_pengvin(&home);
+    let id = state.use_pengvin(&homes).unwrap();
+    state.select(id).unwrap();
+    assert!(matches!(
+        state.look_for_obstacles(),
+        Some(PlayState::Blocked { fix: Some(Fix::GameFolder), reason })
+            if reason.contains("game_scarlett_master.exe")
+    ));
+
+    let game = home.join("My Games/VI");
+    fs::create_dir_all(game.join("data")).unwrap();
+    for file in ["game_scarlett_master.exe", "shaders.rpf"] {
+        fs::write(game.join(file), b"game").unwrap();
+    }
+    assert_eq!(state.known_game(&homes), None);
+    for config in [
+        "game = \"~/My Games/VI\"\n".into(),
+        format!("game = {game:?}\n"),
+    ] {
+        fs::write(home.join(".config/PengVIn/config.toml"), config).unwrap();
+        assert_eq!(state.known_game(&homes), Some(game.clone()));
+    }
+    let result = state.first_run(&game.join("data")).unwrap();
+    assert!(result.game_files_found && !result.imported);
+    assert_eq!(state.game_directory, game);
+    assert!(!matches!(
+        state.look_for_obstacles(),
+        Some(PlayState::Blocked {
+            fix: Some(Fix::GameFolder),
+            ..
+        })
+    ));
+    // The one in use comes first.
+    fs::write(
+        home.join(".config/PengVIn/config.toml"),
+        "game = \"/gone\"\n",
+    )
+    .unwrap();
+    assert_eq!(state.known_game(&homes), Some(game));
+}
+
 #[test]
 fn first_run_ignores_a_descriptor_found_beside_the_game() {
     let root = tempfile::tempdir().unwrap();

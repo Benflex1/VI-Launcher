@@ -81,11 +81,24 @@ Whether to check for updates is a checkbox on the same first-run screen, not a
 step. A system password prompt comes on top, once, and only when system
 packages are missing.
 
+What is still asked on these journeys, and why (X09):
+
+| Question | Why it stays |
+| --- | --- |
+| *I trust it, install* on the first-run screen, with the whole warning | Trust: the runtime runs with the user's permissions and nobody reviewed it. The question is open from the start, so there is no click before it. |
+| Which copy of the game, or where it is | Asked only when the launcher finds several or none. One copy is used at once: the folder is only remembered, and *Choose another folder* is beside it. |
+| **Continue to Play** on the first-run screen | Only when everything was there from the start. Otherwise the user would never see the screen and the update checkbox on it. After any decision, the screen goes to Play by itself. |
+| **Accept & Play** | Trust: the files of a runtime changed since it was trusted, other than through the launcher. |
+| *Continue with your latest saves* on Play | An offer, not a step: Play works without it. |
+| *Let this mod run code* for an archive from disk | Trust: nobody but the user knows where it came from. Install from the mod browser replaces it for listed mods (B02); archives keep it (section 10). |
+| Allowing the code of a new mod version from disk | The same, for the new files (B05 for listed mods). |
+| *Import existing setup* | Copies data of an earlier installation. Only shown when there is some. |
+
 ## 4. Where `v0.9.4` stands
 
 | Area | Today | Gap to 1.0 | Roadmap |
 | --- | --- | --- | --- |
-| First run | One screen: choose the game folder; a runtime beside it is found, imported and selected with the hardware recommendation. | Missing Proton, `umu-run` or packages are the user's job. | X09, X10 |
+| First run | One screen: the game is found, a runtime beside it is imported, otherwise the one for this computer is offered with its warning, and then comes Play. | — | — |
 | Native runtimes | An existing PengVIn is found and used in one click, or built from its signed source; `.so` mods and state per mod profile. | Build tools are the user's job. | X10 |
 | Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry, session recovery. | No single state model with one main action; graphics need a page change. | X01, X02, X11 |
 | Runtimes | One-click install of LarpCity and VIctory Bogdy; VODKA ended on 24 December; source builds; import; relocate; delete. | The list is compiled in, so a project that ended stays offered. Newest release only: no version choice, rollback, pin or update notice. | F06, R05, R09, R01, R02 |

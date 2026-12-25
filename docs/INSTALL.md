@@ -92,18 +92,24 @@ tooling and timestamps; compare the published SHA-256 instead.
 
 ## First run
 
-1. Choose the folder with your game files. VI Launcher looks for a supported
-   runtime in and around it, imports it and selects it. Nothing there is moved,
-   run or changed.
-2. If no supported runtime is found, install one in one click (LarpCity
-   or VIctory Bogdy, newest release), or choose the
+1. VI Launcher looks for your game: the folder with `game_scarlett_master.exe`
+   and `shaders.rpf`, up to five folders below your home folder or a local disk.
+   Hidden folders and network drives are left out. If it finds several copies or
+   none, choose the folder yourself. Then it looks for a supported runtime in and
+   around it, imports it and selects it. Nothing there is moved, run or changed.
+2. If no supported runtime is found, it offers the one for your computer, or the
+   PengVIn you already have. Confirm its safety warning, and it is installed with
+   everything it needs. **Choose another** shows the other runtimes, and
+   **I already have a runtime** takes the
    folder of a runtime you installed. Supported reviewed layouts are recognised from the selected
    folder or its installation root. For any other build, place a
    `vi-runtime.json` descriptor in the folder and select it. Its wrapper should
    start the installation in `$VI_INSTALLATION_ROOT` and the descriptor should
    declare `"launchRoot": "environment"`. Reviewed CNF and Victory layouts play
    only from `~/Games`, the folder their wrappers start.
-3. Continue to Play. Graphics start from a recommendation for your hardware;
+3. The screen goes to Play when that is done. Tick **Tell me about new versions**
+   before if you want the launcher to look for updates once a day; you can change
+   it in the settings. Graphics start from a recommendation for your hardware;
    changes on the Graphics page are saved at once.
 4. Play starts a supervised session and backs up the runtime's saves first.
    A build that differs from the reviewed one asks once before it runs.

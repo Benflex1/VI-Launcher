@@ -51,6 +51,7 @@ function playPage(overrides: {
     onPlayWithMods={overrides.onPlayWithMods ?? vi.fn()}
     onSetUp={overrides.onSetUp ?? vi.fn()}
     onCheckAgain={vi.fn()}
+    onFindGame={vi.fn()}
     open={overrides.open ?? vi.fn()}
   />
 }
@@ -340,7 +341,7 @@ describe('What Play offers', () => {
       [{ state: 'failed', reason: 'Because.', session: 'fixture-session' }, 'Ended with an error', 'Retry', true],
       [{ state: 'failed', reason: 'Because.', session: null }, 'Could not start', 'Retry', true],
       [blocked('accept'), 'Runtime changed', 'Accept & Play', true],
-      [blocked('gameFolder'), 'Game files missing', 'Choose the folder', true],
+      [blocked('gameFolder'), 'Game files missing', 'Find the game', true],
       [blocked('runtimes'), 'Runtime unavailable', 'Choose a runtime', true],
       [blocked('checkAgain'), 'Not ready yet', 'Check again', true],
       [blocked(null), 'Runtime busy', 'Play', false],

@@ -23,7 +23,7 @@ npm run check        # includes the frontend tests
 | --- | --- |
 | Tauri command names, payloads, error propagation | `src/lib/api.test.ts` |
 | App shell, setup failure, onboarding, navigation, Play/Stop, dev-only UI | `src/app.test.tsx` |
-| First-run folders, validation, legacy import, save failure | `src/components/onboarding.test.tsx` |
+| First run: the search, the suggested runtime, choosing by hand, legacy import | `src/components/onboarding.test.tsx` |
 | Runtime import and selection, discovered forks, update workflow visibility | `src/components/library.test.tsx` |
 | Graphics draft changes, presets and save action | `src/components/graphics.test.tsx` |
 | Play/Diagnostic Play, Stop, unsupported runtimes and missing capabilities | `src/components/play.test.tsx` |

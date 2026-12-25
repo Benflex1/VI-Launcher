@@ -173,6 +173,18 @@ fn describe(homes: &Homes, root: PathBuf) -> Result<Found, String> {
     })
 }
 
+/// The game folder set in PengVIn, which may write `~` for the home folder.
+pub fn game(homes: &Homes, home: &Path) -> Option<PathBuf> {
+    let text = read(&homes.config.join(NAME).join("config.toml")).ok()??;
+    let settings: toml::Table = text.parse().ok()?;
+    let game = Path::new(settings.get("game")?.as_str()?);
+    let game = match game.strip_prefix("~") {
+        Ok(rest) => home.join(rest),
+        Err(_) => game.to_path_buf(),
+    };
+    game.is_absolute().then_some(game)
+}
+
 /// Whether PengVIn runs in the Distrobox its installer makes on systems without
 /// build tools, such as SteamOS. Its menu entry says so.
 fn boxed(homes: &Homes) -> bool {

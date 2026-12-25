@@ -1,77 +1,182 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api'
+import { api, type CatalogRuntime, type FirstRun, type Setup } from '@/lib/api'
+import { pickPath } from '@/lib/picker'
 import { OnboardingView } from './onboarding'
-import { makeSetup, runtime } from '@/test/fixtures'
+import { makeLauncherUpdate, makeSetup, runtime } from '@/test/fixtures'
 
-const run = async (action: () => Promise<void>) => { await action() }
+vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
+
+const empty = () => makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })
+const native: CatalogRuntime = {
+  id: 'pengvin', name: 'PengVIn', url: 'https://radicle.example/pengvin', summary: 'A native Linux runtime.', note: null, installed: null,
+  cost: 'Building takes about 5 minutes.', recommended: 'It runs without Proton on this graphics card.',
+}
+const other: CatalogRuntime = { id: 'larpcity', name: 'LarpCity', url: 'https://git.example/larpcity', summary: 'A Proton runtime.', note: null, installed: null }
+const result = (overrides: Partial<FirstRun> = {}): FirstRun =>
+  ({ gameDirectory: '/srv/Games', gameFilesFound: true, runtime: null, imported: false, ...overrides })
+
+/** The screen with a back end whose answers change what is set up. */
+function mount(start: Setup, props: Partial<Parameters<typeof OnboardingView>[0]> = {}) {
+  const onClose = vi.fn()
+  const state = { setup: start }
+  const page = () => <OnboardingView setup={state.setup} refresh={refresh} update={null} onUpdate={vi.fn()} onClose={onClose} {...props} />
+  const refresh = async () => { view.rerender(page()) }
+  const view = render(page())
+  return { onClose, now: (setup: Setup) => { state.setup = setup } }
+}
 
 describe('First-time setup', () => {
   beforeEach(() => {
-    vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([])
+    vi.mocked(pickPath).mockReset().mockResolvedValue(null)
+    vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([other, native])
     vi.spyOn(api, 'foundRuntimes').mockResolvedValue([])
     vi.spyOn(api, 'refreshRuntimeCatalog').mockResolvedValue(false)
+    vi.spyOn(api, 'findGame').mockResolvedValue([])
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    vi.spyOn(api, 'completeSetup').mockResolvedValue(undefined)
+    vi.spyOn(api, 'select').mockResolvedValue(undefined)
+    vi.spyOn(api, 'firstRun').mockResolvedValue(result())
   })
 
-  it('finds the game and its runtime from one folder and continues to Play', async () => {
-    let setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })
-    const firstRun = vi.spyOn(api, 'firstRun').mockResolvedValue({
-      gameDirectory: '/srv/Game Files', gameFilesFound: true, runtime: runtime.id, imported: true,
+  it('takes one decision when the game is found: whether to trust the runtime for this computer', async () => {
+    vi.mocked(api.findGame).mockResolvedValue(['/srv/Games/GTA6-Build'])
+    const { onClose, now } = mount(empty())
+    const build = vi.spyOn(api, 'buildRuntime').mockImplementation(async () => {
+      now(makeSetup({ needsSetup: true }))
+      return { id: 'pengvin', tag: '0.3.2', unchanged: false }
     })
-    const complete = vi.spyOn(api, 'completeSetup').mockResolvedValue(undefined)
-    const onClose = vi.fn()
-    const view = render(<OnboardingView setup={setup} run={run} refresh={vi.fn()} onClose={onClose} />)
-    expect(screen.getByRole('button', { name: /Continue/ })).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('Looking for your game')
 
-    await userEvent.type(screen.getByLabelText('Game folder'), '/srv/Game Files/Build')
-    await userEvent.click(screen.getByRole('button', { name: /Find/ }))
-    await waitFor(() => expect(firstRun).toHaveBeenCalledWith('/srv/Game Files/Build'))
-    // The refreshed setup now has the imported runtime selected.
-    setup = makeSetup({ needsSetup: true })
-    view.rerender(<OnboardingView setup={setup} run={run} refresh={vi.fn()} onClose={onClose} />)
-    expect(await screen.findByText('/srv/Game Files')).toBeInTheDocument()
-    expect(screen.getByText(new RegExp(runtime.name))).toBeInTheDocument()
+    const question = await screen.findByRole('alertdialog', { name: 'Trust PengVIn?' })
+    expect(api.firstRun).toHaveBeenCalledWith('/srv/Games/GTA6-Build')
+    expect(screen.getByRole('list', { name: 'Setup result' })).toHaveTextContent('/srv/Games')
+    expect(screen.getByRole('region', { name: 'Install a runtime' })).toHaveTextContent('Recommended for this computer')
+    expect(screen.getByText(/runs without Proton on this graphics card/)).toBeInTheDocument()
+    expect(question).toHaveTextContent('Nobody reviewed this runtime')
+    expect(question).toHaveTextContent('about 5 minutes')
+    // Nothing else is asked, and nothing happened without an answer.
+    expect(screen.queryByLabelText('Game folder')).toBeNull()
+    expect(screen.queryByText('LarpCity')).toBeNull()
+    expect(build).not.toHaveBeenCalled()
+
+    await userEvent.click(within(question).getByRole('button', { name: 'I trust it, install' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(build).toHaveBeenCalledWith('pengvin', native.url, true, undefined)
+    expect(api.select).toHaveBeenCalledWith('pengvin')
+    expect(api.completeSetup).toHaveBeenCalledOnce()
+  })
+
+  it('uses a runtime that is on this computer before it offers a download', async () => {
+    vi.mocked(api.findGame).mockResolvedValue(['/srv/Games'])
+    vi.mocked(api.foundRuntimes).mockResolvedValue([{ id: 'pengvin', name: 'PengVIn', root: '/home/p/.local/share/PengVIn', problem: null }])
+    const { onClose, now } = mount(empty())
+    const use = vi.spyOn(api, 'useFoundRuntime').mockImplementation(async () => {
+      now(makeSetup({ needsSetup: true }))
+      return 'pengvin'
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'I trust it, use it' }))
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(use).toHaveBeenCalledWith('pengvin')
+  })
+
+  it('shows the other runtimes when the user wants another one, and stays while one is installed', async () => {
+    vi.mocked(api.findGame).mockResolvedValue(['/srv/Games'])
+    const { onClose, now } = mount(empty())
+    let done = () => {}
+    vi.spyOn(api, 'installRuntime').mockImplementation(async () => {
+      await new Promise<void>(resolve => { done = resolve })
+      now(makeSetup({ needsSetup: true }))
+      return { id: 'larpcity', tag: 'v1.3.1', unchanged: false }
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Choose another' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Install LarpCity' }))
+    await userEvent.click(screen.getByRole('button', { name: 'I trust it, install' }))
+    expect(await screen.findByLabelText('Install progress')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Skip setup' })).toBeDisabled()
+    expect(onClose).not.toHaveBeenCalled()
+    done()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  })
+
+  it('lets the user pick one of several copies of the game', async () => {
+    vi.mocked(api.findGame).mockResolvedValue(['/home/p/Games/VI', '/mnt/disk/VI'])
+    const { onClose, now } = mount(empty())
+    const copies = await screen.findByRole('list', { name: 'Copies of the game' })
+    expect(within(copies).getAllByRole('listitem')).toHaveLength(2)
+    expect(api.firstRun).not.toHaveBeenCalled()
+    now(makeSetup({ needsSetup: true }))
+    await userEvent.click(within(copies).getByRole('button', { name: 'Use /mnt/disk/VI' }))
+    // The runtime beside it was found with it, so nothing is left to decide.
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(api.firstRun).toHaveBeenCalledWith('/mnt/disk/VI')
+  })
+
+  it('asks for the folder when the game is not found, and says when it is the wrong one', async () => {
+    vi.mocked(pickPath).mockResolvedValue('/srv/Wrong')
+    vi.mocked(api.firstRun).mockResolvedValueOnce(result({ gameDirectory: '/srv/Wrong', gameFilesFound: false }))
+    const { onClose, now } = mount(empty())
+    expect(await screen.findByText('Where is your game?')).toBeInTheDocument()
+    // Choosing it in the dialog is enough.
+    await userEvent.click(screen.getByTitle('Browse for Game folder'))
+    expect(await screen.findByText(/not found in \/srv\/Wrong/)).toBeInTheDocument()
+
+    now(makeSetup({ needsSetup: true }))
+    const field = screen.getByLabelText('Game folder')
+    await userEvent.clear(field)
+    await userEvent.type(field, '/srv/Games/VI{Enter}')
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+    expect(api.firstRun).toHaveBeenLastCalledWith('/srv/Games/VI')
+  })
+
+  it('keeps what the user chose while the search still ran', async () => {
+    let answer = (_: string[]) => {}
+    vi.mocked(api.findGame).mockReturnValue(new Promise(resolve => { answer = resolve }))
+    mount(empty())
+    await userEvent.type(screen.getByLabelText('Game folder'), '/srv/Mine{Enter}')
+    await waitFor(() => expect(api.firstRun).toHaveBeenCalledWith('/srv/Mine'))
+    answer(['/srv/Other'])
+    await screen.findByRole('alertdialog')
+    expect(api.firstRun).toHaveBeenCalledOnce()
+  })
+
+  it('waits for the user when everything was there from the start', async () => {
+    vi.mocked(api.findGame).mockResolvedValue(['/srv/Games'])
+    const settings = vi.spyOn(api, 'launcherUpdateSettings').mockResolvedValue(makeLauncherUpdate({ autoCheck: true }))
+    const onUpdate = vi.fn()
+    const { onClose } = mount(makeSetup({ needsSetup: true }), { update: makeLauncherUpdate({ autoCheck: false }), onUpdate })
+    expect(await screen.findByRole('list', { name: 'Setup result' })).toHaveTextContent(runtime.name)
+    expect(screen.queryByRole('region', { name: 'Install a runtime' })).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Asked once, off until ticked.
+    const updates = screen.getByRole('checkbox', { name: /Tell me about new versions/ })
+    expect(updates).not.toBeChecked()
+    await userEvent.click(updates)
+    await waitFor(() => expect(onUpdate).toHaveBeenCalled())
+    expect(settings).toHaveBeenCalledWith(true, 'prerelease')
 
     await userEvent.click(screen.getByRole('button', { name: /Continue to Play/ }))
-    await waitFor(() => expect(complete).toHaveBeenCalled())
-    expect(onClose).toHaveBeenCalled()
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   })
 
-  it('offers to choose the runtime folder when none was found', async () => {
-    const setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })
-    vi.spyOn(api, 'firstRun').mockResolvedValue({ gameDirectory: '/srv/Game', gameFilesFound: false, runtime: null, imported: false })
-    const importRuntime = vi.spyOn(api, 'importRuntime').mockResolvedValue('cnf-v117-amd')
-    render(<OnboardingView setup={setup} run={run} refresh={vi.fn()} onClose={vi.fn()} />)
-
-    await userEvent.type(screen.getByLabelText('Game folder'), '/srv/Game')
-    await userEvent.click(screen.getByRole('button', { name: /Find/ }))
-    expect(await screen.findByText(/game files a runtime expects were not found/)).toBeInTheDocument()
-    expect(screen.getByText('Not found')).toBeInTheDocument()
-    await userEvent.type(screen.getByLabelText('Runtime folder'), '/opt/runtimes/cnf')
-    await userEvent.click(screen.getByRole('button', { name: 'Add runtime' }))
-    await waitFor(() => expect(importRuntime).toHaveBeenCalledWith('/opt/runtimes/cnf'))
-  })
-
-  it('shows a refusal as an error and stays usable', async () => {
-    const setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })
-    vi.spyOn(api, 'importRuntime').mockRejectedValue('No supported runtime layout was found. Nothing was changed.')
-    render(<OnboardingView setup={setup} run={run} refresh={vi.fn()} onClose={vi.fn()} />)
-
+  it('adds a runtime the user has, and shows a refusal without losing the page', async () => {
+    vi.mocked(api.runtimeCatalog).mockResolvedValue([other])
+    const importRuntime = vi.spyOn(api, 'importRuntime').mockRejectedValue('No supported runtime layout was found. Nothing was changed.')
+    mount(empty())
+    // Nothing is recommended here, so the list is there at once.
+    expect(await screen.findByRole('button', { name: 'Install LarpCity' })).toBeInTheDocument()
+    await userEvent.click(screen.getByText('I already have a runtime'))
     await userEvent.type(screen.getByLabelText('Runtime folder'), '/tmp/unknown')
     await userEvent.click(screen.getByRole('button', { name: 'Add runtime' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was changed')
+    expect(importRuntime).toHaveBeenCalledWith('/tmp/unknown')
     expect(screen.getByRole('button', { name: 'Add runtime' })).toBeEnabled()
   })
 
-  it('lets a user with runtimes already found continue right away', () => {
-    render(<OnboardingView setup={makeSetup({ needsSetup: true })} run={run} refresh={vi.fn()} onClose={vi.fn()} />)
-    expect(screen.getByRole('button', { name: /Continue to Play/ })).toBeEnabled()
-    expect(screen.queryByLabelText('Runtime folder')).toBeNull()
-  })
-
   it('imports a detected legacy setup and reports the result', async () => {
-    const setup = makeSetup({ needsSetup: true, legacyData: '/old/vi-launcher' })
     vi.spyOn(api, 'importLegacy').mockResolvedValue({
       source: '/old/vi-launcher',
       target: '/srv/data',
@@ -87,7 +192,7 @@ describe('First-time setup', () => {
       skippedExisting: [],
       runtimeRoots: ['/srv/Games'],
     })
-    render(<OnboardingView setup={setup} run={run} refresh={vi.fn()} onClose={vi.fn()} />)
+    mount(makeSetup({ needsSetup: true, legacyData: '/old/vi-launcher' }))
 
     await userEvent.click(screen.getByRole('button', { name: /Import existing setup/ }))
     expect(api.importLegacy).toHaveBeenCalledWith('/old/vi-launcher')
@@ -95,8 +200,7 @@ describe('First-time setup', () => {
   })
 
   it('tells the user when the computer is outside the supported configuration', () => {
-    const setup = makeSetup({ needsSetup: true, unsupportedHost: 'VI Launcher supports 64-bit Intel/AMD (x86_64) Linux only; this computer is aarch64.' })
-    render(<OnboardingView setup={setup} run={run} refresh={vi.fn()} onClose={vi.fn()} />)
+    mount(makeSetup({ needsSetup: true, unsupportedHost: 'VI Launcher supports 64-bit Intel/AMD (x86_64) Linux only; this computer is aarch64.' }))
     expect(screen.getByRole('alert')).toHaveTextContent('aarch64')
   })
 })
