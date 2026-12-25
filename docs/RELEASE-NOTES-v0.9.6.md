@@ -1,7 +1,10 @@
 # VI Launcher v0.9.6
 
 **Release:** 2026-12-25, a fix on top of [v0.9.5](RELEASE-NOTES-v0.9.5.md).
-Tagged `v0.9.6` on `master`.
+Tagged `v0.9.6` on `master`
+(`8b25f99`). The published artifacts are the exact bytes built, attested and
+retained by release workflow run
+[`51818808787`](https://github.com/Benflex1/VI-Launcher/actions/runs/51818808787).
 
 ## Highlights
 
@@ -23,6 +26,19 @@ migration: v0.9.5 data (dataset 5) is used as is.
 The automated suite (`npm run check`) passes in CI. It covers a second start
 with a mod that has a folder, which failed before the fix. No session of the
 real game was played for this release.
+
+## Release checks
+
+- Release workflow run `51818808787` (tag `v0.9.6`, commit `8b25f99`,
+  `release.yml`) passed `npm run check`, the dependency audits and the tag
+  check, built the AppImage, Arch package and source tarball, and verified
+  `SHA256SUMS` and `gh attestation verify` for all three downloaded
+  artifacts. The source tarball matches the pinned Arch checksum.
+- Before publishing, `sha256sum --check --strict SHA256SUMS` and
+  `gh attestation verify` passed again on the downloaded artifacts, and the
+  AppImage passed `--mock-smoke` with an empty home folder.
+- `SHA256SUMS` was signed with the project's release key. The published assets
+  were downloaded again and are the same files.
 
 ## Known limitations
 

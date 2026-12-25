@@ -1,7 +1,10 @@
 # VI Launcher v0.10.0
 
 **Release:** 2026-12-25, a feature release on top of
-[v0.9.6](RELEASE-NOTES-v0.9.6.md). Tagged `v0.10.0` on `master`.
+[v0.9.6](RELEASE-NOTES-v0.9.6.md). Tagged `v0.10.0` on `master`
+(`992ee7f`). The published artifacts are the exact bytes built, attested and
+retained by release workflow run
+[`51823443818`](https://github.com/Benflex1/VI-Launcher/actions/runs/51823443818).
 
 The setup now does the work. Choose the game, confirm one runtime, press Play:
 what is missing comes along by itself, and where your graphics card allows it,
@@ -68,14 +71,29 @@ formatting and the synthetic smoke test) passes in CI.
   session with this version yet.
 - **One-click update.** Tried in the real window with a locally signed release, by
   click and automatically, and refused for a forged list, a changed file and a
-  version that does not start. The first update between two published versions is
-  the one after this.
+  version that does not start.
 - **`install.sh`** installed the published 0.9.6 in fresh containers of Ubuntu
   24.04, Fedora 45 and Arch.
 - **Builds.** PengVIn and LarpCity were built and installed from nothing.
 
 Not tried with the real game: preparing VIctory Bogdy's shaders, taking saves from
 Proton to native and back, and the live numbers of a native session.
+
+## Release checks
+
+- Release workflow run `51823443818` (tag `v0.10.0`, commit `992ee7f`,
+  `release.yml`) passed `npm run check`, the dependency audits and the tag
+  check, built the AppImage, Arch package and source tarball, and verified
+  `SHA256SUMS` and `gh attestation verify` for all three downloaded
+  artifacts. The source tarball matches the pinned Arch checksum.
+- Before publishing, `sha256sum --check --strict SHA256SUMS` and
+  `gh attestation verify` passed again on the downloaded artifacts, and the
+  AppImage passed `--mock-smoke` with an empty home folder.
+- `SHA256SUMS` was signed with the project's release key. The published assets
+  were downloaded again and are the same files.
+- With the published files, the command at the top installed 0.10.0 in fresh
+  containers of Ubuntu 24.04 and Arch, and this version's code, built as 0.9.99,
+  updated itself to the published AppImage with one click and started it.
 
 ## Known limitations
 
