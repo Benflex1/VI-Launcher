@@ -6,6 +6,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-25
+
+See the [release notes](docs/RELEASE-NOTES-v0.9.5.md).
+
 ### Changed
 
 - **VODKA is no longer offered.** GitHub blocked its repository on 22 December

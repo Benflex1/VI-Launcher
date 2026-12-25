@@ -1,6 +1,6 @@
 [package]
 name = "vi-launcher"
-version = "0.9.4"
+version = "0.9.5"
 description = "Linux desktop launcher for compatibility runtimes"
 edition = "2024"
 license = "MPL-2.0"

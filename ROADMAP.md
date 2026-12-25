@@ -1,6 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Updated 25 December 2026. Baseline: `v0.9.4`, published 21 December 2026.
+Updated 25 December 2026. Baseline: `v0.9.5`, published 25 December 2026.
 The product direction is in [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md);
 what other launchers do, and how they are built, is in
 [docs/LAUNCHER-RESEARCH.md](docs/LAUNCHER-RESEARCH.md).
@@ -32,7 +32,7 @@ press Play. Find a mod, press Install.
   mod catalogue used to be *After 1.0*.
 - The runtime list (R05) moves from 0.11 to 0.10: VODKA's repository was blocked
   on 22 December and its developer ended the project on 24 December, yet
-  `v0.9.4` still offers it, because the list is compiled in.
+  `v0.9.4` went on offering it until `v0.9.5`, because the list is compiled in.
 - A question budget (X09) and speed targets (D07) are now requirements.
 - DEB and RPM packages, *Add to Steam* and controller navigation move from
   *After 1.0* into 0.12 as P1.
@@ -85,14 +85,15 @@ press Play. Find a mod, press Install.
     access (F02), a failed FSR download no longer fails a VODKA update (F04),
     sessions in named scopes are supervised (F05), native Linux runtimes and
     `.so` mods from a descriptor, and session recovery (X08).
+  - `v0.9.5` ([notes](docs/RELEASE-NOTES-v0.9.5.md)): VODKA, whose project
+    ended, is no longer offered; an installed copy keeps working (F06).
 
 ## 0.9.x — Fixes
 
-Patch releases on top of `v0.9.4` while 0.10 is built.
+Patch releases on top of `v0.9.5` while 0.10 is built.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| F06 | P0 | VODKA, which its developer ended on 24 December 2026, is not offered any more. Whoever has it installed sees **No longer available**, keeps playing, and can delete it. No successor is offered until the maintainer has looked into them. |
 | F03 | P1 | A real source build of LarpCity, run end to end and played once. Until now only stand-in projects were built. VODKA is dropped from this item, because the project has ended. |
 
 ## 0.10 — Native, and nothing to set up
