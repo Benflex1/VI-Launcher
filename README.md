@@ -85,7 +85,7 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | **Supported reviewed layout without a descriptor** | The folder or its installation root is recognised on import; nothing is executed and reviewed pins still apply |
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **VIctory Flatpak layouts** | Import-only |
-| **LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on GTAHub). LarpCity can instead be built from source on your computer (needs rustup, clang, lld, llvm, cargo-xwin and directx-shader-compiler). User-supplied: make sure you trust the project first |
+| **LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on git.victorybogdy.com). LarpCity can instead be built from source on your computer (needs rustup, clang, lld, llvm, cargo-xwin and directx-shader-compiler). User-supplied: make sure you trust the project first |
 | **PengVIn** (native Linux, no Proton) | One already on this computer is used in one click, with its saves and settings. Otherwise one click builds the newest release from the source its maintainer signed, without a Radicle client (needs a C compiler, glslangValidator, rustup and about 6 GB). User-supplied: make sure you trust the project first |
 
 A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.

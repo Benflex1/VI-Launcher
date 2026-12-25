@@ -18,11 +18,13 @@ items are recorded in the [changelog](../CHANGELOG.md).
     [runtime list](RUNTIME-LIST.md) of this repository, which is not signed
     yet. Without network the launcher uses the last list it knows;
   - nobody reviews these projects. LarpCity comes from its own
-    forge (`git.larpcity.xyz`) and VIctory Bogdy from GTAHub. Neither
-    records digests: each package is checked against the `SHA256SUMS.txt`
+    forge (`git.larpcity.xyz`) and VIctory Bogdy from its own
+    (`git.victorybogdy.com`). Neither records digests: each package is checked against the `SHA256SUMS.txt`
     the project publishes beside it, which proves the parts arrived intact
     and match what the project announced, not that it is safe. The launcher
     asks you to make sure first;
+  - VIctory Bogdy runs on AMD Radeon RX 6000 and newer only since its version
+    2.8. Its project says that nobody there has tried it on Linux;
   - an installed runtime is user-supplied: the safety warning is the only
     confirmation, and mods are organize-only on it;
   - there is no version choice or rollback. **Delete** on the Runtimes page

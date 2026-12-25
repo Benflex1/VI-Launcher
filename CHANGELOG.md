@@ -12,7 +12,8 @@ Semantic Versioning once it reaches a public release.
   install is read from this repository when you open the Runtimes page, at most
   once an hour, so a project that is added, moves or ends shows up without a new
   release (R05). The last known list works without network. Entries are data:
-  they cannot add a server, a script or an unchecked download. The request
+  they cannot add a script or an unchecked download, and you are asked to trust a
+  project's page before anything comes from it. The request
   sends nothing about you.
 - **A project that was taken down is called that.** When its host has blocked it
   or no longer has it, the card says **No longer available** with the reason, and
@@ -41,6 +42,12 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- **VIctory Bogdy comes from its new home,** `git.victorybogdy.com`. The project
+  moved there in December 2026 and its old page on GTAHub gets no more
+  versions, so the launcher stayed at 2.5.0. An installed copy asks you to trust
+  the new page before its next update. New versions run on AMD Radeon RX 6000
+  and newer only; the card and the question say so on other computers. DLSS and
+  Reflex are gone from its Graphics page.
 - If the project behind an installed runtime moves, you are asked to trust the
   new project before the next update. Until then your copy stays as it is.
 - An installed runtime stays on the Runtimes page, with **Delete**, even when the
@@ -48,6 +55,8 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- VIctory Bogdy starts without the audio switch its project dropped as the likely
+  cause of quiet phone calls.
 - **The launcher no longer animates while you do nothing.** The background
   picture drifted all the time, which kept the processor or graphics card busy
   on every page, also beside a running game.

@@ -5,10 +5,12 @@
 //! embedded in the build; a newer one is fetched when the list is shown.
 //!
 //! An entry can only choose among things this launcher already implements: a
-//! [`Source`], which fixes the host and how a download is checked, and a
-//! [`Kind`], which fixes how the package is built and started. It carries no
-//! address, script, command or digest, and nothing in it turns a check or the
-//! safety warning off. Every text that reaches a file name, an address or the
+//! [`Source`], which fixes how a project is read and how a download is
+//! checked, and a [`Kind`], which fixes how the package is built and started.
+//! The one address it can bring is the host name of the project's own forge,
+//! which the user sees and has to trust before anything is installed. It
+//! carries no script, command or digest, and nothing in it turns a check or
+//! the safety warning off. Every text that reaches a file name, an address or the
 //! generated launch script is restricted to harmless characters.
 //!
 //! The format is described in `docs/RUNTIME-LIST.md`.
@@ -44,44 +46,14 @@ const INTERVAL: Duration = Duration::from_secs(3600);
 pub enum Source {
     /// GitHub, which records a SHA-256 for every release file.
     GitHub,
-    /// The GTAHub forge (Gitea), which records none: the release must carry
-    /// the project's own `SHA256SUMS.txt` naming the package.
-    Gtahub,
-    /// LarpCity's own forge (Gitea), checked the same way as GTAHub. Its
-    /// GitHub repository is blocked (HTTP 451) since 2026-12-15.
-    LarpCity,
+    /// A Gitea or Forgejo forge, named by the entry's `host`. These record no
+    /// SHA-256: the release must carry the project's own `SHA256SUMS.txt`
+    /// naming the package.
+    Gitea,
     /// Radicle, where a project's ID says who may sign its source. The
     /// launcher fetches and checks that source itself (`radicle.rs`), so an
     /// entry names no package.
     Radicle,
-}
-
-impl Source {
-    pub fn web(self) -> &'static str {
-        match self {
-            Self::GitHub => "https://github.com",
-            Self::Gtahub => "https://git.gtahub.st",
-            Self::LarpCity => "https://git.larpcity.xyz",
-            Self::Radicle => "https://radicle.network/nodes/iris.radicle.network",
-        }
-    }
-
-    /// Where the host describes the project itself.
-    pub fn project_api(self, repo: &str) -> String {
-        match self {
-            Self::GitHub => format!("https://api.github.com/repos/{repo}"),
-            _ => format!("{}/api/v1/repos/{repo}", self.web()),
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::GitHub => "GitHub",
-            Self::Gtahub => "GTAHub",
-            Self::LarpCity => "git.larpcity.xyz",
-            Self::Radicle => "Radicle",
-        }
-    }
 }
 
 /// What is inside a package: which program and script it holds, how the
@@ -300,6 +272,9 @@ pub struct Entry {
     pub id: String,
     pub name: String,
     pub source: Source,
+    /// The host name of the forge, for [`Source::Gitea`] only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     /// `owner/name` on the source, or the project's ID on Radicle.
     pub repo: String,
     pub kind: Kind,
@@ -327,8 +302,30 @@ impl Entry {
     /// The project's page, which also tells one project from another.
     pub fn web(&self) -> String {
         match self.source {
-            Source::Radicle => format!("{}/rad:{}", self.source.web(), self.repo),
-            _ => format!("{}/{}", self.source.web(), self.repo),
+            Source::GitHub => format!("https://github.com/{}", self.repo),
+            Source::Gitea => format!("https://{}/{}", self.host_name(), self.repo),
+            Source::Radicle => format!(
+                "https://radicle.network/nodes/iris.radicle.network/rad:{}",
+                self.repo
+            ),
+        }
+    }
+
+    /// Where the host describes the project itself, and below it its releases
+    /// and tags.
+    pub fn api(&self) -> String {
+        match self.source {
+            Source::GitHub => format!("https://api.github.com/repos/{}", self.repo),
+            _ => format!("https://{}/api/v1/repos/{}", self.host_name(), self.repo),
+        }
+    }
+
+    /// What messages call the host.
+    pub fn host_name(&self) -> &str {
+        match self.source {
+            Source::GitHub => "GitHub",
+            Source::Gitea => self.host.as_deref().unwrap_or_default(),
+            Source::Radicle => "Radicle",
         }
     }
 
@@ -371,6 +368,12 @@ impl Entry {
         if (self.source == Source::Radicle) != (self.kind == Kind::Pengvin) {
             return wrong("source");
         }
+        if match &self.host {
+            Some(host) => self.source != Source::Gitea || !public_host(host),
+            None => self.source == Source::Gitea,
+        } {
+            return wrong("host");
+        }
         let repo: Vec<&str> = self.repo.split('/').collect();
         if !match self.source {
             Source::Radicle => crate::radicle::is_project(&self.repo),
@@ -410,6 +413,26 @@ pub fn recorded<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Ent
     Ok(serde_json::from_value::<Entry>(value)
         .ok()
         .filter(|entry| entry.check().is_ok() && entry.kind != Kind::Pengvin))
+}
+
+/// A plain host name such as `git.example.org`: lower-case, without a port, and
+/// neither an address in numbers nor a name of the local network.
+fn public_host(host: &str) -> bool {
+    let labels: Vec<&str> = host.split('.').collect();
+    let label = |label: &&str| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    };
+    let last = labels.last().copied().unwrap_or_default();
+    host.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(label)
+        && last.starts_with(|first: char| first.is_ascii_lowercase())
+        && !["localhost", "local", "internal", "lan", "home"].contains(&last)
 }
 
 /// A tag, repository or file name that can be placed in a URL path and a file
@@ -629,14 +652,14 @@ mod tests {
     }
 
     #[test]
-    fn entries_name_projects_on_known_hosts() {
+    fn entries_name_projects_by_their_page() {
         let pages: Vec<String> = built_in().entries.iter().map(Entry::web).collect();
         assert_eq!(
             pages,
             [
                 "https://github.com/skuza-oss/vodka",
                 "https://git.larpcity.xyz/larpcity/larp",
-                "https://git.gtahub.st/ByBogdy/victory-bogdy",
+                "https://git.victorybogdy.com/victory-bogdy/victory-bogdy",
                 "https://radicle.network/nodes/iris.radicle.network/rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b",
             ]
         );
@@ -648,6 +671,48 @@ mod tests {
         })
         .unwrap();
         assert_eq!(&list, built_in());
+    }
+
+    /// A project can move to another forge without a new launcher. The host
+    /// stays a plain public name; the page built from it is what users trust.
+    #[test]
+    fn a_forge_is_named_by_a_plain_host_name() {
+        let moved = changed(|entry| entry["host"] = "forge.new-home.example".into()).unwrap();
+        let larp = moved.entry("larpcity").unwrap();
+        assert_eq!(larp.web(), "https://forge.new-home.example/larpcity/larp");
+        assert_eq!(
+            larp.api(),
+            "https://forge.new-home.example/api/v1/repos/larpcity/larp"
+        );
+        assert_eq!(larp.host_name(), "forge.new-home.example");
+        for host in [
+            "",
+            "forge",
+            "localhost",
+            "git.localhost",
+            "nas.local",
+            "router.lan",
+            "127.0.0.1",
+            "0x7f.1",
+            "[::1]",
+            "git.example.org:8443",
+            "git.example.org/x",
+            "user@git.example.org",
+            "Git.Example.org",
+            "git..example.org",
+            "git.example.org.",
+            "-git.example.org",
+            "git.exämple.org",
+            "git.example.org\n",
+        ] {
+            assert!(
+                changed(|entry| entry["host"] = host.into()).is_err(),
+                "{host:?}"
+            );
+        }
+        // Gitea needs a host, and only Gitea has one.
+        assert!(changed(|entry| drop(entry.as_object_mut().unwrap().remove("host"))).is_err());
+        assert!(changed(|entry| entry["source"] = "github".into()).is_err());
     }
 
     #[test]

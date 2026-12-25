@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 3,
+  "revision": 4,
   "runtimes": [
     {
       "id": "vodka",
@@ -16,7 +16,8 @@
     {
       "id": "larpcity",
       "name": "LarpCity",
-      "source": "larpcity",
+      "source": "gitea",
+      "host": "git.larpcity.xyz",
       "repo": "larpcity/larp",
       "kind": "larp-linux",
       "package": { "prefix": "larp-", "suffix": "-linux-linux-FULL.zip" },
@@ -27,13 +28,14 @@
     {
       "id": "victory-bogdy",
       "name": "VIctory Bogdy",
-      "source": "gtahub",
-      "repo": "ByBogdy/victory-bogdy",
+      "source": "gitea",
+      "host": "git.victorybogdy.com",
+      "repo": "victory-bogdy/victory-bogdy",
       "kind": "victory-bogdy",
       "package": { "prefix": "victory-bogdy-", "suffix": "-windows-x64-x86-64-v3.zip", "split": true },
-      "summary": "VIctory-based runtime tuned for AMD Radeon cards.",
-      "note": "From GTAHub, checked against the SHA-256 the project publishes with each release. Needs a processor with AVX2, umu-run, and cabextract for the shader compiler it fetches on first Play. Linux support is experimental upstream.",
-      "needs": { "cpu": ["avx2"] }
+      "summary": "VIctory-based runtime for AMD Radeon cards only, RX 6000 and newer.",
+      "note": "From the project's own forge, git.victorybogdy.com, checked against the SHA-256 the project publishes with each release. Needs umu-run, and cabextract for the shader compiler it fetches on first Play. Linux support is experimental, and the project has not tried it itself.",
+      "needs": { "cpu": ["avx2"], "gpu": ["amd-rdna2"] }
     },
     {
       "id": "pengvin",

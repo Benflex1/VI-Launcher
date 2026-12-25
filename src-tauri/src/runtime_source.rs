@@ -55,7 +55,7 @@ fn remember(data: &Path, entry: &Entry, gone: Option<Gone>) {
 /// Why `entry` cannot be installed or updated, if its host said so.
 pub fn reason(data: &Path, entry: &Entry) -> Option<String> {
     let mark = marks(data).remove(&entry.id)?;
-    let host = entry.source.name();
+    let host = entry.host_name();
     (mark.project == entry.web()).then(|| {
         let what = match mark.gone {
             Gone::Blocked => format!("{host} has blocked this project"),
@@ -92,7 +92,7 @@ pub fn release(tools: &Tools, data: &Path, entry: &Entry) -> Result<Release, Str
         Answer::Unclear => return Err(refused.message),
     };
     remember(data, entry, Some(gone));
-    let host = entry.source.name();
+    let host = entry.host_name();
     let what = match gone {
         Gone::Blocked => format!("{host} has blocked the project."),
         Gone::Missing => format!("the project is no longer on {host}."),
@@ -122,7 +122,7 @@ fn ask(tools: &Tools, entry: &Entry) -> Option<(u16, String)> {
         // The answer's text matters here, also with an error status.
         .args(["--no-fail", "--max-time", "15", "--max-filesize", "1048576"])
         .args(["--write-out", "\n%{http_code}"])
-        .arg(entry.source.project_api(&entry.repo))
+        .arg(entry.api())
         .output()
         .ok()
         .filter(|output| output.status.success())?;
@@ -198,12 +198,12 @@ fi
     #[test]
     fn a_blocked_or_missing_project_is_marked_with_the_reason() {
         for (release_answer, project_answer, expected) in [
-            ((451, ""), (451, "{}"), "GTAHub has blocked"),
-            ((404, ""), (404, "{}"), "no longer on GTAHub"),
+            ((451, ""), (451, "{}"), "git.victorybogdy.com has blocked"),
+            ((404, ""), (404, "{}"), "no longer on git.victorybogdy.com"),
             (
                 (403, ""),
                 (403, r#"{"message":"Repository access blocked"}"#),
-                "GTAHub has blocked",
+                "git.victorybogdy.com has blocked",
             ),
         ] {
             let data = tempfile::tempdir().unwrap();
@@ -222,9 +222,9 @@ fi
             let asked = fs::read_to_string(bin.path().join("asked")).unwrap();
             assert_eq!(asked.lines().count(), 2);
             assert!(
-                asked
-                    .lines()
-                    .all(|address| address.starts_with("https://git.gtahub.st/api/v1/repos/")),
+                asked.lines().all(
+                    |address| address.starts_with("https://git.victorybogdy.com/api/v1/repos/")
+                ),
                 "{asked}"
             );
         }

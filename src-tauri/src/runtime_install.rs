@@ -463,32 +463,18 @@ impl Drop for Slot {
 
 pub(crate) fn api_url(entry: &Entry) -> String {
     match (entry.source, entry.tag.as_deref()) {
-        (Source::GitHub, Some(tag)) => format!(
-            "https://api.github.com/repos/{}/releases/tags/{tag}",
-            entry.repo
-        ),
-        (Source::GitHub, None) => format!(
-            "https://api.github.com/repos/{}/releases/latest",
-            entry.repo
-        ),
+        (Source::GitHub, Some(tag)) => format!("{}/releases/tags/{tag}", entry.api()),
+        (Source::GitHub, None) => format!("{}/releases/latest", entry.api()),
         // Gitea lists releases newest first; its "latest" may be a release
         // of the project's own launcher, so the runtime's is picked from
         // the list (`parse_gitea`).
-        (source, _) => format!(
-            "{}/api/v1/repos/{}/releases?limit=30",
-            source.web(),
-            entry.repo
-        ),
+        _ => format!("{}/releases?limit=30", entry.api()),
     }
 }
 
 /// The download link of one release file, built from validated names only.
 fn file_url(entry: &Entry, tag: &str, name: &str) -> String {
-    format!(
-        "{}/{}/releases/download/{tag}/{name}",
-        entry.source.web(),
-        entry.repo
-    )
+    format!("{}/releases/download/{tag}/{name}", entry.web())
 }
 
 /// The download link of the package, built from validated names only.
@@ -579,7 +565,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
     let value: Value = serde_json::from_slice(body).map_err(|_| {
         format!(
             "{} returned an unreadable release list for {}",
-            entry.source.name(),
+            entry.host_name(),
             entry.name
         )
     })?;
@@ -598,7 +584,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
             format!(
                 "{} has no runtime release on {}",
                 entry.name,
-                entry.source.name()
+                entry.host_name()
             )
         })?;
     let tag = release["tag_name"].as_str().unwrap_or_default();
@@ -812,7 +798,7 @@ pub(crate) fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, Ref
             )?;
             Ok(parse_release(entry, &body)?)
         }
-        Source::Gtahub | Source::LarpCity => {
+        Source::Gitea => {
             let body = fetch_text(tools, entry, &api_url(entry), "Accept: application/json")?;
             let mut release = parse_gitea(entry, &body)?;
             let sums = fetch_text(
@@ -841,7 +827,7 @@ fn no_package(entry: &Entry) -> String {
 }
 
 fn network_error(stderr: &str, entry: &Entry) -> String {
-    let host = entry.source.name();
+    let host = entry.host_name();
     let status = refused_status(stderr);
     let reason = if matches!(status, Some(403 | 429)) {
         format!("{host} refused the request because of its rate limit. Try again in an hour.")
@@ -951,18 +937,11 @@ pub fn tag_commit(tools: &Tools, entry: &Entry, tag: &str) -> Result<String, Str
     }
     let (url, accept) = match entry.source {
         Source::GitHub => (
-            format!(
-                "https://api.github.com/repos/{}/commits/refs/tags/{tag}",
-                entry.repo
-            ),
+            format!("{}/commits/refs/tags/{tag}", entry.api()),
             "Accept: application/vnd.github+json",
         ),
-        Source::Gtahub | Source::LarpCity => (
-            format!(
-                "{}/api/v1/repos/{}/tags/{tag}",
-                entry.source.web(),
-                entry.repo
-            ),
+        Source::Gitea => (
+            format!("{}/tags/{tag}", entry.api()),
             "Accept: application/json",
         ),
         Source::Radicle => return Err(no_package(entry)),
@@ -1536,7 +1515,7 @@ fn own(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 /// as the `RESOLUTION` switch, and frame generation as the
 /// `FRAME_GENERATOR`/`FRAME_GENERATION` switches, as that launcher does.
 fn bogdy_options() -> Vec<Value> {
-    let start = "Set in the game (F10) keeps the game's setting; another choice is its value at start, and F10 can still change it.";
+    let start = "Set in the game (F10) keeps the game's setting; another choice applies to every session started here, and F10 cannot change it then.";
     vec![
         in_game_option(
             "resolution",
@@ -1579,13 +1558,12 @@ fn bogdy_options() -> Vec<Value> {
         in_game_option(
             "upscaler",
             "Upscaler",
-            "What upscales the picture. DLSS needs an NVIDIA RTX card.",
+            "What upscales the picture.",
             "RUNTIME_UPSCALER",
             own(&[
                 ("off", "The game's own"),
                 ("fsr", "AMD FSR"),
                 ("xess", "Intel XeSS"),
-                ("dlss", "NVIDIA DLSS"),
             ]),
         ),
         in_game_option(
@@ -1619,7 +1597,7 @@ fn bogdy_options() -> Vec<Value> {
         in_game_option(
             "fsr-version",
             "FSR version",
-            "AMD cards only. FSR 4 needs a Radeon RX 9000 card.",
+            "FSR 4 needs a Radeon RX 9000 card.",
             "RUNTIME_FSR_VERSION",
             own(&[("4", "FSR 4"), ("3.1", "FSR 3.1")]),
         ),
@@ -1633,23 +1611,16 @@ fn bogdy_options() -> Vec<Value> {
         in_game_option(
             "ray-tracing",
             "Ray tracing",
-            "Needs a Radeon RX 6000 or newer, or an NVIDIA RTX card.",
+            "Lite is lighter on the card than Full.",
             "RUNTIME_RAY_TRACING",
             own(&[("off", "Off"), ("lite", "Lite"), ("full", "Full")]),
         ),
         in_game_option(
             "antilag",
             "AMD Anti-Lag 2",
-            "Lowers input latency on Radeon RX 5000 and newer.",
+            "Lowers input latency.",
             "RUNTIME_ANTILAG",
             own(&[("off", "Off"), ("on", "On")]),
-        ),
-        in_game_option(
-            "reflex",
-            "NVIDIA Reflex",
-            "Lowers input latency on NVIDIA cards. Boost also keeps the card at its highest clock.",
-            "RUNTIME_REFLEX",
-            own(&[("off", "Off"), ("on", "On"), ("boost", "On + Boost")]),
         ),
     ]
 }
@@ -1742,7 +1713,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
                 "label": "Rendering",
                 "options": [
                     "upscaler", "upscaler-mode", "sharpening", "fsr-version", "frame-generation",
-                    "ray-tracing", "antilag", "reflex", "console"
+                    "ray-tracing", "antilag", "console"
                 ]
             }
         ]);
@@ -2086,8 +2057,9 @@ need_umu
 # nothing is fetched when it is there.
 bash "$app/linux/setup.sh" --install-compiler
 # The choices on the Graphics page. "game" leaves a row to the game's menu
-# (F10); another choice is the row's value at start, and F10 can change it.
-switches="REVERB_BYPASS=1"
+# (F10); another choice holds for this session. play.sh takes them in this form
+# from launchers that do not write the game's settings file.
+switches=""
 f10=""
 f10_row() {
     local key="$1" value="$2" allowed
@@ -2100,25 +2072,24 @@ f10_row() {
     done
 }
 case "${RUNTIME_RESOLUTION:-}" in
-    @RESOLUTIONS@) switches+=";RESOLUTION=$RUNTIME_RESOLUTION" ;;
+    @RESOLUTIONS@) switches+="${switches:+;}RESOLUTION=$RUNTIME_RESOLUTION" ;;
 esac
 f10_row display_mode "${RUNTIME_DISPLAY_MODE:-}" borderless windowed
 f10_row vsync "${RUNTIME_VSYNC:-}" off on
 f10_row frame_rate "${RUNTIME_FRAME_RATE:-}" 20 30 40 60 120 unlimited
-f10_row upscaler "${RUNTIME_UPSCALER:-}" off fsr xess dlss
+f10_row upscaler "${RUNTIME_UPSCALER:-}" off fsr xess
 f10_row upscaler_mode "${RUNTIME_UPSCALER_MODE:-}" \
     native ultra-quality quality balanced performance ultra-performance
 f10_row upscaler_sharpening "${RUNTIME_SHARPENING:-}" off 0.2 0.4 0.6 0.8 1
 f10_row fsr_version "${RUNTIME_FSR_VERSION:-}" 4 3.1
 f10_row ray_tracing "${RUNTIME_RAY_TRACING:-}" off lite full
 f10_row antilag2 "${RUNTIME_ANTILAG:-}" off on
-f10_row reflex "${RUNTIME_REFLEX:-}" off on boost
 case "${RUNTIME_FRAME_GENERATION:-}" in
     off)
-        switches+=";FRAME_GENERATION=off"
+        switches+="${switches:+;}FRAME_GENERATION=off"
         export BOGDY_FRAME_GENERATION=off ;;
     fsr | xess)
-        switches+=";FRAME_GENERATOR=$RUNTIME_FRAME_GENERATION;FRAME_GENERATION=2x"
+        switches+="${switches:+;}FRAME_GENERATOR=$RUNTIME_FRAME_GENERATION;FRAME_GENERATION=2x"
         export BOGDY_FRAME_GENERATION=2x ;;
 esac
 export VICTORY_LAUNCHER_SWITCHES="$switches"
@@ -2664,9 +2635,9 @@ mod tests {
         }
     }
 
-    /// A GTAHub release list as Gitea gives it: the project's launcher
+    /// VIctory Bogdy's release list as Gitea gives it: the project's launcher
     /// releases first, then the runtime's, in numbered parts.
-    fn gtahub_list(parts: &[&str], sums: bool) -> Vec<u8> {
+    fn bogdy_list(parts: &[&str], sums: bool) -> Vec<u8> {
         let mut assets: Vec<Value> = parts
             .iter()
             .map(|name| json!({ "name": name, "size": 10 }))
@@ -2686,13 +2657,13 @@ mod tests {
     }
 
     #[test]
-    fn a_gtahub_release_is_the_newest_runtime_release_in_complete_parts() {
+    fn a_split_release_is_the_newest_runtime_release_in_complete_parts() {
         let bogdy = entry("victory-bogdy").unwrap();
         let name = "victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip";
         let parts: Vec<String> = (1..=4).map(|n| format!("{name}.{n:03}")).collect();
         let mut listed: Vec<&str> = parts.iter().map(String::as_str).collect();
         listed.reverse();
-        let release = parse_gitea(bogdy, &gtahub_list(&listed, true)).unwrap();
+        let release = parse_gitea(bogdy, &bogdy_list(&listed, true)).unwrap();
         assert_eq!(release.tag, "v2.4.0");
         assert_eq!(release.asset, name);
         assert_eq!(release.size, 40);
@@ -2708,26 +2679,28 @@ mod tests {
         assert_eq!(
             file_url(bogdy, &release.tag, &release.parts[0].0),
             format!(
-                "https://git.gtahub.st/ByBogdy/victory-bogdy/releases/download/v2.4.0/{name}.001"
+                "https://git.victorybogdy.com/victory-bogdy/victory-bogdy/releases/download/v2.4.0/{name}.001"
             )
         );
-        assert!(api_url(bogdy).starts_with("https://git.gtahub.st/api/v1/repos/ByBogdy/"));
+        assert!(
+            api_url(bogdy).starts_with("https://git.victorybogdy.com/api/v1/repos/victory-bogdy/")
+        );
 
-        let unverifiable = parse_gitea(bogdy, &gtahub_list(&listed, false)).unwrap_err();
+        let unverifiable = parse_gitea(bogdy, &bogdy_list(&listed, false)).unwrap_err();
         assert!(
             unverifiable.contains("cannot be verified"),
             "{unverifiable}"
         );
         let gap = [listed[0], listed[1], listed[3]];
         assert!(
-            parse_gitea(bogdy, &gtahub_list(&gap, true))
+            parse_gitea(bogdy, &bogdy_list(&gap, true))
                 .unwrap_err()
                 .contains("missing a part")
         );
         let other = "victory-bogdy-v2.3.0-windows-x64-x86-64-v3.zip.001";
         let two = [parts[0].as_str(), other];
         assert!(
-            parse_gitea(bogdy, &gtahub_list(&two, true))
+            parse_gitea(bogdy, &bogdy_list(&two, true))
                 .unwrap_err()
                 .contains("more than one")
         );
@@ -2740,7 +2713,7 @@ mod tests {
         let error = parse_gitea(bogdy, &huge).unwrap_err();
         assert!(error.contains("unexpected file name or size"), "{error}");
         let unsafe_name = ["victory-bogdy-../x-windows-x64-x86-64-v3.zip.001"];
-        assert!(parse_gitea(bogdy, &gtahub_list(&unsafe_name, true)).is_err());
+        assert!(parse_gitea(bogdy, &bogdy_list(&unsafe_name, true)).is_err());
 
         let sums = "b02963f4b084e674087864ac97f774028cc7dbe97bbffaa8ea0151ea9048b840  victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip\n\
                     66268d7dfc09e19093f3befa908aad7b6cf305d33fcaf890a3e593bb47e63348  victory-amd.exe\n";
@@ -2800,13 +2773,16 @@ mod tests {
     }
 
     #[test]
-    fn bogdy_is_listed_with_its_gtahub_page() {
+    fn bogdy_is_listed_with_its_own_page() {
         let data = tempfile::tempdir().unwrap();
         let view = shown(data.path());
         let ids: Vec<_> = view.iter().map(|item| item.id.as_str()).collect();
         assert_eq!(ids, ["larpcity", "victory-bogdy", "pengvin"]);
         let bogdy = view.iter().find(|item| item.id == "victory-bogdy").unwrap();
-        assert_eq!(bogdy.url, "https://git.gtahub.st/ByBogdy/victory-bogdy");
+        assert_eq!(
+            bogdy.url,
+            "https://git.victorybogdy.com/victory-bogdy/victory-bogdy"
+        );
     }
 
     /// PengVIn is in its own folder, so what is installed comes from there.
@@ -3109,7 +3085,7 @@ mod tests {
         assert!(adapter.receives_saves());
         assert_eq!(adapter.family, crate::adapters::Family::Victory);
         assert!(adapter.provenance.starts_with(&format!(
-            "{PROVENANCE}https://git.gtahub.st/ByBogdy/victory-bogdy/releases/tag/v1.0.0"
+            "{PROVENANCE}https://git.victorybogdy.com/victory-bogdy/victory-bogdy/releases/tag/v1.0.0"
         )));
 
         // Parts joined in the wrong order do not match the published digest.
@@ -3126,9 +3102,10 @@ mod tests {
         assert!(error.contains("the project publishes"), "{error}");
     }
 
-    /// The Graphics page choices reach VIctory Bogdy as its own launcher sends
-    /// them: menu rows as start values in VICTORY_F10_START, the output size
-    /// and frame generation as switches. "Set in the game" sends nothing.
+    /// The Graphics page choices reach VIctory Bogdy as its own launchers up to
+    /// 2.1 sent them: menu rows in VICTORY_F10_START, the output size and frame
+    /// generation as switches. From V3.0 on, play.sh turns both into settings
+    /// for this session. "Set in the game" sends nothing.
     #[test]
     fn bogdy_choices_become_its_start_values_and_play_sh_gets_the_install_folders() {
         let bogdy = entry("victory-bogdy").unwrap();
@@ -3147,7 +3124,6 @@ mod tests {
             ("RUNTIME_FRAME_GENERATION", "fsr"),
             ("RUNTIME_RAY_TRACING", "lite"),
             ("RUNTIME_ANTILAG", "on"),
-            ("RUNTIME_REFLEX", "boost"),
         ];
         // Every game option the descriptor offers is one of these variables.
         for option in options.as_array().unwrap() {
@@ -3166,25 +3142,13 @@ mod tests {
         let cases = [
             (
                 chosen.to_vec(),
-                "REVERB_BYPASS=1;RESOLUTION=3440x1440;FRAME_GENERATOR=fsr;FRAME_GENERATION=2x",
-                "display_mode=windowed;vsync=on;frame_rate=unlimited;upscaler=xess;upscaler_mode=ultra quality;upscaler_sharpening=0.4;fsr_version=3.1;ray_tracing=lite;antilag2=on;reflex=boost",
+                "RESOLUTION=3440x1440;FRAME_GENERATOR=fsr;FRAME_GENERATION=2x",
+                "display_mode=windowed;vsync=on;frame_rate=unlimited;upscaler=xess;upscaler_mode=ultra quality;upscaler_sharpening=0.4;fsr_version=3.1;ray_tracing=lite;antilag2=on",
                 "2x",
                 "--console series-s",
             ),
-            (
-                game,
-                "REVERB_BYPASS=1",
-                "unset",
-                "unset",
-                "--console series-x",
-            ),
-            (
-                unknown,
-                "REVERB_BYPASS=1",
-                "unset",
-                "unset",
-                "--console series-x",
-            ),
+            (game, "", "unset", "unset", "--console series-x"),
+            (unknown, "", "unset", "unset", "--console series-x"),
         ];
         for (env, switches, f10, generation, console) in cases {
             let dir = tempfile::tempdir().unwrap();

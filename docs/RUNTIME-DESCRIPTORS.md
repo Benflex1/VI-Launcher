@@ -263,8 +263,8 @@ the menu entries; saves, settings, mods and photos stay.
 ## Installed runtimes
 
 The Runtimes page installs the newest release of LarpCity from its own forge
-(`git.larpcity.xyz`) and of VIctory Bogdy from GTAHub
-(`git.gtahub.st`) into `~/.local/share/vi-launcher/runtimes/<id>`. These Gitea
+(`git.larpcity.xyz`) and of VIctory Bogdy from its own
+(`git.victorybogdy.com`) into `~/.local/share/vi-launcher/runtimes/<id>`. These Gitea
 forges record no SHA-256, so the launcher reads the `SHA256SUMS.txt` the project
 publishes in the same release, joins the numbered parts (`.zip.001`,
 `.zip.002`, …) and checks the joined package against it. Only runtime releases

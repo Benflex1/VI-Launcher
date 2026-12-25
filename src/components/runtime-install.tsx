@@ -215,6 +215,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     </div>}
     {confirming && <TrustWarning name={confirming.runtime.name} url={confirming.runtime.url}
       movedFrom={confirming.runtime.installed && confirming.runtime.movedFrom}
+      unmet={confirming.runtime.unmet}
       cost={confirming.runtime.cost}
       confirm={confirming.build && !confirming.runtime.cost ? 'I trust it, build' : 'I trust it, install'}
       onConfirm={() => void install(confirming.runtime, confirming.build, true)} onCancel={() => setConfirming(null)} />}
@@ -236,24 +237,28 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   </section>
 }
 
-/**
- * The one confirmation before a runtime first runs: nobody reviewed it, it
- * runs with the user's permissions, and the user must make sure it is safe.
- */
 /** A question opens below the list, so it may start outside the window. */
 function bringIntoView(question: HTMLElement | null) {
   question?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
 }
 
-export function TrustWarning({ name, url, movedFrom, cost, confirm, onConfirm, onCancel }: {
-  name: string; url?: string; movedFrom?: string | null; cost?: string | null; confirm: string; onConfirm: () => void; onCancel: () => void
+/**
+ * The one confirmation before a runtime first runs: nobody reviewed it, it
+ * runs with the user's permissions, and the user must make sure it is safe.
+ */
+export function TrustWarning({ name, url, movedFrom, unmet, cost, confirm, onConfirm, onCancel }: {
+  name: string; url?: string; movedFrom?: string | null; unmet?: string[]; cost?: string | null; confirm: string; onConfirm: () => void; onCancel: () => void
 }) {
   return <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Trust ${name}?`}>
     <ShieldAlert size={20} aria-hidden />
     <div>
       <strong>Make sure {name} is safe before you use it</strong>
       {movedFrom && <p>
-        Your copy came from {movedFrom.replace('https://', '')}. Updates now come from another project.
+        Your copy came from {movedFrom.replace('https://', '')}. Updates now come from another page.
+      </p>}
+      {Boolean(unmet?.length) && <p>
+        The newest version needs {unmet?.join(' and ')}, which this computer does not have. It will probably not start.
+        {movedFrom && ' It replaces the version you have.'}
       </p>}
       <p>
         Nobody reviewed this runtime for you. It runs with your user's permissions and can read and change your files.

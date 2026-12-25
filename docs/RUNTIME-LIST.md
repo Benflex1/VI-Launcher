@@ -9,14 +9,17 @@ offering one that ended.
 ## What an entry can and cannot do
 
 An entry chooses among things the launcher already implements. It cannot bring
-an address, a script, a command or a digest of its own, and nothing in it turns
-a check or the safety warning off.
+a script, a command or a digest of its own, and nothing in it turns a check or
+the safety warning off. The one address it can name is the host of the project's
+own forge. The user sees the project's page and has to trust it before the first
+install, and again when it changes.
 
 | Key | Meaning |
 | --- | --- |
 | `id` | Letters, digits, `-` and `_`. Never changes: it names the install folder and the save profile. |
 | `name` | Shown to the user. Letters, digits, spaces and `._+-`, at most 40. |
-| `source` | Where releases come from and how they are checked. `github`: the SHA-256 GitHub records. `gtahub`, `larpcity`: the project's own `SHA256SUMS.txt` on that forge. `radicle`: the source, signed by the maintainer the project's ID names. |
+| `source` | Where releases come from and how they are checked. `github`: the SHA-256 GitHub records. `gitea`: the project's own `SHA256SUMS.txt`, on the Gitea or Forgejo forge named by `host`. `radicle`: the source, signed by the maintainer the project's ID names. |
+| `host` | With `gitea` only: the forge's name, such as `git.example.org`. No port, no address in numbers. |
 | `repo` | `owner/name` on that source, or the project's ID on Radicle (without `rad:`). |
 | `kind` | What is in the package, which decides how it is started and built: `larp-linux`, `vodka`, `victory-bogdy`, or `pengvin`, which goes with `radicle`. |
 | `package` | The file of a release: `{"name": …}`, or `{"prefix": …, "suffix": …}` around the version. `"split": true` when it is published in numbered parts. Left out for `radicle`, which has source only. |
@@ -60,7 +63,8 @@ the first key, is refused.
 
 **A project ended:** set `retired` to the reason. New users no longer see it;
 an installed copy keeps working and says why there are no updates.
-**A project moved:** change `source` and `repo`. Everyone who installed it is
+**A project moved:** change `source`, `host` and `repo`, and only after the old
+page says so itself: whoever asks for the change may not speak for the project. Everyone who installed it is
 asked to trust the new project before the next update; until then their copy
 stays as it is.
 **Removing an entry** has the same effect as retiring it, without a reason.
