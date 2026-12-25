@@ -421,6 +421,26 @@ describe('Application shell', () => {
       expect(await screen.findByLabelText('Available launcher update')).toBeInTheDocument()
     })
 
+    it('installs a new version by itself only where the user chose that', async () => {
+      for (const [autoInstall, times] of [[false, 0], [true, 1]] as const) {
+        prepare()
+        vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+        vi.spyOn(api, 'launcherUpdate').mockResolvedValue(makeLauncherUpdate({ autoCheck: true, autoInstall }))
+        const checked = availableUpdate({ autoCheck: true, autoInstall })
+        vi.spyOn(api, 'checkLauncherUpdate').mockResolvedValue(checked)
+        const install = vi.spyOn(api, 'installLauncherUpdate')
+          .mockResolvedValue({ ...checked, install: { ...checked.install, ready: '0.6.0-beta.1' } })
+        const restart = vi.spyOn(api, 'restartLauncher')
+        const { unmount } = render(<App />)
+        await screen.findByRole('button', { name: autoInstall ? /installed and waits for a restart/ : /is available/ })
+        expect(install).toHaveBeenCalledTimes(times)
+        // The running launcher is never closed without a click.
+        expect(restart).not.toHaveBeenCalled()
+        unmount()
+        vi.restoreAllMocks()
+      }
+    })
+
     it('stays quiet in the header for a dismissed version', async () => {
       prepare()
       vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())

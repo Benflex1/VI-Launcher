@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, type LauncherUpdate, type Backup, type BackupFile, type DiskUsage, type InstallOutcome, type LatestSaves, type MigrationPlan, type Profile, type Runtime, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
-import { LauncherUpdates } from './launcher-updates'
+import { LauncherUpdates, type useLauncherInstaller } from './launcher-updates'
 import { InstallRuntimes } from './runtime-install'
 import { pickPath } from '@/lib/picker'
 import { BusyButton, Empty, formatBytes, formatDate, Header, Notice, PathField, Row, Select, type Run } from './shared'
@@ -345,13 +345,14 @@ function DiskUsagePanel({ pending, running, run }: { pending: boolean; running: 
   </section>
 }
 
-export function UpdatesPage({ mock, pending, run, launcherUpdate, onLauncherUpdate }: {
+export function UpdatesPage({ mock, pending, run, launcherUpdate, onLauncherUpdate, installer }: {
   mock: boolean; pending: boolean; run: Run
   /** Launcher self-update notification state, owned by the application shell. */
   launcherUpdate?: LauncherUpdate | null; onLauncherUpdate: (update: LauncherUpdate) => void
+  installer: ReturnType<typeof useLauncherInstaller>
 }) {
   return <>
     <Header title="Updates" />
-    <LauncherUpdates update={launcherUpdate ?? null} onUpdate={onLauncherUpdate} run={run} pending={pending} mock={mock} />
+    <LauncherUpdates update={launcherUpdate ?? null} onUpdate={onLauncherUpdate} installer={installer} run={run} pending={pending} mock={mock} />
   </>
 }

@@ -8,6 +8,16 @@ Semantic Versioning once it reaches a public release.
 
 ### Added
 
+- **The launcher updates itself in one click** (D01). **Settings → Updates →
+  Update and restart** downloads the new version, checks its signature, puts it in
+  place and starts it, for the AppImage and for the Arch package. An AppImage can
+  also stay current by itself, if you choose that. The AppImage it replaced is
+  kept, and one that does not start on your computer is not installed. Before,
+  the page only linked to the download.
+- **One command installs or updates the launcher:**
+  `curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install.sh | sh`.
+  It takes the pacman package on Arch and its relatives and the AppImage with a
+  menu entry everywhere else.
 - **The runtime list no longer needs a launcher update.** Which runtimes you can
   install is read from this repository when you open the Runtimes page, at most
   once an hour, so a project that is added, moves or ends shows up without a new
