@@ -259,7 +259,15 @@ export type PlayState =
   | { state: 'blocked'; reason: string; fix: 'accept' | 'gameFolder' | 'runtimes' | 'checkAgain' | null }
   | { state: 'setupMissing'; missing: Missing }
   /** The last start, or the last session if it has one. */
-  | { state: 'failed'; reason: string; session: string | null }
+  | { state: 'failed'; reason: string; session: string | null; mods: ModSuspects | null }
+/** The mods of a failed session, compared with the last one that went well. */
+export type ModSuspects = {
+  /** There was one with the same mod profile. */
+  compared: boolean
+  changed: { name: string; version: string | null; updated: boolean; versionBefore: string | null }[]
+  /** How one click takes the changes back; null when it cannot. */
+  undo: 'turnOff' | 'goBack' | 'both' | null
+}
 export type Status = {
   /** Null until it was read for the first time. */
   play: PlayState | null

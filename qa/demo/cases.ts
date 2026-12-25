@@ -36,7 +36,10 @@ export const cases: Record<string, Case> = {
   'play-set-up': { answers: play({ state: 'setupMissing', missing }) },
   'play-accept': { answers: { ...play({ state: 'blocked', fix: 'accept', reason: 'Its files changed.' }), ...withSetup({ runtimes: [{ ...larp, needsAcceptance: true }] }) } },
   'play-no-game': { answers: play({ state: 'blocked', fix: 'gameFolder', reason: 'The game was not found in /home/lucia/Games/vi. Choose the folder that contains game_scarlett_master.exe.' }) },
-  'play-failed': { answers: play({ state: 'failed', session: history[2].id, reason: 'The game stopped by itself. Its log ends with a segmentation fault.' }, { history: history.slice(2) }) },
+  'play-failed': { answers: play({ state: 'failed', session: history[2].id, reason: 'The game stopped by itself. Its log ends with a segmentation fault.', mods: null }, { history: history.slice(2) }) },
+  'play-failed-mods': { answers: play({ state: 'failed', session: history[2].id, reason: 'The game stopped by itself. Its log ends with a segmentation fault.', mods: { compared: true, undo: 'both', changed: [
+    { name: 'Storm Season', version: '1.6', updated: true, versionBefore: '1.5' }, { name: 'Neon Nights', version: '0.9', updated: false, versionBefore: null },
+  ] } }, { history: history.slice(2) }) },
   graphics: on('Graphics', hand => hand.press('Memory and compatibility')),
   'graphics-changed': on('Graphics', undefined, withSetup({ prefs: { selected: larp.id, settings: { [larp.id]: { preset: 'Custom', mode: '1080p', options: { sharpening: 'high', fps: '60' }, env: { DXVK_HUD: 'fps' } } } } })),
   runtimes: on('Runtimes', hand => hand.see('VIctory Bogdy')),

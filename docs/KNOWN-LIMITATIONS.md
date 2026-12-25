@@ -146,6 +146,11 @@ items are recorded in the [changelog](../CHANGELOG.md).
   catches configuration mistakes but does not prove what the wrapper does.
 - The launcher reads telemetry from the descriptor-declared `telemetryRoot`
   only. Values shown are runtime-reported, not authenticated.
+- After a session with mods failed, Play compares its mods with the last
+  session of the same mod profile that ran for at least a minute and was closed
+  or stopped. It does not know which mod caused the crash, and it does not see
+  changed settings of a mod. A mod from a file on disk is turned off instead of
+  taken back, because no earlier version is remembered for it.
 - Diagnostic reports omit runtime log lines and environment variables by
   default, and redaction covers the home directory and configured runtime roots
   only. Review absolute paths outside those roots before sharing a report.

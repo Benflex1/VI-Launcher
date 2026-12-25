@@ -110,6 +110,7 @@ pub(crate) async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Res
             has_trace: false,
             has_log: false,
             performance_profile: false,
+            mods: None,
             extra: Default::default(),
         };
         state.remember_session(summary, snapshot.trace)?;

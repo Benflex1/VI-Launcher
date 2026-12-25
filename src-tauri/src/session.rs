@@ -3,6 +3,7 @@ use crate::{
     capabilities::HostCapabilities,
     execution::ExecutionMode,
     gpu::GpuDevice,
+    mod_contract::LoadedMods,
     pengvin_log,
     play_state::Start,
     storage, telemetry,
@@ -216,6 +217,9 @@ pub struct Summary {
     /// The performance power profile was held for this session.
     #[serde(default)]
     pub performance_profile: bool,
+    /// What a session with mods loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mods: Option<LoadedMods>,
     /// Unknown fields written by a newer launcher are preserved on rewrite.
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
@@ -1980,6 +1984,7 @@ impl Active {
                 has_trace: false,
                 has_log: false,
                 performance_profile: false,
+                mods: modded.and_then(|modded| modded.loaded.clone()),
                 extra: Default::default(),
             },
         })
@@ -3248,6 +3253,7 @@ mod tests {
                 has_trace: false,
                 has_log: false,
                 performance_profile: false,
+                mods: None,
                 extra: Default::default(),
             },
             started: Instant::now(),

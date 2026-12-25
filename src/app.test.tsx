@@ -285,7 +285,7 @@ describe('Application shell', () => {
     vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
     const reason = 'No mods are enabled. Enable one on the Mods page, or switch mods off on Play.'
     vi.spyOn(api, 'launch').mockImplementation(async () => {
-      vi.mocked(api.status).mockResolvedValue(makeStatus({ play: { state: 'failed', reason, session: null } }))
+      vi.mocked(api.status).mockResolvedValue(makeStatus({ play: { state: 'failed', reason, session: null, mods: null } }))
       throw reason
     })
     vi.spyOn(modsApi, 'state').mockResolvedValue({

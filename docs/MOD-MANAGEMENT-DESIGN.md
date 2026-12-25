@@ -301,11 +301,17 @@ the way back is to disable a mod.
 - Vanilla: today's launch path, unchanged.
 - Modded: requires (a) a mods capability for the installation, (b) a
   deployable plan, (c) consent for every enabled plugin digest, (d) a
-  verified generation. The session record stores `modded: {profile, digest}`
-  so history and diagnostic reports show which mods ran (names only; no
-  paths).
+  verified generation. The session record stores which mods ran (see below), so
+  history and diagnostic reports show them, without paths.
 - The pre-session save snapshot is mandatory for modded sessions and labelled
   "Before modded session".
+
+Every modded session keeps what it loaded: installation, profile, and the ID,
+name, version and digest of each mod (`mods` in `sessions.json`, an unknown
+field that older launchers preserve). When a session fails, `mods/suspects.rs`
+compares that list with the last session of the same profile that went well, so
+later edits of the profile do not matter. The offer to take the changes back is
+made only if the remaining mods can be deployed.
 
 ## Shared interfaces required from the runtime lifecycle owner
 

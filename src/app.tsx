@@ -2,6 +2,7 @@ import { Activity, ArrowUpCircle, Boxes, Gamepad2, HardDrive, Minus, PanelTopClo
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { pickPath } from '@/lib/picker'
 import { api, type Kind, type LatestSaves, type LauncherUpdate, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
+import { modsApi } from '@/lib/mods'
 import { Button } from '@/components/ui/button'
 import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
@@ -361,6 +362,7 @@ export function App() {
               onContinue={continueWith} onCompareSaves={saves => { setComparing(saves); show('Saves') }}
               onDeclineSaves={saves => void run(async () => { await api.declineLatestSaves(saves.target, saves.saved); askAgain() })}
               onRuntime={chooseRuntime} onSettings={next => saveGraphics(next)} onUndo={undo} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
+              onTakeModsBack={() => launch('Play', 'modded', modsApi.takeBack)}
               onStop={() => void stop()} onPrepare={() => launch('PrepareShaders')}
               onDiagnostics={() => show('Diagnostics')}
               onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}

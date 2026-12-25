@@ -127,6 +127,13 @@ pub(crate) async fn mods_preview(
     blocking(move || service.preview(&path, kind, &CancelToken::new())).await
 }
 
+/// Takes the mod changes back that Play named after a failed session.
+#[tauri::command]
+pub(crate) async fn mods_take_back(app: State<'_, App>) -> Result<()> {
+    let app = app.inner().clone();
+    blocking(move || engine(&app)?.take_mods_back()).await
+}
+
 /// Imports a previewed package and enables it for modded Play
 /// ([`ModService::install`]).
 #[tauri::command]

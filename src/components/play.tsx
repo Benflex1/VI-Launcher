@@ -1,7 +1,7 @@
 import { Boxes, ChevronDown, CircleX, FolderOpen, Play, RefreshCw, RotateCw, ShieldCheck, Square, TriangleAlert, Wrench, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useEffect, useState, type ComponentProps } from 'react'
-import { api, type LatestSaves, type PlayState, type Preflight, type Preset, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
+import { api, type LatestSaves, type ModSuspects, type PlayState, type Preflight, type Preset, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
 import { PresetState } from './graphics'
 import { Button } from './ui/button'
 import { InstallState, NeedsNote } from './needs'
@@ -34,6 +34,8 @@ interface Props {
   onPlay: (session: SessionKind) => void
   onAcceptAndPlay: (session: SessionKind) => void
   onDiagnosticPlay: (session: SessionKind) => void
+  /** Takes the mod changes back that may have made the last session fail, and plays. */
+  onTakeModsBack: () => void
   onStop: () => void
   onPrepare: () => void
   onDiagnostics: () => void
@@ -65,13 +67,13 @@ function headline(play: PlayState, active: Session | null) {
   }
 }
 
-export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onSettings, onUndo, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, open }: Props) {
+export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onSettings, onUndo, onPlay, onAcceptAndPlay, onDiagnosticPlay, onTakeModsBack, onStop, onPrepare, onDiagnostics, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, open }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const [logOpen, setLogOpen] = useState(false)
-  const mods = useMods(setup, runtime)
   // A set-up does not keep the user from choosing another runtime.
   const under = play.state === 'running' || play.state === 'stopping' || (play.state === 'preparing' && play.task !== 'setUp')
+  const mods = useMods(setup, runtime, under)
   const locked = pending || under
   // Which session Play starts is not known before the mods are.
   const undecidedMods = setup.playWithMods && mods.supported && !mods.known
@@ -119,6 +121,7 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
         {play.session && last?.id === play.session && last.hasLog
           && <button type="button" className="link" onClick={() => setLogOpen(true)}>View log</button>}
       </Notice>}
+      {play.state === 'failed' && play.mods && <Suspects mods={play.mods} disabled={pending} onTakeBack={onTakeModsBack} onWithout={() => onPlay('vanilla')} />}
       {play.state === 'setupMissing' && <div className="question" role="note" aria-label={`What ${runtime?.name} needs`}>
         <strong>{runtime?.name} needs something more to start</strong><NeedsNote missing={play.missing} />
       </div>}
@@ -172,6 +175,31 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
     {logOpen && last && <SessionLogDialog session={last} onClose={() => setLogOpen(false)} />}
   </div>
 }
+
+const NAMED = 6
+
+/** Names what may have made a session with mods fail, and gets the user playing again. */
+function Suspects({ mods: { compared, changed, undo }, disabled, onTakeBack, onWithout }: {
+  mods: ModSuspects; disabled: boolean; onTakeBack: () => void; onWithout: () => void
+}) {
+  const names = changed.map(mod => !mod.updated ? `${mod.name} (new)`
+    : mod.version && mod.versionBefore ? `${mod.name} (${mod.versionBefore} to ${mod.version})` : `${mod.name} (updated)`)
+  const rest = names.length - NAMED
+  return <section className="question" aria-labelledby="suspects">
+    <strong id="suspects">{!compared ? 'This session had mods on'
+      : changed.length ? 'Mods changed since the last session that went well' : 'Your mods did not change'}</strong>
+    <p>{!compared ? 'No session with them has gone well yet, so one of them may be the reason.'
+      : changed.length ? `${names.slice(0, NAMED).join(', ')}${rest > 0 ? ` and ${rest} more` : ''}.`
+        : 'The last session that went well had the same ones, so they are probably not the reason.'} Without
+      mods, you play with your normal saves.</p>
+    <div className="actions">
+      {undo && <Button size="sm" variant="secondary" disabled={disabled} onClick={onTakeBack}>{undoing[undo]}</Button>}
+      <Button size="sm" variant={undo ? 'quiet' : 'secondary'} disabled={disabled} onClick={onWithout}>Play without mods</Button>
+    </div>
+  </section>
+}
+
+const undoing = { turnOff: 'Turn off and retry', goBack: 'Go back and retry', both: 'Undo and retry' }
 
 const count = (mods: number) => `${mods} mod${mods === 1 ? '' : 's'}`
 
@@ -326,26 +354,27 @@ export const MODDED_UNAVAILABLE = 'This runtime cannot load mods. Play starts wi
 
 type Mods = { known: boolean; profile: string | null; enabled: number; supported: boolean; ready: boolean }
 
-function useMods(setup: Setup, runtime: Runtime | undefined): Mods {
+/** `busy`: a start or a session is under way. Afterwards the mods are read
+ * again, because a start may have turned some off. */
+function useMods(setup: Setup, runtime: Runtime | undefined, busy: boolean): Mods {
   const installation = runtime && setup.installations.find(item => item.runtimeId === runtime.id && item.active)?.installationId
   const supported = runtime?.contract?.capabilities.mods.state === 'available'
-  const [profile, setProfile] = useState<ProfileView | null>(null)
-  const [read, setRead] = useState<string>()
+  const [read, setRead] = useState<{ installation: string; profile: ProfileView | null }>()
+  const known = read !== undefined && read.installation === installation
+  const profile = known ? read.profile : null
   useEffect(() => {
+    if (!installation || (busy && known)) return
     let current = true
-    setProfile(null)
-    setRead(undefined)
-    if (!installation) return
     modsApi.state(installation).then(view => {
       const profiles = view.profiles?.installationId === installation ? view.profiles : null
-      const active = profiles?.profiles.find(item => item.id === profiles.selected)
-        ?? profiles?.profiles.find(item => item.id === 'default') ?? profiles?.profiles[0]
-      if (current) setProfile(active ?? null)
-    }).catch(() => undefined).finally(() => { if (current) setRead(installation) })
+      return profiles?.profiles.find(item => item.id === profiles.selected)
+        ?? profiles?.profiles.find(item => item.id === 'default') ?? profiles?.profiles[0] ?? null
+    }).catch(() => null).then(profile => { if (current) setRead({ installation, profile }) })
     return () => { current = false }
-  }, [installation])
+    // Not `known`: it changes because of this.
+  }, [installation, busy])
   return {
-    known: !installation || read === installation,
+    known: !installation || known,
     profile: profile?.name ?? null,
     enabled: profile?.mods.filter(mod => mod.enabled).length ?? 0,
     supported,

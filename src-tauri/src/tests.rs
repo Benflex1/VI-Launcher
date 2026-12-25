@@ -71,7 +71,7 @@ fn wrapper_references_find_folders_below_configured_roots() {
     assert_eq!(top_folder("/etc/passwd"), None);
 }
 
-fn summary(id: &str, kind: LaunchKind, outcome: &str) -> Summary {
+pub(crate) fn summary(id: &str, kind: LaunchKind, outcome: &str) -> Summary {
     Summary {
         id: id.into(),
         runtime: "CNF".into(),
@@ -93,6 +93,7 @@ fn summary(id: &str, kind: LaunchKind, outcome: &str) -> Summary {
         has_trace: false,
         has_log: false,
         performance_profile: false,
+        mods: None,
         extra: Default::default(),
     }
 }
@@ -446,6 +447,149 @@ impl mod_contract::LaunchContribution for FixedContribution {
     ) -> Result<mod_contract::ModLaunch> {
         Ok(self.0.clone())
     }
+}
+
+/// A crash after mods were added and updated: Play names both, and one click
+/// brings back what worked, without touching the other mods.
+#[test]
+fn a_failed_modded_session_names_what_changed_and_takes_it_back() {
+    use mods::library::SourceKind;
+    use mods::service::{InstallRequest, ModService};
+    use mods::suspects::Undo;
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let external = home.join("declaring runtime");
+    write_import_fixture(&external, "declaring-runtime", "Declaring");
+    let descriptor = external.join("vi-runtime.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&descriptor).unwrap()).unwrap();
+    manifest["mods"] = serde_json::json!({ "formats": ["dll", "asi"] });
+    fs::write(&descriptor, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+    let crash = home.join("crash");
+    fs::write(
+        external.join("wrap.sh"),
+        format!(
+            "#!/bin/bash\ncd \"$VI_INSTALLATION_ROOT\" || exit 1\n[ ! -e '{}' ]\n",
+            crash.display()
+        ),
+    )
+    .unwrap();
+    fs::create_dir_all(external.join("saves")).unwrap();
+    fs::create_dir_all(home.join("Games")).unwrap();
+    let data = home.join("data");
+    let mut state = test_engine(home, data.clone(), false).unwrap();
+    let id = state.import_runtime(&external, None).unwrap();
+    state.select(id.clone()).unwrap();
+    let runtime = state.adapter(&id).unwrap().clone();
+    let digest = adapters::hash_file(&runtime.path(&runtime.binary)).unwrap();
+    let wrapper = adapters::hash_file(&runtime.path(&runtime.wrapper)).ok();
+    state.registry.accept(&runtime, &digest, wrapper).unwrap();
+    state.game_directory = runtime.root.clone();
+    let installation = runtime.installation_id();
+    let inst = installation.as_str();
+
+    let service = ModService::new(&data);
+    let targets = mods::commands::targets(&state);
+    let cancel = cancel::CancelToken::new();
+    let install = |name: &str, bytes: &[u8]| {
+        let path = home.join("source").join(name);
+        fs::create_dir_all(&path).unwrap();
+        let mut dll = mods::domain::tests::x64_dll();
+        dll.extend_from_slice(bytes);
+        fs::write(path.join(format!("{name}.dll")), dll).unwrap();
+        let kind = SourceKind::Folder;
+        let digest = service.preview(&path, kind, &cancel).unwrap().digest;
+        let request = InstallRequest {
+            path,
+            kind,
+            digest,
+            id: Some(name.into()),
+            installation: Some(inst.into()),
+            allow_code: true,
+        };
+        let done = service.install(&targets, &request, 1, &cancel).unwrap();
+        assert!(done.enabled, "{:?}", done.issues);
+    };
+    let play = |state: &mut Engine| {
+        state
+            .play(LaunchKind::Play, SessionKind::Modded, Start::alone())
+            .unwrap();
+        wait_for_session(state);
+        match state.play_state(None) {
+            PlayState::Failed { mods, .. } => mods,
+            PlayState::Ready => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    let enabled = || {
+        let document = service.profiles().unwrap();
+        let mods = &document.installations[inst].profiles["default"].mods;
+        mods.iter()
+            .filter(|item| item.enabled)
+            .map(|item| (item.id.clone(), item.digest.clone()))
+            .collect::<Vec<_>>()
+    };
+
+    install("kept", b"1");
+    install("moved", b"1");
+    fs::write(&crash, b"").unwrap();
+    let first = play(&mut state).expect("the session had mods");
+    assert!(!first.compared && first.changed.is_empty() && first.undo.is_none());
+    assert!(state.take_mods_back().is_err());
+
+    fs::remove_file(&crash).unwrap();
+    assert_eq!(play(&mut state), None);
+    state.status.history[0].seconds = 300;
+    let good = enabled();
+    assert_eq!(state.status.history[0].mods.as_ref().unwrap().mods.len(), 2);
+
+    // The same mods as before: nothing to take back.
+    fs::write(&crash, b"").unwrap();
+    let same = play(&mut state).unwrap();
+    assert!(same.compared && same.changed.is_empty() && same.undo.is_none());
+
+    install("moved", b"2");
+    install("new", b"1");
+    let suspects = play(&mut state).unwrap();
+    let names: Vec<_> = suspects
+        .changed
+        .iter()
+        .map(|item| (item.name.as_str(), item.updated))
+        .collect();
+    assert_eq!(names, [("moved", true), ("new", false)]);
+    // A mod from a file on disk has no version to go back to; one from the
+    // list does.
+    assert_eq!(suspects.undo, Some(Undo::TurnOff));
+    let mut document = service.profiles().unwrap();
+    let profile = document.installations.get_mut(inst).unwrap();
+    let mods = &mut profile.profiles.get_mut("default").unwrap().mods;
+    let moved = mods.iter_mut().find(|item| item.id == "moved").unwrap();
+    moved.previous = good
+        .iter()
+        .find(|(id, _)| id == "moved")
+        .map(|(_, digest)| digest.clone());
+    document.save(&data.join(mods::profiles::DOCUMENT)).unwrap();
+    assert_eq!(play(&mut state).unwrap().undo, Some(Undo::Both));
+    assert_ne!(enabled(), good);
+    state.take_mods_back().unwrap();
+    assert_eq!(enabled(), good);
+    // Pressed again before Play: there is nothing left to do.
+    state.take_mods_back().unwrap();
+    assert_eq!(enabled(), good);
+    fs::remove_file(&crash).unwrap();
+    assert_eq!(play(&mut state), None);
+    assert!(state.take_mods_back().is_err());
+
+    // Sessions without mods have none to name.
+    fs::write(&crash, b"").unwrap();
+    state
+        .play(LaunchKind::Play, SessionKind::Vanilla, Start::alone())
+        .unwrap();
+    wait_for_session(&mut state);
+    assert!(matches!(
+        state.play_state(None),
+        PlayState::Failed { mods: None, .. }
+    ));
 }
 
 /// A session record as a launcher that closed during the session left it.

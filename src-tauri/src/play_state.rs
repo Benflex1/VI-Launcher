@@ -6,6 +6,8 @@
 //! be read without the engine.
 
 use crate::cancel::CancelToken;
+use crate::mod_contract::LoadedMods;
+use crate::mods::suspects::Suspects;
 use crate::needs::Missing;
 use crate::runtime_install;
 use crate::session::{LaunchKind, Summary};
@@ -45,6 +47,8 @@ pub enum PlayState {
     Failed {
         reason: String,
         session: Option<String>,
+        /// The session had mods on.
+        mods: Option<Suspects>,
     },
     Ready,
 }
@@ -178,6 +182,7 @@ pub struct Failure {
     pub runtime: String,
     pub reason: String,
     pub session: Option<String>,
+    pub mods: Option<(LoadedMods, Suspects)>,
 }
 
 #[derive(Debug)]

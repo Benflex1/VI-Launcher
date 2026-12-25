@@ -1142,6 +1142,7 @@ impl Engine {
                         runtime: active.summary.runtime_id.clone(),
                         reason: reason.clone(),
                         session: Some(active.summary.id.clone()),
+                        mods: self.suspects(&active.summary),
                     });
                 }
                 let trace = active.take_trace();
@@ -1201,6 +1202,40 @@ impl Engine {
         trace_error.map_or(Ok(()), Err)
     }
 
+    /// The mods of a failed session, and which of them may be the reason.
+    fn suspects(&self, failed: &Summary) -> Option<(LoadedMods, Suspects)> {
+        let mods = failed.mods.clone()?;
+        let support = self.mod_support(self.adapter(&failed.runtime_id).ok()?);
+        let suspects = mods::service::ModService::new(&self.data).suspects(
+            &mods,
+            &self.status.history,
+            support.contract(),
+        );
+        Some((mods, suspects))
+    }
+
+    /// Takes the mod changes back that Play named after a failed session.
+    pub(crate) fn take_mods_back(&mut self) -> Result<()> {
+        let (mods, suspects) = self
+            .failure
+            .as_ref()
+            .filter(|failure| failure.runtime == self.prefs.selected)
+            .and_then(|failure| failure.mods.as_ref())
+            .filter(|(_, suspects)| suspects.undo.is_some())
+            .ok_or("There are no mod changes to take back")?;
+        let support = self.mod_support(self.adapter(&self.prefs.selected)?);
+        let contract = support
+            .contract()
+            .ok_or(mod_contract::MODDED_LAUNCH_UNAVAILABLE)?;
+        let _lease = self.exclusive()?;
+        mods::service::ModService::new(&self.data).take_back(
+            mods,
+            suspects,
+            contract,
+            storage::now(),
+        )
+    }
+
     /// What Play shows now. `installing` is the install that runs, if any.
     pub(crate) fn play_state(&mut self, installing: Option<Progress>) -> PlayState {
         if let Some(active) = &mut self.active {
@@ -1223,6 +1258,7 @@ impl Engine {
             Some(failure) if failure.runtime == self.prefs.selected => PlayState::Failed {
                 reason: failure.reason.clone(),
                 session: failure.session.clone(),
+                mods: failure.mods.as_ref().map(|(_, mods)| mods.clone()),
             },
             _ => PlayState::Ready,
         }
@@ -1309,6 +1345,7 @@ impl Engine {
                 runtime,
                 reason: reason.clone(),
                 session: None,
+                mods: None,
             });
         }
         result
@@ -1361,6 +1398,7 @@ impl Engine {
             )?
             .ok_or(mods::service::NO_MODS_ENABLED)?;
         authorized.folder = contribution.folder(&launch, contract, &authorized.state_root)?;
+        authorized.loaded = contribution.loaded(&launch);
         Ok(authorized)
     }
 
