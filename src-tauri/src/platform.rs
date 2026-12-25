@@ -31,12 +31,12 @@ pub fn unsupported_reason() -> Option<String> {
 fn unsupported_for(os: &str, arch: &str) -> Option<String> {
     if os != "linux" {
         return Some(format!(
-            "VI Launcher supports Linux only; this system reports {os}. Runtimes will not launch here."
+            "Pierhead supports Linux only; this system reports {os}. Runtimes will not launch here."
         ));
     }
     (arch != "x86_64").then(|| {
         format!(
-            "VI Launcher supports 64-bit Intel/AMD (x86_64) Linux only; this computer is {arch}. \
+            "Pierhead supports 64-bit Intel/AMD (x86_64) Linux only; this computer is {arch}. \
              You can browse settings, but supported runtimes are not expected to launch."
         )
     })

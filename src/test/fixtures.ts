@@ -221,7 +221,7 @@ export function makeLauncherUpdate(overrides: Partial<LauncherUpdate> = {}): Lau
     installedPrerelease: true,
     channel: 'prerelease',
     autoCheck: false,
-    endpoint: 'https://api.github.com/repos/Benflex1/VI-Launcher/releases?per_page=30',
+    endpoint: 'https://api.github.com/repositories/1490209194/releases?per_page=30',
     lastChecked: null,
     status: 'never',
     available: null,
@@ -237,7 +237,7 @@ export function makeLauncherUpdate(overrides: Partial<LauncherUpdate> = {}): Lau
 export const newerRelease: LauncherRelease = {
   tag: 'v0.6.0-beta.1',
   version: '0.6.0-beta.1',
-  name: 'VI Launcher v0.6.0-beta.1',
+  name: 'Pierhead v0.6.0-beta.1',
   prerelease: true,
   publishedAt: '2026-12-20T10:00:00Z',
   notes: 'First public beta.\n- Update notifications',

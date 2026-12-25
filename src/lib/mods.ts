@@ -264,7 +264,7 @@ export function issueText(issue: IssueView, name: (id: string) => string): strin
 export function problemText(problem: PackageProblem): string {
   switch (problem.kind) {
     case 'rejectedFile': return ({
-      installer: `${problem.path} is an installer or script. VI Launcher never runs it.`,
+      installer: `${problem.path} is an installer or script. Pierhead never runs it.`,
       protectedName: `${problem.path} would replace a module the runtime depends on.`,
       shaderReplacement: `${problem.path} would replace reviewed shaders.`,
       gameArchive: `${problem.path} is a game archive and cannot be loaded as a mod.`,

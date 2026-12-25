@@ -91,7 +91,7 @@ fn maintainer(document: &[u8]) -> Result<Maintainer, String> {
     let document: Value = serde_json::from_slice(document).map_err(|_| unusable())?;
     if document["threshold"].as_u64() != Some(1) {
         return Err(
-            "The project needs the signatures of several maintainers, which VI Launcher cannot check."
+            "The project needs the signatures of several maintainers, which Pierhead cannot check."
                 .into(),
         );
     }
@@ -223,7 +223,7 @@ fn signed_at(
         && !String::from_utf8_lossy(&newest).contains(&maintainer.name)
     {
         return Err(
-            "the project changed who may sign it, which this version of VI Launcher cannot follow"
+            "the project changed who may sign it, which this version of Pierhead cannot follow"
                 .into(),
         );
     }

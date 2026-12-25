@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        VI Launcher is an import-first runtime manager. Please check the
+        Pierhead is an import-first runtime manager. Please check the
         [roadmap](https://github.com/Benflex1/VI-Launcher/blob/master/ROADMAP.md)
         and existing Discussions before proposing a feature.
   - type: textarea

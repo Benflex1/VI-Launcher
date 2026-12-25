@@ -1,6 +1,6 @@
 # Changelog
 
-Notable changes to VI Launcher. The format follows
+Notable changes to Pierhead, called VI Launcher up to 0.10. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 Semantic Versioning once it reaches a public release.
 
@@ -43,6 +43,13 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- **VI Launcher is now Pierhead** (X12), with a new icon. Your runtimes, saves,
+  settings and mods are where they were: the folders keep their names, so there
+  is nothing to move. The program, the package and the menu entry are called
+  `pierhead`. On Arch, pacman asks whether to remove `vi-launcher` for the new
+  package; say yes. The command `vi-launcher` and icons you pinned keep working.
+- The launcher finds its own releases by the number of its repository, so a new
+  name of the repository does not end the update check.
 - *Keep the screen awake* and the *performance power profile* moved from Play to
   **Settings → While you play**, and the checks of your computer to **Settings →
   This computer**. The left side of every page says whether something is missing
@@ -74,7 +81,7 @@ Semantic Versioning once it reaches a public release.
 
 ### Internal
 
-- The layout check opens the real pages with example data in 44 states and five
+- The layout check opens the real pages with example data in 55 states and six
   window widths, and measures contrast on the pixels behind each text (X03).
   Tailwind, five more packages and two fonts are gone.
 

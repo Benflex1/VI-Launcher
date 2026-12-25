@@ -34,7 +34,7 @@ fn keep_awake_command(tools: &Tools) -> Option<(PathBuf, Vec<&'static str>)> {
                 path,
                 vec![
                     "--what=idle:sleep",
-                    "--who=VI Launcher",
+                    "--who=Pierhead",
                     "--why=Game session",
                     "--mode=block",
                 ],
@@ -52,9 +52,9 @@ fn performance_command(tools: &Tools) -> Option<(PathBuf, Vec<&'static str>)> {
                 "--profile",
                 "performance",
                 "--reason",
-                "VI Launcher game session",
+                "Pierhead game session",
                 "--appid",
-                "vi-launcher",
+                "pierhead",
                 "--",
             ],
         )
@@ -240,7 +240,7 @@ mod tests {
             .parent()
             .and_then(Path::parent)
             .unwrap()
-            .join("vi-launcher");
+            .join("pierhead");
         let (holds, problems) = Holds::start_with(&tools, &helper, true, true);
         assert!(problems.is_empty(), "{problems:?}");
         assert!(holds.performance);
@@ -248,7 +248,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(7));
         assert_eq!(profile().trim(), "performance");
         // kde-inhibit names the hold after the helper binary.
-        let ours = |text: String| text.contains("vi-launcher") || text.contains("vi_launcher");
+        let ours = |text: String| text.contains("pierhead");
         assert!(ours(inhibitions()), "{}", inhibitions());
         drop(holds);
         std::thread::sleep(Duration::from_secs(7));

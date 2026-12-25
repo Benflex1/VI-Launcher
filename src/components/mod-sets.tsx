@@ -108,7 +108,7 @@ export function AddSet({ given, targets, disabled, installs, close }: {
       {offer ? <>
         <OfferEffects offer={offer} along={offer.steps.filter(step => !set.mods.some(mod => mod.id === step.id))} />
         <p>They are added to {set.profile}, the mod profile Play uses for {target.name}.{listed && <> A mod is a program
-          of its own. On this runtime it {powers(target.availability)}. aVIary's curators review the list; VI Launcher does not check the code. Install
+          of its own. On this runtime it {powers(target.availability)}. aVIary's curators review the list; Pierhead does not check the code. Install
           them only if you trust their authors.</>}</p>
       </> : <p>There is nothing to install for {target.name}.</p>}
     </>}

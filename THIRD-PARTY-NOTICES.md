@@ -1,6 +1,6 @@
 # Third-party notices
 
-VI Launcher itself is licensed under the Mozilla Public License 2.0
+Pierhead itself is licensed under the Mozilla Public License 2.0
 (`LICENSE`). The project owner approved this license for the v0.5.0-alpha.1
 release. Project artwork and icons are AI-generated for this project by the
 owner and released under the same license; see `docs/ASSETS.md`.
@@ -10,7 +10,7 @@ versions are pinned in `src-tauri/Cargo.lock` and `package-lock.json`; the
 transitive dependency trees and their full license texts are available from
 those lockfiles.
 
-VI Launcher does not bundle or redistribute game runtimes. Runtime executables,
+Pierhead does not bundle or redistribute game runtimes. Runtime executables,
 wrappers, shaders and game files are installed by the user or downloaded from
 their own upstream projects, and are covered by those projects' licenses.
 

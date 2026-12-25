@@ -5,7 +5,7 @@ export type CatalogueTag = { id: string; label: string; tone: Tone; detail: stri
 
 const SOURCE: Record<Runtime['contract']['source'], Omit<CatalogueTag, 'id'>> = {
   reviewed: { label: 'Reviewed', tone: 'good', detail: 'Bundled compatibility metadata, independently reviewed and pinned.' },
-  imported: { label: 'Imported', tone: 'neutral', detail: 'A descriptor carried over from an earlier VI Launcher setup. Not reviewed.' },
+  imported: { label: 'Imported', tone: 'neutral', detail: 'A descriptor carried over from an earlier setup of this launcher. Not reviewed.' },
   userSupplied: { label: 'User-supplied', tone: 'neutral', detail: 'A descriptor you supplied for an installation you own. Not reviewed.' },
 }
 

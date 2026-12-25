@@ -44,12 +44,12 @@ pub fn setup(app: &App) {
         // Without the library the tray backend panics and the launcher exits
         // (#16). Minimize then minimizes the window instead of hiding it.
         eprintln!(
-            "VI Launcher: no system tray, because libayatana-appindicator3 or libappindicator3 is not installed"
+            "Pierhead: no system tray, because libayatana-appindicator3 or libappindicator3 is not installed"
         );
         return;
     }
     let (Ok(open), Ok(quit)) = (
-        MenuItemBuilder::with_id("vi-open", "Open VI Launcher").build(app),
+        MenuItemBuilder::with_id("vi-open", "Open Pierhead").build(app),
         MenuItemBuilder::with_id("vi-quit", "Quit").build(app),
     ) else {
         return;
@@ -59,7 +59,7 @@ pub fn setup(app: &App) {
     };
     let mut tray = TrayIconBuilder::with_id("vi-tray")
         .menu(&menu)
-        .tooltip("VI Launcher")
+        .tooltip("Pierhead")
         .on_menu_event(|app, event| {
             let Some(window) = app.get_webview_window("main") else {
                 return;
@@ -166,16 +166,16 @@ pub fn notify(tools: &Tools, title: &str, body: &str) {
             "org.freedesktop.Notifications",
             "Notify",
             "susssasa{sv}i",
-            "VI Launcher",
+            "Pierhead",
             "0",
-            "vi-launcher",
+            "pierhead",
             title,
             body,
             "0",
             "1",
             "desktop-entry",
             "s",
-            "vi-launcher",
+            "pierhead",
             // Milliseconds on screen. busctl would read -1 (server default) as an option.
             "8000",
         ])

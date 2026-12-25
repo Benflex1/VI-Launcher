@@ -15,7 +15,7 @@
 
 - The launcher validates preferences, session history, the runtime registry,
   archived-recording IDs, managed-version pointers and `host.json` before it
-  reads them. A malformed file or one written by a newer VI Launcher stops
+  reads them. A malformed file or one written by a newer Pierhead stops
   startup and is left unchanged.
 - Read the error: it names the file and says whether it was not changed or was
   restored from a backup.
@@ -23,7 +23,7 @@
   `${XDG_DATA_HOME:-~/.local/share}/vi-launcher/migrations/`. Do not delete them
   while troubleshooting. Copy the required document from the most recent
   `from-*-to-*` backup back into place only after confirming the file.
-- A newer schema error means this build is too old. Update VI Launcher instead
+- A newer schema error means this build is too old. Update Pierhead instead
   of editing `data-version.json` by hand. Downgrading is not supported in place;
   restore the pre-migration files from `migrations/from-1-to-2-*/` while the
   older launcher is closed.
@@ -65,7 +65,7 @@ touched, and you can choose folders again in Settings.
   Move it to a folder of your own, for example `~/Applications`.
 - *Did not show a password prompt*: your session has no polkit agent. Copy the
   command under **Update from a terminal instead**.
-- *Not signed with VI Launcher's key*: the files are not the ones the project
+- *Not signed with Pierhead's key*: the files are not the ones the project
   published. Do not install them by hand either, and please open an issue.
 - An update that does not start on your computer is not installed; the running
   version stays. The AppImage that the last update replaced is
@@ -156,7 +156,7 @@ folder field.
   be a real directory owned by you and not writable by others; an unsafe
   directory fails closed. Otherwise close any terminal gameplay or benchmark
   command that holds the lock.
-- "Cannot acquire the launcher instance lock" means another VI Launcher process
+- "Cannot acquire the launcher instance lock" means another Pierhead process
   is still running (its lock lives at
   `$XDG_DATA_HOME/vi-launcher/instance.lock`). Close it and retry. Do not delete
   the lock file while a launcher is running.
@@ -244,7 +244,7 @@ folder field.
 
 ## Play shows a session after the launcher was closed
 
-If VI Launcher closed or crashed while a game ran, it looks for that session
+If Pierhead closed or crashed while a game ran, it looks for that session
 when it starts. A session that still runs is shown on Play with **Stop**; stop
 it there before playing again. Its live numbers and log are not available. A
 session that ended in the meantime appears in **Diagnostics → Sessions** as

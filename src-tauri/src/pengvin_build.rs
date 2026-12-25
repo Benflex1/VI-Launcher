@@ -222,7 +222,7 @@ impl Build<'_> {
         git_quiet(self.tools, source, &checkout)?;
         if !source.join(SCRIPT).is_file() {
             return Err(
-                "PengVIn is built in a new way that this version of VI Launcher does not know. Nothing was changed."
+                "PengVIn is built in a new way that this version of Pierhead does not know. Nothing was changed."
                     .into(),
             );
         }

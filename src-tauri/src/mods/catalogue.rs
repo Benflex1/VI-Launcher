@@ -602,7 +602,7 @@ fn parse(bytes: &[u8]) -> Result<Catalogue, String> {
         .map_err(|error| format!("the list of mods cannot be read: {error}"))?;
     if list.schema > SCHEMA {
         return Err(format!(
-            "the list of mods needs a newer VI Launcher (format {})",
+            "the list of mods needs a newer Pierhead (format {})",
             list.schema
         ));
     }
@@ -1025,7 +1025,7 @@ pub(crate) mod tests {
     #[test]
     fn a_list_in_another_format_is_refused() {
         let newer = br#"{"schema":2,"generated":"2026-12-25T07:17:20Z","mods":[]}"#;
-        assert!(parse(newer).unwrap_err().contains("newer VI Launcher"));
+        assert!(parse(newer).unwrap_err().contains("newer Pierhead"));
         for list in [
             &b"<html>"[..],
             br#"{"schema":1,"generated":"soon","mods":[]}"#,

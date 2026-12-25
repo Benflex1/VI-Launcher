@@ -163,7 +163,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
               <Button size="sm" variant="quiet" disabled={locked} onClick={() => setAction({ kind: 'delete', backup })}><Trash2 /> Delete</Button>
             </div>
           </More>)}
-          {!kept.length && <p className="text">No backups yet. VI Launcher makes one before each session.</p>}
+          {!kept.length && <p className="text">No backups yet. Pierhead makes one before each session.</p>}
           <div className="rows"><Row title="Backups before each session" description="How many are kept for each profile. Backups you made yourself, and the ones made before a restore, are never removed for you.">
             <Select aria-label="Automatic backups to keep" value={setup.snapshotLimit} disabled={pending}
               onChange={event => {
@@ -185,7 +185,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
     <dialog ref={dialog} onClose={() => setAction(null)} className="dialog" aria-label="Change saves">
       {action?.kind === 'restore' && <>
         <h2>Restore {nameOf(action.backup.profile)}?</h2>
-        <p>This brings back the saves from {formatDate(action.backup.created)}. VI Launcher backs up the current ones before it replaces them.</p>
+        <p>This brings back the saves from {formatDate(action.backup.created)}. Pierhead backs up the current ones before it replaces them.</p>
         <div className="actions">
           <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>
           <Button disabled={locked} onClick={() => void run(async () => {
@@ -197,7 +197,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
       </>}
       {adding && <>
         <h2>{adding.kind === 'import' ? `Import saves into ${nameOf(adding.target)}` : `Add latest saves to ${nameOf(adding.target)}`}</h2>
-        <p>Copies newer saves. Saves, settings and caches that are there already are never replaced or deleted, and VI Launcher makes a backup first.</p>
+        <p>Copies newer saves. Saves, settings and caches that are there already are never replaced or deleted, and Pierhead makes a backup first.</p>
         {adding.kind === 'migrate'
           ? <Row title="Copy from">
             <Select aria-label="Source profile" value={source} onChange={event => { setAnyway(false); setSource(event.target.value) }}>
@@ -222,7 +222,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
         {plan && (plan.overridable > 0 || anyway) && <>
           <label className="check"><input type="checkbox" checked={anyway} disabled={locked} onChange={event => setAnyway(event.target.checked)} /> Use these saves anyway</label>
           {anyway
-            ? <Notice error>The game will load the copied saves instead of the ones that are there, so that progress stops loading and the game may delete it later. VI Launcher makes a backup first: restore that backup on this page to get it back.</Notice>
+            ? <Notice error>The game will load the copied saves instead of the ones that are there, so that progress stops loading and the game may delete it later. Pierhead makes a backup first: restore that backup on this page to get it back.</Notice>
             : <Notice>{nameOf(adding.target)} went on from another point, or a new game was started there. Its own saves are kept unless you choose otherwise.</Notice>}
         </>}
         <div className="actions">

@@ -37,7 +37,7 @@ describe('Launcher updates', () => {
 
   it('shows the progress and can cancel', async () => {
     vi.spyOn(api, 'installLauncherUpdate').mockReturnValue(new Promise(() => undefined))
-    vi.spyOn(api, 'installProgress').mockResolvedValue({ id: 'VI Launcher', phase: 'Downloading', received: 1048576, total: 2097152 })
+    vi.spyOn(api, 'installProgress').mockResolvedValue({ id: 'Pierhead', phase: 'Downloading', received: 1048576, total: 2097152 })
     const cancel = vi.spyOn(api, 'cancelRuntimeInstall').mockResolvedValue(undefined)
     mount(available())
     await userEvent.click(screen.getByRole('button', { name: 'Update and restart' }))
@@ -141,10 +141,10 @@ describe('Launcher updates', () => {
   it('says what it sends and that only signed files are installed', () => {
     mount(makeLauncherUpdate())
     const text = document.body.textContent ?? ''
-    expect(text).toContain('api.github.com/repos/Benflex1/VI-Launcher/releases')
+    expect(text).toContain('api.github.com/repositories/1490209194/releases')
     expect(text).toMatch(/no identifiers, versions, usage data or paths/)
     expect(text).toMatch(/no telemetry/)
-    expect(text).toMatch(/only a file with VI Launcher's signature is installed/)
+    expect(text).toMatch(/only a file with Pierhead's signature is installed/)
     expect(screen.getByText('Network use.').closest('p')).toHaveClass('text')
     expect(screen.getByLabelText('When there is a new version')).toHaveValue('off')
   })

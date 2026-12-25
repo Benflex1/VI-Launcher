@@ -1,4 +1,4 @@
-# VI Launcher — v1.0 product specification
+# Pierhead — v1.0 product specification
 
 Updated 25 December 2026. Baseline: `v0.9.4`. The milestones and IDs are in
 the [roadmap](../ROADMAP.md); the comparison with other launchers is in
@@ -6,7 +6,7 @@ the [roadmap](../ROADMAP.md); the comparison with other launchers is in
 
 ## 1. Direction
 
-VI Launcher is the best launcher for this runtime family on Linux. It is as
+Pierhead is the best launcher for this runtime family on Linux. It is as
 easy as the leading Windows launchers: choose the game folder, press Play; find
 a mod, press Install. It is better where Linux is better: native runtimes,
 isolation, and saves that are never mixed up.
@@ -251,7 +251,12 @@ Settled on 25 December 2026:
 - The launcher does the work instead of handing it to the user.
 - The mod browser shows no community ratings.
 - The launcher is renamed **Pierhead** (X12). Another launcher is called
-  VILauncher, and guides already treat the two names as one project.
+  VILauncher, and guides already treat the two names as one project. The GitHub
+  repository keeps its name for now: 0.10 and older do not follow the redirect
+  GitHub answers with after a rename, so their update check would fail and nobody
+  using them would hear of the new version. Pierhead asks by the number of the
+  repository and is not affected. The address of the runtime list keeps working
+  after a rename.
 - **The visual direction** (X03) is the one in section 6. It started as the second
   of two drafts, with lists and details; America's Launcher is the reference for
   how finished it should look, not a template.

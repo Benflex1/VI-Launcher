@@ -3,13 +3,16 @@
 # scripts/make-release-tarball.sh from the tagged commit and published next to
 # this package. packaging/arch is excluded from the tarball, so this checksum is
 # not circular.
-pkgname=vi-launcher
+pkgname=pierhead
 url='https://github.com/Benflex1/VI-Launcher'
 pkgver=0.10.0
 pkgrel=1
 pkgdesc='Independent desktop launcher and runtime manager for compatibility runtimes'
 arch=('x86_64')
 license=('MPL-2.0')
+# The name up to 0.10.
+conflicts=('vi-launcher')
+replaces=('vi-launcher')
 depends=('webkit2gtk-4.1' 'gtk3' 'openssl' 'hicolor-icon-theme')
 optdepends=(
   'libayatana-appindicator: system tray icon'
@@ -41,10 +44,13 @@ build() {
 
 package() {
   cd "$srcdir/$pkgname-$pkgver"
-  install -Dm755 src-tauri/target/release/vi-launcher "$pkgdir/usr/bin/vi-launcher"
+  install -Dm755 src-tauri/target/release/pierhead "$pkgdir/usr/bin/pierhead"
+  install -Dm644 packaging/linux/pierhead.desktop "$pkgdir/usr/share/applications/pierhead.desktop"
+  install -Dm644 packaging/linux/pierhead.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/pierhead.svg"
+  install -Dm644 src-tauri/icons/icon.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/pierhead.png"
+  # Scripts and pinned icons made for the old name keep working.
+  ln -s pierhead "$pkgdir/usr/bin/vi-launcher"
   install -Dm644 packaging/linux/vi-launcher.desktop "$pkgdir/usr/share/applications/vi-launcher.desktop"
-  install -Dm644 packaging/linux/vi-launcher.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/vi-launcher.svg"
-  install -Dm644 src-tauri/icons/icon.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/vi-launcher.png"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 THIRD-PARTY-NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.md"
   install -d "$pkgdir/usr/share/licenses/$pkgname/licenses"

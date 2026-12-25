@@ -27,7 +27,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The install slot and the progress of an update go by this name.
-pub const SLOT: &str = "VI Launcher";
+pub const SLOT: &str = "Pierhead";
 /// Where downloads and the replaced AppImage are, in the data folder.
 const FOLDER: &str = "launcher-update";
 const PREVIOUS: &str = "previous.AppImage";
@@ -275,7 +275,7 @@ fn signed_digest(
     });
     if !signed {
         return Err(
-            "The release is not signed with VI Launcher's key, so it was not installed. Nothing was changed."
+            "The release is not signed with Pierhead's key, so it was not installed. Nothing was changed."
                 .into(),
         );
     }
@@ -284,7 +284,7 @@ fn signed_digest(
 }
 
 fn small_file(tools: &Tools, release: &Release, name: &str) -> Result<Vec<u8>, String> {
-    let output = curl(tools, "Updating VI Launcher")?
+    let output = curl(tools, "Updating Pierhead")?
         .args(["--max-time", "30", "--max-filesize", "65536"])
         .arg(format!(
             "https://github.com/{OFFICIAL_REPO}/releases/download/{}/{name}",
@@ -320,7 +320,7 @@ fn writable(image: &Path) -> Result<(), String> {
         })
         .map_err(|error| {
             format!(
-                "VI Launcher cannot write to {}: {error}. Move the AppImage to a folder of your own, for example Applications in your home folder, and start it from there.",
+                "Pierhead cannot write to {}: {error}. Move the AppImage to a folder of your own, for example Applications in your home folder, and start it from there.",
                 image.parent().unwrap_or(image).display()
             )
         })
@@ -411,7 +411,7 @@ pub fn restart(kind: &Kind) -> Result<(), String> {
     let program = match kind {
         Kind::AppImage(image) => image.clone(),
         Kind::Pacman => Path::new("/usr/bin").join(env!("CARGO_PKG_NAME")),
-        Kind::Other => return Err("Close VI Launcher and start it again.".into()),
+        Kind::Other => return Err("Close Pierhead and start it again.".into()),
     };
     after_exit(&program, std::process::id())
 }
@@ -430,9 +430,7 @@ exec "$2""#;
         .process_group(0)
         .spawn()
         .map(|_| ())
-        .map_err(|error| {
-            format!("Could not restart ({error}). Close VI Launcher and start it again.")
-        })
+        .map_err(|error| format!("Could not restart ({error}). Close Pierhead and start it again."))
 }
 
 /// Takes the folders of the AppImage this launcher runs from out of a child's
@@ -610,13 +608,13 @@ exec cat "$file"
     fn a_file_that_is_not_signed_or_does_not_start_changes_nothing() {
         type Damage = fn(&World);
         let cases: [(&str, &str, Damage); 7] = [
-            ("not signed with VI Launcher's key", NEW, |world| {
+            ("not signed with Pierhead's key", NEW, |world| {
                 let other = SigningKey::from_bytes(&[8; 32]);
                 let sums = fs::read(world.at("host/SHA256SUMS")).unwrap();
                 let signature = other.sign(&sums).to_bytes();
                 fs::write(world.at("host/SHA256SUMS.sig"), signature).unwrap();
             }),
-            ("not signed with VI Launcher's key", NEW, |world| {
+            ("not signed with Pierhead's key", NEW, |world| {
                 fs::write(world.at("host/SHA256SUMS.sig"), "short").unwrap();
             }),
             ("has no SHA256SUMS.sig", NEW, |world| {

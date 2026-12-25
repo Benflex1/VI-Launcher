@@ -156,7 +156,7 @@ impl Unresolved {
 
     pub fn message(&self) -> String {
         format!(
-            "An interrupted operation could not be recovered ({}: {}). Operations that may depend on it are blocked. Restart VI Launcher to retry the recovery; if it keeps failing, see Troubleshooting.",
+            "An interrupted operation could not be recovered ({}: {}). Operations that may depend on it are blocked. Restart Pierhead to retry the recovery; if it keeps failing, see Troubleshooting.",
             self.path.display(),
             self.reason
         )

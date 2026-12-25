@@ -140,7 +140,7 @@ pub(crate) async fn install_launcher_update(
         return Err("Updates are disabled in synthetic mode.".into());
     }
     if active {
-        return Err("Stop the session before updating VI Launcher.".into());
+        return Err("Stop the session before updating Pierhead.".into());
     }
     let (view, automatic_allowed) = {
         let _guard = update_guard();
@@ -180,7 +180,7 @@ pub(crate) fn restart_launcher(handle: tauri::AppHandle, app: State<'_, App>) ->
     let tools = {
         let state = engine(app.inner())?;
         if state.active.is_some() || state.operation.load(Ordering::Acquire) {
-            return Err("Stop the session before restarting VI Launcher.".into());
+            return Err("Stop the session before restarting Pierhead.".into());
         }
         state.tools.clone()
     };
@@ -201,7 +201,7 @@ pub(crate) fn restart_launcher(handle: tauri::AppHandle, app: State<'_, App>) ->
 #[tauri::command]
 pub(crate) fn open_release_link(app: State<'_, App>, url: String) -> Result<()> {
     if !launcher_update::is_official_link(&url) {
-        return Err("Only official VI Launcher release links can be opened.".into());
+        return Err("Only official Pierhead release links can be opened.".into());
     }
     let (_, tools, ..) = update_snapshot(app.inner())?;
     let opener = tools.find("xdg-open").ok_or(

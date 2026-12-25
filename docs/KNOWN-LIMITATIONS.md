@@ -215,9 +215,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
   SteamOS, are not supported yet. Only its stable channel is installed. A
   server could hold back a newer release from a first install without the
   launcher noticing.
-- **beta:** PengVIn started from VI Launcher does not reach the desktop's
+- **beta:** PengVIn started from Pierhead does not reach the desktop's
   session bus, so what it does over that bus does not work there.
-- **beta:** a PengVIn setting chosen in VI Launcher cannot be changed in the
+- **beta:** a PengVIn setting chosen in Pierhead cannot be changed in the
   game's own menu while that game runs, and the launcher does not show what a
   setting left at **Set in PengVIn** is. Only the settings that every PengVIn
   since 0.3.0 has are offered. An upscaler PengVIn has not used before is
@@ -257,7 +257,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
 - Disk-usage labels derived from wrapper scripts cover configured roots below
   `$HOME`; installations under `/opt` or `/mnt` show no per-folder labels.
 - `host.json` rejects unknown fields, so a future schema addition from a newer
-  build fails deserialization rather than reporting "update VI Launcher". The
+  build fails deserialization rather than reporting "update Pierhead". The
   data-version documents do produce the update message.
 - Benchmarks are developer tooling: the Benchmarks tab and benchmark launches
   are hidden unless `VI_LAUNCHER_DEV=1` (or mock mode). Standalone telemetry

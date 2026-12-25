@@ -480,7 +480,7 @@ locks are free.
    keeps every other vanilla mount, mask and network restriction. Revision 2
    runs no host-side helper. The memory watchdog and telemetry scripts are
    removed, along with their switches. The sandbox always runs in the
-   foreground under VI Launcher's own supervision: scope memory limits, the
+   foreground under Pierhead's own supervision: scope memory limits, the
    launcher's CNF memory watchdog and its stop handling. Modded sessions
    therefore show no live telemetry, which is accepted as a limitation.
    Revision 2 passed an independent byte review as an acceptance candidate

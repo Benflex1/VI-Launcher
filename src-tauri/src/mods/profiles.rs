@@ -170,7 +170,7 @@ impl ModProfiles {
         match version {
             Some(v) if v > u64::from(MOD_PROFILES_VERSION) => {
                 return Err(format!(
-                    "{} uses mod profile schema {v}; this launcher supports up to {MOD_PROFILES_VERSION}. Update VI Launcher. The file was not changed.",
+                    "{} uses mod profile schema {v}; this launcher supports up to {MOD_PROFILES_VERSION}. Update Pierhead. The file was not changed.",
                     path.display()
                 ));
             }

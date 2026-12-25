@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        VI Launcher does not distribute runtimes, game files or keys. Describe
+        Pierhead does not distribute runtimes, game files or keys. Describe
         the layout using relative filenames only; do not paste your home path,
         attach binaries, or upload saves/shaders. If this is a launcher bug,
         use the bug report template instead.

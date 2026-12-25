@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you for testing VI Launcher.
+        Thank you for testing Pierhead.
 
         This report becomes a row in the [compatibility matrix](https://github.com/Benflex1/VI-Launcher/blob/master/docs/COMPATIBILITY-MATRIX.md).
         Use **one issue per configuration**. Do not attach game files, runtime

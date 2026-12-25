@@ -115,7 +115,7 @@ export function OnboardingView({ setup, installs, refresh, update, onUpdate, onC
 
   return <div className="stage welcome">
     <div className="stage-main">
-      <h1 className="headline">Welcome to VI Launcher</h1>
+      <h1 className="headline">Welcome to Pierhead</h1>
       <div className="steps">
         {error && <Notice error>{error}</Notice>}
         {setup.unsupportedHost && <Notice error>{setup.unsupportedHost}</Notice>}
@@ -157,7 +157,7 @@ export function OnboardingView({ setup, installs, refresh, update, onUpdate, onC
         {(installing || (!selected && !looking)) && !setup.mock && <>
           <FirstRuntime installs={installs} disabled={busy} />
           {!installing && <More summary="I already have a runtime">
-            <p className="text">Choose its folder. VI Launcher looks for a supported runtime in it and in the folders above.</p>
+            <p className="text">Choose its folder. Pierhead looks for a supported runtime in it and in the folders above.</p>
             <form onSubmit={event => { event.preventDefault(); void importRuntime(runtimeFolder) }}>
               <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={runtimeFolder}
                 onChange={setRuntimeFolder} onPick={path => void importRuntime(path)} disabled={busy} title="Choose the folder of a runtime" />
@@ -172,7 +172,7 @@ export function OnboardingView({ setup, installs, refresh, update, onUpdate, onC
               const autoCheck = event.target.checked
               void api.launcherUpdateSettings(autoCheck, update.autoInstall, update.channel).then(onUpdate).catch(e => setError(String(e)))
             }} />
-            <span>Tell me about new versions of VI Launcher
+            <span>Tell me about new versions of Pierhead
               <small>It asks GitHub once a day while it is open and sends nothing about you.</small></span>
           </label>}
           <div className="actions">

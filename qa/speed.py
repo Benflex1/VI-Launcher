@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Measures the speed targets of docs/V1-PRODUCT-SPEC.md, section 7.
 
-    qa/speed.py                          # the installed vi-launcher
-    qa/speed.py path/to/vi-launcher      # any other build
+    qa/speed.py                          # the installed pierhead
+    qa/speed.py path/to/pierhead         # any other build
     qa/speed.py --json out.json --check  # exit status 1 when a target is missed
     qa/speed.py --only pages             # one part; a full run takes over a minute
 
@@ -460,7 +460,7 @@ def rest(launcher, seconds):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("binary", nargs="?", default=shutil.which("vi-launcher"))
+    parser.add_argument("binary", nargs="?", default=shutil.which("pierhead"))
     parser.add_argument("--only", choices=["start", "pages", "rest", "play"], help="measure one part")
     parser.add_argument("--runs", type=int, default=5, help="starts and plays measured (default 5)")
     parser.add_argument("--idle", type=int, default=10, help="seconds of rest measured (default 10)")

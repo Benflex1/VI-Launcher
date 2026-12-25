@@ -6,13 +6,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for testing VI Launcher. Please search existing issues and
+        Thanks for testing Pierhead. Please search existing issues and
         Discussions first. Do not attach game files, runtime binaries, shaders,
         keys or unredacted logs and save contents.
   - type: input
     id: version
     attributes:
-      label: VI Launcher version
+      label: Pierhead version
       description: The alpha version from the release page or the application.
       placeholder: v0.5.0-alpha.1
     validations:

@@ -1,7 +1,7 @@
 # Working in this repository
 
 Instructions for coding agents (Claude, Codex, Command Code, Cursor, Copilot and
-similar tools) working on VI Launcher. Read this before your first commit.
+similar tools) working on Pierhead. Read this before your first commit.
 
 ## Commit messages
 

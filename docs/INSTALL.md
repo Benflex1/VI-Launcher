@@ -1,7 +1,8 @@
 # Installation
 
-VI Launcher v0.10.0 is a Linux desktop application. The release artifacts are
-built from the tagged commit and published on the
+Pierhead is a Linux desktop application. Up to 0.10 it was called VI Launcher,
+so the files of that release have the old name. The release artifacts are built
+from the tagged commit and published on the
 [GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.10.0).
 They never contain game runtimes, game files or shaders.
 
@@ -106,7 +107,7 @@ tooling and timestamps; compare the published SHA-256 instead.
 
 ## First run
 
-1. VI Launcher looks for your game: the folder with `game_scarlett_master.exe`
+1. Pierhead looks for your game: the folder with `game_scarlett_master.exe`
    and `shaders.rpf`, up to five folders below your home folder or a local disk.
    Hidden folders and network drives are left out. If it finds several copies or
    none, choose the folder yourself. Then it looks for a supported runtime in and
@@ -135,7 +136,8 @@ screen; the original is never changed.
 
 The launcher stores configuration in
 `${XDG_CONFIG_HOME:-~/.config}/vi-launcher` and data (settings, sessions,
-backups, reports) in `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`. Removing the
+backups, reports) in `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`, under its
+first name, so that an update finds everything. Removing the
 application does not delete these directories; remove them manually only after
 backing up anything you want to keep.
 
@@ -159,6 +161,16 @@ curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install
 ```
 
 ### What happens to your data
+
+**From VI Launcher (0.10 and older) to Pierhead:** the update in the launcher and
+the command do it. Your runtimes, saves, settings and mods stay where they are.
+
+- Arch package: pacman replaces `vi-launcher` with `pierhead`. If you install the
+  package yourself, it asks whether to remove `vi-launcher`; answer yes.
+- An AppImage keeps the place and file name you gave it. The one that the command
+  put into `~/.local/bin` becomes `pierhead` the next time you run the command.
+
+The command `vi-launcher` and icons pinned to a panel start Pierhead.
 
 On first start, the launcher validates its existing preferences, session
 history, runtime and installation records, archived-recording IDs, mod profiles

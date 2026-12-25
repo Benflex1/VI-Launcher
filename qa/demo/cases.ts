@@ -12,7 +12,7 @@ const withSetup = (more: Partial<Setup>) => ({ setup_data: { ...setup, ...more }
 const on = (page: string, then?: Case['show'], answers?: Case['answers']): Case =>
   ({ answers, show: async hand => { await hand.open(page); await then?.(hand) } })
 const newVersion = (install: Partial<LauncherUpdate['install']> = {}) => ({ launcher_update_view: makeLauncherUpdate({
-  installed: '0.11.0', status: 'available', available: { ...newerRelease, version: '0.12.0', name: 'VI Launcher v0.12.0', prerelease: false },
+  installed: '0.11.0', status: 'available', available: { ...newerRelease, version: '0.12.0', name: 'Pierhead v0.12.0', prerelease: false },
   installedPrerelease: false, channel: 'stable', lastChecked: 1_798_190_000, install: { ...makeLauncherUpdate().install, ...install },
 }) })
 const firstRun = { ...withSetup({ needsSetup: true, runtimes: [], installations: [], prefs: { selected: '', settings: {} } }), runtime_catalog: catalog.map(runtime => ({ ...runtime, installed: null })) }

@@ -11,7 +11,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="${1:-$ROOT/release-artifacts}"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 ARCH_VERSION="${VERSION//-/_}"
-NAME="vi-launcher-$ARCH_VERSION"
+NAME="pierhead-$ARCH_VERSION"
 
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"

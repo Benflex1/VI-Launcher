@@ -34,7 +34,7 @@ Radicle client, an identity, a running node and a build from source.
 
 PortWatch lists 52 launchers and mod tools, 51 of them on GitHub. 42 of those
 still answered, and **six had a Linux file**: ViceLauncher, Launcher do Rafa,
-VIctory Launcher, lyox-launcher, Lucid and VI Launcher. The two launchers with
+VIctory Launcher, lyox-launcher, Lucid and Pierhead. The two launchers with
 the most downloads have no finished Linux version. SixLauncher, once the usual
 advice for Linux, is gone. ViceLauncher is the one to beat.
 

@@ -1,6 +1,6 @@
 # Runtime descriptors and the validator
 
-A runtime descriptor (`vi-runtime.json`) tells VI Launcher how to launch a
+A runtime descriptor (`vi-runtime.json`) tells Pierhead how to launch a
 runtime installation you already have. This page covers the fields the launcher
 reads, the rules it enforces, how to check a descriptor before importing it, and
 what a descriptor can never do.
@@ -8,8 +8,8 @@ what a descriptor can never do.
 ## Check a descriptor
 
 ```bash
-vi-launcher --validate-descriptor path/to/vi-runtime.json          # readable report
-vi-launcher --validate-descriptor path/to/vi-runtime.json --json   # machine-readable
+pierhead --validate-descriptor path/to/vi-runtime.json          # readable report
+pierhead --validate-descriptor path/to/vi-runtime.json --json   # machine-readable
 ```
 
 From a source checkout, run:
@@ -393,7 +393,8 @@ the Rust version the source asks for, and `linux/build.sh`, copies the outputs a
 contains into `app/` (for LarpCity with DLSS and FSR from NVIDIA and AMD,
 checked against pinned SHA-256 digests) and installs that like a download.
 Its `provenance` reads `Built by VI Launcher from <repository> at <tag>
-(<ref> @ <commit>)`, and Update on a built install builds again.
+(<ref> @ <commit>)`, with the name before Pierhead so that every version of the
+launcher recognises it, and Update on a built install builds again.
 
 Every generated descriptor offers **Network access** (`RUNTIME_NETWORK`,
 `blocked` by default). The wrapper runs the one-time setup with network and

@@ -269,14 +269,14 @@ impl Inspected {
 
 fn unsafe_document(path: &Path, error: impl std::fmt::Display) -> String {
     format!(
-        "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting VI Launcher.",
+        "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting Pierhead.",
         path.display()
     )
 }
 
 fn newer_document(path: &Path, version: u32, supported: u32) -> String {
     format!(
-        "{} uses schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+        "{} uses schema {}; this launcher supports up to {}. Update Pierhead. The file was not changed.",
         path.display(),
         version,
         supported
@@ -809,7 +809,7 @@ fn recover_pending(paths: &AppPaths) -> Result<(), String> {
     }
     if journal.to > DATA_VERSION {
         return Err(format!(
-            "The pending migration targets dataset {}; this launcher supports up to {}. Update VI Launcher.",
+            "The pending migration targets dataset {}; this launcher supports up to {}. Update Pierhead.",
             journal.to, DATA_VERSION
         ));
     }
@@ -882,7 +882,7 @@ fn retire_import_journal(data: &Path) -> Result<Option<String>, String> {
     fs::rename(&journal, &target)
         .map_err(|error| format!("Cannot move {}: {error}", journal.display()))?;
     Ok(Some(
-        "A runtime import from an earlier VI Launcher was interrupted. Check that the runtime list shows what you expect, and import the folder again if it is missing."
+        "A runtime import from an earlier version was interrupted. Check that the runtime list shows what you expect, and import the folder again if it is missing."
             .into(),
     ))
 }
@@ -896,8 +896,7 @@ fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
     storage::private_dir(&paths.data).map_err(|error| error.to_string())?;
     storage::private_dir(&paths.config).map_err(|error| error.to_string())?;
     let _lock = storage::lock(&paths.data.join(MIGRATION_LOCK)).map_err(|_| {
-        "Another VI Launcher is preparing its data. Close the other instance and try again."
-            .to_owned()
+        "Another Pierhead is preparing its data. Close the other instance and try again.".to_owned()
     })?;
 
     let mut recovered = false;
@@ -930,7 +929,7 @@ fn run_with(paths: &AppPaths, fault: Option<Fault>) -> Result<Report, String> {
     };
     if from > DATA_VERSION {
         return Err(format!(
-            "Launcher data uses dataset {from}; this launcher supports up to {DATA_VERSION}. Update VI Launcher. No files were changed."
+            "Launcher data uses dataset {from}; this launcher supports up to {DATA_VERSION}. Update Pierhead. No files were changed."
         ));
     }
 

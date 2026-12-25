@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "VI Launcher",
+  "productName": "Pierhead",
   "version": "0.10.0",
   "identifier": "dev.vilauncher.desktop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [{
       "label": "main",
-      "title": "VI Launcher",
+      "title": "Pierhead",
       "width": 1360,
       "height": 900,
       "minWidth": 640,

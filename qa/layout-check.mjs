@@ -326,13 +326,16 @@ try {
         if (name === 'play') problems.push(...await run(headlines))
         // Tab goes the same way at every size, except where a page turns into one column.
         if (size === sizes[0] || size === sizes[4]) {
+          // A dialog opens with the focus on its first control. Tab comes back to it only by way of
+          // the browser's own controls, and a moment late.
+          await run(() => { if (document.activeElement.tabIndex >= 0) window.reached = new Set([document.activeElement]) })
           for (let presses = 0; presses < 250; presses++) {
             await tab('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
             await tab('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
             const now = await run(focused)
             if (!now) continue
-            if (now.again) break
             if (now.problem) problems.push(now.problem)
+            if (now.again) break
           }
           problems.push(...await run(missed))
         }

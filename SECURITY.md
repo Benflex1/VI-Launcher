@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-VI Launcher is pre-release. Security fixes are applied to the current
+Pierhead is pre-release. Security fixes are applied to the current
 development line; older packaged versions may not receive updates.
 
 ## Reporting a vulnerability
@@ -35,7 +35,7 @@ launcher does not distribute runtime binaries and cannot patch them.
   [mod catalogue](docs/MOD-CATALOGUE.md) and launcher update
   notifications. The runtime list is one public file of this repository, read
   at most once an hour when a page that shows it is opened. The update check reads the public release
-  list of this repository (`api.github.com/repos/Benflex1/VI-Launcher/releases`)
+  list of this repository (`api.github.com/repositories/1490209194/releases`)
   on request, or once a day if the user opted in; automatic checks are off by
   default. It sends no identifiers, versions or usage data, builds every link
   it shows from validated names, and never downloads, installs or runs anything.

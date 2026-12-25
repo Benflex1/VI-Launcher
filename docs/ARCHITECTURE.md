@@ -14,7 +14,7 @@ Runtime discovery lists regular fork and staging directories under the known CNF
 
 Pre-launch checks only read host state: `/proc/bus/input/devices` for gamepad buttons, `/proc/meminfo`, the AMD device's VRAM counters (lowest of three readings) and the adapter's cache tree, whose walk is cached for five minutes. Missing game files disable Play; the other checks only warn.
 
-Gameplay sessions can hold two host settings outside the sandbox: `kde-inhibit --screenSaver --power` (or `systemd-inhibit` without KDE, whose idle inhibitors PowerDevil ignores) and `powerprofilesctl launch --profile performance`. Each tool runs `vi-launcher --hold <launcher pid>` as its child, which waits on a pidfd and exits with the launcher, so a crash releases the hold. Holds lead their own process group and receive SIGTERM when the session ends. Benchmarks, shader preparation and synthetic sessions take no holds. Desktop notifications use `busctl` with fixed arguments and are skipped while the launcher window has focus.
+Gameplay sessions can hold two host settings outside the sandbox: `kde-inhibit --screenSaver --power` (or `systemd-inhibit` without KDE, whose idle inhibitors PowerDevil ignores) and `powerprofilesctl launch --profile performance`. Each tool runs `pierhead --hold <launcher pid>` as its child, which waits on a pidfd and exits with the launcher, so a crash releases the hold. Holds lead their own process group and receive SIGTERM when the session ends. Benchmarks, shader preparation and synthetic sessions take no holds. Desktop notifications use `busctl` with fixed arguments and are skipped while the launcher window has focus.
 
 Disk usage scans never follow symbolic links and count hard links once. The games directory is view-only; folders are labelled from adapter paths, fixed launcher dependencies and `~/Games/...` references in the installed reviewed wrappers. Deleting a backup first renames it to a hidden trash name under the operation lock; leftovers are removed at startup. Session logs exclude per-frame present timing and expire with the session history.
 
@@ -192,7 +192,8 @@ instead.
 ## Launcher update notifications
 
 `launcher_update.rs` is notification only. It reads the public release list of
-the official repository (`api.github.com/repos/Benflex1/VI-Launcher/releases`)
+the official repository, by its number so that a new name does not matter
+(`api.github.com/repositories/1490209194/releases`),
 through the fixed `curl` boundary, parses SemVer 2.0 tags
 (pre-releases rank below their release; build metadata is ignored) and offers the
 newest release the selected channel allows: *stable* sees final releases only,

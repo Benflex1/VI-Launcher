@@ -12,8 +12,8 @@ OUT="$(cd "$OUT" && pwd)"
 
 cd "$ROOT"
 npm run tauri build -- --bundles appimage
-BUILT="$ROOT/src-tauri/target/release/bundle/appimage/VI Launcher_${VERSION}_amd64.AppImage"
-TARGET="$OUT/vi-launcher-${VERSION}-x86_64.AppImage"
+BUILT="$ROOT/src-tauri/target/release/bundle/appimage/Pierhead_${VERSION}_amd64.AppImage"
+TARGET="$OUT/pierhead-${VERSION}-x86_64.AppImage"
 cp "$BUILT" "$TARGET"
 (
   cd "$OUT"

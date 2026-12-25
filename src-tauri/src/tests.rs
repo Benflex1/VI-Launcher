@@ -1036,7 +1036,7 @@ fn startup_failure_message_includes_recovery_and_downgrade_guidance() {
         "Cannot read /home/p/.config/vi-launcher/host.json. It is not valid configuration. The file was not changed.",
         Path::new("/srv/launcher"),
     );
-    assert!(host.contains("host settings") && host.contains("start VI Launcher again"));
+    assert!(host.contains("host settings") && host.contains("start Pierhead again"));
     assert!(!host.contains("pending.json"), "{host}");
 
     let generic = startup_failure_message(

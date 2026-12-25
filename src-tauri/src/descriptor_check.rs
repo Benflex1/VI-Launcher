@@ -1,6 +1,6 @@
 //! Offline runtime-descriptor validation (C05).
 //!
-//! `vi-launcher --validate-descriptor <file> [--json]` checks a
+//! `pierhead --validate-descriptor <file> [--json]` checks a
 //! `vi-runtime.json` with exactly the rules the launcher applies when it
 //! imports or discovers a user descriptor, without touching launcher data,
 //! runtime folders or the network. It also states what a user descriptor can
@@ -162,7 +162,7 @@ pub fn check_bytes(bytes: &[u8]) -> Report {
     if adapter.native_install.is_some() {
         report.push(
             Level::Note,
-            "nativeInstall is ignored: VI Launcher does not install runtimes",
+            "nativeInstall is ignored: Pierhead does not install runtimes",
         );
     }
     report

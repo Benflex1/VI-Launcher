@@ -37,7 +37,7 @@ export function useLauncherInstaller(onUpdate: (update: LauncherUpdate) => void)
 
 type Automatic = 'off' | 'check' | 'install'
 
-/** The newer version of VI Launcher itself, and what the launcher does about
+/** The newer version of Pierhead itself, and what the launcher does about
  * new versions. */
 export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, back }: {
   update: LauncherUpdate | null
@@ -95,10 +95,10 @@ export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, b
     {update.error && <Notice error>{update.error}{update.status === 'available' ? ' The result below is from the last successful check.' : ''}</Notice>}
     {mock && <Notice>Update checks are disabled in synthetic mode.</Notice>}
 
-    {release && <Section title={release.name || `VI Launcher ${release.version}`} label="Available launcher update"
+    {release && <Section title={release.name || `Pierhead ${release.version}`} label="Available launcher update"
       aside={release.publishedAt && <p>Published {release.publishedAt.slice(0, 10)}</p>}>
       {update.hidden && <p className="text">{update.hidden === 'dismissed' ? 'You dismissed this version, so it is not announced.' : 'A reminder is set, so it is not announced for now.'} A newer release is announced again.</p>}
-      {waiting ? <p className="text">It is installed and starts the next time you open VI Launcher.</p>
+      {waiting ? <p className="text">It is installed and starts the next time you open Pierhead.</p>
         : kind === 'pacman' ? <p className="text">Your system asks for your password to install the package.</p>
           : kind === 'other' && <p className="text">This copy did not come from a release, so it cannot update itself. This command installs the newest release:</p>}
       {kind === 'other' && !waiting && terminal}
@@ -123,7 +123,7 @@ export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, b
 
     <Section title="New versions">
       <div className="rows">
-        <Row title="When there is a new version" description="VI Launcher looks once a day while it is open, never during a session.">
+        <Row title="When there is a new version" description="Pierhead looks once a day while it is open, never during a session.">
           <Select aria-label="When there is a new version" value={automatic} disabled={pending || mock}
             onChange={event => setAutomatic(event.target.value as Automatic)}>
             <option value="off">Only look when I ask</option>
@@ -142,9 +142,9 @@ export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, b
       {previous && <p className="text">The version before the last update is kept at <code>{previous}</code>.</p>}
       <p className="text">
         <strong>Network use.</strong> A check sends one HTTPS request to <code>{update.endpoint.replace('https://', '').split('?')[0]}</code> for
-        the official release list. GitHub sees your IP address and a generic client name; VI Launcher sends no identifiers,
+        the official release list. GitHub sees your IP address and a generic client name; Pierhead sends no identifiers,
         versions, usage data or paths, and there is no telemetry. An update is downloaded from GitHub when you ask for it or
-        have it installed automatically, and only a file with VI Launcher's signature is installed.
+        have it installed automatically, and only a file with Pierhead's signature is installed.
       </p>
     </Section>
   </Page>

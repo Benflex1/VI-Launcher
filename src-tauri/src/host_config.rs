@@ -49,13 +49,13 @@ fn read_failure(path: &Path, error: &std::io::Error) -> String {
     use std::io::ErrorKind;
     let detail = error.to_string();
     let reason = if error.kind() == ErrorKind::PermissionDenied {
-        "VI Launcher is not allowed to read it. Make it readable by your user \
+        "Pierhead is not allowed to read it. Make it readable by your user \
          (for example `chmod u+rw`), or move it away."
             .to_owned()
     } else if detail.contains("unknown field") {
         format!(
             "It contains a setting this launcher does not know ({detail}). \
-             It may have been written by a newer VI Launcher: update VI Launcher, \
+             It may have been written by a newer Pierhead: update Pierhead, \
              or remove that setting."
         )
     } else if detail.contains("exceeds the size limit") {
@@ -68,7 +68,7 @@ fn read_failure(path: &Path, error: &std::io::Error) -> String {
     };
     format!(
         "Cannot read {}. {reason} Moving the file away (for example renaming it to \
-         host.json.bak) returns VI Launcher to automatic detection; your runtime folders, \
+         host.json.bak) returns Pierhead to automatic detection; your runtime folders, \
          game files and saves are not touched. The file was not changed.",
         path.display()
     )
@@ -80,7 +80,7 @@ impl HostConfig {
             Ok(config) => {
                 if config.version > HOST_VERSION {
                     return Err(format!(
-                        "{} uses host configuration schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+                        "{} uses host configuration schema {}; this launcher supports up to {}. Update Pierhead. The file was not changed.",
                         path.display(),
                         config.version,
                         HOST_VERSION
@@ -313,7 +313,7 @@ mod tests {
         let path = dir.path().join(crate::paths::HOST_CONFIG);
         for (text, expected) in [
             (r#"{"runtimeRoots": ["#, "not valid configuration"),
-            (r#"{"futureSetting": 1}"#, "newer VI Launcher"),
+            (r#"{"futureSetting": 1}"#, "newer Pierhead"),
             (
                 r#"{"runtimeRoot":"games"}"#,
                 "Choose the folder again in Settings",

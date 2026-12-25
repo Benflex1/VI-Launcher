@@ -115,7 +115,7 @@ impl std::fmt::Display for InstallationId {
 pub enum ContractSource {
     /// Bundled, independently reviewed compatibility metadata.
     Reviewed,
-    /// A descriptor carried over from a previous VI Launcher setup.
+    /// A descriptor carried over from a previous Pierhead setup.
     Imported,
     /// A descriptor the user supplied for an installation they own.
     UserSupplied,

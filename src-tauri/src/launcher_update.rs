@@ -18,7 +18,9 @@ use std::process::Stdio;
 /// The only repository the launcher ever queries.
 pub const OFFICIAL_REPO: &str = "Benflex1/VI-Launcher";
 pub const INSTALLED: &str = env!("CARGO_PKG_VERSION");
-const API_BASE: &str = "https://api.github.com/repos/";
+/// The releases of [`OFFICIAL_REPO`] by its number, because the address with its
+/// name answers with a redirect, which is not followed, once it is renamed.
+const RELEASES: &str = "https://api.github.com/repositories/1490209194/releases?per_page=30";
 pub const DOCUMENT: &str = "launcher-update.json";
 const STATE_VERSION: u32 = 1;
 const MAX_NOTES: usize = 6000;
@@ -29,7 +31,7 @@ pub const FAILURE_BACKOFF: u64 = 6 * 3600;
 pub const REMIND_AFTER: u64 = 3 * 24 * 3600;
 
 pub fn endpoint() -> String {
-    format!("{API_BASE}{OFFICIAL_REPO}/releases?per_page=30")
+    RELEASES.to_owned()
 }
 
 fn releases_prefix() -> String {
@@ -503,7 +505,7 @@ fn curl_for(
             "--max-filesize",
             &max_bytes.to_string(),
             "--user-agent",
-            "VI-Launcher/0.1",
+            "Pierhead",
             "--request",
             "GET",
         ]);
@@ -550,7 +552,7 @@ fn describe_failure(code: Option<i32>, stderr: &str, url: &str) -> String {
             status.unwrap_or(403)
         ),
         (Some(401), _) => format!(
-            "{host} requires sign-in for this resource (HTTP 401). VI Launcher does not sign in; \
+            "{host} requires sign-in for this resource (HTTP 401). Pierhead does not sign in; \
              the project may have become private."
         ),
         (Some(code @ 500..=599), _) => {
@@ -749,7 +751,7 @@ mod tests {
 
     fn release(tag: &str, prerelease: bool) -> serde_json::Value {
         serde_json::json!({
-            "tag_name": tag, "name": format!("VI Launcher {tag}"), "prerelease": prerelease,
+            "tag_name": tag, "name": format!("Pierhead {tag}"), "prerelease": prerelease,
             "draft": false, "published_at": "2026-12-10T06:10:01Z", "body": "Notes",
             "html_url": "https://evil.test/phish",
             "assets": [{"name": "VI-Launcher-x86_64.AppImage", "size": 10,

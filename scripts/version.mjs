@@ -40,10 +40,10 @@ const manifests = [
   },
   {
     path: 'src-tauri/Cargo.lock',
-    get: text => /\[\[package\]\]\nname = "vi-launcher"\nversion = "([^"]+)"/.exec(text)?.[1],
+    get: text => /\[\[package\]\]\nname = "pierhead"\nversion = "([^"]+)"/.exec(text)?.[1],
     set: (text, version) =>
       text.replace(
-        /(\[\[package\]\]\nname = "vi-launcher"\nversion = ")[^"]+(")/,
+        /(\[\[package\]\]\nname = "pierhead"\nversion = ")[^"]+(")/,
         `$1${version}$2`,
       ),
   },

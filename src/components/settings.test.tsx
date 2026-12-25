@@ -25,12 +25,12 @@ describe('Settings folders', () => {
 
   it('explains an unusable folder and saves nothing', async () => {
     vi.mocked(pickPath).mockResolvedValue('/root/private')
-    vi.spyOn(api, 'validateDirectory').mockResolvedValue({ valid: false, canCreate: false, reason: 'VI Launcher is not allowed to read that folder.' })
+    vi.spyOn(api, 'validateDirectory').mockResolvedValue({ valid: false, canCreate: false, reason: 'Pierhead is not allowed to read that folder.' })
     const save = vi.spyOn(api, 'saveHostSettings')
     render(<SettingsPage setup={makeSetup()} pending={false} run={run} refresh={vi.fn()} open={vi.fn()} />)
 
     await userEvent.click(screen.getByRole('button', { name: /Add runtime folder/ }))
-    expect(await screen.findByText('VI Launcher is not allowed to read that folder.')).toBeInTheDocument()
+    expect(await screen.findByText('Pierhead is not allowed to read that folder.')).toBeInTheDocument()
     expect(save).not.toHaveBeenCalled()
   })
 

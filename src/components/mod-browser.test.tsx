@@ -166,7 +166,7 @@ describe('A mod\'s page', () => {
       'Downloads 4.0 KiB in all', 'Replaces your own copy of Storm Season 0.9 with 1.6', 'Updates Hookline 1.0 with 1.6', 'Also turns on Dial In 1.6',
       'Turns off Always Sunny, which does not work with it', 'F7 is used by CineCam too',
     ])
-    expect(screen.getByText(/runs inside the game's sandbox.*VI Launcher does not check the code/)).toHaveTextContent('only if you trust Halden')
+    expect(screen.getByText(/runs inside the game's sandbox.*Pierhead does not check the code/)).toHaveTextContent('only if you trust Halden')
     expect(screen.getByText('Palms bend')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'github.com/example/storm' })).toBeInTheDocument()
   })

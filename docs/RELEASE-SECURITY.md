@@ -74,11 +74,11 @@ sha256sum -c SHA256SUMS --ignore-missing
 For releases built by the release workflow, also verify provenance:
 
 ```bash
-gh attestation verify vi-launcher-<version>-x86_64.AppImage \
+gh attestation verify pierhead-<version>-x86_64.AppImage \
   --repo Benflex1/VI-Launcher
-gh attestation verify vi-launcher-<version>_<channel>-1-x86_64.pkg.tar.zst \
+gh attestation verify pierhead-<version>_<channel>-1-x86_64.pkg.tar.zst \
   --repo Benflex1/VI-Launcher
-gh attestation verify vi-launcher-<version>_<channel>.tar.gz \
+gh attestation verify pierhead-<version>_<channel>.tar.gz \
   --repo Benflex1/VI-Launcher
 ```
 

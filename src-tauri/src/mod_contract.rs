@@ -790,7 +790,9 @@ impl ModContract {
             },
             protected_inputs: vec![],
             requires_consent: true,
-            review: "Declared by the runtime's descriptor, which you trusted; not reviewed by VI Launcher.".into(),
+            review:
+                "Declared by the runtime's descriptor, which you trusted; not reviewed by Pierhead."
+                    .into(),
         })
     }
 
