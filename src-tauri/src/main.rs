@@ -56,6 +56,8 @@ use capabilities::{Capability, HostCapabilities};
 use execution::ExecutionMode;
 use gpu::GpuDevice;
 use host_config::HostConfig;
+use mod_contract::LoadedMods;
+use mods::suspects::Suspects;
 use paths::AppPaths;
 use play_state::{Failure, Fix, Obstacles, PlayState, Start, Starting};
 use registry::{Registry, Runtime, Trust};
@@ -724,6 +726,7 @@ fn main() -> Result<()> {
             mods::commands::mods_edit,
             mods::commands::mods_consent_request,
             mods::commands::mods_grant_consent,
+            mods::commands::mods_take_back,
             mods::commands::mods_revoke_consent,
             mods::commands::mods_adopt_profiles,
             mods::commands::mods_forget_detached,

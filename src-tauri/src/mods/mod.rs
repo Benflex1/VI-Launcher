@@ -13,7 +13,8 @@
 //! install nothing. `offer` works out what installing one of them does and does
 //! it, with the package `package` makes from the downloaded file.
 //!
-//! `files` is the folder of a mod profile that a session writes in.
+//! `files` is the folder of a mod profile that a session writes in, and
+//! `suspects` names the mods that may have made one fail.
 //!
 //! Nothing here loads or executes a mod. Plugin bytes are only copied, hashed
 //! and their PE header is inspected; deployments stay in launcher data and
@@ -33,3 +34,4 @@ pub mod pictures;
 pub mod plan;
 pub mod profiles;
 pub mod service;
+pub mod suspects;

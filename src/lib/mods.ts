@@ -209,6 +209,8 @@ export const modsApi = {
    * profile. Its code is allowed only when `allowCode` was ticked in the preview. */
   install: (request: InstallRequest) => invoke<Installed>('mods_import', { request }),
   removeVersion: (digest: string) => invoke<void>('mods_remove_version', { digest }),
+  /** Takes the changes back that Play named after a failed session. */
+  takeBack: () => invoke<void>('mods_take_back'),
   verifyLibrary: () => invoke<IntegrityProblem[]>('mods_verify_library'),
   edit: (installation: string, edit: Edit) => invoke<void>('mods_edit', { installation, edit }),
   consentRequest: (installation: string, digest: string) => invoke<ConsentRequest>('mods_consent_request', { installation, digest }),

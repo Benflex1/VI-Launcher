@@ -21,7 +21,7 @@
 
 use crate::adapters::{Adapter, safe_relative};
 use crate::contract::{ContractSource, InstallationId, PathClass, PathPolicy};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// The mechanisms M01 found. Adding one requires new research and review.
@@ -898,6 +898,30 @@ pub trait LaunchContribution {
     ) -> Result<Option<PathBuf>, String> {
         Ok(None)
     }
+
+    /// What `launch` loads, to keep with the session.
+    fn loaded(&self, _launch: &ModLaunch) -> Option<LoadedMods> {
+        None
+    }
+}
+
+/// The mods of one session, as its history keeps them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedMods {
+    pub installation: String,
+    pub profile: String,
+    pub mods: Vec<LoadedMod>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedMod {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    pub digest: String,
 }
 
 /// A modded launch that passed every check. Only this type may reach the
@@ -931,6 +955,8 @@ pub struct AuthorizedModLaunch {
     pub declared: bool,
     /// See [`LaunchContribution::folder`].
     pub folder: Option<PathBuf>,
+    /// See [`LaunchContribution::loaded`].
+    pub loaded: Option<LoadedMods>,
 }
 
 impl StateAnchor {
@@ -1075,6 +1101,7 @@ impl ModLaunch {
             backup_profile,
             declared: contract.mechanism == ModMechanism::RuntimeDeclared,
             folder: None,
+            loaded: None,
         }))
     }
 }

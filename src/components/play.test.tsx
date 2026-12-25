@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type LatestSaves, type Missing, type PlayState, type Preflight, type Settings, type Status } from '@/lib/api'
+import { api, type LatestSaves, type Missing, type ModSuspects, type PlayState, type Preflight, type Settings, type Status } from '@/lib/api'
 import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
 import { MODDED_UNAVAILABLE, PlayPage, RECOVERED } from './play'
 import { makeLatestSaves, makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
@@ -13,6 +13,7 @@ function playPage(overrides: {
   onPlay?: (session: 'vanilla' | 'modded') => void
   onAcceptAndPlay?: (session: 'vanilla' | 'modded') => void
   onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
+  onTakeModsBack?: () => void
   onStop?: () => void
   onPlayWithMods?: (enabled: boolean) => void
   settings?: Settings
@@ -48,6 +49,7 @@ function playPage(overrides: {
     onPlay={overrides.onPlay ?? vi.fn()}
     onAcceptAndPlay={overrides.onAcceptAndPlay ?? vi.fn()}
     onDiagnosticPlay={overrides.onDiagnosticPlay ?? vi.fn()}
+    onTakeModsBack={overrides.onTakeModsBack ?? vi.fn()}
     onStop={overrides.onStop ?? vi.fn()}
     onPrepare={vi.fn()}
     onDiagnostics={vi.fn()}
@@ -381,8 +383,8 @@ describe('What Play offers', () => {
       [preparing('setUp'), 'Setting up', 'Cancel', true],
       [preparing('shaders'), 'Preparing shaders', 'Cancel', true],
       [{ state: 'setupMissing', missing }, 'Not set up yet', 'Set up', true],
-      [{ state: 'failed', reason: 'Because.', session: 'fixture-session' }, 'Ended with an error', 'Retry', true],
-      [{ state: 'failed', reason: 'Because.', session: null }, 'Could not start', 'Retry', true],
+      [{ state: 'failed', reason: 'Because.', session: 'fixture-session', mods: null }, 'Ended with an error', 'Retry', true],
+      [{ state: 'failed', reason: 'Because.', session: null, mods: null }, 'Could not start', 'Retry', true],
       [blocked('accept'), 'Runtime changed', 'Accept & Play', true],
       [blocked('gameFolder'), 'Game files missing', 'Find the game', true],
       [blocked('runtimes'), 'Runtime unavailable', 'Choose a runtime', true],
@@ -442,7 +444,7 @@ describe('What Play offers', () => {
   it('leads from a failure to its log and to the page that fixes it', async () => {
     vi.spyOn(api, 'sessionLog').mockResolvedValue(['last words'])
     const open = vi.fn()
-    show({ state: 'failed', reason: 'Choose the game folder in Settings.', session: 'fixture-session' }, {
+    show({ state: 'failed', reason: 'Choose the game folder in Settings.', session: 'fixture-session', mods: null }, {
       open, status: { history: [makeSession({ outcome: 'Failed', explanation: 'Choose the game folder in Settings.', hasLog: true })] },
     })
     // Once, not also as the last session's explanation.
@@ -452,6 +454,36 @@ describe('What Play offers', () => {
     expect(open).toHaveBeenCalledWith('Settings')
     await userEvent.click(alert.getByRole('button', { name: 'View log' }))
     expect(await screen.findByText('last words')).toBeInTheDocument()
+  })
+
+  it('names the mods that changed since a session that went well, and takes them back', async () => {
+    const [onTakeModsBack, onPlay] = [vi.fn(), vi.fn()]
+    const failed = (mods: ModSuspects) => show({ state: 'failed', reason: 'The game crashed.', session: 'fixture-session', mods }, { onTakeModsBack, onPlay })
+    const page = failed({ compared: true, undo: 'both', changed: [
+      { name: 'Storm Season', version: '1.6', updated: true, versionBefore: '1.5' },
+      { name: 'Neon Nights', version: null, updated: false, versionBefore: null },
+    ] })
+    const mods = within(screen.getByRole('region', { name: 'Mods changed since the last session that went well' }))
+    expect(mods.getByText(/^Storm Season \(1\.5 to 1\.6\), Neon Nights \(new\)\./)).toBeInTheDocument()
+    await userEvent.click(mods.getByRole('button', { name: 'Undo and retry' }))
+    expect(onTakeModsBack).toHaveBeenCalledOnce()
+    await userEvent.click(mods.getByRole('button', { name: 'Play without mods' }))
+    expect(onPlay).toHaveBeenCalledWith('vanilla')
+    page.unmount()
+
+    const many = failed({ compared: true, undo: 'turnOff', changed: Array.from({ length: 9 }, (_, at) => (
+      { name: `Mod ${at}`, version: '1', updated: false, versionBefore: null })) })
+    expect(screen.getByText(/Mod 5 \(new\) and 3 more\./)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Turn off and retry' })).toBeInTheDocument()
+    many.unmount()
+
+    // Nothing to compare with, or nothing changed: only vanilla is left to try.
+    for (const [compared, title] of [[false, 'This session had mods on'], [true, 'Your mods did not change']] as const) {
+      const page = failed({ compared, changed: [], undo: null })
+      const mods = within(screen.getByRole('region', { name: title }))
+      expect(mods.getAllByRole('button').map(button => button.textContent)).toEqual(['Play without mods'])
+      page.unmount()
+    }
   })
 
   it('takes a failure from an earlier day for history', () => {

@@ -29,8 +29,8 @@ use super::profiles::{self, ModProfiles};
 use crate::cancel::CancelToken;
 use crate::contract::InstallationId;
 use crate::mod_contract::{
-    InstallationChange, InstallationEvents, LaunchContribution, ModContract, ModLaunch, ModLayout,
-    ModMechanism,
+    InstallationChange, InstallationEvents, LaunchContribution, LoadedMods, ModContract, ModLaunch,
+    ModLayout, ModMechanism,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -406,7 +406,7 @@ pub const NO_MODS_ENABLED: &str =
 pub struct ModService {
     data: PathBuf,
     pub(super) library: Library,
-    deployments: Deployments,
+    pub(super) deployments: Deployments,
 }
 
 const UNSUPPORTED: &str = "Mods cannot be activated for this installation.";
@@ -1354,6 +1354,18 @@ impl LaunchContribution for ModService {
             named.extend(self.library.record(&item.digest)?.settings);
         }
         files::refresh(state_root, deployment, &named).map(Some)
+    }
+
+    fn loaded(&self, launch: &ModLaunch) -> Option<LoadedMods> {
+        let ModLaunch::Modded {
+            installation,
+            profile,
+            ..
+        } = launch
+        else {
+            return None;
+        };
+        ModService::loaded(self, installation, profile).ok()
     }
 }
 

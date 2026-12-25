@@ -23,6 +23,11 @@ Semantic Versioning once it reaches a public release.
   so; you look at it first. When a new version does not go with your other mods,
   the old one stays. On a mod's page you can go back to the version before, or
   keep the mod on its version.
+- **After a crash with mods, Play says what changed** (B07). It names the mods
+  that are new or updated since the last session that went well. One click turns
+  the new ones off, takes the updated ones back to the version before and starts
+  again; another one plays without mods. Each session now keeps the names and
+  versions of the mods it loaded, and a report about it shows them.
 - **A new look** (X03). Every runtime has its own place on the coast: its picture
   fills the window on Play and marks the runtime on every other page. The pages
   are now on the left, Play has one large button with the runtime, mods and
