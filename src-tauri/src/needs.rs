@@ -7,9 +7,10 @@
 //! ([`crate::packages`]). Nothing outside the data folder is changed by the
 //! launcher itself.
 
+use crate::build_tools::{Search, rust_folders};
 use crate::cancel::CancelToken;
 use crate::packages::{self, System};
-use crate::pengvin_build::{Search, rust_folders};
+use crate::pengvin_build;
 use crate::runtime_build::{run, scrub, tail};
 use crate::runtime_install::{self, fetch_file, network_reason, report, sha256_file};
 use crate::runtime_list::Kind;
@@ -31,7 +32,7 @@ pub const PROTON_ENV: &str = "VI_PROTON";
 /// `cabextract` inside a GE-Proton or proton-cachyos.
 const CABEXTRACT: &str = "protonfixes/files/bin/cabextract";
 
-/// One version of a program, as an archive with a single folder in it.
+/// One version of a program, as an archive.
 #[derive(Debug, PartialEq, Eq)]
 struct Pinned {
     name: &'static str,
@@ -69,6 +70,34 @@ const PROTON: Pinned = Pinned {
     program: "proton",
 };
 
+/// Builds programs for Windows with clang. It downloads Microsoft's SDK, whose
+/// license the user accepts with it.
+const XWIN: Pinned = Pinned {
+    name: "cargo-xwin",
+    family: "cargo-xwin-",
+    version: "0.25.0",
+    url: "https://github.com/rust-cross/cargo-xwin/releases/download/v0.25.0/cargo-xwin-v0.25.0.x86_64-unknown-linux-musl.tar.gz",
+    size: 3_766_961,
+    sha256: "0f09f9df77889309550cf868f38172b3adc103f6509078c1130c145fc3016a85",
+    space: 10 << 20,
+    program: "cargo-xwin",
+};
+
+/// Microsoft's shader compiler. Needs glibc 2.38.
+const DXC: Pinned = Pinned {
+    name: "DirectX Shader Compiler",
+    family: "dxc-",
+    version: "1.10.2611",
+    url: "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz",
+    size: 13_397_882,
+    sha256: "71ee050836a94a9086dd8dfae37c7aa82e7bec55743f4601c3c38d6fb648f005",
+    space: 40 << 20,
+    program: "bin/dxc",
+};
+
+/// What a build of LarpCity starts, besides Rust and the two above.
+const BUILD_PROGRAMS: [&str; 5] = ["git", "cc", "clang", "lld-link", "llvm-lib"];
+
 /// Rust's installer. It checks what it downloads against Rust's own list.
 const RUSTUP: Pinned = Pinned {
     name: "Rust",
@@ -84,6 +113,11 @@ const RUSTUP: Pinned = Pinned {
 impl Pinned {
     fn folder(&self) -> String {
         format!("{}{}", self.family, self.version)
+    }
+
+    /// What its program is called.
+    fn command(&self) -> &'static str {
+        self.program.rsplit('/').next().unwrap_or(self.program)
     }
 
     /// Every version in the launcher's folder, the one named here first.
@@ -198,18 +232,23 @@ impl Pinned {
             .flatten()
             .map(|item| item.path())
             .collect();
-        let [top] = top.as_slice() else {
-            return Err(format!("{} has an unknown layout.", self.name));
+        // Some publishers put everything into one folder, others do not.
+        let name = if is_executable(&staging.path().join(self.program)) {
+            None
+        } else {
+            let [top] = top.as_slice() else {
+                return Err(format!("{} has an unknown layout.", self.name));
+            };
+            if !is_executable(&top.join(self.program)) {
+                return Err(format!("{} has an unknown layout.", self.name));
+            }
+            top.file_name().and_then(|name| name.to_str())
         };
-        if !is_executable(&top.join(self.program)) {
-            return Err(format!("{} has an unknown layout.", self.name));
-        }
         let target = folder.join(self.folder());
         // Something incomplete, or it would have been used.
         if fs::symlink_metadata(&target).is_ok() {
             remove_tree(&target).map_err(failed)?;
         }
-        let name = top.file_name().and_then(|name| name.to_str());
         staging.commit(name, &target).map_err(failed)?;
         let _ = fs::remove_file(archive);
         Ok(())
@@ -267,8 +306,10 @@ const PROFILE_WHY: &str = "Ubuntu lets the game's container start only with this
 pub enum Step<'a> {
     /// A first install: everything, also what the runtime can do without.
     Install,
-    /// An update or a build of what is there.
+    /// An update of what is there.
     Update,
+    /// Building the runtime from its source, for the first time or again.
+    Build,
     /// Starting the installation in this folder. Whatever starts today must
     /// not ask for more.
     Play(&'a Path),
@@ -491,7 +532,7 @@ impl Computer {
             .filter(|proton| proton.taken_by(kind, self.nvidia))
             .collect();
         match step {
-            Step::Install | Step::Update => {
+            Step::Install | Step::Update | Step::Build => {
                 !taken.iter().any(Proton::good) && !PROTON.is_current(&self.folder())
             }
             Step::Play(root) => {
@@ -540,23 +581,23 @@ impl Computer {
             lack.programs = self.container();
             if !playing {
                 let search = self.search();
-                lack.programs.extend(search.missing());
+                lack.programs
+                    .extend(search.missing(&pengvin_build::PROGRAMS));
                 lack.rust = !search.has_rust();
             }
             return lack;
         }
         let folder = self.folder();
-        let own_umu = self
-            .tools
-            .find("umu-run")
-            .is_none_or(|path| path.starts_with(&folder));
+        // Whether a program has to come from the launcher, and is not there or
+        // outdated. An outdated one still starts what it started before.
+        let own = |pinned: &Pinned, found: Option<PathBuf>| {
+            let own = found.as_ref().is_none_or(|path| path.starts_with(&folder));
+            let ready = found.is_some() && (playing || pinned.is_current(&folder));
+            (own, !ready)
+        };
+        let (own_umu, lacks_umu) = own(&UMU, self.tools.find(UMU.command()));
         if own_umu {
-            let ready = if playing {
-                has("umu-run")
-            } else {
-                has("umu-run") && UMU.is_current(&folder)
-            };
-            if !ready {
+            if lacks_umu {
                 lack.downloads.push(&UMU);
             }
             if !has("python3") {
@@ -582,9 +623,20 @@ impl Computer {
         if !unpacked && !has("cabextract") && !brought {
             lack.programs.push("cabextract");
         }
+        if step == Step::Build {
+            let search = self.search();
+            for pinned in [&XWIN, &DXC] {
+                if let (true, true) = own(pinned, search.find(pinned.command())) {
+                    lack.downloads.push(pinned);
+                }
+            }
+            lack.programs.extend(search.missing(&BUILD_PROGRAMS));
+            lack.rust = !search.has_rust();
+        }
         // Blocks the network, but not where containers are confined: they
-        // cannot hold another one.
-        if step == Step::Install && !self.system.confined && !has("bwrap") {
+        // cannot hold another one. A build only brings it along.
+        let asked = step == Step::Install || step == Step::Build && !lack.programs.is_empty();
+        if asked && !self.system.confined && !has("bwrap") {
             lack.optional.push("bwrap");
         }
         lack
@@ -663,7 +715,11 @@ impl Computer {
         if lack.rust {
             self.fetch_rust(id, cancel)?;
         }
-        self.link(kind)
+        self.link(kind)?;
+        if step == Step::Build {
+            self.link_clang()?;
+        }
+        Ok(())
     }
 
     /// Installs Rust into the launcher's folder. The user's shell and other
@@ -704,17 +760,16 @@ impl Computer {
         let folder = self.folder();
         let programs = programs(&self.data);
         let failed = |error: std::io::Error| format!("{}: {error}", programs.display());
-        if let Some(umu) = UMU.own(&folder) {
+        for pinned in LINKED {
+            let Some(own) = pinned.own(&folder) else {
+                continue;
+            };
             storage::private_dir(&programs).map_err(failed)?;
-            let link = programs.join(UMU.program);
             // Relative, so that the data folder can move.
             let to = Path::new("..")
-                .join(umu.file_name().unwrap_or_default())
-                .join(UMU.program);
-            if fs::read_link(&link).ok().as_ref() != Some(&to) {
-                let _ = fs::remove_file(&link);
-                std::os::unix::fs::symlink(&to, &link).map_err(failed)?;
-            }
+                .join(own.file_name().unwrap_or_default())
+                .join(pinned.program);
+            link(&programs.join(pinned.command()), &to).map_err(failed)?;
         }
         if self.tools.find("cabextract").is_none()
             && let Some(cabextract) = self.cabextract()
@@ -726,6 +781,23 @@ impl Computer {
         Ok(())
     }
 
+    /// Debian and Ubuntu have clang without its other name, by which it takes
+    /// the arguments of Microsoft's compiler.
+    fn link_clang(&self) -> Result<(), String> {
+        let (name, search) = ("clang-cl", self.search());
+        let programs = programs(&self.data);
+        let own = programs.join(name);
+        if search.find(name).is_some_and(|found| found != own) {
+            return Ok(());
+        }
+        let Some(clang) = search.find("clang") else {
+            return Ok(());
+        };
+        storage::private_dir(&programs)
+            .and_then(|()| link(&own, &clang))
+            .map_err(|error| format!("{}: {error}", own.display()))
+    }
+
     /// Prepares a start: programs that are there but not where a runtime
     /// looks. Returns the Proton to hand over.
     pub fn ready(&self, kind: Kind) -> Option<PathBuf> {
@@ -735,31 +807,52 @@ impl Computer {
     }
 
     /// Deletes what no installed runtime needs: versions that were replaced,
-    /// and everything once `kinds` has no runtime that uses it.
-    pub fn sweep(&self, kinds: &[Kind]) {
+    /// and everything `uses` does not name.
+    pub fn sweep(&self, uses: Uses) {
         let folder = self.folder();
-        let used = kinds.iter().any(|kind| *kind != Kind::Pengvin);
-        for pinned in [&UMU, &PROTON] {
+        let programs = programs(&self.data);
+        for (pinned, used) in [
+            (&UMU, uses.proton),
+            (&PROTON, uses.proton),
+            (&XWIN, uses.build),
+            (&DXC, uses.build),
+        ] {
             let keep = pinned.own(&folder).filter(|_| used);
             for version in pinned.versions(&folder) {
                 if Some(&version) != keep.as_ref() {
                     let _ = remove_tree(&version);
                 }
             }
-        }
-        if !used {
-            let _ = remove_tree(&programs(&self.data));
-            let _ = remove_tree(&folder.join(".staging"));
-            for pinned in [&UMU, &PROTON] {
+            if !used {
+                let _ = fs::remove_file(programs.join(pinned.command()));
                 let _ = fs::remove_file(folder.join(format!(".{}.part", pinned.folder())));
             }
         }
-        if !kinds.contains(&Kind::Pengvin) {
+        if !uses.build {
+            let _ = fs::remove_file(programs.join("clang-cl"));
+        }
+        if !uses.proton {
+            let _ = remove_tree(&programs);
+            let _ = remove_tree(&folder.join(".staging"));
+        }
+        if !uses.build && !uses.pengvin {
             let _ = remove_tree(&rust(&self.data));
         }
         // Only when nothing is left in it.
         let _ = fs::remove_dir(&folder);
     }
+}
+
+/// The programs that are found by their name.
+const LINKED: [&Pinned; 3] = [&UMU, &XWIN, &DXC];
+
+/// Makes `at` a link to `to`, whatever it was before.
+fn link(at: &Path, to: &Path) -> std::io::Result<()> {
+    if fs::read_link(at).is_ok_and(|now| now == to) {
+        return Ok(());
+    }
+    let _ = fs::remove_file(at);
+    std::os::unix::fs::symlink(to, at)
 }
 
 impl Lack {
@@ -768,13 +861,31 @@ impl Lack {
     }
 }
 
-/// The kinds of the runtimes installed in the launcher's folder.
-pub fn installed_kinds(data: &Path) -> Vec<Kind> {
-    runtime_install::installed_ids(data)
-        .iter()
-        .filter_map(|id| runtime_install::installed_entry(data, id))
-        .map(|entry| entry.kind)
-        .collect()
+/// What the installed runtimes use of the launcher's own programs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Uses {
+    /// One of them runs with Proton.
+    pub proton: bool,
+    /// One of them was built here, or a build of it left its files.
+    pub build: bool,
+    pub pengvin: bool,
+}
+
+impl Uses {
+    pub fn of(data: &Path, pengvin: bool) -> Self {
+        let ids = runtime_install::installed_ids(data);
+        let built = |id: &String| {
+            runtime_install::installed(data, id).is_some_and(|had| had.built.is_some())
+                || runtime_install::has_build_files(data, id)
+        };
+        Self {
+            proton: ids
+                .iter()
+                .any(|id| runtime_install::installed(data, id).is_some()),
+            build: ids.iter().any(built),
+            pengvin,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -901,6 +1012,36 @@ mod tests {
                 .missing(Kind::Pengvin, Step::Play(Path::new("/x"))),
             None
         );
+    }
+
+    #[test]
+    fn a_build_from_source_brings_its_tools_and_a_start_does_not() {
+        let world = World::new("ID=ubuntu\nID_LIKE=debian\n");
+        world.has(&["umu-run", "cabextract", "bwrap"]);
+        world.steam("GE-Proton11-16");
+        assert_eq!(
+            world.asks(Kind::LarpLinux, Step::Build),
+            (
+                vec!["cargo-xwin", "DirectX Shader Compiler", "Rust"],
+                vec!["git", "gcc", "clang", "lld", "llvm"]
+            )
+        );
+        assert_eq!(world.computer.missing(Kind::LarpLinux, Step::Update), None);
+
+        // What the user or the distribution installed is used.
+        world.has(&["git", "cc", "clang", "lld-link", "llvm-lib"]);
+        world.has(&["cargo-xwin", "dxc", "rustup", "cargo"]);
+        assert_eq!(world.computer.missing(Kind::LarpLinux, Step::Build), None);
+
+        // Debian's clang has no `clang-cl`.
+        world.computer.link_clang().unwrap();
+        let own = programs(&world.computer.data).join("clang-cl");
+        let bin = world.folder.path().join("bin");
+        assert_eq!(fs::read_link(&own).unwrap(), bin.join("clang"));
+        fs::remove_file(&own).unwrap();
+        world.has(&["clang-cl"]);
+        world.computer.link_clang().unwrap();
+        assert!(!own.exists());
     }
 
     /// Ubuntu 24.04. Without this, umu-launcher ends with "setting up uid map:
@@ -1128,7 +1269,7 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
         }
     }
 
-    fn package() -> Vec<u8> {
+    fn package(top: &str) -> Vec<u8> {
         let mut package = tar::Builder::new(flate2::write::GzEncoder::new(
             vec![],
             flate2::Compression::default(),
@@ -1141,13 +1282,13 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
                 .append_data(&mut header, path, text.as_bytes())
                 .unwrap();
         };
-        add("umu/umu-run", "#!/bin/sh\necho it runs\n");
-        add("umu/more/file", "text");
+        add(&format!("{top}umu-run"), "#!/bin/sh\necho it runs\n");
+        add(&format!("{top}more/file"), "text");
         let mut link = tar::Header::new_gnu();
         link.set_entry_type(tar::EntryType::Symlink);
         link.set_size(0);
         package
-            .append_link(&mut link, "umu/umu_run.py", "umu-run")
+            .append_link(&mut link, format!("{top}umu_run.py"), "umu-run")
             .unwrap();
         package.into_inner().unwrap().finish().unwrap()
     }
@@ -1155,7 +1296,7 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
     #[test]
     fn a_download_goes_on_where_it_stopped_and_is_then_found() {
         let mut world = World::new(ARCH);
-        let pinned = published(&mut world, &package());
+        let pinned = published(&mut world, &package("umu/"));
         let folder = world.computer.folder();
         fs::create_dir_all(&folder).unwrap();
         let cancel = CancelToken::new();
@@ -1189,9 +1330,22 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
     }
 
     #[test]
+    fn an_archive_without_a_folder_of_its_own_is_unpacked_into_one() {
+        let mut world = World::new(ARCH);
+        let pinned = published(&mut world, &package("./"));
+        let folder = world.computer.folder();
+        fs::create_dir_all(&folder).unwrap();
+        pinned
+            .fetch(&world.computer.tools, &folder, "x", &CancelToken::new())
+            .unwrap();
+        assert_eq!(pinned.own(&folder), Some(folder.join("umu-launcher-1.4.4")));
+        assert!(folder.join("umu-launcher-1.4.4/more/file").is_file());
+    }
+
+    #[test]
     fn another_file_than_the_known_one_is_never_used() {
         let mut world = World::new(ARCH);
-        let pinned = published(&mut world, &package());
+        let pinned = published(&mut world, &package("umu/"));
         let folder = world.computer.folder();
         fs::create_dir_all(&folder).unwrap();
         let cancel = CancelToken::new();
@@ -1272,14 +1426,41 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
         world.computer.link(Kind::LarpLinux).unwrap();
 
         // The older Proton is the only one, so it stays until it is replaced.
-        world.computer.sweep(&[Kind::LarpLinux, Kind::Pengvin]);
+        let all = Uses {
+            proton: true,
+            build: true,
+            pengvin: true,
+        };
+        world.computer.sweep(all);
         assert_eq!(
             names(),
             ["GE-Proton11-17", "bin", "rust", "umu-launcher-1.4.4"]
         );
-        world.computer.sweep(&[Kind::Pengvin]);
+        // Built from source, a runtime needs what builds it as well.
+        for tool in ["cargo-xwin-0.25.0/cargo-xwin", "dxc-1.10.2611/bin/dxc"] {
+            program(&folder.join(tool), "#!/bin/sh\n");
+        }
+        world.computer.link(Kind::LarpLinux).unwrap();
+        world.computer.sweep(all);
+        assert_eq!(names().len(), 6);
+        let programs = programs(&world.computer.data);
+        assert!(is_executable(&programs.join("dxc")));
+        world.computer.sweep(Uses {
+            build: false,
+            pengvin: false,
+            ..all
+        });
+        assert_eq!(names(), ["GE-Proton11-17", "bin", "umu-launcher-1.4.4"]);
+        let left: Vec<_> = fs::read_dir(&programs).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "only umu-run");
+
+        program(&folder.join("rust/cargo/bin/rustup"), "#!/bin/sh\n");
+        world.computer.sweep(Uses {
+            pengvin: true,
+            ..Uses::default()
+        });
         assert_eq!(names(), ["rust"]);
-        world.computer.sweep(&[]);
+        world.computer.sweep(Uses::default());
         assert!(!folder.exists());
     }
 

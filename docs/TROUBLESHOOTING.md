@@ -207,10 +207,9 @@ folder field.
 
 ## A build fails
 
-- **The build tools are not ready** lists what the project's
-  `linux/build.sh --check-deps` reported missing. On Arch Linux:
-  `sudo pacman -S rustup clang lld llvm cargo-xwin directx-shader-compiler`,
-  then `rustup default stable`.
+- **The build tools are not ready** shows what the project's
+  `linux/build.sh --check-deps` said. The launcher gets every tool it names, so
+  the usual reason is a Rust version that could not be downloaded. Try again.
 - **The build failed** shows the last lines of
   `~/.local/share/vi-launcher/runtimes/<id>/build/build.log`; the git steps
   are in `build/git.log`. Nothing was installed and the earlier install, if

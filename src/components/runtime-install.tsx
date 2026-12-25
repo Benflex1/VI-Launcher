@@ -29,8 +29,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   const [catalog, setCatalog] = useState<CatalogRuntime[] | null>(null)
   const [found, setFound] = useState<FoundRuntime[]>([])
   const [using, setUsing] = useState<FoundRuntime | null>(null)
-  const [confirming, setConfirming] = useState<{ runtime: CatalogRuntime; build: boolean } | null>(null)
-  const [building, setBuilding] = useState<CatalogRuntime | null>(null)
+  const [confirming, setConfirming] = useState<Question | null>(null)
   const [deleting, setDeleting] = useState<CatalogRuntime | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
   const [cancellable, setCancellable] = useState(false)
@@ -45,14 +44,14 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     api.refreshRuntimeCatalog().then(changed => { if (changed) void load() }).catch(() => undefined)
   }, [])
 
-  const install = async (runtime: CatalogRuntime, build: boolean, trusted: boolean) => {
+  const install = async (question: Question, trusted: boolean) => {
+    const { runtime, build } = question
     setConfirming(null)
-    setBuilding(null)
     setMessage(null)
     setInstalling(runtime.id)
     setCancellable(true)
     try {
-      const outcome = await (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted, runtime.missing?.command)
+      const outcome = await (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted, needed(question)?.command)
       await onInstalled(outcome, !runtime.installed)
       setMessage({
         error: false,
@@ -89,10 +88,9 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   // Trust is given once for each project: before the first install or build,
   // and again when the project of an installed runtime moved.
   const known = (runtime: CatalogRuntime) => Boolean(runtime.installed && !runtime.movedFrom)
-  const start = (runtime: CatalogRuntime, build: boolean) => {
-    setBuilding(null)
-    if (known(runtime) && !runtime.missing) void install(runtime, build, false)
-    else setConfirming({ runtime, build })
+  const start = (question: Question) => {
+    if (known(question.runtime) && !question.source && !needed(question)) void install(question, false)
+    else setConfirming(question)
   }
 
   /** Packages were installed by hand meanwhile. */
@@ -110,7 +108,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     setMessage(null)
     try {
       const freed = await api.removeBuildFiles(runtime.id)
-      setMessage({ error: false, text: `Removed ${formatBytes(freed)} of build files from ${runtime.name}. The next update builds from scratch.` })
+      setMessage({ error: false, text: `Removed ${formatBytes(freed)} of build files from ${runtime.name}. The next build starts over.` })
     } catch (error) {
       setMessage({ text: String(error), error: true })
     }
@@ -134,7 +132,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
 
   const busy = Boolean(installing) || disabled
   const suggests = found.some(runtime => !runtime.problem) || catalog?.some(runtime => runtime.recommended)
-  const asking = confirming !== null || deleting !== null || building !== null || using !== null
+  const asking = confirming !== null || deleting !== null || using !== null
   return <section className="panel padded" aria-label="Install a runtime">
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
@@ -182,14 +180,14 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
           <span className="actions">
             {!runtime.retired && <BusyButton size="sm" variant={runtime.installed || ended || (suggests && !runtime.recommended) ? 'outline' : 'default'} busy={installing === runtime.id}
               disabled={busy || asking} aria-label={ended ? `Try ${runtime.name} again` : `${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
-              onClick={() => start(runtime, Boolean(runtime.cost ?? runtime.installed?.built))}>
+              onClick={() => start({ runtime, build: Boolean(runtime.cost ?? runtime.installed?.built), source: false })}>
               {ended ? <><RefreshCw /> Try again</> : runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
             </BusyButton>}
-            {!ended && runtime.buildable && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
-              disabled={busy || asking} onClick={() => setBuilding(runtime)}>
+            {!ended && runtime.buildCost && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
+              disabled={busy || asking} onClick={() => start({ runtime, build: true, source: true })}>
               <Hammer /> Build from source
             </Button>}
-            {runtime.installed?.built && <Button size="sm" variant="ghost" aria-label={`Remove build files of ${runtime.name}`}
+            {runtime.buildFiles && <Button size="sm" variant="ghost" aria-label={`Remove build files of ${runtime.name}`}
               disabled={busy || asking} onClick={() => void removeBuildFiles(runtime)}>
               Remove build files
             </Button>}
@@ -203,34 +201,17 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     </div>
     {using && <TrustWarning name={using.name} confirm="I trust it, use it"
       onConfirm={() => void use(using)} onCancel={() => setUsing(null)} />}
-    {building && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Build ${building.name} from source?`}>
-      <Hammer size={20} aria-hidden />
+    {confirming && known(confirming.runtime) && <div ref={bringIntoView} className="install-warning" role="alertdialog"
+      aria-label={confirming.source ? `Build ${confirming.runtime.name} from source?` : `Update ${confirming.runtime.name}?`}>
+      {confirming.source ? <Hammer size={20} aria-hidden /> : <Download size={20} aria-hidden />}
       <div>
-        <strong>Build {building.name} from source</strong>
-        <p>
-          VI Launcher downloads {building.name}'s source for its newest release and runs the project's own build script on
-          this computer. Nothing is taken from the release package. The build needs Rust (rustup), clang, lld, llvm,
-          cargo-xwin and directx-shader-compiler; cargo-xwin accepts Microsoft's SDK license and downloads it. It takes a
-          while and uses several GB.
-          {building.buildFetches && ' NVIDIA DLSS and AMD FSR are downloaded from NVIDIA and AMD and checked against pinned SHA-256 digests.'}
-        </p>
+        <strong>{confirming.source ? `Build ${confirming.runtime.name} from source` : `${confirming.runtime.name} needs something more`}</strong>
+        {confirming.source && <p>{confirming.runtime.buildCost} It replaces the version you have; saves and settings stay.</p>}
+        <NeedsNote missing={needed(confirming)} along={confirming.source} />
         <div className="actions">
-          <Button size="sm" onClick={() => start(building, true)}>Build {building.name}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setBuilding(null)}>Cancel</Button>
-        </div>
-      </div>
-    </div>}
-    {confirming && known(confirming.runtime) && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Update ${confirming.runtime.name}?`}>
-      <Download size={20} aria-hidden />
-      <div>
-        <strong>{confirming.runtime.name} needs something more</strong>
-        <NeedsNote missing={confirming.runtime.missing} />
-        <div className="actions">
-          {byHand(confirming.runtime.missing)
+          {byHand(needed(confirming))
             ? <Button size="sm" onClick={() => void lookAgain()}>Look again</Button>
-            : <Button size="sm" onClick={() => void install(confirming.runtime, confirming.build, false)}>
-              {confirming.build && !confirming.runtime.cost ? 'Build' : 'Update'}
-            </Button>}
+            : <Button size="sm" onClick={() => void install(confirming, false)}>{confirming.build && !confirming.runtime.cost ? 'Build' : 'Update'}</Button>}
           <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
         </div>
       </div>
@@ -238,11 +219,11 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     {confirming && !known(confirming.runtime) && <TrustWarning name={confirming.runtime.name} url={confirming.runtime.url}
       movedFrom={confirming.runtime.installed && confirming.runtime.movedFrom}
       unmet={confirming.runtime.unmet}
-      cost={confirming.runtime.cost}
-      missing={confirming.runtime.missing}
+      cost={confirming.source ? confirming.runtime.buildCost : confirming.runtime.cost}
+      missing={needed(confirming)}
       onLookAgain={() => void lookAgain()}
       confirm={confirming.build && !confirming.runtime.cost ? 'I trust it, build' : 'I trust it, install'}
-      onConfirm={() => void install(confirming.runtime, confirming.build, true)} onCancel={() => setConfirming(null)} />}
+      onConfirm={() => void install(confirming, true)} onCancel={() => setConfirming(null)} />}
     {deleting && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
       <Trash2 size={20} aria-hidden />
       <div>
@@ -260,6 +241,12 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     </div>}
   </section>
 }
+
+/** What the user is asked about. `source`: they want this runtime built, which
+ * is otherwise downloaded. */
+type Question = { runtime: CatalogRuntime; build: boolean; source: boolean }
+
+const needed = ({ runtime, source }: Question) => source ? runtime.buildMissing : runtime.missing
 
 /** A question opens below the list, so it may start outside the window. */
 function bringIntoView(question: HTMLElement | null) {

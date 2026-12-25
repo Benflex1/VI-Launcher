@@ -292,7 +292,7 @@ alone.
 | `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and the save layout `7952987A/saves` with numbered versions. |
 | `vi-install.json` | The installed tag, file name and SHA-256. A built install also records `built`: the source ref and commit it was built from. `sourceWarning` says why a package cannot be traced to its tag, when its `build-info.json` names another commit than the tag's, uncommitted changes or another program. |
 | `pins/` | Files a package lacks, fetched from their publishers and checked against pinned SHA-256 digests: AMD FSR 2.4.0 for VODKA, copied into `app/fsr/`, where its `linux/run.sh` finds them. |
-| `build/` | Only for **Build from source**: `src/` (the git checkout and its `target/`), `pins/` (verified DLSS and FSR downloads), `git.log` and `build.log`. Removed by **Remove build files**; the next build starts over. |
+| `build/` | Only for **Build from source**: `src/` (the git checkout and its `target/`), `sdk/` (Microsoft's Windows SDK), `pins/` (verified DLSS and FSR downloads), `git.log` and `build.log`. Removed by **Remove build files**; the next build starts over. |
 
 The descriptor is imported like any other. Confirming the safety warning
 before the first install, and choosing Update later, records the installed
@@ -313,8 +313,11 @@ changed executable or wrapper is left alone and Play asks about it as usual.
 
 **Build from source** (VODKA and LarpCity) fetches the release's source with
 git: VODKA's tag, or for LarpCity the `release/linux-<tag>` branch at the
-commit its release notes name. It runs the project's `linux/build.sh
---check-deps` and `linux/build.sh`, copies the outputs a release package
+commit its release notes name. Missing tools come first: Git, a C compiler,
+clang, lld and llvm as packages of your system, and Rust, cargo-xwin and the
+DirectX Shader Compiler in `tools` in the launcher's data folder. It then runs
+the project's `linux/build.sh --check-deps --install-toolchain`, which also gets
+the Rust version the source asks for, and `linux/build.sh`, copies the outputs a release package
 contains into `app/` (for LarpCity with DLSS and FSR from NVIDIA and AMD,
 checked against pinned SHA-256 digests) and installs that like a download.
 Its `provenance` reads `Built by VI Launcher from <repository> at <tag>
