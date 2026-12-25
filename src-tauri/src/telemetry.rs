@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::time::Duration;
 
 /// Runtime log parser selected by a manifest's `telemetry` IDs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -7,6 +8,19 @@ pub enum Parser {
     #[default]
     Generic,
     Cnf,
+    /// See [`crate::pengvin_log`].
+    Pengvin,
+}
+
+impl Parser {
+    /// How long a periodic report counts as current.
+    pub fn report_age(self) -> Duration {
+        Duration::from_secs(match self {
+            // Every 500 frames: 20 seconds at 25 FPS.
+            Self::Pengvin => 30,
+            _ => 12,
+        })
+    }
 }
 
 /// Unknown IDs return `None` so the caller can fall back to the generic parser.
@@ -14,6 +28,7 @@ pub fn parser(id: &str) -> Option<Parser> {
     match id {
         "generic" => Some(Parser::Generic),
         "cnf-v1" => Some(Parser::Cnf),
+        "pengvin-v1" => Some(Parser::Pengvin),
         _ => None,
     }
 }
@@ -130,9 +145,10 @@ pub struct SidecarTotals {
     pub hitches_100_ms: Option<u64>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PerfReport {
     pub real_fps: Option<f64>,
+    pub generated_fps: Option<f64>,
     pub frame_ms: Option<f64>,
     pub cpu_prep_ms: Option<f64>,
     pub draws: Option<u64>,
@@ -152,6 +168,7 @@ pub fn perf_report(line: &str) -> Option<PerfReport> {
     };
     Some(PerfReport {
         real_fps: number(fps),
+        generated_fps: None,
         frame_ms: number(frame),
         cpu_prep_ms: number(cpu),
         draws: fields

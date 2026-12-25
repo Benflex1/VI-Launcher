@@ -79,6 +79,8 @@ include:
 - `requiredFiles`;
 - `requires`;
 - `conflictProcesses`;
+- `telemetry`, which says how to read the runtime's output (see
+  [Numbers](#numbers)), and `detailedTiming`, which offers **Diagnostic Play**;
 - `wrapperScript`, the launch script itself, for a runtime whose folder must
   stay as it is. No file is read at `wrapper` then. The script starts with
   `#!` and has at most 128 KiB; its digest is trusted and checked like that of
@@ -133,6 +135,26 @@ include:
 - **`nativeInstall`** is ignored with a note: a descriptor cannot make the
   launcher install anything. Only an entry of the
   [runtime list](RUNTIME-LIST.md) can.
+
+## Numbers
+
+FPS and frame times come from what the runtime prints. The launcher puts nothing
+into the game. `telemetry` names the format:
+
+| ID | Reads |
+| --- | --- |
+| `cnf-v1` | The output of CNF runtimes. |
+| `pengvin-v1` | The output of PengVIn 0.3.0 and later: shader progress, FPS, and how the session ended. |
+
+The wrapper has to pass the runtime's output through. A wrapper that sends it to
+a file or to `/dev/null` leaves the launcher without numbers.
+
+With `"detailedTiming": true`, Play also offers **Diagnostic Play**, which asks
+the runtime for the time of every frame. The launcher then sets
+`CNF_PRESENT_TIMING=1` for a CNF launch profile and `VI_DIAGNOSTIC_TIMING=1` for
+every other wrapper. A wrapper for PengVIn answers it with
+`--set run.performance_history=true`, and the launcher reads the capture PengVIn
+names at the end of the session.
 
 ## Where descriptors live
 

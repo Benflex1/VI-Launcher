@@ -52,6 +52,14 @@ Semantic Versioning once it reaches a public release.
   first and none is replaced. If it has progress of its own in the same place,
   the button is **Compare saves** and shows both before anything is added. **Not
   now** is remembered until there are newer saves.
+- **Native sessions show their numbers** (N05): FPS and frame time while you play
+  and afterwards, how far the shaders are before the first picture, and how the
+  session ended with PengVIn's own reason. **Diagnostic Play** adds the 1% lows
+  and hitches of the last minute. Before, only memory was shown, and a first
+  start that compiled shaders for minutes looked like a running game.
+- A runtime descriptor can name PengVIn's output format (`"telemetry":
+  ["pengvin-v1"]`), and any wrapper can offer **Diagnostic Play** with
+  `detailedTiming`.
 - **Add latest saves** and **Import saves** also work for a runtime that was
   never started, such as a PengVIn that was just installed.
 - **Choose the Proton in Settings** (Advanced), for every installed runtime that

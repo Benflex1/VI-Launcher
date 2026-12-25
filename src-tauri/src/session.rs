@@ -3,6 +3,7 @@ use crate::{
     capabilities::HostCapabilities,
     execution::ExecutionMode,
     gpu::GpuDevice,
+    pengvin_log,
     play_state::Start,
     storage, telemetry,
     tools::Tools,
@@ -350,6 +351,7 @@ struct Stream {
     swap_out_window: Option<u64>,
     metrics: Metrics,
     parser: telemetry::Parser,
+    pengvin: pengvin_log::Reader,
 }
 
 impl Stream {
@@ -376,6 +378,22 @@ impl Stream {
             }
             if let Some(memory) = telemetry::runtime_memory(&line, at_ms()) {
                 self.metrics.runtime_memory = Some(memory);
+            }
+        }
+        if self.parser == telemetry::Parser::Pengvin {
+            match self.pengvin.read(&line) {
+                Some(pengvin_log::Said::Shaders { done, total }) => {
+                    self.progress = (done < total).then(|| Progress {
+                        phase: "Preparing shaders".into(),
+                        completed: done,
+                        total,
+                    });
+                }
+                Some(pengvin_log::Said::FirstPicture) => self.progress = None,
+                Some(pengvin_log::Said::Report(report)) => {
+                    self.report = Some((Instant::now(), report));
+                }
+                None => {}
             }
         }
         let cnf_present = self.parser == telemetry::Parser::Cnf
@@ -477,6 +495,14 @@ impl Stream {
             metrics.real_fps = Some(self.reported_fps_sum / self.reported_fps_count as f64);
             metrics.frame_ms = None;
             metrics.periodic_fps = true;
+        } else if let Some((real, generated)) = self.pengvin.average() {
+            metrics.real_fps = Some(real);
+            metrics.frame_ms = Some(1000.0 / real);
+            metrics.generated_fps = generated;
+            metrics.periodic_fps = true;
+        }
+        if let Some(times) = self.pengvin.frame_times() {
+            metrics.frame_stats = telemetry::frame_stats(times.into_iter());
         }
         metrics.cpu_prep_ms = self.report.and_then(|(_, report)| report.cpu_prep_ms);
         metrics
@@ -486,7 +512,7 @@ impl Stream {
         let mut metrics = self.metrics.clone();
         let report = self
             .report
-            .filter(|(at, _)| at.elapsed() < Duration::from_secs(12));
+            .filter(|(at, _)| at.elapsed() < self.parser.report_age());
         metrics.cpu_prep_ms = report.and_then(|(_, value)| value.cpu_prep_ms);
         if self
             .last_present
@@ -495,7 +521,7 @@ impl Stream {
             metrics.real_fps = report.and_then(|(_, value)| value.real_fps);
             metrics.frame_ms = report.and_then(|(_, value)| value.frame_ms);
             metrics.periodic_fps = metrics.real_fps.is_some();
-            metrics.generated_fps = None;
+            metrics.generated_fps = report.and_then(|(_, value)| value.generated_fps);
         }
         metrics
     }
@@ -1978,8 +2004,16 @@ impl Active {
             if elapsed < Duration::from_secs(3) && self.readers.iter().any(|r| !r.is_finished()) {
                 return Ok(false);
             }
+            // The runtime's own word on how the game ended, if it has one.
+            let told = self.stream.lock().unwrap().pengvin.ended();
             self.summary.outcome = if self.stopping.is_some() {
                 "Stopped"
+            } else if let Some(told) = &told {
+                match told {
+                    pengvin_log::Outcome::Left => "Completed",
+                    pengvin_log::Outcome::Stopped => "Stopped",
+                    pengvin_log::Outcome::Failed(_) => "Failed",
+                }
             } else if !status.known {
                 // The launcher was restarted during the session, so it cannot
                 // tell how the game ended.
@@ -1992,12 +2026,13 @@ impl Active {
             .into();
             self.summary.exit_code = status.code;
             if self.summary.outcome == "Failed" {
-                self.summary.explanation = Some(failure_reason(
-                    self.oom_seen,
-                    status.code,
-                    status.signal,
-                    &self.events(),
-                ));
+                let reason = match told {
+                    Some(pengvin_log::Outcome::Failed(reason)) if !self.oom_seen => reason,
+                    _ => None,
+                };
+                self.summary.explanation = Some(reason.unwrap_or_else(|| {
+                    failure_reason(self.oom_seen, status.code, status.signal, &self.events())
+                }));
             }
             self.summary.seconds = self.started.elapsed().as_secs();
             let mut stream = self.stream.lock().unwrap();
@@ -2177,10 +2212,23 @@ impl Active {
             } else {
                 START_LIMIT
             };
+            let waited = self.started.elapsed() >= limit;
+            let tells = {
+                let stream = self.stream.lock().unwrap();
+                (stream.parser == telemetry::Parser::Pengvin).then(|| stream.pengvin.shown())
+            };
             self.playing = self.summary.metrics.real_fps.is_some()
-                || self.game_pid().is_some()
-                || self.game_process.is_none() && named_since(&self.executable, self.leader.id())
-                || self.started.elapsed() >= limit;
+                || match tells {
+                    // Its program prepares shaders before it runs the game,
+                    // which can take minutes the first time.
+                    Some(shown) => shown || waited && self.summary.progress.is_none(),
+                    None => {
+                        self.game_pid().is_some()
+                            || self.game_process.is_none()
+                                && named_since(&self.executable, self.leader.id())
+                            || waited
+                    }
+                };
         }
         self.playing
     }
@@ -3165,6 +3213,160 @@ mod tests {
             _wrapper: None,
             _locks: idle_locks(app, true, &ProcessRules::default()).unwrap(),
         }
+    }
+
+    /// A native session from its shaders to its end, as PengVIn tells it.
+    #[test]
+    fn a_native_session_has_progress_numbers_and_its_own_word_on_the_end() {
+        use crate::pengvin_log::tests::{capture, frames};
+        use crate::play_state::{PlayState, Task};
+        let start = |root: &Path, script: &str| {
+            let mut active = synthetic_session(root, script);
+            active.summary.synthetic = false;
+            active.summary.kind = LaunchKind::DiagnosticPlay;
+            // The program that prepares the shaders is the one that plays.
+            active.executable = "bash".into();
+            active.stream.lock().unwrap().parser = telemetry::Parser::Pengvin;
+            active
+        };
+        let says = |active: &Active, line: String| active.stream.lock().unwrap().push(line);
+        let state = |active: &mut Active| {
+            assert!(!active.poll().unwrap());
+            let playing = active.playing();
+            PlayState::of_session(&active.summary, playing)
+        };
+        let ends = |active: &mut Active| {
+            active.child().wait().unwrap();
+            for _ in 0..500 {
+                if active.poll().unwrap() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("the session never ended");
+        };
+        let preparing = |phase: &str, received, total| PlayState::Preparing {
+            task: Task::Start,
+            phase: phase.into(),
+            received,
+            total,
+        };
+
+        let root = tempfile::tempdir().unwrap();
+        let mut active = start(root.path(), "while :; do sleep 0.05; done");
+        assert_eq!(state(&mut active), preparing("Starting the game", 0, 0));
+        says(
+            &active,
+            "shaders: 40/160 (25%), 40 compiled, 0 cached, 0 failed, 90s".into(),
+        );
+        // Longer than a start takes otherwise.
+        active.started -= START_LIMIT * 2;
+        assert_eq!(state(&mut active), preparing("Preparing shaders", 40, 160));
+        active.started += START_LIMIT * 2;
+        says(
+            &active,
+            "shaders: 160/160 (100%), 160 compiled, 0 cached, 0 failed, 300s".into(),
+        );
+        assert_eq!(state(&mut active), preparing("Starting the game", 0, 0));
+        says(&active, frames("20:00:00.000000", 1, 0));
+        assert_eq!(state(&mut active), PlayState::Running);
+        assert_eq!(active.summary.metrics.real_fps, None);
+        says(&active, frames("20:00:10.000000", 501, 2_500_000));
+        assert_eq!(state(&mut active), PlayState::Running);
+        let live = &active.summary.metrics;
+        assert_eq!((live.real_fps, live.frame_ms), (Some(50.0), Some(20.0)));
+        assert!(live.periodic_fps && live.generated_fps.is_none());
+
+        // A minute at 50 FPS with one long frame, and a crash.
+        let mut times: Vec<u64> = (0..3_000).map(|frame| frame * 20_000).collect();
+        times.push(times[2_999] + 100_000);
+        let clip = root.path().join("play-1-0.pvlight");
+        fs::write(&clip, capture(&times)).unwrap();
+        let record = root.path().join("1.json");
+        fs::write(
+            &record,
+            r#"{"outcome":"device_lost","cause":"gpu_memory","exit_code":3}"#,
+        )
+        .unwrap();
+        says(&active, format!("Performance capture: {}", clip.display()));
+        says(&active, format!("run record: {}", record.display()));
+        active.child().kill().unwrap();
+        ends(&mut active);
+        assert_eq!(active.summary.outcome, "Failed");
+        let reason = active.summary.explanation.as_deref().unwrap();
+        assert!(reason.starts_with("The graphics card ran out"), "{reason}");
+        let metrics = &active.summary.metrics;
+        assert_eq!(
+            (metrics.real_fps, metrics.frame_ms),
+            (Some(50.0), Some(20.0))
+        );
+        assert_eq!(metrics.frame_stats.samples, 3_000);
+        assert_eq!(metrics.frame_stats.hitches, Some(1));
+        assert!(metrics.frame_stats.low_one.is_some_and(|fps| fps < 50.0));
+
+        drop(active);
+
+        // The user leaves the game; its exit status alone would say it failed.
+        for (outcome, shown) in [("exited", "Completed"), ("interrupted", "Stopped")] {
+            let mut active = start(root.path(), "exit 130");
+            fs::write(
+                &record,
+                format!(r#"{{"outcome":"{outcome}","exit_code":130}}"#),
+            )
+            .unwrap();
+            says(&active, format!("run record: {}", record.display()));
+            ends(&mut active);
+            assert_eq!(active.summary.outcome, shown);
+            assert_eq!(active.summary.explanation, None);
+        }
+        // PengVIn itself was killed and left no record.
+        let mut active = start(root.path(), "kill -SEGV $$");
+        ends(&mut active);
+        assert_eq!(active.summary.outcome, "Failed");
+        assert!(
+            active
+                .summary
+                .explanation
+                .unwrap()
+                .contains("invalid memory")
+        );
+    }
+
+    #[test]
+    #[ignore = "reads a real PengVIn output; set VI_TEST_PENGVIN_OUTPUT to the file"]
+    fn a_real_native_session_gives_numbers() {
+        let file = std::env::var_os("VI_TEST_PENGVIN_OUTPUT").unwrap();
+        let mut stream = Stream {
+            parser: telemetry::Parser::Pengvin,
+            ..Stream::default()
+        };
+        let mut shaders = 0;
+        let mut live = vec![];
+        for line in fs::read(file).unwrap().split(|byte| *byte == b'\n') {
+            stream.push(clean_line(line));
+            shaders += usize::from(stream.progress.is_some());
+            if let Some((_, report)) = stream.report.take() {
+                live.push(report);
+            }
+        }
+        let metrics = stream.session_metrics();
+        println!(
+            "{shaders} lines with shader progress, {} reports",
+            live.len()
+        );
+        for report in live.iter().step_by(live.len().div_ceil(12).max(1)) {
+            println!("{report:?}");
+        }
+        println!(
+            "FPS {:?}, generated {:?}, frame {:?} ms, lows {:?} {:?}, ended {:?}",
+            metrics.real_fps,
+            metrics.generated_fps,
+            metrics.frame_ms,
+            metrics.frame_stats.low_one,
+            metrics.frame_stats.low_tenth,
+            stream.pengvin.ended()
+        );
+        assert!(stream.pengvin.shown() && metrics.real_fps.is_some());
     }
 
     #[test]

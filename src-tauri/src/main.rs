@@ -26,6 +26,7 @@ mod packages;
 mod paths;
 mod pengvin;
 mod pengvin_build;
+mod pengvin_log;
 mod platform;
 mod play_state;
 mod preflight;

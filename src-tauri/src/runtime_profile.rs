@@ -37,8 +37,14 @@ impl LaunchProfile {
 
     /// Applied after the graphics options, only for diagnostic gameplay.
     pub fn diagnostic_env(self, command: &mut Command, adapter: &Adapter, kind: LaunchKind) {
-        if self == Self::Cnf && kind == LaunchKind::DiagnosticPlay && adapter.detailed_timing {
-            command.env("CNF_PRESENT_TIMING", "1");
+        if kind == LaunchKind::DiagnosticPlay && adapter.detailed_timing {
+            command.env(
+                match self {
+                    Self::Cnf => "CNF_PRESENT_TIMING",
+                    Self::Generic => "VI_DIAGNOSTIC_TIMING",
+                },
+                "1",
+            );
         }
     }
 }
@@ -68,7 +74,15 @@ mod tests {
                 .get_envs()
                 .any(|(name, _)| name == "CNF_PRESENT_TIMING")
         );
+        let mut generic = Command::new("bash");
+        LaunchProfile::Generic.diagnostic_env(&mut generic, &adapter, LaunchKind::DiagnosticPlay);
+        assert!(
+            generic
+                .get_envs()
+                .eq([("VI_DIAGNOSTIC_TIMING".as_ref(), Some("1".as_ref()))])
+        );
         let mut play = Command::new("bash");
+        LaunchProfile::Generic.diagnostic_env(&mut play, &adapter, LaunchKind::Play);
         LaunchProfile::Cnf.diagnostic_env(&mut play, &adapter, LaunchKind::Play);
         assert_eq!(play.get_envs().count(), 0);
     }
