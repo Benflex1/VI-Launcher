@@ -49,13 +49,9 @@ newest() {
 signed_list() {
   get --output "$work/SHA256SUMS" "$from/SHA256SUMS"
   get --output "$work/SHA256SUMS.sig" "$from/SHA256SUMS.sig" || fail 'This release is not signed. Nothing was installed.'
-  if has openssl; then
-    say "$key" >"$work/key.pem"
-    openssl pkeyutl -verify -pubin -inkey "$work/key.pem" -rawin -in "$work/SHA256SUMS" \
-      -sigfile "$work/SHA256SUMS.sig" >/dev/null 2>&1 || fail 'The signature of this release is wrong. Nothing was installed.'
-  else
-    say 'openssl is not installed, so only the checksum is checked, not the signature.'
-  fi
+  say "$key" >"$work/key.pem"
+  openssl pkeyutl -verify -pubin -inkey "$work/key.pem" -rawin -in "$work/SHA256SUMS" \
+    -sigfile "$work/SHA256SUMS.sig" >/dev/null 2>&1 || fail 'The signature of this release is wrong. Nothing was installed.'
 }
 
 # Downloads the release file that ends in $1 and prints its path.
@@ -106,7 +102,7 @@ END
 main() {
   [ "${1:-}" != --remove ] || { remove; return; }
   [ "$(uname -s) $(uname -m)" = 'Linux x86_64' ] || fail 'VI Launcher needs Linux on an x86-64 processor.'
-  for program in curl sha256sum; do has "$program" || fail "Install $program first."; done
+  for program in curl openssl sha256sum; do has "$program" || fail "Install $program first."; done
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   version=$(newest)
