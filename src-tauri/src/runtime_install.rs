@@ -1679,6 +1679,15 @@ fn bogdy_options() -> Vec<Value> {
             "RUNTIME_ANTILAG",
             own(&[("off", "Off"), ("on", "On")]),
         ),
+        json!({
+            "id": "shaders",
+            "label": "Shaders",
+            "description": "Before the game starts: Play shows how far they are. That happens once for each version and graphics driver, and takes minutes. Left to the game, it does the same at its own start.",
+            "env": "RUNTIME_SHADERS",
+            "default": "before",
+            "values": { "before": "Prepare before the game starts", "game": "Leave to the game" },
+            "advanced": false
+        }),
     ]
 }
 
@@ -1770,7 +1779,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
                 "label": "Rendering",
                 "options": [
                     "upscaler", "upscaler-mode", "sharpening", "fsr-version", "frame-generation",
-                    "ray-tracing", "antilag", "console"
+                    "ray-tracing", "antilag", "console", "shaders"
                 ]
             }
         ]);
@@ -1866,6 +1875,7 @@ mkdir -p "$state/data" "$state/cache"
 # shader cache and the downloaded upscaler files are shared.
 marks="$state"
 modded=""
+preparing=""
 mod_folder() {
     local i kind source
     for ((i = 0; i < ${VI_MOD_STATE_COUNT:-0}; i++)); do
@@ -1946,7 +1956,8 @@ offline() {
     done
     if [[ -z "$ready" ]]; then
         echo "VI_NETWORK open setup" >&2
-        echo "VI Launcher: the game keeps network access this time so umu-launcher can download its runtime. The next Play blocks it." >&2
+        if [[ -n "$preparing" ]]; then echo "VI_PROGRESS 0 0 Getting what umu-launcher needs"; fi
+        echo "VI Launcher: umu-launcher still has to download its runtime, so the network stays open this time." >&2
         exec "$@"
     fi
     if ! command -v bwrap >/dev/null 2>&1; then
@@ -2153,6 +2164,58 @@ case "${RUNTIME_FRAME_GENERATION:-}" in
 esac
 export VICTORY_LAUNCHER_SWITCHES="$switches"
 if [[ -n "$f10" ]]; then export VICTORY_F10_START="$f10"; fi
+
+# The shaders come before the game: once for each version and graphics driver,
+# play.sh makes them without it, as VIctory Bogdy's own launcher has it do. The
+# game would do the same at its start, where Play cannot show how far it is.
+# What is made is kept when this is stopped.
+shaders="$state/cache/.vi-shaders"
+shader_progress() {
+    local line phase
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^PROGRESS\ ([0-9]+)/([0-9]+)$ ]]; then
+            phase="Preparing shaders"
+        elif [[ "$line" =~ ^prepare\ +([0-9]+)\ /\ ([0-9]+)\ made$ ]]; then
+            phase="Preparing shaders from earlier sessions"
+        else
+            if [[ "$line" == "containers "* ]]; then
+                : >"$shaders.begun"
+                echo "VI_PROGRESS 0 0 Looking for shaders in the game"
+            fi
+            printf '%s\n' "$line"
+            continue
+        fi
+        # Equal numbers would say that the game is next, but one step follows
+        # another.
+        if ((BASH_REMATCH[1] < BASH_REMATCH[2])); then
+            echo "VI_PROGRESS ${BASH_REMATCH[1]} ${BASH_REMATCH[2]} $phase"
+        fi
+    done
+}
+if [[ "${RUNTIME_SHADERS:-before}" == before ]] && grep -qs -e --prepare "$app/linux/play.sh"; then
+    made_for="$({
+        sha256sum <"$app/victory-amd.exe"
+        stat -Lc '%n %s %Y' /usr/lib{,64,/x86_64-linux-gnu}/libvulkan_{radeon,intel}.so
+        cat /sys/module/nvidia/version
+    } 2>/dev/null)" || true
+    if [[ "$(cat "$shaders" 2>/dev/null)" != "$made_for" ]]; then
+        preparing=1
+        code=0
+        rm -f -- "$shaders.begun"
+        echo "VI_PROGRESS 0 0 Getting ready to prepare shaders"
+        offline bash "$app/linux/play.sh" --prepare --console "$console" "$exe" 2>&1 | shader_progress || code=$?
+        if ((code != 0)); then
+            echo "warning: preparing the shaders ended with exit code $code. The game makes the rest itself." >&2
+        fi
+        # One that ended before the first shader is tried again next time. One
+        # that failed later would only fail again.
+        if ((code == 0)) || [[ -f "$shaders.begun" ]]; then printf '%s\n' "$made_for" >"$shaders"; fi
+        rm -f -- "$shaders.begun"
+        echo "VI_PROGRESS 1 1 Preparing shaders"
+        preparing=""
+    fi
+fi
 offline bash "$app/linux/play.sh" --console "$console" "$exe"
 "#;
 
@@ -3196,7 +3259,7 @@ mod tests {
         // Every game option the descriptor offers is one of these variables.
         for option in options.as_array().unwrap() {
             let env = option["env"].as_str().unwrap();
-            if env == "RUNTIME_NETWORK" {
+            if ["RUNTIME_NETWORK", "RUNTIME_SHADERS"].contains(&env) {
                 continue;
             }
             assert!(chosen.iter().any(|(name, _)| *name == env), "{env}");
@@ -3271,6 +3334,119 @@ mod tests {
             );
             assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected);
         }
+    }
+
+    /// VIctory Bogdy's shaders are made before its first start and after an
+    /// update, with the progress lines of `victory-amd.exe prepare` 3.1.1.
+    #[test]
+    fn bogdy_prepares_its_shaders_once_for_each_version() {
+        const MADE: &str = "echo 'containers   scanning for shaders'; echo 'PROGRESS 64/129'; printf 'PROGRESS 129/129\\r\\n'; echo 'prepare      5 / 7 made'; echo 'prepare      7 / 7 made'";
+        let bogdy = entry("victory-bogdy").unwrap();
+        let release = sample("victory-bogdy-v1.0.0-windows-x64-x86-64-v3.zip", b"zip");
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("victory-bogdy");
+        let app = root.join("app/linux");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(app.join("setup.sh"), "").unwrap();
+        fs::write(root.join("app/victory-amd.exe"), b"MZ 1").unwrap();
+        fs::write(root.join(WRAPPER), wrapper_script(bogdy, &release)).unwrap();
+        let game = dir.path().join("game");
+        fs::create_dir_all(&game).unwrap();
+        fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
+        let bin = dir.path().join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        program(&bin.join("umu-run"), "#!/usr/bin/env bash\n");
+        let play_sh = |prepare: &str| {
+            fs::write(
+                app.join("play.sh"),
+                format!(
+                    "if [[ $1 == --prepare ]]; then {prepare}; exit; fi\necho \"game $*\"\nexit 3\n"
+                ),
+            )
+            .unwrap();
+        };
+        // The progress and the game, as Play gets them.
+        let run = |env: &[(&str, &str)]| {
+            let output = std::process::Command::new("bash")
+                .arg(root.join(WRAPPER))
+                .arg("play")
+                .arg(&game)
+                .env_clear()
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("HOME", dir.path())
+                .env("VI_INSTALLATION_ROOT", &root)
+                .envs(env.iter().copied())
+                .output()
+                .unwrap();
+            // It is the game that ends the session.
+            assert_eq!(output.status.code(), Some(3));
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .lines()
+                .filter_map(|line| {
+                    line.strip_prefix("VI_PROGRESS ")
+                        .or_else(|| line.starts_with("game ").then_some("game"))
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        };
+        let ready = "0 0 Getting ready to prepare shaders";
+        let umu = "0 0 Getting what umu-launcher needs";
+        let looking = "0 0 Looking for shaders in the game";
+        let end = "1 1 Preparing shaders";
+        let all = [
+            ready,
+            umu,
+            looking,
+            "64 129 Preparing shaders",
+            "5 7 Preparing shaders from earlier sessions",
+            end,
+            "game",
+        ];
+
+        play_sh(MADE);
+        assert_eq!(run(&[("RUNTIME_SHADERS", "game")]), ["game"]);
+        assert_eq!(run(&[]), all);
+        assert_eq!(run(&[]), ["game"]);
+        fs::write(root.join("app/victory-amd.exe"), b"MZ 2").unwrap();
+        assert_eq!(run(&[]), all);
+
+        // Without a shader made it is tried again, with some it is not.
+        fs::write(root.join("app/victory-amd.exe"), b"MZ 3").unwrap();
+        play_sh("exit 30");
+        for _ in 0..2 {
+            assert_eq!(run(&[]), [ready, umu, end, "game"]);
+        }
+        play_sh("echo 'containers   scanning for shaders'; exit 5");
+        assert_eq!(run(&[]), [ready, umu, looking, end, "game"]);
+        assert_eq!(run(&[]), ["game"]);
+
+        // Stopped half way: the next start goes on.
+        fs::write(root.join("app/victory-amd.exe"), b"MZ 4").unwrap();
+        play_sh(
+            "echo 'containers   scanning for shaders'; until [[ -e $VICTORY_LINUX_CACHE/.vi-shaders.begun ]]; do sleep 0.02; done; kill -TERM 0; sleep 5",
+        );
+        let stopped = std::process::Command::new("setsid")
+            .args(["--wait", "bash"])
+            .arg(root.join(WRAPPER))
+            .arg("play")
+            .arg(&game)
+            .env_clear()
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("HOME", dir.path())
+            .env("VI_INSTALLATION_ROOT", &root)
+            .output()
+            .unwrap();
+        let stopped = String::from_utf8(stopped.stdout).unwrap();
+        assert!(stopped.contains(ready), "{stopped}");
+        assert!(!stopped.lines().any(|line| line.starts_with("game ")));
+        play_sh(MADE);
+        assert_eq!(run(&[]), all);
+
+        // A package that cannot do it starts as before.
+        fs::write(app.join("play.sh"), "echo \"game $*\"; exit 3\n").unwrap();
+        fs::write(root.join("app/victory-amd.exe"), b"MZ 5").unwrap();
+        assert_eq!(run(&[]), ["game"]);
     }
 
     /// VODKA takes its game settings from `LARP_*` variables.

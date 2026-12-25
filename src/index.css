@@ -399,6 +399,7 @@ main { position: relative; overflow: auto; }
   filter: drop-shadow(0 6px 30px #12001d99);
 }
 .hero-description { color: #f4e4f0; font-size: 15px; font-variant-numeric: tabular-nums; text-shadow: 0 1px 12px #12001d; }
+.hero-note { margin-top: 8px; color: #f4e4f0; font-size: 12.5px; text-shadow: 0 1px 12px #12001d; }
 .task-progress {
   display: block;
   width: min(360px, 100%);

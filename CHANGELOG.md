@@ -71,6 +71,12 @@ Semantic Versioning once it reaches a public release.
   access, without a trip to the Graphics page. They are the same settings. A
   change says from which preset it is and what is different, and both pages have
   **Undo** and **Reset**. Every preset says who it is for and what it gives up.
+- **Shaders before the game** (X11). VIctory Bogdy's shaders are prepared before
+  its first start, and again after an update or with a new graphics driver, and
+  Play shows how far they are. **Cancel** keeps what is done, and the next Play
+  goes on from there. Before, the game did it at its own start while the launcher
+  said that it was running. **Shaders** on the Graphics page leaves it to the game
+  again. An installed VIctory Bogdy gets this with its next update.
 - **PengVIn's settings in the launcher:** output resolution, vertical sync, frame
   rate limit, upscaler and its mode, frame generation, ray tracing and console
   profile. **Set in PengVIn** leaves each to PengVIn; another choice counts for

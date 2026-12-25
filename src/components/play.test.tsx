@@ -428,6 +428,16 @@ describe('What Play offers', () => {
     expect(screen.getByRole('combobox', { name: 'Runtime' })).toBeDisabled()
   })
 
+  it('says why the shaders take a while', () => {
+    const shaders = { state: 'preparing', task: 'start', received: 6400, total: 25985 } as const
+    const page = show({ ...shaders, phase: 'Preparing shaders' })
+    expect(screen.getByText('Preparing shaders · 24%')).toBeInTheDocument()
+    expect(screen.getByText(/Only the first time .* Cancel keeps what is done/)).toBeInTheDocument()
+    page.unmount()
+    show({ ...shaders, phase: 'Starting the game', received: 0, total: 0 })
+    expect(screen.queryByText(/Only the first time/)).not.toBeInTheDocument()
+  })
+
   it('leads from a failure to its log and to the page that fixes it', async () => {
     vi.spyOn(api, 'sessionLog').mockResolvedValue(['last words'])
     const open = vi.fn()

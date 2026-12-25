@@ -83,7 +83,10 @@ items are recorded in the [changelog](../CHANGELOG.md).
   - the first modded session compiles its own pipeline caches (#13).
 - A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows
   program is refused at import.
-- No shader compilation UI.
+- Shaders are prepared before the game only where the runtime has a command for
+  it: VIctory Bogdy and PengVIn. LarpCity has none, so the game makes them. The
+  preparation keeps the processor busy for minutes, and the driver's own cache can
+  grow to 10 GB.
 - No launcher self-update. The launcher shows update *notifications* for itself only: it never downloads, installs or runs a launcher update.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope.
 - Runtime and game stability is outside the launcher's control. A launcher
