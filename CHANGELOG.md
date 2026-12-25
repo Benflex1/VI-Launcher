@@ -43,6 +43,11 @@ Semantic Versioning once it reaches a public release.
 - **Choose the Proton in Settings** (Advanced), for every installed runtime that
   uses one. **Automatic** leaves it to the runtime, as before.
 - Downloads can be cancelled, and one that stopped goes on where it was.
+- **Build LarpCity from source in one click** (F03). Rust, cargo-xwin and
+  Microsoft's shader compiler are downloaded into the launcher's folder, and
+  clang, lld and llvm are installed as packages, instead of a message that names
+  them. One question says beforehand how long the build takes and what comes
+  along, and the build shows how far it is.
 - **The launcher says which runtime to take.** The Runtimes page and the
   first-run setup mark one as **Recommended for this computer**, with the reason,
   from the graphics card, its driver and the processor (N03). A native runtime
@@ -60,6 +65,9 @@ Semantic Versioning once it reaches a public release.
   the new page before its next update. New versions run on AMD Radeon RX 6000
   and newer only; the card and the question say so on other computers. DLSS and
   Reflex are gone from its Graphics page.
+- **Remove build files** also removes the Windows SDK a build downloads, which
+  used to stay in `~/.cache/cargo-xwin`, and is offered after a build that was
+  cancelled.
 - If the project behind an installed runtime moves, you are asked to trust the
   new project before the next update. Until then your copy stays as it is.
 - An installed runtime stays on the Runtimes page, with **Delete**, even when the

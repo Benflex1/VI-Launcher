@@ -157,16 +157,19 @@ pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install
     let list = runtime_list::current(&computer.data);
     let mut runtimes = runtime_install::catalog_with(&computer.data, &list, card, installed);
     for runtime in &mut runtimes {
-        let step = if runtime.installed.is_some() {
-            needs::Step::Update
-        } else {
-            needs::Step::Install
+        let step = match &runtime.installed {
+            Some(had) if had.built.is_some() => needs::Step::Build,
+            Some(_) => needs::Step::Update,
+            None => needs::Step::Install,
         };
         if let Some(entry) = list
             .entry(&runtime.id)
             .filter(|_| runtime.retired.is_none())
         {
             runtime.missing = computer.missing(entry.kind, step);
+            if runtime.build_cost.is_some() {
+                runtime.build_missing = computer.missing(entry.kind, needs::Step::Build);
+            }
         }
     }
     // One that is there and not used yet is offered as such (`found_runtimes`),
@@ -325,31 +328,33 @@ async fn install_or_build(
         let release = runtime_source::release(tools, data, &entry)?;
         let root = runtime_install::root(data, &entry.id);
         let installed = runtime_install::installed(data, &entry.id);
+        let build = build || installed.as_ref().is_some_and(|had| had.built.is_some());
         // First what the runtime needs: without it the package is no use.
         let step = match installed {
+            _ if build => needs::Step::Build,
             Some(_) => needs::Step::Update,
             None => needs::Step::Install,
         };
         computer.get(entry.kind, step, &entry.id, command.as_deref(), &cancel)?;
-        let (mut release, staged) =
-            if build || installed.as_ref().is_some_and(|had| had.built.is_some()) {
-                runtime_build::build_and_stage(
-                    tools,
-                    data,
-                    &entry,
-                    release,
-                    installed.as_ref(),
-                    &cancel,
-                )?
-            } else if runtime_install::current(installed.as_ref(), &release)
-                && root.join(runtime_install::DESCRIPTOR).is_file()
-            {
-                (release, None)
-            } else {
-                let staged =
-                    runtime_install::download_and_stage(tools, data, &entry, &release, &cancel)?;
-                (release, Some(staged))
-            };
+        let (mut release, staged) = if build {
+            runtime_build::build_and_stage(
+                tools,
+                &computer.search(),
+                data,
+                &entry,
+                release,
+                installed.as_ref(),
+                &cancel,
+            )?
+        } else if runtime_install::current(installed.as_ref(), &release)
+            && root.join(runtime_install::DESCRIPTOR).is_file()
+        {
+            (release, None)
+        } else {
+            let staged =
+                runtime_install::download_and_stage(tools, data, &entry, &release, &cancel)?;
+            (release, Some(staged))
+        };
         // Files the package lacks (VODKA's FSR) are fetched into a cache
         // kept across updates, then put into a new package here, or into
         // the installed one below, under the launcher state.
@@ -505,7 +510,10 @@ pub(crate) fn remove_build_files(app: State<'_, App>, id: String) -> Result<u64>
     }
     installed_name(&data, &id)?;
     let _slot = runtime_install::Slot::claim(&id)?;
-    runtime_build::remove_build_files(&data, &id)
+    let rust = runtime_build::remove_folder(&needs::rust(&data))?;
+    let freed = rust + runtime_build::remove_build_files(&data, &id)?;
+    engine(&app)?.sweep_tools();
+    Ok(freed)
 }
 
 /// The name the Runtimes page shows for a runtime with an install folder,

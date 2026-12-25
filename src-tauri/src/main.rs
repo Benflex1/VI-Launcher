@@ -1,5 +1,6 @@
 mod adapters;
 mod archive;
+mod build_tools;
 mod cancel;
 mod capabilities;
 mod commands;

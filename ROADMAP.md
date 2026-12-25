@@ -96,7 +96,7 @@ Patch releases on top of `v0.9.6` while 0.10 is built.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| F03 | P1 | A real source build of LarpCity, run end to end and played once. Until now only stand-in projects were built. VODKA is dropped from this item, because the project has ended. |
+| F03 | P1 | **Built; one play session is open.** A real source build of LarpCity, run end to end and played once. The launcher gets the build tools itself, and LarpCity 1.3.1 was built and installed from nothing in 2 minutes. VODKA is dropped from this item, because the project has ended. |
 
 ## 0.10 — Native, and nothing to set up
 
@@ -110,7 +110,7 @@ button is enough to play, natively where the graphics card allows it.
 | N01 | P0 | **Done.** Use an existing PengVIn: an installation made by PengVIn's own installer is found and offered in one click, with its saves, without a hand-written `vi-runtime.json`. Its files are not changed. |
 | N02 | P0 | **Done.** Install PengVIn from the Runtimes page without a Radicle client, identity or node. The launcher downloads the release source over HTTPS from the project's Radicle seed, checks that the maintainer signed it, and builds it with progress, a time estimate and Cancel. It says beforehand how much disk space and time that takes. The previous version is kept. If the project publishes signed ready-made builds, those are used instead. |
 | N03 | P0 | **Done.** The launcher picks the runtime. It recommends one for the graphics card, driver and processor, native first, and says why in one sentence. Every other runtime stays one click away. |
-| X10 | P0 | **Done.** Tools for LarpCity's source build follow with F03. Setup does the work. What can live in the user's folder is downloaded and checked by the launcher: `umu-run`, a Proton build known to work with the runtime, a Rust toolchain for source builds. For system packages, one button shows the exact command for the distribution, runs it through the system's password prompt and continues. A list of commands is only the fallback. Absorbs X05 and R04; choosing another Proton stays possible in Settings. |
+| X10 | P0 | **Done.** Setup does the work. What can live in the user's folder is downloaded and checked by the launcher: `umu-run`, a Proton build known to work with the runtime, a Rust toolchain for source builds. For system packages, one button shows the exact command for the distribution, runs it through the system's password prompt and continues. A list of commands is only the fallback. Absorbs X05 and R04; choosing another Proton stays possible in Settings. |
 | X01 | P0 | Play shows one state and one main action, taken from the back end: setup missing, blocked (with a button that fixes it), ready, preparing (Cancel), running (Stop), stopping, failed (reason and Retry). No double launch and no stale "ready". |
 | X09 | P0 | The question budget of the [product spec](docs/V1-PRODUCT-SPEC.md#3-question-budget) holds: every dialog, checkbox and extra page on the four core journeys is removed, made automatic with an undo, or justified there. The game folder is looked for before the user is asked. |
 | N04 | P0 | Saves follow the user. Switching between a Proton and a native runtime offers *Continue with your latest saves* in one click, in both directions, with the existing backup and add-only rules. |

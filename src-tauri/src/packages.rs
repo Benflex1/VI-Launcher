@@ -28,16 +28,19 @@ const PROFILES: &str = "/etc/apparmor.d";
 const RESTRICTION: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
 /// A program and the package that brings it, for each [`Family`] in turn.
-const PACKAGES: [(&str, [&str; 4]); 7] = [
+const PACKAGES: [(&str, [&str; 4]); 10] = [
     ("bwrap", ["bubblewrap"; 4]),
     (PROFILE, ["apparmor-profiles"; 4]),
     ("cabextract", ["cabextract"; 4]),
     ("cc", ["gcc"; 4]),
+    ("clang", ["clang"; 4]),
     ("git", ["git"; 4]),
     (
         "glslangValidator",
         ["glslang", "glslang-tools", "glslang", "glslang-devel"],
     ),
+    ("lld-link", ["lld"; 4]),
+    ("llvm-lib", ["llvm"; 4]),
     ("python3", ["python", "python3", "python3", "python3"]),
 ];
 
@@ -221,12 +224,15 @@ mod tests {
     use super::*;
     use crate::tools::tests::program;
 
-    const ALL: [&str; 6] = [
+    const ALL: [&str; 9] = [
         "bwrap",
         "cabextract",
         "cc",
+        "clang",
         "git",
         "glslangValidator",
+        "lld-link",
+        "llvm-lib",
         "python3",
     ];
 
@@ -239,27 +245,27 @@ mod tests {
         for (os_release, command) in [
             (
                 "ID=arch\n",
-                "pacman -S --needed --noconfirm bubblewrap cabextract gcc git glslang python",
+                "pacman -S --needed --noconfirm bubblewrap cabextract gcc clang git glslang lld llvm python",
             ),
             (
                 "ID=cachyos\nID_LIKE=arch\n",
-                "pacman -S --needed --noconfirm bubblewrap cabextract gcc git glslang python",
+                "pacman -S --needed --noconfirm bubblewrap cabextract gcc clang git glslang lld llvm python",
             ),
             (
                 "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n",
-                "apt-get update && apt-get install -y bubblewrap cabextract gcc git glslang-tools python3",
+                "apt-get update && apt-get install -y bubblewrap cabextract gcc clang git glslang-tools lld llvm python3",
             ),
             (
                 "ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n",
-                "apt-get update && apt-get install -y bubblewrap cabextract gcc git glslang-tools python3",
+                "apt-get update && apt-get install -y bubblewrap cabextract gcc clang git glslang-tools lld llvm python3",
             ),
             (
                 "ID=fedora\nVERSION_ID=45\n",
-                "dnf install -y bubblewrap cabextract gcc git glslang python3",
+                "dnf install -y bubblewrap cabextract gcc clang git glslang lld llvm python3",
             ),
             (
                 "ID=\"opensuse-tumbleweed\"\nID_LIKE=\"opensuse suse\"\n",
-                "zypper --non-interactive install bubblewrap cabextract gcc git glslang-devel python3",
+                "zypper --non-interactive install bubblewrap cabextract gcc clang git glslang-devel lld llvm python3",
             ),
         ] {
             assert_eq!(system(os_release).command(&ALL).unwrap(), command);

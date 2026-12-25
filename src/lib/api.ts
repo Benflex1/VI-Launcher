@@ -361,10 +361,10 @@ export type CatalogRuntime = {
   } | null
   /** Something of an install is left to delete. */
   present?: boolean
-  /** It can be built from source instead of downloaded. */
-  buildable: boolean
-  /** Its build also downloads DLSS and FSR from their publishers. */
-  buildFetches?: boolean
+  /** It can be built from source instead of downloaded: how long that takes and what it needs. LarpCity. */
+  buildCost?: string | null
+  /** A build left files that can be removed. */
+  buildFiles?: boolean
   /** Installing it means building it: how long that takes and what it needs. PengVIn. */
   cost?: string | null
   /** The project page the installed copy came from, when the list now names another. */
@@ -373,6 +373,8 @@ export type CatalogRuntime = {
   unmet?: string[]
   /** What installing or updating it brings along. */
   missing?: Missing | null
+  /** What building it from source brings along. */
+  buildMissing?: Missing | null
   /** Why this is the one to take on this computer. At most one runtime has it. */
   recommended?: string | null
   /** Why it can no longer be installed, updated or built: its project ended or left the list. */

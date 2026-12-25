@@ -67,12 +67,13 @@ describe('Runtime import and selection', () => {
 })
 
 describe('Runtime installs', () => {
+  const larpcityCost = 'That takes about 2 to 5 minutes and 4 GB of disk space. DLSS and FSR come from NVIDIA and AMD.'
   const vodka: CatalogRuntime = {
-    id: 'vodka', name: 'VODKA', url: 'https://github.com/skuza-oss/vodka', summary: 'Portable runtime.', note: null, installed: null, buildable: true,
+    id: 'vodka', name: 'VODKA', url: 'https://github.com/skuza-oss/vodka', summary: 'Portable runtime.', note: null, installed: null, buildCost: 'That takes about 5 to 10 minutes and 6 GB of disk space.',
   }
   const larpcity: CatalogRuntime = {
     id: 'larpcity', name: 'LarpCity', url: 'https://git.larpcity.xyz/larpcity/larp', summary: 'Linux package.', note: null,
-    installed: { tag: 'v1.3.1', asset: 'larp-v1.3.1-linux-linux-FULL.zip', sha256: 'a'.repeat(64), installedAt: 1 }, present: true, buildable: true, buildFetches: true,
+    installed: { tag: 'v1.3.1', asset: 'larp-v1.3.1-linux-linux-FULL.zip', sha256: 'a'.repeat(64), installedAt: 1 }, present: true, buildCost: larpcityCost,
   }
 
   it('asks the user to make sure a runtime is safe before installing it', async () => {
@@ -93,7 +94,7 @@ describe('Runtime installs', () => {
   it('warns on the card when a package cannot be traced to its tag', async () => {
     const warning = 'This VIctory Bogdy v2.4.0 package says it was built from commit d188cf0a, but the v2.4.0 tag is commit c04aca807b4d.'
     const bogdy: CatalogRuntime = {
-      id: 'victory-bogdy', name: 'VIctory Bogdy', url: 'https://git.victorybogdy.com/victory-bogdy/victory-bogdy', summary: 'AMD runtime.', note: null, buildable: false,
+      id: 'victory-bogdy', name: 'VIctory Bogdy', url: 'https://git.victorybogdy.com/victory-bogdy/victory-bogdy', summary: 'AMD runtime.', note: null,
       installed: { tag: 'v2.4.0', asset: 'victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip', sha256: 'a'.repeat(64), installedAt: 1, sourceWarning: warning },
     }
     render(runtimesPage({ catalog: [bogdy, larpcity] }))
@@ -105,7 +106,7 @@ describe('Runtime installs', () => {
   it('says on the card when an update could not add FSR', async () => {
     const warning = "AMD FSR could not be downloaded, so FSR settings use the game's own upscaler. Update tries again."
     const vodka: CatalogRuntime = {
-      id: 'vodka', name: 'VODKA', url: 'https://github.com/vodka-evail/vodka', summary: 'Runtime.', note: null, buildable: true,
+      id: 'vodka', name: 'VODKA', url: 'https://github.com/vodka-evail/vodka', summary: 'Runtime.', note: null, buildCost: 'That takes long.',
       installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1, extrasWarning: warning },
     }
     render(runtimesPage({ catalog: [vodka, larpcity] }))
@@ -115,7 +116,7 @@ describe('Runtime installs', () => {
 
   it('keeps an installed runtime whose project ended, without install, update, build or its dead link', async () => {
     const retired: CatalogRuntime = {
-      ...vodka, buildable: false, present: true, retired: 'Its developer ended the project on 24 December 2026. Your copy keeps working.',
+      ...vodka, buildCost: null, buildFiles: true, present: true, retired: 'Its developer ended the project on 24 December 2026. Your copy keeps working.',
       installed: {
         tag: 'v0.7.6', asset: 'source', sha256: '', installedAt: 1, built: { gitRef: 'v0.7.6', commit: 'a'.repeat(40) },
         extrasWarning: 'AMD FSR could not be downloaded. Update tries again.',
@@ -153,7 +154,7 @@ describe('Runtime installs', () => {
   it('builds PengVIn after saying what that takes, shows how far it is, and can cancel', async () => {
     const pengvin: CatalogRuntime = {
       id: 'pengvin', name: 'PengVIn', url: 'https://radicle.network/nodes/iris.radicle.network/rad:z2K8', summary: 'Native.', note: null,
-      installed: null, buildable: false, present: false, cost: 'That takes about 5 to 10 minutes and 6 GB of disk space.',
+      installed: null, present: false, cost: 'That takes about 5 to 10 minutes and 6 GB of disk space.',
     }
     let finish: (outcome: InstallOutcome) => void = () => undefined
     const build = vi.spyOn(api, 'buildRuntime').mockReturnValue(new Promise(resolve => { finish = resolve }))
@@ -198,7 +199,7 @@ describe('Runtime installs', () => {
 
   it('says when a host no longer offers a project, and lets the user try again', async () => {
     const reason = 'GitHub has blocked this project, so it cannot be installed or updated.'
-    const listed = { ...vodka, buildable: true }
+    const listed = { ...vodka }
     const install = vi.spyOn(api, 'installRuntime').mockRejectedValueOnce('Could not get VODKA: GitHub has blocked the project. Nothing was installed.')
     vi.spyOn(api, 'installProgress').mockResolvedValue(null)
     const page = runtimesPage({ catalog: [listed] })
@@ -270,35 +271,44 @@ describe('Runtime installs', () => {
     expect(await screen.findByText(/already installed/)).toBeInTheDocument()
   })
 
-  it('builds from source after the build warning and the trust warning', async () => {
+  it('builds from source after one question that says what that takes and brings', async () => {
     const onInstalled = vi.fn().mockResolvedValue(undefined)
     const build = vi.spyOn(api, 'buildRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: false })
     const install = vi.spyOn(api, 'installRuntime')
     vi.spyOn(api, 'installProgress').mockResolvedValue(null)
-    render(runtimesPage({ onInstalled, catalog: [vodka] }))
+    const buildMissing: Missing = {
+      downloads: [{ name: 'cargo-xwin', size: 3_766_961 }, { name: 'Rust', size: 0 }],
+      packages: ['clang', 'lld'], command: 'dnf install -y clang lld', help: 'Run this in a terminal: sudo dnf …', optional: false,
+    }
+    render(runtimesPage({ onInstalled, catalog: [{ ...vodka, buildMissing }] }))
     await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
-    const warning = screen.getByRole('alertdialog', { name: 'Build VODKA from source?' })
-    expect(warning).toHaveTextContent(/runs the project's own build script/)
-    expect(warning).toHaveTextContent(/cargo-xwin accepts Microsoft's SDK license/)
-    expect(warning).not.toHaveTextContent(/DLSS/)
-    await userEvent.click(within(warning).getByRole('button', { name: 'Build VODKA' }))
-    const trust = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
+    const question = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
+    expect(question).toHaveTextContent('5 to 10 minutes and 6 GB')
+    expect(question).toHaveTextContent(/downloads cargo-xwin and Rust \(/)
+    expect(question).toHaveTextContent('runs: dnf install -y clang lld')
     expect(build).not.toHaveBeenCalled()
-    await userEvent.click(within(trust).getByRole('button', { name: 'I trust it, build' }))
-    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, true, undefined))
+    await userEvent.click(within(question).getByRole('button', { name: 'I trust it, build' }))
+    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, true, 'dnf install -y clang lld'))
     expect(install).not.toHaveBeenCalled()
     expect(onInstalled).toHaveBeenCalledWith({ id: 'vodka', tag: 'v0.7.6', unchanged: false }, true)
     expect(await screen.findByText(/VODKA v0.7.6 is built and installed and selected/)).toBeInTheDocument()
   })
 
-  it('names the pinned DLSS and FSR before building LarpCity', async () => {
-    render(runtimesPage({ catalog: [larpcity] }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Build LarpCity from source' }))
-    expect(screen.getByRole('alertdialog', { name: 'Build LarpCity from source?' })).toHaveTextContent(/DLSS and AMD FSR are downloaded from NVIDIA and AMD/)
+  it('asks before a build replaces a download, also when nothing is missing', async () => {
+    const build = vi.spyOn(api, 'buildRuntime').mockResolvedValue({ id: 'larpcity', tag: 'v1.3.1', unchanged: false })
+    render(runtimesPage({ catalog: [{ ...larpcity, buildFiles: true }] }))
+    // A build that was cancelled left them.
+    expect(await screen.findByRole('button', { name: 'Remove build files of LarpCity' })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Build LarpCity from source' }))
+    const question = screen.getByRole('alertdialog', { name: 'Build LarpCity from source?' })
+    expect(question).toHaveTextContent('DLSS and FSR come from NVIDIA and AMD')
+    expect(question).toHaveTextContent('saves and settings stay')
+    await userEvent.click(within(question).getByRole('button', { name: 'Build' }))
+    await waitFor(() => expect(build).toHaveBeenCalledWith('larpcity', larpcity.url, false, undefined))
   })
 
   it('updates a built install by building and offers to remove its build files', async () => {
-    const built = { ...vodka, installed: { tag: 'v0.7.6', asset: 'source', sha256: '', installedAt: 1, built: { gitRef: 'v0.7.6', commit: 'a'.repeat(40) } } }
+    const built = { ...vodka, buildFiles: true, installed: { tag: 'v0.7.6', asset: 'source', sha256: '', installedAt: 1, built: { gitRef: 'v0.7.6', commit: 'a'.repeat(40) } } }
     const build = vi.spyOn(api, 'buildRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })
     const install = vi.spyOn(api, 'installRuntime')
     const removeFiles = vi.spyOn(api, 'removeBuildFiles').mockResolvedValue(3 * 1024 * 1024 * 1024)
@@ -369,7 +379,7 @@ describe('Runtime installs', () => {
     const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
     render(runtimesPage({ catalog: [installed] }))
     await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
-    await userEvent.click(within(screen.getByRole('alertdialog', { name: 'Build VODKA from source?' })).getByRole('button', { name: 'Build VODKA' }))
+    await userEvent.click(within(screen.getByRole('alertdialog', { name: 'Build VODKA from source?' })).getByRole('button', { name: 'Build' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel the install' }))
     expect(cancel).toHaveBeenCalled()
   })

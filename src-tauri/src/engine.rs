@@ -1322,6 +1322,7 @@ impl Engine {
         needs::Computer {
             tools: self.tools.clone(),
             home: self.home.clone(),
+            cargo: build_tools::cargo_home(&self.home),
             data: self.data.clone(),
             system: packages::System::current(),
             nvidia: self
@@ -1365,12 +1366,9 @@ impl Engine {
         if self.mock || self.active.is_some() {
             return;
         }
-        let mut kinds = needs::installed_kinds(&self.data);
         let homes = pengvin::Homes::of_user(&self.home);
-        if pengvin_build::installed(&homes).is_some() {
-            kinds.push(runtime_list::Kind::Pengvin);
-        }
-        self.computer().sweep(&kinds);
+        let pengvin = pengvin_build::installed(&homes).is_some();
+        self.computer().sweep(needs::Uses::of(&self.data, pengvin));
         self.detect_capabilities();
     }
 

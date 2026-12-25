@@ -163,11 +163,10 @@ pub struct CatalogView {
     pub summary: String,
     pub note: Option<String>,
     pub installed: Option<Installed>,
-    /// It can be built from source.
-    pub buildable: bool,
-    /// Its build also fetches files from their publishers, checked against
-    /// digests in the launcher.
-    pub build_fetches: bool,
+    /// What building it takes, when it can be built.
+    pub build_cost: Option<String>,
+    /// A build left files that can be removed.
+    pub build_files: bool,
     /// Installing it means building it, which takes this long and this much
     /// space. It keeps its saves outside the launcher's folders.
     pub cost: Option<String>,
@@ -186,12 +185,23 @@ pub struct CatalogView {
     pub unmet: Vec<String>,
     /// What installing or updating it brings along.
     pub missing: Option<Missing>,
+    /// What building it brings along.
+    pub build_missing: Option<Missing>,
     /// Why this is the one to take on this computer, for one runtime at most.
     pub recommended: Option<String>,
 }
 
 pub fn root(data: &Path, id: &str) -> PathBuf {
     data.join(RUNTIMES).join(id)
+}
+
+/// The folder for the source and the files of a build.
+pub fn build_folder(data: &Path, id: &str) -> PathBuf {
+    root(data, id).join("build")
+}
+
+pub fn has_build_files(data: &Path, id: &str) -> bool {
+    build_folder(data, id).is_dir()
 }
 
 pub fn installed(data: &Path, id: &str) -> Option<Installed> {
@@ -279,21 +289,26 @@ pub fn catalog_with(
         let url = entry.web();
         let own = entry.kind == Kind::Pengvin;
         let pengvin = pengvin.clone().filter(|_| own);
+        let pengvin_here = pengvin.is_some();
         CatalogView {
             id: entry.id.clone(),
             name: entry.name.clone(),
             summary: entry.summary.clone(),
             note: entry.note.clone(),
-            present: pengvin.is_some() || fs::symlink_metadata(root(data, &entry.id)).is_ok(),
+            present: pengvin_here || fs::symlink_metadata(root(data, &entry.id)).is_ok(),
             installed: pengvin.or_else(|| installed(data, &entry.id)),
             cost: own.then(crate::pengvin_build::cost),
-            buildable: entry.build().is_some() && entry.retired.is_none(),
-            build_fetches: entry.build().is_some_and(|recipe| !recipe.pins.is_empty()),
+            build_cost: entry
+                .build()
+                .filter(|_| entry.retired.is_none())
+                .map(crate::runtime_build::cost),
+            build_files: pengvin_here || has_build_files(data, &entry.id),
             retired: entry.retired.clone(),
             unavailable: runtime_source::reason(data, entry),
             moved_from: project(data, &entry.id).filter(|project| *project != url),
             unmet: entry.needs.unmet(card, runtime_list::cpu_has),
             missing: None,
+            build_missing: None,
             recommended: None,
             url,
         }
@@ -319,8 +334,8 @@ pub fn catalog_with(
             note: None,
             installed: installed(data, &id)
                 .or_else(|| pengvin.clone().filter(|_| id == crate::pengvin::ID)),
-            buildable: false,
-            build_fetches: false,
+            build_cost: None,
+            build_files: has_build_files(data, &id) || id == crate::pengvin::ID,
             cost: None,
             present: true,
             retired: Some(UNLISTED.into()),
@@ -328,6 +343,7 @@ pub fn catalog_with(
             moved_from: None,
             unmet: vec![],
             missing: None,
+            build_missing: None,
             recommended: None,
             id,
         });
@@ -2842,7 +2858,7 @@ mod tests {
                 .find(|view| view.id == "pengvin")
         };
         let new = row(built_in(), None).unwrap();
-        assert!(new.cost.unwrap().contains("minutes") && !new.present && !new.buildable);
+        assert!(new.cost.unwrap().contains("minutes") && !new.present && new.build_cost.is_none());
         let had = Installed {
             tag: "0.3.2".into(),
             ..Installed::default()
@@ -2949,7 +2965,7 @@ mod tests {
         fs::create_dir_all(root(data.path(), "vodka")).unwrap();
         let left = listed().unwrap();
         assert!(left.present && left.installed.is_none());
-        assert!(!left.buildable);
+        assert!(left.build_cost.is_none());
         assert!(left.retired.unwrap().contains("developer ended"));
         assert!(
             shown(data.path())
@@ -2991,7 +3007,7 @@ mod tests {
             (copy.id.as_str(), copy.name.as_str()),
             ("larpcity", "LarpCity")
         );
-        assert!(copy.present && copy.installed.is_some() && !copy.buildable);
+        assert!(copy.present && copy.installed.is_some() && copy.build_cost.is_none());
         assert!(
             copy.retired
                 .as_ref()
@@ -3778,7 +3794,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let buildable: Vec<_> = shown(data.path())
             .into_iter()
-            .filter(|item| item.buildable)
+            .filter(|item| item.build_cost.is_some())
             .map(|item| item.id)
             .collect();
         assert_eq!(buildable, ["larpcity"]);

@@ -3,6 +3,7 @@
 //! project's own `linux/build.sh`; the few third-party files a package needs
 //! come from their publishers, checked against digests written here.
 
+use crate::build_tools::{self, Parts, Search, jobs};
 use crate::cancel::{CANCELLED, CancelToken};
 use crate::runtime_install;
 use crate::runtime_list::{Entry, Source};
@@ -14,10 +15,6 @@ use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-/// What to install when the build tools are missing, on Arch Linux.
-const ARCH_TOOLS: &str =
-    "On Arch Linux: sudo pacman -S rustup clang lld llvm cargo-xwin directx-shader-compiler";
-
 /// A third-party file of a package, from its publisher.
 #[derive(Clone, Debug)]
 pub struct Pin {
@@ -28,6 +25,9 @@ pub struct Pin {
     pub size: u64,
 }
 
+/// What the community runtimes are built for.
+const TARGET: &str = "x86_64-pc-windows-msvc";
+
 /// How a runtime's source becomes its package.
 #[derive(Debug)]
 pub struct Recipe {
@@ -36,6 +36,8 @@ pub struct Recipe {
     pub branch: bool,
     /// The built program: from the checkout, to the package.
     pub exe: (&'static str, &'static str),
+    /// The cargo package it is made from.
+    pub package: &'static str,
     /// Single files from the checkout, to the package.
     pub copies: &'static [(&'static str, &'static str)],
     /// Folders from the checkout, to the package.
@@ -50,6 +52,7 @@ pub const VODKA: Recipe = Recipe {
         "target/x86_64-pc-windows-msvc/release/vodka.exe",
         "vodka.exe",
     ),
+    package: "vodka",
     copies: &[
         ("LICENSE", "LICENSE"),
         ("README.md", "README.md"),
@@ -132,6 +135,7 @@ pub const LARPCITY: Recipe = Recipe {
         "target/x86_64-pc-windows-msvc/release/larp.exe",
         "bin/larp.exe",
     ),
+    package: "larp",
     copies: &[
         ("LICENSE", "LICENSE"),
         ("README.md", "README.md"),
@@ -180,6 +184,25 @@ pub const LARPCITY: Recipe = Recipe {
         },
     ],
 };
+
+/// What a first build takes: LarpCity 1.3.1 used 3.2 GB while it unpacked
+/// Microsoft's SDK, its own Rust included.
+const SPACE: u64 = 4 * 1024 * 1024 * 1024;
+
+/// What a build costs, for the question before it. Measured with 8 jobs on a
+/// Ryzen with 16 threads: 2 minutes for LarpCity 1.3.1, downloads included.
+pub fn cost(recipe: &Recipe) -> String {
+    let jobs = jobs();
+    let mut text = format!(
+        "It is built on this computer with the project's own script, from the source of its newest release. That takes about {} to {} minutes and 4 GB of disk space, and downloads Microsoft's Windows SDK, whose license you accept with it.",
+        (16 / jobs).max(2),
+        40 / jobs
+    );
+    if !recipe.pins.is_empty() {
+        text.push_str(" DLSS and FSR come from NVIDIA and AMD.");
+    }
+    text
+}
 
 /// The address `git` clones the project from.
 pub fn git_url(entry: &Entry) -> String {
@@ -425,55 +448,61 @@ pub fn checkout(
     Ok(commit)
 }
 
-/// Runs the project's own tool check, `linux/build.sh --check-deps`.
-pub fn check_tools(tools: &Tools, src: &Path) -> Result<(), String> {
-    let mut command = tools.command("bash", "Building runtimes from source")?;
-    scrub(&mut command);
-    let output = command
-        .args(["linux/build.sh", "--check-deps"])
-        .current_dir(src)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("The tool check could not start: {error}"))?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let said = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stderr).trim(),
-        String::from_utf8_lossy(&output.stdout).trim()
-    );
-    Err(format!(
-        "The build tools are not ready:\n{}\n\n{ARCH_TOOLS}",
-        said.trim()
-    ))
-}
-
-/// Runs the project's `linux/build.sh` in the checkout, with its output in
-/// `log` and each crate it compiles reported as progress.
-pub fn build(
-    tools: &Tools,
-    entry: &Entry,
+/// Runs the project's own tool check, which also gets the Rust version its
+/// source asks for.
+pub fn check_tools(
+    search: &Search,
     src: &Path,
     log: &Path,
     cancel: &CancelToken,
 ) -> Result<(), String> {
-    let mut command = tools.command("bash", "Building runtimes from source")?;
-    scrub(&mut command);
+    let mut command = search.command("bash")?;
+    command
+        .args(["linux/build.sh", "--check-deps", "--install-toolchain"])
+        .current_dir(src);
+    if run(command, log, cancel, |_| {})?.success() {
+        return Ok(());
+    }
+    Err(format!("The build tools are not ready:\n{}", tail(log, 15)))
+}
+
+/// Runs the project's `linux/build.sh` in the checkout, with its output in
+/// `log` and what it compiles reported as progress.
+pub fn build(
+    search: &Search,
+    entry: &Entry,
+    recipe: &Recipe,
+    src: &Path,
+    log: &Path,
+    cancel: &CancelToken,
+) -> Result<(), String> {
+    let mut count = 0;
+    if let Some(channel) = build_tools::channel(src) {
+        runtime_install::report(&entry.id, "Downloading libraries", 0, 0);
+        let mut cargo = search.command("cargo")?;
+        // Named here, rustup does not add what only developers need.
+        cargo.current_dir(src).env("RUSTUP_TOOLCHAIN", channel);
+        let what = ["-p", recipe.package, "--target", TARGET];
+        count = Parts::count(cargo, &what, log, cancel)?;
+    }
+    runtime_install::report(&entry.id, "Building", 0, count);
+    let mut command = search.command("bash")?;
     command
         .arg("linux/build.sh")
         .current_dir(src)
-        // cargo-xwin downloads Microsoft's SDK only once its license is
-        // accepted; the build warning said so before the user started it.
-        .env("XWIN_ACCEPT_LICENSE", "1")
-        .env("CARGO_TERM_COLOR", "never")
-        .env("CARGO_TERM_PROGRESS_WHEN", "never");
-    let mut compiled = 0;
+        // cargo-xwin puts Microsoft's SDK there, 900 MB. It goes with the rest
+        // of the build files.
+        .env("XWIN_CACHE_DIR", src.with_file_name("sdk"))
+        // Microsoft's headers refuse a clang older than they were tested with.
+        // They work with the one of Ubuntu 24.04. `clang-cl` reads this.
+        .env("CL", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH");
+    let mut parts = Parts::new(recipe.package, count);
     let status = run(command, log, cancel, |line| {
-        let line = line.trim();
-        if line.starts_with("Compiling ") {
-            compiled += 1;
-            runtime_install::report(&entry.id, &format!("Building · {line}"), compiled, 0);
+        if line.contains("Downloading MSVC CRT") {
+            // cargo-xwin, before the first build. It takes minutes.
+            runtime_install::report(&entry.id, "Getting Microsoft's Windows SDK", 0, 0);
+        } else if let Some((phase, done, total)) = parts.phase(line) {
+            runtime_install::report(&entry.id, phase, done, total);
         }
     })?;
     if status.success() {
@@ -721,6 +750,7 @@ pub fn assemble(
 /// when that commit is the one already installed.
 pub fn build_and_stage(
     tools: &Tools,
+    search: &Search,
     data: &Path,
     entry: &Entry,
     release: runtime_install::Release,
@@ -738,6 +768,7 @@ pub fn build_and_stage(
     };
     build_and_stage_from(
         tools,
+        search,
         &git_url(entry),
         &notes,
         data,
@@ -754,6 +785,7 @@ pub fn build_and_stage(
 #[allow(clippy::too_many_arguments)]
 fn build_and_stage_from(
     tools: &Tools,
+    search: &Search,
     url: &str,
     notes: &str,
     data: &Path,
@@ -769,7 +801,7 @@ fn build_and_stage_from(
     let (git_ref, expect) = source_ref(entry, &release.tag, notes)?;
     let root = runtime_install::root(data, &entry.id);
     crate::storage::private_dir(&root).map_err(|error| error.to_string())?;
-    let build_dir = root.join("build");
+    let build_dir = runtime_install::build_folder(data, &entry.id);
     let src = build_dir.join("src");
     let commit = checkout(tools, url, &src, &git_ref, expect.as_deref(), cancel)?;
     release.built = Some(runtime_install::Built {
@@ -784,11 +816,15 @@ fn build_and_stage_from(
     {
         return Ok((release, None));
     }
+    // An earlier build left most of it.
+    if !src.join("target").is_dir() {
+        crate::staging::ensure_free_space(&build_dir, SPACE)?;
+    }
+    let log = build_dir.join("build.log");
     runtime_install::report(&entry.id, "Checking build tools", 0, 0);
-    check_tools(tools, &src)?;
+    check_tools(search, &src, &log, cancel)?;
     clear_outputs(recipe, &src)?;
-    runtime_install::report(&entry.id, "Building", 0, 0);
-    build(tools, entry, &src, &build_dir.join("build.log"), cancel)?;
+    build(search, entry, recipe, &src, &log, cancel)?;
     if !recipe.pins.is_empty() {
         runtime_install::report(&entry.id, "Fetching DLSS and FSR", 0, 0);
     }
@@ -823,7 +859,7 @@ fn clear_outputs(recipe: &Recipe, src: &Path) -> Result<(), String> {
 /// the bytes freed. The installed runtime keeps working; the next update
 /// builds from scratch.
 pub fn remove_build_files(data: &Path, id: &str) -> Result<u64, String> {
-    remove_folder(&runtime_install::root(data, id).join("build"))
+    remove_folder(&runtime_install::build_folder(data, id))
 }
 
 /// Deletes a folder without following links, and returns the bytes freed. A
@@ -858,6 +894,7 @@ pub(crate) fn remove_folder(dir: &Path) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime_list;
 
     #[test]
     fn vodka_builds_its_tag_and_larpcity_the_linux_branch_its_notes_name() {
@@ -899,6 +936,11 @@ mod tests {
             git_url(larpcity),
             "https://git.larpcity.xyz/larpcity/larp.git"
         );
+    }
+
+    fn search() -> Search {
+        let none = Path::new("/nonexistent");
+        Search::of(none, &Tools::default(), none)
     }
 
     fn git(dir: &std::path::Path, args: &[&str]) {
@@ -1006,7 +1048,7 @@ mod tests {
             root.path(),
             "#!/bin/bash\necho \"   Compiling larp-gpu v0.1.0\"\necho broken >&2\nexit 3\n",
         );
-        let error = build(&Tools::default(), vodka, &src, &log, &CancelToken::new()).unwrap_err();
+        let error = build(&search(), vodka, &VODKA, &src, &log, &CancelToken::new()).unwrap_err();
         assert!(error.contains("The VODKA build failed"), "{error}");
         assert!(
             error.contains("Compiling larp-gpu") && error.contains("broken"),
@@ -1026,7 +1068,7 @@ mod tests {
         });
         let log = root.path().join("build/build.log");
         assert_eq!(
-            build(&Tools::default(), vodka, &src, &log, &token).unwrap_err(),
+            build(&search(), vodka, &VODKA, &src, &log, &token).unwrap_err(),
             crate::cancel::CANCELLED
         );
         let child: i32 = std::fs::read_to_string(src.join("child.pid"))
@@ -1043,20 +1085,22 @@ mod tests {
     }
 
     #[test]
-    fn missing_build_tools_are_named_with_the_arch_command() {
+    fn the_projects_own_check_gets_its_rust_version_and_says_what_is_missing() {
         let root = tempfile::tempdir().unwrap();
         let src = checked_out(
             root.path(),
-            "#!/bin/bash\nif [[ $1 == --check-deps ]]; then echo 'Missing cargo-xwin.' >&2; exit 1; fi\n",
+            "#!/bin/bash\necho \"asked: $*\"\n[[ -e ready ]] || { echo 'Missing cargo-xwin.' >&2; exit 1; }\n",
         );
-        let error = check_tools(&Tools::default(), &src).unwrap_err();
+        let log = root.path().join("build/build.log");
+        let check = || check_tools(&search(), &src, &log, &CancelToken::new());
+        let error = check().unwrap_err();
         assert!(error.contains("Missing cargo-xwin."), "{error}");
         assert!(
-            error.contains("pacman -S rustup clang lld llvm cargo-xwin directx-shader-compiler"),
+            error.contains("asked: --check-deps --install-toolchain"),
             "{error}"
         );
-        let ok = checked_out(&root.path().join("ok"), "#!/bin/bash\nexit 0\n");
-        assert!(check_tools(&Tools::default(), &ok).is_ok());
+        fs::write(src.join("ready"), "").unwrap();
+        check().unwrap();
     }
 
     /// A LarpCity checkout after a build, and a pin cache holding the six
@@ -1365,6 +1409,7 @@ mod tests {
         let tools = Tools::default();
         let (built, staged) = build_and_stage_from(
             &tools,
+            &search(),
             repo.to_str().unwrap(),
             "",
             &data,
@@ -1392,6 +1437,7 @@ mod tests {
         let record = runtime_install::installed(&data, "vodka");
         let (_, again) = build_and_stage_from(
             &tools,
+            &search(),
             repo.to_str().unwrap(),
             "",
             &data,
@@ -1419,6 +1465,7 @@ mod tests {
             let record = runtime_install::installed(&data, "vodka");
             build_and_stage_from(
                 &tools,
+                &search(),
                 repo.to_str().unwrap(),
                 "",
                 &data,
@@ -1446,5 +1493,62 @@ mod tests {
         assert!(!installed.join("build").exists());
         assert!(installed.join("app/vodka.exe").is_file());
         assert_eq!(remove_build_files(&data, "vodka").unwrap(), 0);
+    }
+
+    /// The real thing with the launcher's own tools, in the data folder
+    /// `VI_TEST_BUILD_HOME`, which should be an empty disposable one. Takes
+    /// minutes and 4 GB, and runs LarpCity's build scripts: use a sandbox.
+    #[test]
+    #[ignore = "downloads and builds LarpCity; set VI_TEST_BUILD_HOME"]
+    fn live_larpcity_is_built_and_installed() {
+        use crate::needs::{self, Computer, Step};
+        let data = std::path::PathBuf::from(std::env::var("VI_TEST_BUILD_HOME").unwrap());
+        let computer = Computer {
+            tools: Tools::default().with_own(needs::programs(&data)),
+            home: std::env::var("HOME").unwrap().into(),
+            cargo: crate::build_tools::cargo_home(Path::new(&std::env::var("HOME").unwrap())),
+            data: data.clone(),
+            system: crate::packages::System::current(),
+            nvidia: false,
+            chosen: None,
+            shared: needs::SHARED_PROTONS.into(),
+        };
+        let entry = runtime_list::built_in().entry("larpcity").unwrap().clone();
+        println!("{:#?}", computer.missing(entry.kind, Step::Build));
+        let _slot = runtime_install::Slot::claim(&entry.id).unwrap();
+        let cancel = CancelToken::new();
+        let begun = Instant::now();
+        let build = || {
+            computer.get(entry.kind, Step::Build, &entry.id, None, &cancel)?;
+            let release = crate::runtime_source::release(&computer.tools, &data, &entry)?;
+            let installed = runtime_install::installed(&data, &entry.id);
+            let search = computer.search();
+            let had = installed.as_ref();
+            build_and_stage(
+                &computer.tools,
+                &search,
+                &data,
+                &entry,
+                release,
+                had,
+                &cancel,
+            )
+        };
+        let (release, staged) = std::thread::scope(|scope| {
+            let build = scope.spawn(build);
+            let mut said = None;
+            while !build.is_finished() {
+                let now = runtime_install::progress();
+                if now != said {
+                    println!("{:>4} s {now:?}", begun.elapsed().as_secs());
+                    said = now;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            build.join().unwrap().unwrap()
+        });
+        runtime_install::place(&data, &entry, &release, staged.unwrap()).unwrap();
+        println!("{:?} after {:?}", release.built, begun.elapsed());
+        assert!(build().unwrap().1.is_none(), "nothing new to build");
     }
 }

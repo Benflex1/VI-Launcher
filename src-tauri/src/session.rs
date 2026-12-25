@@ -3082,7 +3082,9 @@ mod tests {
         active.stop().unwrap();
         active.stop().unwrap();
         assert_eq!(active.summary.outcome, "Stopping");
-        for _ in 0..200 {
+        // Bash loses a signal that arrives while it starts `sleep`; then the
+        // stop goes on after the grace period.
+        for _ in 0..1500 {
             if active.poll().unwrap() {
                 break;
             }
