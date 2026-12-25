@@ -233,27 +233,14 @@ impl Build<'_> {
     fn toolchain(&self, source: &Path) -> Result<(), String> {
         let channel = build_tools::channel(source)
             .ok_or("PengVIn's source does not say which Rust it needs.")?;
-        let ready = self
-            .command("rustup")?
-            .args(["run", &channel, "cargo", "--version"])
-            .stdin(Stdio::null())
-            .output()
-            .is_ok_and(|output| output.status.success());
-        if ready {
-            return Ok(());
-        }
-        report(pengvin::ID, &format!("Downloading Rust {channel}"), 0, 0);
-        let mut command = self.command("rustup")?;
-        command
-            .args(["toolchain", "install", &channel, "--profile", "minimal"])
-            .args(["--component", "rustfmt,clippy", "--no-self-update"]);
-        if run(command, &self.log, self.cancel, |_| {})?.success() {
-            return Ok(());
-        }
-        Err(format!(
-            "Rust {channel} could not be downloaded.\n{}",
-            tail(&self.log, 5)
-        ))
+        build_tools::get_rust(
+            &|program| self.command(program),
+            &channel,
+            &["rustfmt", "clippy"],
+            pengvin::ID,
+            &self.log,
+            self.cancel,
+        )
     }
 
     fn build(&self, source: &Path, target: &Path) -> Result<(), String> {

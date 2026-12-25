@@ -16,6 +16,13 @@ Semantic Versioning once it reaches a public release.
   keys are shared. An install goes on while you use other pages and can be
   cancelled. When you remove a mod, the launcher offers to remove what only that
   mod needed.
+- **Mods for native Linux runtimes** (B08). With PengVIn and other native runtimes
+  the browser lists the mods of PengVIn's community, 73 on 25 December 2026. Most
+  of them exist only as source: the launcher gets it, builds the mod in a
+  container that has neither your files nor, during the build, network, and turns
+  it on. If compilers or Rust are missing, the page says so first and installs them
+  with it. Nobody signs or reviews these mods. The browser says that, and links
+  exactly the code of each one, so that you can verify it.
 - **Update mods in one click** (B05). The Mods page says which of your mods from
   the list have a newer version and what is new in it. **Update all** makes the
   updates one after the other, and your settings stay. An update that brings
@@ -43,6 +50,8 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- A mod may have up to 2 GB and 16,384 files, four and eight times as much as
+  before. The largest mods of both lists were refused after the download.
 - **VI Launcher is now Pierhead** (X12), with a new icon. Your runtimes, saves,
   settings and mods are where they were: the folders keep their names, so there
   is nothing to move. The program, the package and the menu entry are called

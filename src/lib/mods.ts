@@ -3,6 +3,7 @@
 // launch a session: modded play needs a reviewed runtime contract or a
 // trusted runtime that declares its own mod loading ('runtime-declared').
 import { invoke } from '@tauri-apps/api/core'
+import type { Missing } from './api'
 
 export type Availability =
   | { state: 'available'; contract: {
@@ -27,6 +28,10 @@ export const powers = (availability: Availability | undefined) =>
   availability?.state === 'available' && availability.contract.mechanism !== 'runtime-declared'
     ? "runs inside the game's sandbox, which holds the modded saves and caches"
     : "runs with your user's permissions and can read and change your files"
+
+/** Whether a runtime loads only mods made for native Linux builds. */
+export const isNative = (availability: Availability | undefined) =>
+  availability?.state === 'available' && Boolean(availability.contract.formats?.length) && availability.contract.formats!.every(format => format === 'so')
 
 export type Declaration = 'silent' | 'thisRelease' | 'otherReleases' | 'otherRuntimes'
 export type ConsentState = 'notRequired' | 'granted' | 'required' | 'changedSinceConsent'
@@ -62,7 +67,7 @@ export type Manifest = {
   license: string | null; description: string | null; homepage: string | null
   runtimes: { family: 'cnf' | 'victory'; releases: string[] }[]; requires: string[]; conflicts: string[]
 }
-/** `asset` is only there for a mod from the signed list. */
+/** `asset` is only there for a mod from a list. */
 export type Source = { kind: SourceKind; name: string; asset?: string }
 
 export type InstallationView = {
@@ -135,14 +140,18 @@ export type Edit =
   | { action: 'removeMod'; profile: string; modId: string }
   | { action: 'resolve'; profile: string; path: string; winner: string | null }
 
-/** A mod in the signed list. `version` is the newest one the launcher can install. */
+/** A mod in a list. `version` is the newest one the launcher can install. */
 export type CatalogueCard = {
   id: string; name: string; author: string; summary: string; kind: 'mod' | 'framework'; categories: string[]
   downloads: number; version: string; released: string; size: number
   /** How many pictures `picture` can show. */
   pictures: number
 }
+/** 'windows': aVIary's, whose curators review and sign it. 'native': PengVIn's
+ * community's, for native Linux runtimes. Nobody vouches for what is in that. */
+export type ListName = 'windows' | 'native'
 export type CatalogueView = {
+  list: ListName
   /** When the publisher made the list; null before the first one was fetched. */
   generated: string | null
   mods: CatalogueCard[]
@@ -154,13 +163,20 @@ export type CataloguePage = CatalogueCard & {
   requires: { id: string; name: string; min: string | null }[]
   conflicts: string[]
   versions: VersionNotes[]
+  list: ListName
+  /** The page with exactly the code that is installed, for a native mod. */
+  code: string | null
+  /** Whose mod it was made from. */
+  upstream: string | null
 }
 /** A listed version and what its author says about it. */
 export type VersionNotes = { version: string; released: string; size: number; changelog: string }
-/** One mod an install downloads, or only turns on (`download` is 0 and `digest` set). */
+/** One mod an install gets, or only turns on when the library has it (`digest`). */
 export type OfferStep = {
   id: string; name: string; author: string; homepage: string; license: string; version: string | null
   download: number
+  /** It is made from its source on this computer. */
+  built: boolean
   /** `movedFrom` is the page of the project that published it before, if that was another one. */
   replaces: { version: string | null; listed: boolean; movedFrom: string | null } | null
   digest: string | null; asset: string | null
@@ -174,6 +190,8 @@ export type Offer = {
   /** Enabled mods it does not work with. */
   turnsOff: { id: string; name: string }[]
   sharedHotkeys: { key: string; with: string }[]
+  /** Programs a build needs and that are not there yet. */
+  missing: Missing | null
 }
 /** A mod of a shared list and what becomes of it. `version` is the one in the list. */
 export type SetMod = { id: string; name: string; version: string | null } & (
@@ -196,18 +214,18 @@ export const modsApi = {
   /** The stored list, at once. `refreshCatalogue` fetches a newer one. */
   catalogue: (installation?: string | null) => invoke<CatalogueView>('mods_catalogue', { installation: installation ?? null }),
   /** Asks at most once an hour; true when there is a newer list. */
-  refreshCatalogue: () => invoke<boolean>('mods_refresh_catalogue'),
-  catalogueEntry: (id: string) => invoke<CataloguePage>('mods_catalogue_entry', { id }),
+  refreshCatalogue: (installation?: string | null) => invoke<boolean>('mods_refresh_catalogue', { installation: installation ?? null }),
+  catalogueEntry: (installation: string | null, id: string) => invoke<CataloguePage>('mods_catalogue_entry', { installation, id }),
   /** What installing a mod does, or the reason why it cannot be installed. */
   offer: (installation: string, id: string) => invoke<Offer>('mods_offer', { installation, id }),
   /** From the stored list, without network. */
   updates: (installation: string) => invoke<Update[]>('mods_updates', { installation }),
   openSettings: (installation: string, profile: string, id: string, path: string) => invoke<void>('mods_open_settings', { installation, profile, id, path }),
   /**
-   * Installs exactly what the offer said. Watched and cancelled like a runtime's
+   * Installs exactly what the offer said, and first what it lacked. Watched and cancelled like a runtime's
    * install (`api.installProgress`, `api.cancelRuntimeInstall`).
    */
-  acceptOffer: ({ installation, id, identity }: Offer) => invoke<Installed>('mods_accept_offer', { installation, id, identity }),
+  acceptOffer: ({ installation, id, identity, missing }: Offer) => invoke<Installed>('mods_accept_offer', { installation, id, identity, command: missing?.command ?? null }),
   /** A picture as a `data:` address, fetched by the back end the first time. */
   picture: (id: string, index: number, size: 'small' | 'large') => invoke<string>('mods_picture', { id, index, size }),
   state: (installation?: string | null) => invoke<ModsView>('mods_state', { installation: installation ?? null }),
@@ -220,7 +238,7 @@ export const modsApi = {
   share: (installation: string) => invoke<string>('mods_share', { installation }),
   /** What adding such a line does. */
   set: (installation: string, text: string) => invoke<SetOffer>('mods_set', { installation, text }),
-  acceptSet: (installation: string, text: string, { identity }: Offer) => invoke<Installed>('mods_accept_set', { installation, text, identity }),
+  acceptSet: (installation: string, text: string, { identity, missing }: Offer) => invoke<Installed>('mods_accept_set', { installation, text, identity, command: missing?.command ?? null }),
   /** Takes the changes back that Play named after a failed session. */
   takeBack: () => invoke<void>('mods_take_back'),
   verifyLibrary: () => invoke<IntegrityProblem[]>('mods_verify_library'),
@@ -327,8 +345,9 @@ export const listing = (items: string[]) => names.format(items)
 /** What is new about an update that is not plain. */
 export function newAbout({ offer }: Update, profile?: ProfileView) {
   return [
-    ...offer.steps.flatMap(({ id, name, homepage, download, replaces }) => {
-      if (!replaces) return `It also ${download ? 'installs' : 'turns on'} ${name}.`
+    ...offer.missing ? ['It is built on this computer, which needs something more first.'] : [],
+    ...offer.steps.flatMap(({ id, name, homepage, digest, replaces }) => {
+      if (!replaces) return `It also ${digest ? 'turns on' : 'installs'} ${name}.`
       if (replaces.movedFrom) return `${name} now comes from ${address(homepage)}, no longer from ${address(replaces.movedFrom)}.`
       if (!replaces.listed) return `It replaces your own copy of ${name}.`
       const mod = profile?.mods.find(mod => mod.id === id)

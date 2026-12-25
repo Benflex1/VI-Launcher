@@ -41,6 +41,9 @@ const short = (digest: string) => digest.slice(0, 12)
 
 type Confirm = { title: string; body: ReactNode; label: string; danger?: boolean; action: () => Promise<void>; done?: string }
 
+/** Of some thousand files, nobody reads all. Those with code are named above. */
+const SHOWN = 500
+
 /** Import preview: nothing is copied until the user confirms. Native code is
  * allowed only by ticking the box for exactly this content. */
 export function ImportPreviewPanel({ preview, target, powers, disabled, onInstall, onCancel }: {
@@ -88,7 +91,8 @@ export function ImportPreviewPanel({ preview, target, powers, disabled, onInstal
       </div>
       {!blocked && !validId(id) && <Notice error>A mod id may only contain letters, digits, - and _.</Notice>}
       <ul className="files" aria-label="Files">
-        {preview.files.map(file => <li key={file.path}><span className="mono">{file.path}</span><span>{fileClass(file.class)}, {formatBytes(file.size)}</span></li>)}
+        {preview.files.slice(0, SHOWN).map(file => <li key={file.path}><span className="mono">{file.path}</span><span>{fileClass(file.class)}, {formatBytes(file.size)}</span></li>)}
+        {preview.files.length > SHOWN && <li>And {(preview.files.length - SHOWN).toLocaleString()} more</li>}
       </ul>
     </More>
     <div className="actions">

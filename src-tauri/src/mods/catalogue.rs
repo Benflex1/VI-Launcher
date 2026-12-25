@@ -11,10 +11,14 @@
 //! program of its own, is left out here, so nothing further on can offer it.
 //! Nothing in this module downloads or installs a mod.
 //!
+//! Native Linux runtimes have a list of their own, which nobody signs: see
+//! `community`. Both are a [`Catalogue`] in the end.
+//!
 //! Opening the list never waits for the network: [`current`] reads the stored
 //! copy, [`refresh`] fetches a newer one at most once an hour.
 
-use super::package;
+use super::native::Native;
+use super::{community, domain, package};
 use crate::launcher_update;
 use crate::tools::Tools;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -32,16 +36,42 @@ use std::time::{Duration, Instant, SystemTime};
 /// Everything this module and `pictures` keep, in the data directory.
 /// Disposable: it is fetched again when it is missing.
 pub const FOLDER: &str = "mod-catalogue";
-const STORED: &str = "aviary.signed";
 /// The format this launcher reads.
 const SCHEMA: u64 = 1;
-const MAX_BYTES: usize = 24 * 1024 * 1024;
-const MAX_ENTRIES: usize = 10_000;
+pub(super) const MAX_BYTES: usize = 24 * 1024 * 1024;
+pub(super) const MAX_ENTRIES: usize = 10_000;
 /// The largest mod that is offered.
 const MAX_ASSET: u64 = 2 << 30;
 const MAX_PICTURES: usize = 8;
 /// The list is asked for at most this often, whatever the outcome was.
 const INTERVAL: Duration = Duration::from_secs(3600);
+
+/// The two lists there are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum List {
+    /// aVIary's, of mods for the Windows game.
+    #[default]
+    Windows,
+    /// The PengVIn community's, of mods for native Linux runtimes.
+    Native,
+}
+
+impl List {
+    fn stored_at(self, data: &Path) -> PathBuf {
+        data.join(FOLDER).join(match self {
+            Self::Windows => "aviary.signed",
+            Self::Native => "community.json",
+        })
+    }
+
+    fn read(self, path: &Path) -> Option<Catalogue> {
+        match self {
+            Self::Windows => AVIARY.stored(path).map(|(_, catalogue)| catalogue),
+            Self::Native => community::stored(path),
+        }
+    }
+}
 
 /// A published list: whose signature counts and where it is read from.
 struct Publisher {
@@ -102,7 +132,9 @@ pub struct Requirement {
 }
 
 /// The file of a version: always a release file or source archive of the mod's
-/// own GitHub project.
+/// own GitHub project. A version for native runtimes ([`Version::native`]) can
+/// have several or none; there `sha256` stands for all it is made of, `size` for
+/// all downloads together, and `url` is empty.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Asset {
     pub url: String,
@@ -111,6 +143,11 @@ pub struct Asset {
 }
 
 impl Asset {
+    /// Whether the digest is one and the size can be true.
+    pub(super) fn usable(&self) -> bool {
+        domain::valid_digest(&self.sha256) && (1..=MAX_ASSET).contains(&self.size)
+    }
+
     /// The file's own name, which [`below`] has made sure is one.
     pub fn file_name(&self) -> String {
         let last = self.url.rsplit('/').next().unwrap_or_default();
@@ -145,6 +182,8 @@ pub struct Version {
     /// Settings files the player may have changed.
     pub keep: Vec<String>,
     pub changelog: String,
+    /// How the package of a mod for native runtimes is made.
+    pub native: Option<Native>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,8 +191,9 @@ pub struct Entry {
     pub id: String,
     pub name: String,
     pub author: String,
-    /// The project's page on GitHub, which is also who publishes it.
+    /// The project's page, which is also who publishes it.
     pub homepage: String,
+    /// Empty when the list does not say.
     pub license: String,
     pub kind: Kind,
     pub categories: Vec<String>,
@@ -176,10 +216,11 @@ impl Entry {
     }
 }
 
-/// A list whose signature was checked.
+/// A list that can be used: aVIary's only with its signature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Catalogue {
-    /// When the publisher made it, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub list: List,
+    /// When it was made, `YYYY-MM-DDTHH:MM:SSZ`.
     pub generated: String,
     pub entries: Vec<Entry>,
 }
@@ -319,7 +360,7 @@ fn only(value: &Value, known: &[&str]) -> bool {
     })
 }
 
-fn is_id(text: &str) -> bool {
+pub(super) fn is_id(text: &str) -> bool {
     (3..=50).contains(&text.len())
         && !text.starts_with('-')
         && !text.ends_with('-')
@@ -338,7 +379,7 @@ fn is_segment(text: &str) -> bool {
 
 /// An address below `https://<host>/`, split at the slashes. Percent signs
 /// only stand for a character that is harmless in a file name.
-fn below<'a>(url: &'a str, host: &str) -> Option<Vec<&'a str>> {
+pub(super) fn below<'a>(url: &'a str, host: &str) -> Option<Vec<&'a str>> {
     let path = url
         .strip_prefix("https://")?
         .strip_prefix(host)?
@@ -373,18 +414,23 @@ pub(super) fn project(homepage: &str) -> Option<String> {
     }
 }
 
+/// The project whose release file or source archive an address names.
+pub(super) fn publisher(url: &str) -> Option<String> {
+    match below(url, "github.com")?.as_slice() {
+        [owner, name, "releases", "download", _, _] | [owner, name, "archive", ..] => {
+            Some(format!("{owner}/{name}"))
+        }
+        _ => None,
+    }
+}
+
 /// Whether an address names a release file or source archive of `project`.
 fn belongs(url: &str, project: &str) -> bool {
-    below(url, "github.com").is_some_and(|parts| match parts.as_slice() {
-        [owner, name, "releases", "download", _, _] | [owner, name, "archive", ..] => {
-            format!("{owner}/{name}").eq_ignore_ascii_case(project)
-        }
-        _ => false,
-    })
+    publisher(url).is_some_and(|publisher| publisher.eq_ignore_ascii_case(project))
 }
 
 /// A path without a way out of the folder it belongs to.
-fn is_inside(path: &str) -> bool {
+pub(super) fn is_inside(path: &str) -> bool {
     path.len() <= 300
         && !path.starts_with('/')
         && !path.contains(['\\', ':'])
@@ -399,7 +445,7 @@ fn is_target(path: &str) -> bool {
         .is_some_and(|rest| is_inside(rest) && !rest.contains(['{', '}', '*']))
 }
 
-fn is_date(text: &str) -> bool {
+pub(super) fn is_date(text: &str) -> bool {
     text.len() == 10
         && text.bytes().enumerate().all(|(at, byte)| match at {
             4 | 7 => byte == b'-',
@@ -408,7 +454,7 @@ fn is_date(text: &str) -> bool {
 }
 
 /// The first `limit` characters.
-fn shortened(text: String, limit: usize) -> String {
+pub(super) fn shortened(text: String, limit: usize) -> String {
     match text.char_indices().nth(limit) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text,
@@ -435,13 +481,7 @@ impl PublishedVersion {
             return Ok(None);
         }
         let read = Self::deserialize(value).map_err(|error| error.to_string())?;
-        let digest = read.asset.sha256.len() == 64
-            && read
-                .asset
-                .sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
-        if !digest || !(1..=MAX_ASSET).contains(&read.asset.size) {
+        if !read.asset.usable() {
             return Err(format!("{} has no usable digest or size", read.version));
         }
         if read.version.is_empty() || !is_segment(&read.version) || read.version.len() > 60 {
@@ -477,6 +517,7 @@ impl PublishedVersion {
             install: read.install,
             keep: read.keep_on_update,
             changelog: shortened(read.changelog.unwrap_or_default().en, 8000),
+            native: None,
         }))
     }
 }
@@ -528,17 +569,17 @@ fn newest_first(versions: &mut [Version]) {
     });
 }
 
+/// Whether a text can be a name: one line that is not too long.
+pub(super) fn named(text: &str, limit: usize) -> bool {
+    !text.trim().is_empty() && text.chars().count() <= limit && !text.chars().any(char::is_control)
+}
+
 /// The entry, or `None` for one that has nothing to offer.
 fn read_entry(value: &Value) -> Result<Option<Entry>, String> {
     let read = Published::deserialize(value).map_err(|error| error.to_string())?;
     if !is_id(&read.id) {
         return Err("it has no usable ID".into());
     }
-    let named = |text: &str, limit: usize| {
-        !text.trim().is_empty()
-            && text.chars().count() <= limit
-            && !text.chars().any(char::is_control)
-    };
     if !named(&read.name, 100) || !named(&read.author, 100) || !named(&read.license, 200) {
         return Err("its name, author or licence is missing or too long".into());
     }
@@ -593,12 +634,12 @@ fn read_entry(value: &Value) -> Result<Option<Entry>, String> {
 /// refused.
 fn parse(bytes: &[u8]) -> Result<Catalogue, String> {
     #[derive(Deserialize)]
-    struct List {
+    struct Document {
         schema: u64,
         generated: String,
         mods: Vec<Value>,
     }
-    let list: List = serde_json::from_slice(bytes)
+    let list: Document = serde_json::from_slice(bytes)
         .map_err(|error| format!("the list of mods cannot be read: {error}"))?;
     if list.schema > SCHEMA {
         return Err(format!(
@@ -624,6 +665,7 @@ fn parse(bytes: &[u8]) -> Result<Catalogue, String> {
         }
     }
     Ok(Catalogue {
+        list: List::Windows,
         generated: list.generated,
         entries,
     })
@@ -642,8 +684,8 @@ impl Publisher {
     }
 
     /// The stored signature and list, checked.
-    fn stored(&self, data: &Path) -> Option<(String, Catalogue)> {
-        let bytes = fs::read(stored_at(data)).ok()?;
+    fn stored(&self, path: &Path) -> Option<(String, Catalogue)> {
+        let bytes = fs::read(path).ok()?;
         let end = bytes.iter().position(|byte| *byte == b'\n')?;
         let signature = std::str::from_utf8(&bytes[..end]).ok()?;
         let list = &bytes[end + 1..];
@@ -651,14 +693,14 @@ impl Publisher {
         Some((signature.to_owned(), parse(list).ok()?))
     }
 
-    /// Fetches a newer list with `get` and stores it. Returns whether there
-    /// was one.
+    /// Fetches a newer list with `get` and stores it at `path`. Returns whether
+    /// there was one.
     fn update(
         &self,
-        data: &Path,
+        path: &Path,
         get: impl Fn(&str, usize) -> Result<Vec<u8>, String>,
     ) -> Result<bool, String> {
-        let known = self.stored(data);
+        let known = self.stored(path);
         let mut problem = None;
         for address in self.lists {
             let fetched = get(address.signature, 1024).and_then(|signature| {
@@ -672,11 +714,7 @@ impl Publisher {
             });
             match fetched {
                 Ok(None) => {
-                    // Asked and unchanged, which counts as fetched.
-                    let _ = fs::File::options()
-                        .append(true)
-                        .open(stored_at(data))
-                        .and_then(|file| file.set_modified(SystemTime::now()));
+                    unchanged(path);
                     return Ok(false);
                 }
                 Ok(Some((signature, list))) => {
@@ -689,7 +727,8 @@ impl Publisher {
                             fetched.generated, known.generated
                         ));
                     }
-                    store(data, &signature, &list)
+                    // One file, so signature and list only change together.
+                    store(path, &[signature.as_bytes(), b"\n", &list])
                         .map_err(|error| format!("the list of mods cannot be stored: {error}"))?;
                     return Ok(true);
                 }
@@ -703,62 +742,71 @@ impl Publisher {
     }
 }
 
-fn stored_at(data: &Path) -> PathBuf {
-    data.join(FOLDER).join(STORED)
+/// Asked and unchanged, which counts as fetched.
+pub(super) fn unchanged(path: &Path) {
+    let _ = fs::File::options()
+        .append(true)
+        .open(path)
+        .and_then(|file| file.set_modified(SystemTime::now()));
 }
 
-/// Signature and list are one file, so they can only change together.
-fn store(data: &Path, signature: &str, list: &[u8]) -> std::io::Result<()> {
-    let folder = data.join(FOLDER);
-    fs::create_dir_all(&folder)?;
-    let mut file = tempfile::NamedTempFile::new_in(&folder)?;
-    file.write_all(signature.as_bytes())?;
-    file.write_all(b"\n")?;
-    file.write_all(list)?;
-    file.persist(folder.join(STORED))?;
+pub(super) fn store(path: &Path, parts: &[&[u8]]) -> std::io::Result<()> {
+    let folder = path.parent().unwrap_or(path);
+    fs::create_dir_all(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    for part in parts {
+        file.write_all(part)?;
+    }
+    file.persist(path)?;
     Ok(())
 }
 
-fn modified(data: &Path) -> Option<SystemTime> {
-    stored_at(data).metadata().ok()?.modified().ok()
+fn modified(path: &Path) -> Option<SystemTime> {
+    path.metadata().ok()?.modified().ok()
 }
 
 /// The newest list known, without the network. Read once and kept until the
 /// stored copy changes, because the page asks for it often.
-pub fn current(data: &Path) -> Option<Arc<Catalogue>> {
-    type Kept = Option<(PathBuf, SystemTime, Arc<Catalogue>)>;
-    static KEPT: Mutex<Kept> = Mutex::new(None);
-    let modified = modified(data)?;
+pub fn current(data: &Path, list: List) -> Option<Arc<Catalogue>> {
+    type Kept = BTreeMap<PathBuf, (SystemTime, Arc<Catalogue>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(BTreeMap::new());
+    let path = list.stored_at(data);
+    let modified = modified(&path)?;
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((path, at, catalogue)) = &*kept
-        && path == data
+    if let Some((at, catalogue)) = kept.get(&path)
         && *at == modified
     {
         return Some(catalogue.clone());
     }
-    let (_, catalogue) = AVIARY.stored(data)?;
-    let catalogue = Arc::new(catalogue);
-    *kept = Some((data.to_owned(), modified, catalogue.clone()));
+    let catalogue = Arc::new(list.read(&path)?);
+    kept.insert(path, (modified, catalogue.clone()));
     Some(catalogue)
 }
 
 /// Fetches the list when that is due, and returns whether it changed. The one
 /// in use stays when a new one cannot be fetched or used.
-pub fn refresh(tools: &Tools, data: &Path) -> Result<bool, String> {
+pub fn refresh(tools: &Tools, data: &Path, list: List) -> Result<bool, String> {
     // Held to the end, so two pages do not fetch it at the same time.
-    static ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
-    let mut attempt = ATTEMPT.lock().unwrap_or_else(PoisonError::into_inner);
-    let recent = modified(data).is_some_and(|at| {
+    static ATTEMPTS: [Mutex<Option<Instant>>; 2] = [Mutex::new(None), Mutex::new(None)];
+    let mut attempt = ATTEMPTS[list as usize]
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let path = list.stored_at(data);
+    let recent = modified(&path).is_some_and(|at| {
         // A clock set back does not stop updates.
         at.elapsed().is_ok_and(|age| age < INTERVAL)
     });
     // Without any list, opening the page again is a reason to try again.
-    let tried = attempt.is_some_and(|at| at.elapsed() < INTERVAL) && modified(data).is_some();
+    let tried = attempt.is_some_and(|at| at.elapsed() < INTERVAL) && modified(&path).is_some();
     if recent || tried {
         return Ok(false);
     }
     *attempt = Some(Instant::now());
-    AVIARY.update(data, |address, limit| get(tools, address, limit))
+    let get = |address: &str, limit: usize| get(tools, address, limit);
+    match list {
+        List::Windows => AVIARY.update(&path, get),
+        List::Native => community::update(&path, get),
+    }
 }
 
 fn get(tools: &Tools, address: &str, limit: usize) -> Result<Vec<u8>, String> {
@@ -1035,6 +1083,10 @@ pub(crate) mod tests {
         }
     }
 
+    fn stored_at(data: &Path) -> PathBuf {
+        List::Windows.stored_at(data)
+    }
+
     /// A server with what is given for each address, and what was asked of it.
     struct Server {
         files: BTreeMap<String, Vec<u8>>,
@@ -1059,7 +1111,7 @@ pub(crate) mod tests {
 
         fn update(&self, data: &Path) -> Result<bool, String> {
             self.asked.borrow_mut().clear();
-            publisher().update(data, |address, _| {
+            publisher().update(&stored_at(data), |address, _| {
                 self.asked.borrow_mut().push(address.to_owned());
                 self.files
                     .get(address)
@@ -1074,20 +1126,20 @@ pub(crate) mod tests {
         let temp = tempfile::tempdir().unwrap();
         let mut server = Server::new();
         assert_eq!(server.update(temp.path()), Err("no connection".into()));
-        assert!(publisher().stored(temp.path()).is_none());
+        assert!(publisher().stored(&stored_at(temp.path())).is_none());
 
         let first = list("2026-12-24T04:17:00Z", vec![published("companion-pets")]);
         server.serve(LIST, &first, &first);
         assert_eq!(server.update(temp.path()), Ok(true));
-        let (_, stored) = publisher().stored(temp.path()).unwrap();
+        let (_, stored) = publisher().stored(&stored_at(temp.path())).unwrap();
         assert_eq!(stored.entries.len(), 1);
 
-        let before = modified(temp.path()).unwrap();
+        let before = modified(&stored_at(temp.path())).unwrap();
         std::thread::sleep(Duration::from_millis(20));
         assert_eq!(server.update(temp.path()), Ok(false));
         assert_eq!(*server.asked.borrow(), [format!("{LIST}.sig")]);
         assert!(
-            modified(temp.path()).unwrap() > before,
+            modified(&stored_at(temp.path())).unwrap() > before,
             "it counts as fetched"
         );
 
@@ -1096,7 +1148,7 @@ pub(crate) mod tests {
         assert_eq!(server.update(temp.path()), Ok(true));
         assert!(
             publisher()
-                .stored(temp.path())
+                .stored(&stored_at(temp.path()))
                 .unwrap()
                 .1
                 .entries
@@ -1108,7 +1160,7 @@ pub(crate) mod tests {
         assert!(server.update(temp.path()).unwrap_err().contains("older"));
         assert!(
             publisher()
-                .stored(temp.path())
+                .stored(&stored_at(temp.path()))
                 .unwrap()
                 .1
                 .entries
@@ -1133,7 +1185,15 @@ pub(crate) mod tests {
         assert!(!stored_at(temp.path()).exists());
         server.serve(MIRROR, &new, &new);
         assert_eq!(server.update(temp.path()), Ok(true));
-        assert_eq!(publisher().stored(temp.path()).unwrap().1.entries.len(), 1);
+        assert_eq!(
+            publisher()
+                .stored(&stored_at(temp.path()))
+                .unwrap()
+                .1
+                .entries
+                .len(),
+            1
+        );
 
         // The stored copy is checked as well.
         let path = stored_at(temp.path());
@@ -1141,12 +1201,12 @@ pub(crate) mod tests {
             .unwrap()
             .replace("ab", "cd");
         fs::write(&path, changed).unwrap();
-        assert!(publisher().stored(temp.path()).is_none());
+        assert!(publisher().stored(&stored_at(temp.path())).is_none());
         assert_eq!(server.update(temp.path()), Ok(true), "and replaced");
 
         // A list signed by someone else.
-        assert!(AVIARY.stored(temp.path()).is_none());
-        assert!(current(temp.path()).is_none());
+        assert!(AVIARY.stored(&stored_at(temp.path())).is_none());
+        assert!(current(temp.path(), List::Windows).is_none());
     }
 
     /// `cargo test -- --ignored the_published_list` reads the real list and
@@ -1157,10 +1217,10 @@ pub(crate) mod tests {
         use super::super::pictures::{Size, picture};
         let temp = tempfile::tempdir().unwrap();
         let tools = Tools::new(BTreeMap::new());
-        assert_eq!(refresh(&tools, temp.path()), Ok(true));
-        assert_eq!(refresh(&tools, temp.path()), Ok(false));
+        assert_eq!(refresh(&tools, temp.path(), List::Windows), Ok(true));
+        assert_eq!(refresh(&tools, temp.path(), List::Windows), Ok(false));
         let start = Instant::now();
-        let catalogue = current(temp.path()).unwrap();
+        let catalogue = current(temp.path(), List::Windows).unwrap();
         println!(
             "{} mods from {}, read in {:?}, again in {:?}",
             catalogue.entries.len(),
@@ -1168,7 +1228,7 @@ pub(crate) mod tests {
             start.elapsed(),
             {
                 let start = Instant::now();
-                current(temp.path()).unwrap();
+                current(temp.path(), List::Windows).unwrap();
                 start.elapsed()
             }
         );

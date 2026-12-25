@@ -351,7 +351,7 @@ pub const CANCELLED: &str;
 
 ```rust
 pub struct Limits { max_entries, max_file_bytes, max_total_bytes, max_depth, max_path_bytes }
-impl Limits { pub const RUNTIME: Self; pub const MOD: Self; }   // MOD: 2048 / 256 MiB / 512 MiB / 8 / 1024
+impl Limits { pub const RUNTIME: Self; pub const MOD: Self; }   // MOD: 16,384 / 1 GiB / 2 GiB / 8 / 1024
 pub enum Collisions { Exact, CaseInsensitive }
 pub struct Policy { pub limits: Limits, pub collisions: Collisions }
 impl Policy { pub const RUNTIME: Self; pub const MOD: Self; }   // MOD is case-insensitive

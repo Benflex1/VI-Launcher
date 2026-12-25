@@ -84,7 +84,7 @@ function renderPage(view: ModsView, props: { running?: boolean } = {}) {
 
 beforeEach(() => {
   vi.restoreAllMocks()
-  vi.spyOn(modsApi, 'catalogue').mockResolvedValue({ generated: null, mods: [], unavailable: null })
+  vi.spyOn(modsApi, 'catalogue').mockResolvedValue({ list: 'windows', generated: null, mods: [], unavailable: null })
   vi.spyOn(modsApi, 'refreshCatalogue').mockResolvedValue(false)
   vi.spyOn(modsApi, 'updates').mockResolvedValue([])
 })
@@ -384,8 +384,8 @@ describe('Library and installation changes', () => {
 describe('Mod sets', () => {
   const LINE = 'vi-mods/1 storm-season@1.5#aaaaaaaaaaaaaaaa overlay@1.0#bbbbbbbbbbbbbbbb'
   const other = { ...makeView({}, true).installations[0], installationId: 'larpcity.00000000000000c0', runtimeId: 'larpcity', name: 'LarpCity', version: '1.3', active: false }
-  const step = (id: string, name: string, more: Partial<OfferStep> = {}): OfferStep => ({ id, name, author: 'marlow', homepage: `https://github.com/marlow/${id}`, license: 'MIT', version: '1.6', download: 1024 * 1024, replaces: null, digest: null, asset: 'a', ...more })
-  const offer = (more: Partial<Offer> = {}): Offer => ({ installation: INSTALLATION, id: 'neon', name: '2 mods', identity: 'exactly-this', steps: [step('hook', 'Hookline'), step('storm-season', 'Storm Season')], download: 2 * 1024 * 1024, turnsOff: [{ id: 'hud', name: 'HUD' }], sharedHotkeys: [], ...more })
+  const step = (id: string, name: string, more: Partial<OfferStep> = {}): OfferStep => ({ id, name, author: 'marlow', homepage: `https://github.com/marlow/${id}`, license: 'MIT', version: '1.6', download: 1024 * 1024, built: false, replaces: null, digest: null, asset: 'a', ...more })
+  const offer = (more: Partial<Offer> = {}): Offer => ({ installation: INSTALLATION, id: 'neon', name: '2 mods', identity: 'exactly-this', steps: [step('hook', 'Hookline'), step('storm-season', 'Storm Season')], download: 2 * 1024 * 1024, turnsOff: [{ id: 'hud', name: 'HUD' }], sharedHotkeys: [], missing: null, ...more })
   const set = (more: Partial<SetOffer> = {}): SetOffer => ({ profile: 'Default', offer: offer(), mods: [
     { id: 'storm-season', name: 'Storm Season', version: '1.5', fate: 'install', gets: '1.6' },
     { id: 'overlay', name: 'Overlay', version: '1.0', fate: 'own' },
@@ -463,5 +463,7 @@ describe('Mod sets', () => {
     await userEvent.selectOptions(runtimes, third.installationId)
     expect(await within(panel).findByText('There is nothing to install for VIctory Bogdy.')).toBeInTheDocument()
     expect(read).toHaveBeenLastCalledWith(third.installationId, LINE)
+    // Each may have another list.
+    expect(vi.mocked(modsApi.refreshCatalogue).mock.calls).toEqual(expect.arrayContaining([[other.installationId], [third.installationId]]))
   })
 })

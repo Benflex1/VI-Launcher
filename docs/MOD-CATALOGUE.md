@@ -1,7 +1,9 @@
 # The mod catalogue
 
-The list behind the mod browser and what installing from it does (B01 to B04 in
-the [roadmap](../ROADMAP.md)), for mods that live in the mods folder. The browser
+The lists behind the mod browser and what installing from them does (B01 to B04
+and B08 in the [roadmap](../ROADMAP.md)), for mods that live in the mods folder.
+Runtimes that load Windows mods get aVIary's list, native Linux runtimes that of
+[PengVIn's community](#mods-for-native-linux-runtimes). The browser
 is on the Mods page under **Browse**, and is what that page opens with until a
 mod is installed.
 
@@ -13,12 +15,6 @@ the published list is signed with an Ed25519 key that is compiled into the
 launcher. **The signature decides, not the server**: a list without it is never
 used, and the stored copy is checked again every time it is read. A list that is
 older than the one in use is refused.
-
-There is no list for native Linux runtimes yet. PengVIn's own list was a branch
-of its Radicle project; the refs its maintainer signs today name only `main` and
-`unstable`. The community's copy lies elsewhere and is not signed. It will
-be listed whole, with a note that nobody signed or reviewed it
-([decision](V1-PRODUCT-SPEC.md#10-decisions)).
 
 ## What is listed
 
@@ -49,6 +45,74 @@ That was 209 mods for a runtime that loads `.dll` and `.asi`. Most of the others
 put files next to the game's program, nearly always for VISE. That takes modded
 wrappers that place them, tested with the real game.
 
+## Mods for native Linux runtimes
+
+PengVIn's community collects them in
+[one project](https://git.gtahub.st/pengvin-community/pengvin-community-mods),
+which PengVIn's own installer reads too. Its maintainers take additions by merge
+request. **Nobody signs this list, and nobody vouches for a mod in it.** The
+browser says so, asks the user to verify a mod before they install it, and links
+exactly the code or the file that would be installed.
+
+What the launcher can do is hold an entry to what it says:
+
+- The list is read at one commit, and everything else belongs to that commit. The
+  offer's identity covers the state of the mod's folder, or the digest of its
+  file, and every file that comes along.
+- A mod whose author published it ready-made is downloaded. Everything else is
+  built from its source, which is a folder of the community's project or a commit
+  of a project on GitHub.
+- Files come from GitHub with a SHA-256 in the list, or from the community's
+  project, and from nowhere else. An entry that asks for another server or
+  project is left out, as is one with a mistake.
+- The rest is the same as for every mod: the scan, the conflict check, one offer
+  for everything and the consent that goes with it.
+
+On 25 December 2026 that left 73 of 81 mods, and all of them can be installed
+together. Eight are left out:
+
+- Leonida Patrol, Topper Trainer and brake-check, whose files or source are in
+  other projects of that server;
+- FruitBridge and ViceNet, which want a script of theirs to be run first, and
+  Game DeVIce and Leonida Outfitters, which start a program of their own. No file
+  in the launcher's library can be started;
+- FasterMP, which is for playing with others.
+
+### How a mod is built
+
+62 of the 73 are built on the user's computer, each in a folder that is deleted
+afterwards (`src-tauri/src/mods/compile.rs`):
+
+1. **git** fetches the commit, without the folders of the other mods and without
+   the user's git settings and logins.
+2. **Cargo downloads the libraries** the source names. This runs in a container
+   (`bwrap`) with network and starts nothing of the mod, whose own Cargo
+   settings are not read here.
+3. **Cargo builds the mod** in the same container without network. A build runs
+   code of its author, so the container shows the system's programs, one version
+   of Rust and the folder of this build. The user's files, their logins and the
+   launcher's data are not in it.
+4. **The launcher takes** the library, `mod.toml` and the files the mod reads.
+   Source, scripts and hidden files stay behind, and a link that points anywhere
+   else ends the install.
+
+It needs git, a C and a C++ compiler, bubblewrap and Rust. What is missing is on
+the mod's page before the install, with the exact command for the system's
+packages, as for a runtime that is built. Rust comes from rustup, in the version
+the list names. Half of the builds took less than three seconds on a desktop with
+16 threads and nine of ten less than 20; VISE, which many mods need, took up to
+three minutes. The first one also downloads Rust. The output of the last one is in
+`mod-build.log` in the data folder.
+
+A container protects the computer from the build and not from the mod: once Play
+loads it, it can do whatever the user can.
+
+A few mods need headers of system libraries, such as PipeWire's for the radios.
+Without them the build ends and the page shows its last lines.
+
+An update is offered when the list has a newer version number. The source of a
+mod changes more often than that, for example with its description.
+
 ## What Install does
 
 Pressing Install is the consent to run the mod's code, so the launcher works out
@@ -59,15 +123,15 @@ If anything in it has changed by then, nothing is installed.
 
 1. **Dependencies come first.** One that is installed and new enough stays; one
    that is off is turned on; one that is too old is updated.
-2. **Each file is checked** against the SHA-256 in the signed list before it is
+2. **Each file is checked** against the SHA-256 in the list before it is
    opened, and unpacked with the same limits as a mod from disk.
 3. **Only the files the entry names** go into the package, where it wants them.
    Patterns work as in aVIary and skip scripts. The launcher adds a
    `vi-mod.json` made from the entry.
 4. **The package takes the way of every mod**: scan, library, profile,
    consent, conflict check, deployment. Scripts, protected runtime files, 32-bit
-   and disguised programs are refused. Two things are different, because a
-   curator vouches for them: a plugin may lie in a folder of its own, and a mod
+   and disguised programs are refused. Two things are different from a mod from
+   disk, because the list says how its package is put together: a plugin may lie in a folder of its own, and a mod
    may consist of scripts only when it needs another mod that loads them.
 5. **The profile changes at the end and at once.** A mod that would block Play,
    for example because two mods bring different files with the same name, stays
@@ -77,7 +141,8 @@ The download can be cancelled and leaves nothing behind. The rest of the launche
 can be used meanwhile. Mods do not change while the game runs, so when it was
 started during the download, the last step is refused and nothing is installed.
 
-The library record keeps the SHA-256 of the downloaded file. So a version is not
+The library record keeps the SHA-256 of the downloaded file, or of all a native
+mod is made of. So a version is not
 downloaded twice, and an update can tell it from your own copy of the same mod.
 A launcher from before this change cannot read these records and shows the mods
 as missing; they are back with the newer one.
@@ -134,7 +199,7 @@ it. **Add a list…** reads such a line, also out of quotes or broken into sever
 lines, and **Use them on another runtime** does the same with the user's own
 mods.
 
-The line only says what to look for. Files come from the signed list or from the
+The line only says what to look for. Files come from the runtime's list or from the
 user's own library, and the usual rules decide what fits (`src-tauri/src/mods/sets.rs`):
 
 - A mod that is on already stays as it is, whatever its version.
@@ -154,7 +219,9 @@ the others are on.
 | When | Where |
 | --- | --- |
 | The browser is opened, a shared list is added, or the Mods page is opened with mods from the list, at most once an hour | `raw.githubusercontent.com`: first the 88-byte signature, and the list (3 MB, less when compressed) only when the signature changed. `api.github.com` when the first serves a list and a signature that do not belong together, which happens for some minutes after a publication. |
+| The same for a native runtime | `git.gtahub.st`: the newest commit of the community's project, and the list, the version of Rust and the names of its folders (0.1 MB) only when that changed |
 | A mod is installed or updated | `github.com` and the server it sends release files from, for the files in the offer |
+| A native mod is built | `git.gtahub.st` or `github.com` for its source; `crates.io`, and for one mod `github.com`, for the libraries it names; `static.rust-lang.org` when that version of Rust is not there yet |
 | A picture is shown for the first time, and again after 30 days | `raw.githubusercontent.com`, only for addresses in the signed list |
 
 The requests say nothing about the user. The page opens from the stored copy and
@@ -192,3 +259,11 @@ cargo test --manifest-path src-tauri/Cargo.toml the_published_mods -- --ignored 
 
 installs every sixth of the fitting mods up to 5 MB, each into an empty folder,
 and prepares it for a session of the reviewed runtime. No mod is run.
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml the_community_mods -- --ignored --nocapture
+```
+
+downloads or builds every native mod and puts them all into one profile, which
+takes some minutes. `PIERHEAD_MODS=vise,select-fire` in front of it tries only
+those. No mod is run here either.

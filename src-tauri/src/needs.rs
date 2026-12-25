@@ -9,6 +9,7 @@
 
 use crate::build_tools::{Search, rust_folders};
 use crate::cancel::CancelToken;
+use crate::mods::compile;
 use crate::packages::{self, System};
 use crate::pengvin_build;
 use crate::runtime_build::{run, scrub, tail};
@@ -310,6 +311,8 @@ pub enum Step<'a> {
     Update,
     /// Building the runtime from its source, for the first time or again.
     Build,
+    /// Building a mod for a native runtime.
+    Mod,
     /// Starting the installation in this folder. Whatever starts today must
     /// not ask for more.
     Play(&'a Path),
@@ -534,7 +537,7 @@ impl Computer {
             .filter(|proton| proton.taken_by(kind, self.nvidia))
             .collect();
         match step {
-            Step::Install | Step::Update | Step::Build => {
+            Step::Install | Step::Update | Step::Build | Step::Mod => {
                 !taken.iter().any(Proton::good) && !PROTON.is_current(&self.folder())
             }
             Step::Play(root) => {
@@ -583,8 +586,10 @@ impl Computer {
             lack.programs = self.container();
             if !playing {
                 let search = self.search();
-                lack.programs
-                    .extend(search.missing(&pengvin_build::PROGRAMS));
+                lack.programs.extend(search.missing(match step {
+                    Step::Mod => &compile::PROGRAMS,
+                    _ => &pengvin_build::PROGRAMS,
+                }));
                 lack.rust = !search.has_rust();
             }
             return lack;
@@ -837,7 +842,7 @@ impl Computer {
             let _ = remove_tree(&programs);
             let _ = remove_tree(&folder.join(".staging"));
         }
-        if !uses.build && !uses.pengvin {
+        if !uses.build && !uses.native {
             let _ = remove_tree(&rust(&self.data));
         }
         // Only when nothing is left in it.
@@ -870,11 +875,13 @@ pub struct Uses {
     pub proton: bool,
     /// One of them was built here, or a build of it left its files.
     pub build: bool,
-    pub pengvin: bool,
+    /// One of them is a native Linux runtime: PengVIn is built, and so are most
+    /// mods for all of them.
+    pub native: bool,
 }
 
 impl Uses {
-    pub fn of(data: &Path, pengvin: bool) -> Self {
+    pub fn of(data: &Path, native: bool) -> Self {
         let ids = runtime_install::installed_ids(data);
         let built = |id: &String| {
             runtime_install::installed(data, id).is_some_and(|had| had.built.is_some())
@@ -885,7 +892,7 @@ impl Uses {
                 .iter()
                 .any(|id| runtime_install::installed(data, id).is_some()),
             build: ids.iter().any(built),
-            pengvin,
+            native,
         }
     }
 }
@@ -1015,6 +1022,21 @@ mod tests {
                 .missing(Kind::Pengvin, Step::Play(Path::new("/x"))),
             None
         );
+    }
+
+    #[test]
+    fn a_native_mod_needs_compilers_only_to_be_built() {
+        let world = World::new(ARCH);
+        let missing = || world.computer.missing(Kind::Pengvin, Step::Mod);
+        let all = missing().unwrap();
+        assert_eq!(all.packages, ["bubblewrap", "git", "gcc"], "each once");
+        assert_eq!(all.downloads[0].name, "Rust");
+        assert!(!all.optional);
+        world.has(&["bwrap", "git", "cc", "rustup", "cargo"]);
+        // Some distributions have the C++ compiler in a package of its own.
+        assert_eq!(missing().unwrap().packages, ["gcc"]);
+        world.has(&["c++"]);
+        assert_eq!(missing(), None);
     }
 
     #[test]
@@ -1428,7 +1450,7 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
         let all = Uses {
             proton: true,
             build: true,
-            pengvin: true,
+            native: true,
         };
         world.computer.sweep(all);
         assert_eq!(
@@ -1446,7 +1468,7 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
         assert!(is_executable(&programs.join("dxc")));
         world.computer.sweep(Uses {
             build: false,
-            pengvin: false,
+            native: false,
             ..all
         });
         assert_eq!(names(), ["GE-Proton11-17", "bin", "umu-launcher-1.4.4"]);
@@ -1455,7 +1477,7 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
 
         program(&folder.join("rust/cargo/bin/rustup"), "#!/bin/sh\n");
         world.computer.sweep(Uses {
-            pengvin: true,
+            native: true,
             ..Uses::default()
         });
         assert_eq!(names(), ["rust"]);

@@ -1,4 +1,4 @@
-//! Installing a mod from the signed list, with everything it needs.
+//! Installing a mod from a list, with everything it needs.
 //!
 //! Pressing Install is the consent to run a mod's code, so everything an
 //! install does is worked out before: an [`Offer`] names each mod it would
@@ -9,16 +9,18 @@
 //! [`ModService::accept`], which puts the result into the library and the
 //! profile, needs it.
 
-use super::catalogue::{Asset, Catalogue, Entry, Tried, compare, project};
+use super::catalogue::{Asset, Catalogue, Entry, List, Tried, compare, project};
 use super::library::ModRecord;
-use super::package;
+use super::native::{self, Built, Making, Native, Source};
 use super::profiles::{ModProfiles, ProfileMod};
 use super::service::{Installed, ModService, Target};
+use super::{compile, package};
 use crate::cancel::CancelToken;
 use crate::runtime_install::sha256_file;
 use crate::staging::StagingDir;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
@@ -53,12 +55,16 @@ pub struct Step {
     pub homepage: String,
     pub license: String,
     pub version: Option<String>,
-    /// Bytes to download; 0 for a version that is in the library.
+    /// Bytes to download, as far as that is known before; 0 for a version that
+    /// is in the library.
     pub download: u64,
+    /// Whether it is built from its source on this computer.
+    pub built: bool,
     pub replaces: Option<Replaced>,
     /// The library version, or `None` for one that is downloaded.
     pub digest: Option<String>,
-    /// SHA-256 of the file to download.
+    /// What the list calls the version to get: the SHA-256 of its file, or of
+    /// all it is made of.
     pub asset: Option<String>,
 }
 
@@ -113,6 +119,21 @@ pub struct Update {
     pub since: usize,
 }
 
+/// Where the parts of an offer come from.
+pub trait Supply {
+    /// Downloads a file for `step` to `to`. `before` bytes of the offer are
+    /// there already.
+    fn file(&self, step: &Step, asset: &Asset, to: &Path, before: u64) -> Result<(), String>;
+    /// Builds the library of `step` in the empty folder `at`.
+    fn build(
+        &self,
+        step: &Step,
+        library: &str,
+        source: &Source,
+        at: &Path,
+    ) -> Result<Built, String>;
+}
+
 /// The files of an offer, downloaded, checked and unpacked. They are deleted
 /// when this is dropped.
 pub struct Download {
@@ -135,6 +156,15 @@ pub const CHANGED: &str =
 /// Whether a runtime loads only mods made for native Linux builds.
 pub fn native(formats: &[String]) -> bool {
     formats.iter().all(|format| format == "so")
+}
+
+/// The list with the mods for a runtime.
+pub fn list_for(target: Option<&Target>) -> List {
+    let contract = target.and_then(|target| target.availability.contract());
+    match contract.is_some_and(|contract| native(&contract.formats)) {
+        true => List::Native,
+        false => List::Windows,
+    }
 }
 
 /// The format of the first plugin among `paths` that is none of `formats`.
@@ -180,10 +210,14 @@ pub fn fits<'a>(
             .contract()
             .ok_or("This runtime loads no mods.")?
             .formats;
-        // Everything in the list is made for the Windows game.
-        if native(formats) {
+        // Everything in a list is made for one kind of runtime.
+        if list_for(Some(target)) != catalogue.list {
+            let made_for = match catalogue.list {
+                List::Windows => "Windows",
+                List::Native => "native Linux",
+            };
             return Err(format!(
-                "{} is a Windows mod, which {} does not load.",
+                "{} is a {made_for} mod, which {} does not load.",
                 item.name, target.name
             ));
         }
@@ -274,8 +308,14 @@ impl ModService {
             let has = record.version.as_deref()?;
             let listed = catalogue.entry(&item.id)?;
             let newest = listed.newest();
-            // The same number again is a file that was published anew.
-            if newest.asset.sha256 == *asset || compare(&newest.version, has) == Ordering::Less {
+            let newer = match compare(&newest.version, has) {
+                Ordering::Greater => true,
+                // The same number again is a file that was published anew. A
+                // source changes more often than what is made of it.
+                Ordering::Equal => newest.native.as_ref().is_none_or(Native::is_ready),
+                Ordering::Less => false,
+            };
+            if !newer || newest.asset.sha256 == *asset {
                 return None;
             }
             let ids = [item.id.clone()];
@@ -396,6 +436,11 @@ impl ModService {
                     |record| record.version.clone(),
                 ),
                 download: known.map_or(newest.asset.size, |_| 0),
+                built: known.is_none()
+                    && newest
+                        .native
+                        .as_ref()
+                        .is_some_and(|native| !native.is_ready()),
                 replaces: had
                     .and_then(|had| had.record)
                     .filter(|had| Some(&had.digest) != known.map(|record| &record.digest))
@@ -489,14 +534,14 @@ impl ModService {
         })
     }
 
-    /// Gets every file of an offer with `get`, checks it against the list and
-    /// unpacks it. `get` is told how many bytes came before.
+    /// Gets every part of an offer from `supply`, checks it against the list and
+    /// makes the packages.
     pub fn fetch(
         &self,
         catalogue: &Catalogue,
         offer: Offer,
         cancel: &CancelToken,
-        get: impl Fn(&Step, &Asset, &Path, u64) -> Result<(), String>,
+        supply: &impl Supply,
     ) -> Result<Download, String> {
         let mut files = vec![];
         let mut done = 0;
@@ -509,25 +554,50 @@ impl ModService {
             if version.asset.sha256 != *asset {
                 return Err(CHANGED.into());
             }
-            // The file, its content and the package made of it.
-            let stage = self.library.stage(step.download.saturating_mul(3))?;
-            let file = stage.path().join("download");
-            get(step, &version.asset, &file, done)?;
-            cancel.check()?;
+            // The files, their content and the package made of it.
+            let build = if step.built { compile::SPACE } else { 0 };
+            let space = step.download.saturating_mul(3).saturating_add(build);
+            let stage = self.library.stage(space)?;
+            let got = Cell::new(done);
+            let get = |asset: &Asset, to: &Path| {
+                supply.file(step, asset, to, got.get())?;
+                cancel.check()?;
+                got.set(got.get() + asset.size);
+                if sha256_file(to)? == asset.sha256 {
+                    return Ok(());
+                }
+                Err("its file is not the one the list describes".to_owned())
+            };
+            let (name, package) = match &version.native {
+                None => {
+                    let file = stage.path().join("download");
+                    let package = get(&version.asset, &file).and_then(|()| {
+                        package::assemble(&file, entry, version, stage.path(), cancel)
+                    });
+                    (version.asset.file_name(), package)
+                }
+                Some(native) => {
+                    let build = |source: &Source, at: &Path| {
+                        supply.build(step, &native.library, source, at)
+                    };
+                    let folder = stage.path();
+                    let package =
+                        native::assemble(entry, version, native, folder, &get, &build, cancel);
+                    let name = match &native.making {
+                        Making::Ready(file) => file.file_name(),
+                        Making::Source(source) => format!("{} {}", entry.id, source.commit),
+                    };
+                    (name, package)
+                }
+            };
             done += step.download;
-            if sha256_file(&file)? != *asset {
-                return Err(format!(
-                    "The file of {} is not the one the list describes. Nothing was installed.",
-                    step.name
-                ));
-            }
-            let package = package::assemble(&file, entry, version, stage.path(), cancel)
-                .map_err(|error| cannot(&step.name, &error))?;
+            // Cancelling is no fault of the mod.
+            cancel.check()?;
             files.push(Fetched {
                 asset: asset.clone(),
-                name: version.asset.file_name(),
+                name,
                 settings: package::settings(version),
-                package,
+                package: package.map_err(|error| cannot(&step.name, &error))?,
                 _stage: stage,
             });
         }
@@ -751,11 +821,7 @@ mod tests {
         fn download(&self, offer: Offer) -> Result<Download, String> {
             self.asked.borrow_mut().clear();
             let list = catalogue(self.mods.clone());
-            self.service
-                .fetch(&list, offer, &CancelToken::new(), |step, asset, file, _| {
-                    self.asked.borrow_mut().push(step.id.clone());
-                    fs::write(file, &self.files[&asset.sha256]).map_err(|e| e.to_string())
-                })
+            self.service.fetch(&list, offer, &CancelToken::new(), self)
         }
 
         fn accept(&self, download: &Download) -> Result<Installed, String> {
@@ -819,6 +885,17 @@ mod tests {
         fn prepare(&self) -> Result<(), String> {
             let contract = self.target.availability.contract().unwrap();
             self.service.prepare(&self.target.installation, contract, 9)
+        }
+    }
+
+    impl Supply for World {
+        fn file(&self, step: &Step, asset: &Asset, to: &Path, _: u64) -> Result<(), String> {
+            self.asked.borrow_mut().push(step.id.clone());
+            fs::write(to, &self.files[&asset.sha256]).map_err(|e| e.to_string())
+        }
+
+        fn build(&self, _: &Step, _: &str, _: &Source, _: &Path) -> Result<Built, String> {
+            Err("nothing here is built".into())
         }
     }
 
@@ -1526,10 +1603,8 @@ mod tests {
         assert_eq!((&*shared[0].key, &*shared[0].with), ("ctrl+f6", "MENU"));
     }
 
-    /// `cargo test -- --ignored the_published_mods` downloads a sample of the
-    /// listed mods, each into an empty folder, and prepares it for a session
-    /// of the reviewed runtime. Nothing is run.
-    /// The real list and a place for the files of its mods.
+    /// A real list and a place for the files of its mods. Each is prepared for
+    /// a session as if its runtime were installed. Nothing is run.
     struct Published {
         folder: tempfile::TempDir,
         tools: crate::tools::Tools,
@@ -1540,17 +1615,17 @@ mod tests {
     }
 
     impl Published {
-        fn new() -> Self {
+        fn new(list: List, contract: crate::mod_contract::ModContract) -> Self {
             use crate::mods::catalogue::{current, refresh};
             let folder = tempfile::tempdir().unwrap();
             let tools = crate::tools::Tools::new(BTreeMap::new());
-            refresh(&tools, folder.path()).unwrap();
+            refresh(&tools, folder.path(), list).unwrap();
             let mut target = target();
             target.availability = Availability::Available {
-                contract: Box::new(crate::mod_contract::reviewed_contracts().remove(0)),
+                contract: Box::new(contract),
             };
             Self {
-                list: Catalogue::clone(&current(folder.path()).unwrap()),
+                list: Catalogue::clone(&current(folder.path(), list).unwrap()),
                 folder,
                 tools,
                 target,
@@ -1568,29 +1643,56 @@ mod tests {
             let targets = std::slice::from_ref(&self.target);
             let offer = service.offer(targets, list, HERE, id)?;
             let cancel = CancelToken::new();
-            let get = |step: &Step, asset: &Asset, file: &Path, _: u64| {
-                let kept = self.folder.path().join(&asset.sha256);
-                let shared = kept.exists() || step.id != id;
-                let _turn = shared.then(|| self.once.lock().unwrap());
-                let explain = |error: &str| error.to_owned();
-                crate::runtime_install::fetch_file(
-                    &self.tools,
-                    &asset.url,
-                    asset.size,
-                    &kept,
-                    &cancel,
-                    |_| {},
-                    explain,
-                )?;
-                fs::copy(kept, file).map(|_| ()).map_err(|e| e.to_string())
-            };
-            let download = service.fetch(list, offer, &cancel, get)?;
+            let download = service.fetch(list, offer, &cancel, &Wanted(self, id))?;
             let done = service.accept(targets, list, &download, 1)?;
             if !done.enabled {
                 return Err(serde_json::to_string(&done.issues).unwrap());
             }
             let contract = self.target.availability.contract().unwrap();
             service.prepare(&self.target.installation, contract, 2)
+        }
+    }
+
+    /// The files for one of them.
+    struct Wanted<'a>(&'a Published, &'a str);
+
+    impl Supply for Wanted<'_> {
+        fn file(&self, step: &Step, asset: &Asset, to: &Path, _: u64) -> Result<(), String> {
+            let Self(published, id) = self;
+            let kept = published.folder.path().join(&asset.sha256);
+            let shared = kept.exists() || step.id != *id;
+            let _turn = shared.then(|| published.once.lock().unwrap());
+            crate::runtime_install::fetch_file(
+                &published.tools,
+                &asset.url,
+                asset.size,
+                &kept,
+                &CancelToken::new(),
+                |_| {},
+                |error| error.to_owned(),
+            )?;
+            fs::copy(kept, to).map(|_| ()).map_err(|e| e.to_string())
+        }
+
+        fn build(
+            &self,
+            step: &Step,
+            library: &str,
+            source: &Source,
+            at: &Path,
+        ) -> Result<Built, String> {
+            let Self(published, _) = self;
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+            let cargo = crate::build_tools::cargo_home(&home);
+            let own = published.folder.path().join("rust");
+            compile::Workshop {
+                tools: &published.tools,
+                search: crate::build_tools::Search::of(&cargo, &published.tools, &own),
+                log: published.folder.path().join(format!("{}.log", step.id)),
+                id: "test",
+                cancel: &CancelToken::new(),
+            }
+            .build(&step.name, library, source, at)
         }
     }
 
@@ -1625,7 +1727,10 @@ mod tests {
         const SAMPLE: usize = 12;
         const LARGEST: u64 = 2_000_000;
 
-        let published = Published::new();
+        let published = Published::new(
+            List::Windows,
+            crate::mod_contract::reviewed_contracts().remove(0),
+        );
         let several = |entry: &&Entry| {
             entry.versions.len() > 1
                 && entry.versions[..2]
@@ -1698,7 +1803,10 @@ mod tests {
         const SAMPLE: usize = 6;
         const LARGEST: u64 = 5_000_000;
 
-        let published = Published::new();
+        let published = Published::new(
+            List::Windows,
+            crate::mod_contract::reviewed_contracts().remove(0),
+        );
         let fitting = published.fitting();
         let small = |entry: &&Entry| entry.newest().asset.size <= LARGEST;
         let sample: Vec<_> = fitting
@@ -1718,5 +1826,61 @@ mod tests {
             sample.len()
         );
         assert!(problems.len() * 5 < sample.len());
+    }
+
+    /// `cargo test -- --ignored the_community_mods` builds or downloads every
+    /// native mod of the list and puts them all into one profile, as a user
+    /// would who wants everything. `PIERHEAD_MODS=radio,pets` tries only those.
+    #[test]
+    #[ignore = "uses the network and builds for some minutes"]
+    fn the_community_mods_can_be_installed() {
+        let contract = crate::mods::plan::tests::native_capability();
+        let published = Published::new(List::Native, contract);
+        let targets = std::slice::from_ref(&published.target);
+        // What the wanted mods need is installed before them, as with all.
+        let wanted = std::env::var("PIERHEAD_MODS").unwrap_or_default();
+        let wanted: Vec<_> = (published.list.entries.iter())
+            .filter(|entry| wanted.split(',').any(|id| id == entry.id))
+            .flat_map(|entry| published.list.with_needs(entry).unwrap())
+            .map(|entry| entry.id.as_str())
+            .collect();
+        let (needing, alone): (Vec<_>, Vec<_>) = published
+            .fitting()
+            .into_iter()
+            .filter(|entry| wanted.is_empty() || wanted.contains(&entry.id.as_str()))
+            .partition(|entry| !entry.requires.is_empty());
+        let count = needing.len() + alone.len();
+        println!("{count} of {} mods", published.list.entries.len());
+
+        let data = tempfile::tempdir().unwrap();
+        let service = ModService::new(data.path());
+        // One at a time changes the profile, and a mod that is needed comes
+        // before those that need it.
+        let turn = std::sync::Mutex::new(());
+        let mut problems = vec![];
+        for group in [&alone, &needing] {
+            problems.extend(try_all(group, |entry| {
+                let offer = {
+                    let _turn = turn.lock().unwrap();
+                    service.offer(targets, &published.list, HERE, &entry.id)?
+                };
+                let supply = Wanted(&published, &entry.id);
+                let download =
+                    service.fetch(&published.list, offer, &CancelToken::new(), &supply)?;
+                let _turn = turn.lock().unwrap();
+                let done = service.accept(targets, &published.list, &download, 1)?;
+                match done.enabled {
+                    true => Ok(()),
+                    false => Err(serde_json::to_string(&done.issues).unwrap()),
+                }
+            }));
+        }
+        let contract = published.target.availability.contract().unwrap();
+        service
+            .prepare(&published.target.installation, contract, 2)
+            .unwrap();
+        assert!(problems.is_empty(), "{problems:#?}");
+        let ready = service.library.records().len();
+        assert!(ready >= count, "{ready} of {count}");
     }
 }

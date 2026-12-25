@@ -4,23 +4,27 @@
 //!
 //! None of these commands launches anything or changes how a session starts.
 
-use super::catalogue::{self, Asset, Catalogue, Entry, Kind, Version};
-use super::domain::{self, Availability, ManifestFamily};
+use super::catalogue::{self, Asset, Catalogue, Entry, Kind, List, Version};
+use super::compile::Workshop;
+use super::domain::{self, ManifestFamily};
 use super::library::SourceKind;
-use super::offer::{self, Offer};
+use super::native::{Built, Source};
+use super::offer::{self, Offer, Supply};
 use super::pictures::{self, Size};
 use super::service::{
     ConsentRequest, Edit, InstallRequest, Installed, IntegrityProblem, ModService, ModsView,
     PreviewView, Target,
 };
-use super::sets::{self, SetOffer};
+use super::sets::{self, SetMod, SetOffer};
 use crate::cancel::CancelToken;
 use crate::contract::RuntimeContract;
+use crate::needs::{self, Computer, Missing};
 use crate::tools::Tools;
-use crate::{App, Engine, OperationLease, Result, engine, err, runtime_install};
+use crate::{App, Engine, OperationLease, Result, engine, err, runtime_install, runtime_list};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tauri::State;
 
 const SESSION_RUNNING: &str =
@@ -266,6 +270,7 @@ impl Card {
 #[derive(Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CatalogueView {
+    list: List,
     /// When the publisher made the list; `None` without a stored copy.
     generated: Option<String>,
     mods: Vec<Card>,
@@ -273,28 +278,19 @@ pub(crate) struct CatalogueView {
     unavailable: Option<String>,
 }
 
-const NATIVE_LIST: &str = "There is no signed list of mods for native Linux runtimes. You can add mods from a file or a folder.";
-
 /// What the browser lists for a runtime: the mods that can be installed for
 /// it, with everything they need ([`offer::fits`]).
 fn browse(catalogue: Option<&Catalogue>, target: Option<&Target>) -> CatalogueView {
-    let availability = target.map(|target| &target.availability);
-    // The catalogue holds Windows mods only.
-    let native = availability
-        .and_then(Availability::contract)
-        .is_some_and(|contract| offer::native(&contract.formats));
-    let unavailable = if native {
-        Some(NATIVE_LIST)
-    } else {
-        availability.and_then(Availability::reason)
-    };
-    if let Some(reason) = unavailable {
+    let list = offer::list_for(target);
+    let reason = target.and_then(|target| target.availability.reason());
+    if let Some(reason) = reason {
         return CatalogueView {
             unavailable: Some(reason.into()),
             ..Default::default()
         };
     }
     CatalogueView {
+        list,
         generated: catalogue.map(|catalogue| catalogue.generated.clone()),
         mods: catalogue.map_or_else(Vec::new, |catalogue| {
             catalogue
@@ -342,6 +338,12 @@ impl VersionNotes {
 pub(crate) struct ModPage {
     #[serde(flatten)]
     card: Card,
+    list: List,
+    /// The page with exactly the code that is installed, for a mod nobody
+    /// vouches for.
+    code: Option<String>,
+    /// Whose mod this one was made from.
+    upstream: Option<String>,
     description: String,
     how_to_use: String,
     homepage: String,
@@ -356,8 +358,12 @@ pub(crate) struct ModPage {
 impl ModPage {
     fn of(catalogue: &Catalogue, entry: &Entry) -> Self {
         let name = |id: &str| catalogue.entry(id).map(|entry| entry.name.clone());
+        let native = entry.newest().native.as_ref();
         Self {
             card: Card::of(entry),
+            list: catalogue.list,
+            code: native.map(|native| native.code.clone()),
+            upstream: native.and_then(|native| native.upstream.clone()),
             description: entry.description.clone(),
             how_to_use: entry.how_to_use.clone(),
             homepage: entry.homepage.clone(),
@@ -389,14 +395,31 @@ fn online(app: &App) -> Result<Option<(PathBuf, Tools)>> {
     Ok((!state.mock).then(|| (state.data.clone(), state.tools.clone())))
 }
 
-fn listed(data: &Path, id: &str) -> Result<(std::sync::Arc<Catalogue>, usize)> {
-    let catalogue = catalogue::current(data).ok_or(NO_LIST)?;
+fn listed(data: &Path, list: List, id: &str) -> Result<(Arc<Catalogue>, usize)> {
+    let catalogue = catalogue::current(data, list).ok_or(NO_LIST)?;
     let at = catalogue
         .entries
         .iter()
         .position(|entry| entry.id == id)
         .ok_or("This mod is no longer in the list.")?;
     Ok((catalogue, at))
+}
+
+fn target<'a>(targets: &'a [Target], installation: Option<&str>) -> Option<&'a Target> {
+    targets
+        .iter()
+        .find(|target| Some(target.installation.as_str()) == installation)
+}
+
+/// The data folder and the runtime to browse for: the one asked for, or the one
+/// the page opens with.
+fn browsed(app: &App, installation: Option<String>) -> Result<(PathBuf, Option<Target>)> {
+    let state = engine(app)?;
+    let targets = targets(&state);
+    let installation =
+        installation.or_else(|| default_installation(&targets, &state.prefs.selected));
+    let target = target(&targets, installation.as_deref()).cloned();
+    Ok((state.data.clone(), target))
 }
 
 /// The list of mods for an installation, from the stored copy. Never waits
@@ -406,39 +429,41 @@ pub(crate) async fn mods_catalogue(
     app: State<'_, App>,
     installation: Option<String>,
 ) -> Result<CatalogueView> {
-    let (data, targets, selected) = {
-        let state = engine(app.inner())?;
-        (
-            state.data.clone(),
-            targets(&state),
-            state.prefs.selected.clone(),
-        )
-    };
-    let installation = installation.or_else(|| default_installation(&targets, &selected));
+    let (data, target) = browsed(app.inner(), installation)?;
     blocking(move || {
-        let target = targets
-            .iter()
-            .find(|target| Some(target.installation.as_str()) == installation.as_deref());
-        Ok(browse(catalogue::current(&data).as_deref(), target))
+        let list = offer::list_for(target.as_ref());
+        Ok(browse(
+            catalogue::current(&data, list).as_deref(),
+            target.as_ref(),
+        ))
     })
     .await
 }
 
-/// Fetches a newer list, at most once an hour, and returns whether there was
-/// one. The list in use stays when it fails.
+/// Fetches a newer list for an installation, at most once an hour, and returns
+/// whether there was one. The list in use stays when it fails.
 #[tauri::command]
-pub(crate) async fn mods_refresh_catalogue(app: State<'_, App>) -> Result<bool> {
+pub(crate) async fn mods_refresh_catalogue(
+    app: State<'_, App>,
+    installation: Option<String>,
+) -> Result<bool> {
     let Some((data, tools)) = online(app.inner())? else {
         return Ok(false);
     };
-    blocking(move || catalogue::refresh(&tools, &data)).await
+    let (_, target) = browsed(app.inner(), installation)?;
+    let list = offer::list_for(target.as_ref());
+    blocking(move || catalogue::refresh(&tools, &data, list)).await
 }
 
 #[tauri::command]
-pub(crate) async fn mods_catalogue_entry(app: State<'_, App>, id: String) -> Result<ModPage> {
-    let data = engine(app.inner())?.data.clone();
+pub(crate) async fn mods_catalogue_entry(
+    app: State<'_, App>,
+    installation: Option<String>,
+    id: String,
+) -> Result<ModPage> {
+    let (data, target) = browsed(app.inner(), installation)?;
     blocking(move || {
-        let (catalogue, at) = listed(&data, &id)?;
+        let (catalogue, at) = listed(&data, offer::list_for(target.as_ref()), &id)?;
         Ok(ModPage::of(&catalogue, &catalogue.entries[at]))
     })
     .await
@@ -455,7 +480,8 @@ pub(crate) async fn mods_picture(
 ) -> Result<String> {
     let (data, tools) = online(app.inner())?.ok_or("Not available in synthetic mode.")?;
     blocking(move || {
-        let (catalogue, at) = listed(&data, &id)?;
+        // The other list has none.
+        let (catalogue, at) = listed(&data, List::Windows, &id)?;
         let address = catalogue.entries[at]
             .pictures
             .get(index)
@@ -466,6 +492,44 @@ pub(crate) async fn mods_picture(
     .await
 }
 
+/// An offer with what this computer lacks for it.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct OfferView {
+    #[serde(flatten)]
+    offer: Offer,
+    /// Programs a build needs and that are not there.
+    missing: Option<Missing>,
+}
+
+impl OfferView {
+    fn of(offer: Offer, computer: &Computer) -> Self {
+        let built = offer.steps.iter().any(|step| step.built);
+        Self {
+            missing: built
+                .then(|| computer.missing(NATIVE, needs::Step::Mod))
+                .flatten(),
+            offer,
+        }
+    }
+}
+
+/// Who installs a native mod, for what it needs: every native runtime needs the
+/// same as PengVIn.
+const NATIVE: runtime_list::Kind = runtime_list::Kind::Pengvin;
+
+/// What working out an offer needs.
+fn planning(app: &App) -> Result<(PathBuf, Vec<Target>, Computer)> {
+    let state = engine(app)?;
+    Ok((state.data.clone(), targets(&state), state.computer()))
+}
+
+/// The stored list for an installation.
+fn list_of(data: &Path, targets: &[Target], installation: &str) -> Result<Arc<Catalogue>> {
+    let list = offer::list_for(target(targets, Some(installation)));
+    catalogue::current(data, list).ok_or_else(|| NO_LIST.into())
+}
+
 /// What installing a mod from the list does, for the page to show next to
 /// Install. Needs no network.
 #[tauri::command]
@@ -473,14 +537,13 @@ pub(crate) async fn mods_offer(
     app: State<'_, App>,
     installation: String,
     id: String,
-) -> Result<Offer> {
-    let (data, targets) = {
-        let state = engine(app.inner())?;
-        (state.data.clone(), targets(&state))
-    };
+) -> Result<OfferView> {
+    let (data, targets, computer) = planning(app.inner())?;
     blocking(move || {
-        let (catalogue, _) = listed(&data, &id)?;
-        ModService::new(&data).offer(&targets, &catalogue, &installation, &id)
+        let catalogue = list_of(&data, &targets, &installation)?;
+        ModService::new(&data)
+            .offer(&targets, &catalogue, &installation, &id)
+            .map(|offer| OfferView::of(offer, &computer))
     })
     .await
 }
@@ -489,7 +552,7 @@ pub(crate) async fn mods_offer(
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UpdateView {
-    offer: Offer,
+    offer: OfferView,
     /// Whether it can be installed without a look at the mod's page first.
     plain: bool,
     /// What changed since the installed version, newest first.
@@ -503,27 +566,28 @@ pub(crate) async fn mods_updates(
     app: State<'_, App>,
     installation: String,
 ) -> Result<Vec<UpdateView>> {
-    let (data, targets) = {
-        let state = engine(app.inner())?;
-        (state.data.clone(), targets(&state))
-    };
+    let (data, targets, computer) = planning(app.inner())?;
     blocking(move || {
-        let Some(catalogue) = catalogue::current(&data) else {
+        let Ok(catalogue) = list_of(&data, &targets, &installation) else {
             return Ok(vec![]);
         };
         let updates = ModService::new(&data).updates(&targets, &catalogue, &installation)?;
         Ok(updates
             .into_iter()
-            .map(|update| UpdateView {
-                notes: catalogue
-                    .entry(&update.offer.id)
-                    .map(|entry| entry.versions.iter().take(update.since))
-                    .into_iter()
-                    .flatten()
-                    .map(VersionNotes::of)
-                    .collect(),
-                plain: update.plain,
-                offer: update.offer,
+            .map(|update| {
+                let offer = OfferView::of(update.offer, &computer);
+                UpdateView {
+                    notes: catalogue
+                        .entry(&offer.offer.id)
+                        .map(|entry| entry.versions.iter().take(update.since))
+                        .into_iter()
+                        .flatten()
+                        .map(VersionNotes::of)
+                        .collect(),
+                    // Programs are only installed after a look at what they are.
+                    plain: update.plain && offer.missing.is_none(),
+                    offer,
+                }
             })
             .collect())
     })
@@ -531,18 +595,28 @@ pub(crate) async fn mods_updates(
 }
 
 /// Installs a mod from the list with everything it needs, exactly as the
-/// offer with this `identity` said. The download can be cancelled and
-/// watched like a runtime's. The last step is refused while the game runs.
+/// offer with this `identity` said, and first the programs the offer lacked:
+/// `command` is the one the user was shown for them. The download can be
+/// cancelled and watched like a runtime's. The last step is refused while the
+/// game runs.
 #[tauri::command]
 pub(crate) async fn mods_accept_offer(
     app: State<'_, App>,
     installation: String,
     id: String,
     identity: String,
+    command: Option<String>,
 ) -> Result<Installed> {
-    install(app.inner(), identity, move |service, targets, catalogue| {
-        service.offer(targets, catalogue, &installation, &id)
-    })
+    let agreed = Agreed {
+        installation,
+        identity,
+        command,
+    };
+    install(
+        app.inner(),
+        agreed,
+        move |service, targets, catalogue, here| service.offer(targets, catalogue, here, &id),
+    )
     .await
 }
 
@@ -554,6 +628,15 @@ pub(crate) async fn mods_share(app: State<'_, App>, installation: String) -> Res
     blocking(move || service.share(&installation)).await
 }
 
+/// A set's offer with what this computer lacks for it.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SetView {
+    mods: Vec<SetMod>,
+    profile: String,
+    offer: Option<OfferView>,
+}
+
 /// What adding a line from `mods_share` to an installation does. Needs no
 /// network.
 #[tauri::command]
@@ -561,15 +644,21 @@ pub(crate) async fn mods_set(
     app: State<'_, App>,
     installation: String,
     text: String,
-) -> Result<SetOffer> {
-    let (data, targets) = {
-        let state = engine(app.inner())?;
-        (state.data.clone(), targets(&state))
-    };
+) -> Result<SetView> {
+    let (data, targets, computer) = planning(app.inner())?;
     blocking(move || {
         let set = sets::read(&text)?;
-        let catalogue = catalogue::current(&data).ok_or(NO_LIST)?;
-        ModService::new(&data).set_offer(&targets, &catalogue, &installation, &set)
+        let catalogue = list_of(&data, &targets, &installation)?;
+        let SetOffer {
+            mods,
+            profile,
+            offer,
+        } = ModService::new(&data).set_offer(&targets, &catalogue, &installation, &set)?;
+        Ok(SetView {
+            mods,
+            profile,
+            offer: offer.map(|offer| OfferView::of(offer, &computer)),
+        })
     })
     .await
 }
@@ -581,61 +670,104 @@ pub(crate) async fn mods_accept_set(
     installation: String,
     text: String,
     identity: String,
+    command: Option<String>,
 ) -> Result<Installed> {
     let set = sets::read(&text)?;
-    install(app.inner(), identity, move |service, targets, catalogue| {
-        service
-            .set_offer(targets, catalogue, &installation, &set)?
-            .offer
-            .ok_or_else(|| offer::CHANGED.into())
-    })
+    let agreed = Agreed {
+        installation,
+        identity,
+        command,
+    };
+    install(
+        app.inner(),
+        agreed,
+        move |service, targets, catalogue, here| {
+            service
+                .set_offer(targets, catalogue, here, &set)?
+                .offer
+                .ok_or_else(|| offer::CHANGED.into())
+        },
+    )
     .await
 }
 
-/// Downloads and installs what `work_out` offers, if it still has the identity
-/// the user agreed to.
+/// What the user saw before they pressed Install.
+struct Agreed {
+    installation: String,
+    identity: String,
+    command: Option<String>,
+}
+
+/// Gets the parts of an offer over the network, with progress.
+struct Online<'a> {
+    workshop: Workshop<'a>,
+    total: u64,
+}
+
+impl Supply for Online<'_> {
+    fn file(&self, step: &offer::Step, asset: &Asset, to: &Path, before: u64) -> Result<()> {
+        let phase = format!("Downloading {}", step.name);
+        runtime_install::fetch_file(
+            self.workshop.tools,
+            &asset.url,
+            asset.size,
+            to,
+            self.workshop.cancel,
+            |received| runtime_install::report(SLOT, &phase, before + received, self.total),
+            |error| runtime_install::network_reason("GitHub", error),
+        )
+    }
+
+    fn build(
+        &self,
+        step: &offer::Step,
+        library: &str,
+        source: &Source,
+        at: &Path,
+    ) -> Result<Built> {
+        self.workshop.build(&step.name, library, source, at)
+    }
+}
+
+/// Downloads or builds and installs what `work_out` offers, if it still has the
+/// identity the user agreed to.
 async fn install(
     app: &App,
-    identity: String,
-    work_out: impl FnOnce(&ModService, &[Target], &Catalogue) -> Result<Offer> + Send + 'static,
+    agreed: Agreed,
+    work_out: impl FnOnce(&ModService, &[Target], &Catalogue, &str) -> Result<Offer> + Send + 'static,
 ) -> Result<Installed> {
     let (data, tools) = online(app)?.ok_or("Not available in synthetic mode.")?;
-    let targets_now = {
+    let (targets_now, computer) = {
         let state = engine(app)?;
         if state.active.is_some() {
             return Err(SESSION_RUNNING.into());
         }
-        targets(&state)
+        (targets(&state), state.computer())
     };
     let _slot = runtime_install::Slot::claim(SLOT)?;
     let cancel = runtime_install::install_token();
     let (catalogue, download) = blocking(move || {
-        let catalogue = catalogue::current(&data).ok_or(NO_LIST)?;
+        let catalogue = list_of(&data, &targets_now, &agreed.installation)?;
         let service = ModService::new(&data);
-        let offer = work_out(&service, &targets_now, &catalogue)?;
-        if offer.identity != identity {
+        let offer = work_out(&service, &targets_now, &catalogue, &agreed.installation)?;
+        if offer.identity != agreed.identity {
             return Err(offer::CHANGED.into());
         }
-        let total = offer.download;
-        let get = |step: &offer::Step, asset: &Asset, file: &Path, done: u64| {
-            let phase = format!("Downloading {}", step.name);
-            runtime_install::fetch_file(
-                &tools,
-                &asset.url,
-                asset.size,
-                file,
-                &cancel,
-                |received| runtime_install::report(SLOT, &phase, done + received, total),
-                |error| {
-                    let reason = runtime_install::network_reason("GitHub", error);
-                    format!(
-                        "Could not get {}: {reason} Nothing was installed.",
-                        step.name
-                    )
-                },
-            )
+        if offer.steps.iter().any(|step| step.built) {
+            let command = agreed.command.as_deref();
+            computer.get(NATIVE, needs::Step::Mod, SLOT, command, &cancel)?;
+        }
+        let supply = Online {
+            total: offer.download,
+            workshop: Workshop {
+                tools: &tools,
+                search: computer.search(),
+                log: data.join("mod-build.log"),
+                id: SLOT,
+                cancel: &cancel,
+            },
         };
-        let download = service.fetch(&catalogue, offer, &cancel, get)?;
+        let download = service.fetch(&catalogue, offer, &cancel, &supply)?;
         Ok((catalogue, download))
     })
     .await?;
@@ -724,7 +856,7 @@ mod tests {
     #[test]
     fn the_browser_lists_windows_mods_only_where_they_can_load() {
         use super::super::catalogue::tests::{catalogue, published};
-        use super::{ModPage, browse};
+        use super::{List, ModPage, browse};
 
         let adapter = crate::adapters::roster(false)
             .into_iter()
@@ -750,8 +882,7 @@ mod tests {
             target
         };
         let native = browse(Some(&list), Some(&runtime(&["so"])));
-        assert!(native.mods.is_empty());
-        assert_eq!(native.unavailable.as_deref(), Some(super::NATIVE_LIST));
+        assert_eq!((native.mods.len(), native.list), (0, List::Native));
         let mut unknown = runtime(&["dll"]);
         unknown.availability = Availability::NoLoader {
             reason: "No loader here.".into(),

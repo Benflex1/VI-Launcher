@@ -28,10 +28,11 @@ const PROFILES: &str = "/etc/apparmor.d";
 const RESTRICTION: &str = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
 /// A program and the package that brings it, for each [`Family`] in turn.
-const PACKAGES: [(&str, [&str; 4]); 10] = [
+const PACKAGES: [(&str, [&str; 4]); 11] = [
     ("bwrap", ["bubblewrap"; 4]),
     (PROFILE, ["apparmor-profiles"; 4]),
     ("cabextract", ["cabextract"; 4]),
+    ("c++", ["gcc", "g++", "gcc-c++", "gcc-c++"]),
     ("cc", ["gcc"; 4]),
     ("clang", ["clang"; 4]),
     ("git", ["git"; 4]),

@@ -12,16 +12,17 @@ const card = (id: string, name: string, more: Partial<CatalogueCard> = {}): Cata
   id, name, author: 'Halden', summary: `${name} in one sentence.`, kind: 'mod', categories: ['gameplay'], downloads: 10, version: '1.6', released: '2026-12-24', size: 2048, pictures: 0, ...more,
 })
 const cards = [card('storm', 'Storm Season', { downloads: 90, pictures: 2 }), card('radio', 'Dial In', { categories: ['music'], downloads: 1500 }), card('hook', 'Hookline', { categories: ['tools'] })]
-const list = (more: Partial<CatalogueView> = {}): CatalogueView => ({ generated: '2026-12-24T18:00:00Z', mods: cards, unavailable: null, ...more })
+const list = (more: Partial<CatalogueView> = {}): CatalogueView => ({ list: 'windows', generated: '2026-12-24T18:00:00Z', mods: cards, unavailable: null, ...more })
 const page = (id: string): CataloguePage => ({
   ...cards.find(card => card.id === id)!, description: 'Weather with a calendar.', howToUse: 'Press F7.', homepage: 'https://github.com/example/storm', license: 'MIT', hotkeys: ['F7'],
   requires: [{ id: 'hook', name: 'Hookline', min: null }], conflicts: [],
   versions: [{ version: '1.6', released: '2026-12-24', size: 2048, changelog: '- **Palms** bend' }, { version: '1.5', released: '2026-12-01', size: 1, changelog: 'First floods' }],
+  list: 'windows', code: null, upstream: null,
 })
 const step = (id: string, more: Partial<OfferStep> = {}): OfferStep => ({
-  id, name: cards.find(card => card.id === id)!.name, author: 'Halden', homepage: '', license: 'MIT', version: '1.6', download: 2048, replaces: null, digest: null, asset: 'a', ...more,
+  id, name: cards.find(card => card.id === id)!.name, author: 'Halden', homepage: '', license: 'MIT', version: '1.6', download: 2048, built: false, replaces: null, digest: null, asset: 'a', ...more,
 })
-const offer = (more: Partial<Offer> = {}): Offer => ({ installation: HERE, id: 'storm', name: 'Storm Season', identity: 'exactly-this', steps: [step('hook'), step('storm')], download: 4096, turnsOff: [], sharedHotkeys: [], ...more })
+const offer = (more: Partial<Offer> = {}): Offer => ({ installation: HERE, id: 'storm', name: 'Storm Season', identity: 'exactly-this', steps: [step('hook'), step('storm')], download: 4096, turnsOff: [], sharedHotkeys: [], missing: null, ...more })
 
 type Have = { id: string; version?: string; enabled?: boolean; needs?: string[]; previous?: string; locked?: boolean }
 function view(have: Have[] = [], supported = true): ModsView {
@@ -53,7 +54,7 @@ beforeEach(() => {
   vi.spyOn(modsApi, 'state').mockResolvedValue(view())
   vi.spyOn(modsApi, 'catalogue').mockResolvedValue(list())
   vi.spyOn(modsApi, 'refreshCatalogue').mockResolvedValue(false)
-  vi.spyOn(modsApi, 'catalogueEntry').mockImplementation(async id => page(id))
+  vi.spyOn(modsApi, 'catalogueEntry').mockImplementation(async (_, id) => page(id))
   vi.spyOn(modsApi, 'offer').mockResolvedValue(offer())
   vi.spyOn(modsApi, 'updates').mockResolvedValue([])
   vi.spyOn(modsApi, 'picture').mockImplementation(async (id, index, size) => `data:image/jpeg;base64,${id}${index}${size}`)
@@ -123,9 +124,9 @@ describe('Browsing', () => {
   })
 
   it('fetches nothing for a runtime without a list, and says why', async () => {
-    vi.mocked(modsApi.catalogue).mockResolvedValue(list({ generated: null, mods: [], unavailable: 'There is no signed list of mods for native Linux runtimes.' }))
+    vi.mocked(modsApi.catalogue).mockResolvedValue(list({ generated: null, mods: [], unavailable: 'This runtime has no mod loader.' }))
     render(<Page />)
-    expect(await screen.findByText(/no signed list of mods for native/)).toBeInTheDocument()
+    expect(await screen.findByText('This runtime has no mod loader.')).toBeInTheDocument()
     expect(modsApi.refreshCatalogue).not.toHaveBeenCalled()
   })
 
@@ -169,6 +170,64 @@ describe('A mod\'s page', () => {
     expect(screen.getByText(/runs inside the game's sandbox.*Pierhead does not check the code/)).toHaveTextContent('only if you trust Halden')
     expect(screen.getByText('Palms bend')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'github.com/example/storm' })).toBeInTheDocument()
+  })
+
+  describe('for a native Linux runtime', () => {
+    const missing = { downloads: [{ name: 'Rust', size: 0 }], packages: ['git', 'gcc'], command: 'pacman -S --needed --noconfirm git gcc', help: null, optional: false }
+    const built = offer({ steps: [step('hook', { digest: 'd-hook', download: 0, asset: null }), step('storm', { built: true, download: 0 })], download: 0 })
+    beforeEach(() => {
+      const plain = cards.map(card => ({ ...card, downloads: 0, released: '', pictures: 0 }))
+      vi.mocked(modsApi.catalogue).mockResolvedValue(list({ list: 'native', mods: plain }))
+      vi.mocked(modsApi.catalogueEntry).mockImplementation(async (_, id) => ({
+        ...page(id), ...plain.find(card => card.id === id)!, list: 'native', license: '', code: 'https://git.example/tree/5282c03/storm', upstream: 'https://github.com/example/first-storm',
+      }))
+      vi.mocked(modsApi.offer).mockResolvedValue(built)
+    })
+
+    it('says that nobody vouches for the list, and sorts it by what is known', async () => {
+      render(<Page />)
+      expect(await screen.findByText(/collects these mods and does not vouch for them/)).toBeInTheDocument()
+      expect(screen.queryByText(/curators review/)).toBeNull()
+      const sort = screen.getByLabelText('Sort by')
+      expect(sort).toHaveValue('name')
+      expect(within(sort).queryByRole('option', { name: 'Most downloaded' })).toBeNull()
+      expect(names()).toEqual(['Dial In', 'Hookline', 'Storm Season'])
+    })
+
+    it('links the exact code and says that it is built here', async () => {
+      render(<Page />)
+      await open('Storm Season')
+      const what = await screen.findByRole('list', { name: 'What this does' })
+      expect(within(what).getAllByRole('listitem').map(item => item.textContent)).toEqual([
+        'Builds Storm Season from source on this computer, in a container without your files. That can take some minutes', 'Also turns on Hookline 1.6',
+      ])
+      expect(screen.getByRole('link', { name: 'exactly this code' })).toHaveAttribute('href', 'https://git.example/tree/5282c03/storm')
+      expect(screen.getByText(/Nobody vouches for the mods in this list/)).toHaveTextContent('Verify it yourself')
+      expect(screen.getByRole('link', { name: 'github.com/example/first-storm' })).toBeInTheDocument()
+      expect(screen.queryByText('Licence')).toBeNull()
+      expect(screen.getByRole('button', { name: 'Install' })).toBeEnabled()
+    })
+
+    it('shows what a build lacks and sends the shown command back', async () => {
+      vi.mocked(modsApi.offer).mockResolvedValue({ ...built, missing })
+      const accept = vi.spyOn(modsApi, 'acceptOffer').mockResolvedValue({ name: 'Storm Season', profile: 'Default', enabled: true, issues: [], kept: false })
+      render(<Page />)
+      await open('Storm Season')
+      expect(await screen.findByText(missing.command)).toBeInTheDocument()
+      expect(screen.getByText(/downloads Rust into/)).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'Install' }))
+      expect(accept).toHaveBeenCalledExactlyOnceWith({ ...built, missing })
+    })
+
+    it('waits for programs that only the user can install', async () => {
+      vi.mocked(modsApi.offer).mockResolvedValueOnce({ ...built, missing: { ...missing, command: null, help: 'Install them with your package manager.' } })
+      render(<Page />)
+      await open('Storm Season')
+      expect(await screen.findByText(/Install them with your package manager/)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Install' })).toBeDisabled()
+      await userEvent.click(screen.getByRole('button', { name: 'Look again' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Install' })).toBeEnabled())
+    })
   })
 
   it('names no sandbox on a runtime that loads mods itself, because there is none', async () => {

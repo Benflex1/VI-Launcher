@@ -2,11 +2,11 @@ import { ArrowUpCircle, Download, LoaderCircle, Search, Undo2 } from 'lucide-rea
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import {
-  address, issueText, kindName, kindsOf, lines, listing, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type InstallationView, type Installed, type Offer, type OfferStep, type Presence,
+  address, issueText, kindName, kindsOf, lines, listing, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type InstallationView, type Installed, type ListName, type Offer, type OfferStep, type Presence,
   type ProfileModView, type Update, type VersionNotes,
 } from '@/lib/mods'
 import { Button } from './ui/button'
-import { InstallState, useInstallProgress } from './needs'
+import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
 import { Empty, formatBytes, More, Notice, Page, Section, Select, State, Toggle, WebLink } from './shared'
 
 // ───────── The one install that can run ─────────
@@ -140,7 +140,7 @@ export function useModList(installation: string | null | undefined, fresh: boole
       try {
         const { unavailable } = await read()
         // Nothing is fetched for a runtime that has no list.
-        if (fresh && !unavailable && await modsApi.refreshCatalogue()) await read()
+        if (fresh && !unavailable && await modsApi.refreshCatalogue(installation)) await read()
       } catch (error) {
         if (current) setProblem(String(error))
       } finally {
@@ -169,7 +169,7 @@ export function useModUpdates(installation: string | null, ...after: unknown[]) 
 // ───────── Pictures ─────────
 
 const stills = new Set(['gameplay', 'vehicles', 'characters', 'camera', 'music', 'menus', 'tools', 'coop'])
-const alike: Record<string, string> = { trainers: 'menus', multiplayer: 'coop' }
+const alike: Record<string, string> = { trainers: 'menus', multiplayer: 'coop', 'phone apps': 'menus', world: 'gameplay' }
 /** The picture of its kind, for a mod without one of its own. */
 export const still = (kinds: string[]) =>
   `/kinds/${kinds.map(kind => alike[kind] ?? kind).find(kind => stills.has(kind)) ?? 'gameplay'}.webp`
@@ -230,7 +230,7 @@ function Gallery({ mod }: { mod: CataloguePage }) {
   const at = useRef<HTMLDivElement>(null)
   const address = usePicture(at, mod, index, 'large')
   return <div className="gallery">
-    <div ref={at} className="picture picture-large"><Shot address={address} alt={mod.pictures ? `${mod.name}, picture ${index + 1} of ${mod.pictures}` : ''} /></div>
+    <div ref={at} className="picture picture-large" data-still={!mod.pictures || undefined}><Shot address={address} alt={mod.pictures ? `${mod.name}, picture ${index + 1} of ${mod.pictures}` : ''} /></div>
     {mod.pictures > 1 && <div className="thumbs" role="group" aria-label="Pictures">
       {Array.from({ length: mod.pictures }, (_, other) => <Thumb key={other} mod={mod} index={other} shown={other === index} show={() => setIndex(other)} />)}
     </div>}
@@ -304,7 +304,10 @@ export function Browse({ mods, filter, change, presence, installing, place, open
       <div className="actions"><Button onClick={again}>Try again</Button></div>
     </div>
 
-  const shown = narrow(list.mods, filter)
+  // Not every list counts them.
+  const counted = list.mods.some(mod => mod.downloads > 0)
+  const sort = !counted && filter.sort === 'popular' ? 'name' : filter.sort
+  const shown = narrow(list.mods, { ...filter, sort })
   const narrowed = Boolean(filter.text.trim() || filter.kind)
   return <div ref={root} className="browse">
     <div className="filter">
@@ -312,15 +315,16 @@ export function Browse({ mods, filter, change, presence, installing, place, open
         {['', ...kindsOf(list.mods)].map(kind => <button key={kind} type="button" aria-pressed={filter.kind === kind}
           onClick={() => change({ ...filter, kind })}>{kind ? kindName(kind) : 'All'}</button>)}
       </div>
-      <Select aria-label="Sort by" value={filter.sort} onChange={event => change({ ...filter, sort: event.target.value as Filter['sort'] })}>
-        <option value="popular">Most downloaded</option>
+      <Select aria-label="Sort by" value={sort} onChange={event => change({ ...filter, sort: event.target.value as Filter['sort'] })}>
+        {counted && <option value="popular">Most downloaded</option>}
         <option value="new">Newest</option>
         <option value="name">Name</option>
       </Select>
     </div>
     {problem && <Notice>There may be newer mods: {problem} <button type="button" className="link" onClick={again}>Try again</button></Notice>}
     <p className="sr-only" role="status">{shown.length} mod{shown.length === 1 ? '' : 's'}</p>
-    {shown.length ? <ul className="mods">
+    {/* The pictures of the kinds are few, so without others they stay small. */}
+    {shown.length ? <ul className="mods" data-compact={!list.mods.some(mod => mod.pictures) || undefined}>
       {shown.map(mod => <li key={mod.id}>
         <button type="button" className="mod" data-mod={mod.id} onClick={() => {
           place.current = { id: mod.id, top: root.current?.closest('.page')?.scrollTop ?? 0 }
@@ -340,22 +344,25 @@ export function Browse({ mods, filter, change, presence, installing, place, open
       <p>{narrowed ? 'Only mods that work with your runtime are listed.' : 'None of the listed mods works with it.'}</p>
       {narrowed && <Button variant="secondary" onClick={() => change({ ...filter, text: '', kind: '' })}>Show all mods</Button>}
     </div>}
-    <p className="text source">From <WebLink href="https://github.com/CrumbleCode/aVIary-registry">aVIary's list</WebLink> of {day(list.generated)}, which its curators review and sign. Only mods that work with your runtime are shown.</p>
+    <p className="text source">{list.list === 'native'
+      ? <>From the list of <WebLink href="https://git.gtahub.st/pengvin-community/pengvin-community-mods">PengVIn's community</WebLink> of {day(list.generated)}. It collects these mods and does not vouch for them. Each page links the code, so that you can verify a mod before you install it.</>
+      : <>From <WebLink href="https://github.com/CrumbleCode/aVIary-registry">aVIary's list</WebLink> of {day(list.generated)}, which its curators review and sign. Only mods that work with your runtime are shown.</>}</p>
   </div>
 }
 
 // ───────── One mod ─────────
 
-const stepText = ({ name, version, author, download, replaces }: OfferStep) => {
+const stepText = ({ name, version, author, download, built, digest, replaces }: OfferStep) => {
   const what = `${name}${version ? ` ${version}` : ''}`
   if (replaces) return `${replaces.listed ? 'Updates' : 'Replaces your own copy of'} ${name}${replaces.version ? ` ${replaces.version}` : ''}${version ? ` with ${version}` : ''}`
-  return download ? `Also installs ${what} by ${author}, ${formatBytes(download)}` : `Also turns on ${what}`
+  return digest ? `Also turns on ${what}` : `Also installs ${what} by ${author}${download ? `, ${formatBytes(download)}` : built ? ', built here too' : ''}`
 }
 
 /** What an install does. `along`: the steps nobody asked for by name. */
 export function OfferEffects({ offer: { steps, download, turnsOff, sharedHotkeys }, along }: { offer: Offer; along: OfferStep[] }) {
   return <ul className="what" aria-label="What this does">
     {download > 0 && <li>Downloads {formatBytes(download)}{steps.filter(step => step.download).length > 1 ? ' in all' : ''}</li>}
+    {steps.some(step => step.built) && <li>{steps.length === 1 ? 'Builds it' : steps.every(step => step.built) ? 'Builds them' : `Builds ${listing(steps.filter(step => step.built).map(step => step.name))}`} from source on this computer, in a container without your files. That can take some minutes</li>}
     {steps.map(step => step.replaces && !along.includes(step) && <li key={step.id}>{stepText(step)}</li>)}
     {steps.map(({ id, name, homepage, replaces }) => replaces?.movedFrom &&
       <li key={id} className="warn">{name} now comes from {address(homepage)}, no longer from {address(replaces.movedFrom)}</li>)}
@@ -363,6 +370,16 @@ export function OfferEffects({ offer: { steps, download, turnsOff, sharedHotkeys
     {turnsOff.map(other => <li key={other.id} className="warn">Turns off {other.name}, which does not work with {steps.length - along.length === 1 ? 'it' : 'them'}</li>)}
     {sharedHotkeys.map(({ key, with: other }) => <li key={`${key}/${other}`} className="warn">{key} is used by {other} too</li>)}
   </ul>
+}
+
+/** What a mod can do and who has looked at it. `author`: of the one mod it is
+ * about. `code`: where the user can look at it. */
+export function Trust({ list, powers, author, code, say }: { list: ListName; powers: string; author?: string; code?: string | null; say?: (text: string) => void }) {
+  const what = `A mod is a program of its own. On this runtime it ${powers}.`
+  const it = author ? 'it' : 'them'
+  return list === 'native'
+    ? <p>{what} Nobody vouches for the mods in this list, and Pierhead does not check them. Verify {it} yourself{code && <>, for example by reading <WebLink href={code} onError={say}>exactly this code</WebLink></>}, and install {it} only if you trust {author ?? 'their authors'}.</p>
+    : <p>{what} aVIary's curators review the list; Pierhead does not check the code. Install {it} only if you trust {author ?? 'their authors'}.</p>
 }
 
 /** Everything about a mod, and what installing it does before it is done. */
@@ -393,26 +410,28 @@ export function ModDetails({ id, card, installation, powers, presence, installed
   const [offer, setOffer] = useState<Offer | null>(null)
   const [refused, setRefused] = useState('')
   const [problem, setProblem] = useState('')
+  /** Goes up to look again at what is missing. */
+  const [round, setRound] = useState(0)
   const top = useRef<HTMLDivElement>(null)
   const { installing, progress, ended } = installs
   useEffect(() => { top.current?.focus({ preventScroll: true }) }, [])
   useEffect(() => {
     let current = true
-    modsApi.catalogueEntry(id).then(mod => { if (current) setMod(mod) }).catch(error => { if (current) setProblem(String(error)) })
+    modsApi.catalogueEntry(installation, id).then(mod => { if (current) setMod(mod) }).catch(error => { if (current) setProblem(String(error)) })
     return () => { current = false }
-  }, [id])
+  }, [installation, id])
   useEffect(() => {
     if (!installation || presence === 'on') return
     let current = true
     setRefused('')
     modsApi.offer(installation, id).then(offer => { if (current) setOffer(offer) }).catch(error => { if (current) { setOffer(null); setRefused(String(error)) } })
     return () => { current = false }
-  }, [installation, id, presence, ended])
+  }, [installation, id, presence, ended, round])
 
   const name = mod?.name ?? card?.name ?? id
   const main = offer?.steps.find(step => step.id === id)
   const along = offer?.steps.filter(step => step.id !== id) ?? []
-  const verb = presence === 'older' || presence === 'held' ? `Update to ${main?.version ?? 'the newest version'}` : main && !main.download ? 'Turn on' : 'Install'
+  const verb = presence === 'older' || presence === 'held' ? `Update to ${main?.version ?? 'the newest version'}` : main?.digest ? 'Turn on' : 'Install'
   const versions = mod?.versions ?? []
   // Everything since the installed version is new; without one, the newest.
   const since = Math.max(1, versions.findIndex(version => version.version === installed?.version))
@@ -433,27 +452,31 @@ export function ModDetails({ id, card, installation, powers, presence, installed
             <State tone="good">Installed. {installed?.version ? `Version ${installed.version}` : ''}</State>
             <Button variant="secondary" onClick={manage}>Show installed mods</Button>
           </> : <>
-            <Button className="btn-large" disabled={!offer || Boolean(locked) || installing !== null} onClick={() => { if (offer) void installs.install(offer) }}><Download /> {verb}</Button>
+            <Button className="btn-large" disabled={!offer || byHand(offer.missing) || Boolean(locked) || installing !== null} onClick={() => { if (offer) void installs.install(offer) }}><Download /> {verb}</Button>
             {locked ? <p>{locked}</p> : installing ? <p>{installing.name} is being installed.</p> : null}
             {refused && <Notice>{refused}</Notice>}
             {offer && <>
               <OfferEffects offer={offer} along={along} />
-              <p>A mod is a program of its own. On this runtime it {powers}. aVIary's curators review the list; Pierhead does not check the code. Install it only if you trust {mod.author}.</p>
+              <NeedsNote missing={offer.missing} along />
+              {byHand(offer.missing) && <Button variant="secondary" onClick={() => setRound(round => round + 1)}>Look again</Button>}
+              <Trust list={mod.list} powers={powers} author={mod.author} code={mod.code} say={say} />
             </>}
           </>}
         {keeping}
         </div>
         <dl className="facts">
           <dt>By</dt><dd>{mod.author}</dd>
-          <dt>Version</dt><dd>{mod.version}, {day(mod.released)}</dd>
+          <dt>Version</dt><dd>{mod.version}{mod.released && `, ${day(mod.released)}`}</dd>
           <dt>Kind</dt><dd>{mod.categories.map(kindName).join(', ')}{mod.kind === 'framework' ? ', used by other mods' : ''}</dd>
           {mod.hotkeys.length > 0 && <><dt>Keys</dt><dd>{mod.hotkeys.join(', ')}</dd></>}
           {settings && <><dt>Settings</dt><dd>{settings}</dd></>}
           {mod.requires.length > 0 && <><dt>Needs</dt><dd>{mod.requires.map(need => need.name).join(', ')}</dd></>}
           {mod.conflicts.length > 0 && <><dt>Not with</dt><dd>{mod.conflicts.join(', ')}</dd></>}
           {mod.downloads > 0 && <><dt>Downloads</dt><dd>{mod.downloads.toLocaleString()}</dd></>}
-          <dt>Licence</dt><dd>{mod.license}</dd>
+          {mod.license && <><dt>Licence</dt><dd>{mod.license}</dd></>}
           <dt>Page</dt><dd><WebLink href={mod.homepage} onError={say}>{address(mod.homepage)}</WebLink></dd>
+          {mod.code && <><dt>Code</dt><dd><WebLink href={mod.code} onError={say}>Of this version</WebLink></dd></>}
+          {mod.upstream && <><dt>Made from</dt><dd><WebLink href={mod.upstream} onError={say}>{address(mod.upstream)}</WebLink></dd></>}
         </dl>
       </aside>
       <div className="mod-main">

@@ -53,9 +53,9 @@ impl Limits {
     };
     /// Mod packages (M02); matches `docs/MOD-MANAGEMENT-DESIGN.md`.
     pub const MOD: Self = Self {
-        max_entries: 2048,
-        max_file_bytes: 256 * 1024 * 1024,
-        max_total_bytes: 512 * 1024 * 1024,
+        max_entries: 16_384,
+        max_file_bytes: 1024 * 1024 * 1024,
+        max_total_bytes: 2 * 1024 * 1024 * 1024,
         max_depth: 8,
         max_path_bytes: 1024,
     };

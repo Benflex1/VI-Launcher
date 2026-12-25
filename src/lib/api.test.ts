@@ -33,25 +33,26 @@ describe('Tauri IPC contract', () => {
 
   it('names mods and pictures, never an address, when browsing', async () => {
     await modsApi.catalogue()
-    await modsApi.refreshCatalogue()
-    await modsApi.catalogueEntry('companion-pets')
+    await modsApi.refreshCatalogue('larpcity.1')
+    await modsApi.catalogueEntry('larpcity.1', 'companion-pets')
     await modsApi.picture('companion-pets', 0, 'small')
     expect(invoke).toHaveBeenNthCalledWith(1, 'mods_catalogue', { installation: null })
-    expect(invoke).toHaveBeenNthCalledWith(2, 'mods_refresh_catalogue')
-    expect(invoke).toHaveBeenNthCalledWith(3, 'mods_catalogue_entry', { id: 'companion-pets' })
+    expect(invoke).toHaveBeenNthCalledWith(2, 'mods_refresh_catalogue', { installation: 'larpcity.1' })
+    expect(invoke).toHaveBeenNthCalledWith(3, 'mods_catalogue_entry', { installation: 'larpcity.1', id: 'companion-pets' })
     expect(invoke).toHaveBeenNthCalledWith(4, 'mods_picture', { id: 'companion-pets', index: 0, size: 'small' })
   })
 
-  it('installs a mod only as the offer said', async () => {
+  it('installs a mod, and what it needs, only as the offer said', async () => {
     const offer = {
       installation: 'larpcity.037de6c51b5e8012', id: 'kerosene', name: 'Kerosene', identity: 'ab'.repeat(32),
       steps: [], download: 0, turnsOff: [], sharedHotkeys: [],
+      missing: { downloads: [], packages: ['git'], command: 'pacman -S git', help: null, optional: false },
     }
     await modsApi.offer(offer.installation, offer.id)
     await modsApi.acceptOffer(offer)
     expect(invoke).toHaveBeenNthCalledWith(1, 'mods_offer', { installation: offer.installation, id: 'kerosene' })
     expect(invoke).toHaveBeenNthCalledWith(2, 'mods_accept_offer', {
-      installation: offer.installation, id: 'kerosene', identity: offer.identity,
+      installation: offer.installation, id: 'kerosene', identity: offer.identity, command: 'pacman -S git',
     })
   })
 

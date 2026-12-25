@@ -80,7 +80,10 @@ items are recorded in the [changelog](../CHANGELOG.md).
   the runtime's wrapper. Every other runtime is organize-only.
   **Browse** lists the mods of aVIary's signed list that go into the mods
   folder of the selected runtime. Mods that put files next to the game's
-  program are left out, and there is no list for native Linux runtimes yet.
+  program are left out. For native Linux runtimes it lists the mods of PengVIn's
+  community, [which nobody signs or reviews](MOD-CATALOGUE.md#mods-for-native-linux-runtimes).
+  Most of them are built on your computer, which needs compilers and Rust; a few
+  also need headers of system libraries, and say so only when the build fails.
   Accepted limitations of modded sessions:
   - in the reviewed CNF sandbox mods cannot write in their folder, so they start
     with the settings they came with;
