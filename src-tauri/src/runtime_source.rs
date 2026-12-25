@@ -160,7 +160,6 @@ mod tests {
     /// A `curl` that answers a release address with `release` and a project
     /// address with `project`: a status, then the text.
     fn host(dir: &Path, release: (u16, &str), project: (u16, &str)) -> Tools {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join("curl");
         let script = format!(
             r#"#!/bin/sh
@@ -184,8 +183,7 @@ fi
             project.1,
             log = dir.join("asked").display(),
         );
-        fs::write(&path, script).unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::tools::tests::program(&path, &script);
         Tools::new([("curl".to_owned(), path)].into())
     }
 

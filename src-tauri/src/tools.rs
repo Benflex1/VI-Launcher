@@ -93,16 +93,33 @@ pub fn find_in(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::fs;
 
+    /// Writes a program that a test starts. A child process writes it: were
+    /// it open for writing here, a process that another test starts at that
+    /// moment would hold it open too, and starting it would fail with "Text
+    /// file busy".
+    #[cfg(unix)]
+    pub fn program(path: &Path, text: &str) {
+        use std::io::Write;
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(path)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        input.write_all(text.as_bytes()).unwrap();
+        drop(input);
+        assert!(child.wait().unwrap().success());
+    }
+
     #[cfg(unix)]
     fn executable(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, b"#!/bin/sh\n").unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+        program(path, "#!/bin/sh\n");
     }
 
     #[cfg(unix)]
