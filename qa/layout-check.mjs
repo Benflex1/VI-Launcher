@@ -43,7 +43,7 @@ const template = readFileSync(join(here, 'layout-fixture.template.html'), 'utf8'
 const navItems = (template.match(/<nav id="nav"[\s\S]*?<\/nav>/)?.[0].match(/<button /g) ?? []).length
 
 // Every headline src/components/play.tsx can show on the Play hero.
-const headlines = ['Ready to play', 'Session active', 'Runtime busy', 'Runtime unavailable',
+const headlines = ['Not set up yet', 'Ready to play', 'Session active', 'Runtime busy', 'Runtime unavailable',
   'Preparing shaders', 'Benchmark running']
 const fixturePath = join(here, 'layout-fixture.html')
 writeFileSync(fixturePath, template)

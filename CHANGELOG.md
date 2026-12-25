@@ -30,6 +30,19 @@ Semantic Versioning once it reaches a public release.
   far the build is, and can cancel it. The result is the same as from PengVIn's
   own installer, and PengVIn keeps its previous version. **Update** works the
   same way; **Delete** leaves saves, settings and mods.
+- **An install brings what the runtime needs.** Missing programs no longer end
+  in a message that tells you to install them (X10). `umu-run`, a GE-Proton that
+  runs the game and Rust for PengVIn's build are downloaded into the launcher's
+  own folder, each checked against a digest in the launcher, and are deleted with
+  the last runtime that needs them. For packages of your distribution, the
+  question shows the exact command for Arch, Debian, Ubuntu, Fedora and openSUSE
+  and runs it behind your system's password prompt. What you already have is
+  used, and the question is the same one as before.
+- **Set up on Play.** When something is missing for the selected runtime, Play
+  says what and offers **Set up** instead of a start that fails.
+- **Choose the Proton in Settings** (Advanced), for every installed runtime that
+  uses one. **Automatic** leaves it to the runtime, as before.
+- Downloads can be cancelled, and one that stopped goes on where it was.
 - **The launcher says which runtime to take.** The Runtimes page and the
   first-run setup mark one as **Recommended for this computer**, with the reason,
   from the graphics card, its driver and the processor (N03). A native runtime
@@ -54,6 +67,9 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- Ubuntu 24.04 does not let umu-launcher start its container unless umu-launcher
+  came from a package made for it. The setup turns on the AppArmor profile that
+  Ubuntu has for this, with your password.
 - VIctory Bogdy starts without the audio switch its project dropped as the likely
   cause of quiet phone calls.
 - **The launcher no longer animates while you do nothing.** The background

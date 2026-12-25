@@ -23,6 +23,7 @@ pkgbase = vi-launcher
 	optdepends = power-profiles-daemon: hold the performance power profile during play
 	optdepends = kde-inhibit: keep the screen awake on KDE
 	optdepends = curl: download runtime releases from upstream projects
+	optdepends = polkit: password prompt for installing packages a runtime needs
 	optdepends = libarchive: offline source build support
 	options = !debug
 	options = !lto

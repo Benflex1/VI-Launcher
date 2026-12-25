@@ -46,13 +46,49 @@ pub(crate) fn save_host_settings(
     )?;
     state.runtime_roots = config.runtime_roots(&state.home);
     state.game_directory = config.game_directory(&state.home);
-    state.tools = Tools::new(config.tools.clone());
+    state.tools = Tools::new(config.tools.clone()).with_own(needs::programs(&state.data));
     state.refresh()?;
     Ok(serde_json::json!({
         "runtimeRoots": state.runtime_roots.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "gameDirectory": state.game_directory.display().to_string(),
         "execution": state.execution,
     }))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Protons {
+    chosen: Option<PathBuf>,
+    found: Vec<needs::Proton>,
+}
+
+/// The Proton builds on this computer and the one chosen for the runtimes the
+/// launcher installed, if any.
+#[tauri::command]
+pub(crate) fn protons(app: State<'_, App>) -> Result<Protons> {
+    let state = engine(&app)?;
+    Ok(Protons {
+        chosen: state.proton.clone(),
+        found: state.computer().protons(),
+    })
+}
+
+/// Chooses one of the [`protons`] found, or with `None` the one that suits each
+/// runtime.
+#[tauri::command]
+pub(crate) fn set_proton(app: State<'_, App>, path: Option<PathBuf>) -> Result<()> {
+    let mut state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the session before changing Proton".into());
+    }
+    let there = |path: &PathBuf| state.computer().protons().iter().any(|p| p.path == *path);
+    if path.as_ref().is_some_and(|path| !there(path)) {
+        return Err("That Proton is not there any more".into());
+    }
+    HostConfig::set_proton(&state.config.join(crate::paths::HOST_CONFIG), path.clone())?;
+    state.proton = path;
+    state.detect_capabilities();
+    Ok(())
 }
 
 #[tauri::command]

@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api } from '@/lib/api'
+import { api, type Missing } from '@/lib/api'
 import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
 import { MODDED_UNAVAILABLE, PlayPage, RECOVERED } from './play'
 import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
@@ -15,6 +15,7 @@ function playPage(overrides: {
   onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
   onStop?: () => void
   onPlayWithMods?: (enabled: boolean) => void
+  refresh?: () => Promise<void>
 } = {}) {
   const setup = overrides.setup ?? makeSetup()
   const selected = overrides.runtime ?? runtime
@@ -36,6 +37,7 @@ function playPage(overrides: {
     onDiagnostics={vi.fn()}
     onSessionOptions={vi.fn()}
     onPlayWithMods={overrides.onPlayWithMods ?? vi.fn()}
+    refresh={overrides.refresh ?? vi.fn().mockResolvedValue(undefined)}
   />
 }
 
@@ -285,5 +287,61 @@ describe('Play page session type', () => {
     expect(onPlay).toHaveBeenLastCalledWith('vanilla')
     await userEvent.selectOptions(mods(), 'on')
     expect(onPlayWithMods).toHaveBeenCalledWith(true)
+  })
+})
+
+describe('Setting up a runtime', () => {
+  const missing: Missing = {
+    downloads: [{ name: 'umu-launcher', size: 430_080 }, { name: 'GE-Proton', size: 599_002_993 }],
+    packages: ['python'], command: 'pacman -S --needed --noconfirm python', help: 'Run this in a terminal: sudo pacman …', optional: false,
+    why: 'Ubuntu lets the container start only with this profile.',
+  }
+
+  it('offers Set up instead of Play, says what it gets, and then offers Play', async () => {
+    const preflight = vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight({ missing }))
+    let finish = () => {}
+    const setUp = vi.spyOn(api, 'setUpRuntime').mockReturnValue(new Promise(resolve => { finish = () => resolve() }))
+    vi.spyOn(api, 'installProgress').mockResolvedValue({ id: runtime.id, phase: 'Downloading GE-Proton', received: 299_501_496, total: 599_002_993 })
+    const cancel = vi.spyOn(api, 'cancelRuntimeInstall').mockResolvedValue(undefined)
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    render(playPage({ refresh }))
+
+    await screen.findByText('Not set up yet')
+    expect(screen.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Diagnostic Play' })).toBeDisabled()
+    const note = screen.getByRole('note', { name: `What ${runtime.name} needs` })
+    expect(note).toHaveTextContent(/downloads umu-launcher and GE-Proton \(/)
+    expect(note).toHaveTextContent('asks for your password and runs: pacman -S --needed --noconfirm python')
+    expect(note).toHaveTextContent('only with this profile')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Set up' }))
+    expect(setUp).toHaveBeenCalledWith(runtime.id, missing.command)
+    expect(await screen.findByText(/Downloading GE-Proton · .* of /)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel the install' }))
+    expect(cancel).toHaveBeenCalled()
+
+    preflight.mockResolvedValue(makePreflight())
+    finish()
+    expect(await screen.findByRole('button', { name: 'Play' })).toBeEnabled()
+    expect(refresh).toHaveBeenCalled()
+  })
+
+  it('says why a set up failed and offers it again', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight({ missing }))
+    vi.spyOn(api, 'setUpRuntime').mockRejectedValue('Nothing was installed, because the password prompt was closed.')
+    render(playPage())
+    await userEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('the password prompt was closed')
+    expect(screen.getByRole('button', { name: 'Set up' })).toBeEnabled()
+  })
+
+  it('offers no button that cannot work', async () => {
+    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight({
+      missing: { ...missing, command: null, help: 'This system does not take additional packages.' },
+    }))
+    render(playPage())
+    expect(await screen.findByRole('button', { name: 'Set up' })).toBeDisabled()
+    expect(screen.getByRole('note', { name: `What ${runtime.name} needs` }))
+      .toHaveTextContent('It needs python. This system does not take additional packages.')
   })
 })

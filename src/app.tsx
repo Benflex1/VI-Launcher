@@ -242,7 +242,7 @@ export function App() {
       {section(page) !== page && <button type="button" className="back-link" onClick={() => setPage('Settings')}><ChevronLeft size={15} /> Settings</button>}
       {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
       {setup && <>
-        {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending}
+        {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending} refresh={refreshSetup}
           onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
           onStop={stop} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')}

@@ -45,7 +45,7 @@ impl Engine {
         let host = HostConfig::load(&paths.host_config())?;
         let config = paths.config;
         let data = paths.data;
-        let tools = Tools::new(host.tools.clone());
+        let tools = Tools::new(host.tools.clone()).with_own(needs::programs(&data));
         let gpus = gpu::enumerate();
         let gpu = gpu::select(&gpus, host.gpu.as_deref()).cloned();
         let gpu_notice = host.gpu.as_ref().filter(|_| gpu.is_none()).map(|wanted| {
@@ -58,7 +58,6 @@ impl Engine {
             (Some(notice), None) | (None, Some(notice)) => Some(notice),
             (None, None) => None,
         };
-        let capabilities = HostCapabilities::detect(&tools, &gpus, &home, host.proton.as_deref());
         let execution = host.execution;
         let mut runtime_roots = host.runtime_roots(&home);
         let mut game_directory = host.game_directory(&home);
@@ -122,7 +121,8 @@ impl Engine {
             dev,
             tools,
             gpu,
-            capabilities,
+            capabilities: HostCapabilities::default(),
+            proton: host.proton,
             execution,
             registry,
             adapters,
@@ -149,6 +149,7 @@ impl Engine {
                 notice: startup_notice,
             },
         };
+        state.detect_capabilities();
         let rules = state.process_rules();
         state.status.external = session::external_conflict(state.mock, &rules).map(str::to_owned);
         state.recover_session();
@@ -1264,6 +1265,9 @@ impl Engine {
             .as_ref()
             .map_or_else(|| adapter.profile.clone(), |m| m.backup_profile.clone());
         let processes = self.process_rules();
+        let proton = self
+            .kind_of(&adapter.id)
+            .and_then(|(kind, _)| self.computer().ready(kind));
         let context = LaunchContext {
             runtime_root: &adapter.root,
             game_directory: &self.game_directory,
@@ -1276,6 +1280,7 @@ impl Engine {
             acceptance: self.acceptance(adapter),
             watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
             processes: &processes,
+            proton: proton.as_deref(),
             modded: modded.as_ref(),
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
@@ -1310,6 +1315,63 @@ impl Engine {
         self.active = Some(active);
         self.record_session();
         Ok(())
+    }
+
+    /// What decides which needs of a runtime this computer meets.
+    pub(crate) fn computer(&self) -> needs::Computer {
+        needs::Computer {
+            tools: self.tools.clone(),
+            home: self.home.clone(),
+            data: self.data.clone(),
+            system: packages::System::current(),
+            nvidia: self
+                .gpu
+                .as_ref()
+                .is_some_and(|gpu| gpu.vendor == gpu::GpuVendor::Nvidia),
+            chosen: self.proton.clone(),
+            shared: needs::SHARED_PROTONS.into(),
+        }
+    }
+
+    /// The kind and folder of a runtime the launcher installed and knows the
+    /// needs of.
+    pub(crate) fn kind_of(&self, id: &str) -> Option<(runtime_list::Kind, PathBuf)> {
+        let root = self.adapter(id).ok()?.root.clone();
+        if root == runtime_install::root(&self.data, id) {
+            let entry = runtime_install::installed_entry(&self.data, id)?;
+            return Some((entry.kind, root));
+        }
+        let homes = pengvin::Homes::of_user(&self.home);
+        (self.runtime_of_pengvin(&homes)? == id).then_some((runtime_list::Kind::Pengvin, root))
+    }
+
+    /// Looks at this computer again, after programs were installed.
+    pub(crate) fn detect_capabilities(&mut self) {
+        let protons = self.computer().protons();
+        let chosen = protons
+            .iter()
+            .find(|proton| Some(&proton.path) == self.proton.as_ref());
+        self.capabilities = HostCapabilities::detect(
+            &self.tools,
+            &gpu::enumerate(),
+            chosen
+                .or(protons.first())
+                .map(|proton| proton.path.as_path()),
+        );
+    }
+
+    /// Deletes the launcher's own programs that no runtime needs any more.
+    pub(crate) fn sweep_tools(&mut self) {
+        if self.mock || self.active.is_some() {
+            return;
+        }
+        let mut kinds = needs::installed_kinds(&self.data);
+        let homes = pengvin::Homes::of_user(&self.home);
+        if pengvin_build::installed(&homes).is_some() {
+            kinds.push(runtime_list::Kind::Pengvin);
+        }
+        self.computer().sweep(&kinds);
+        self.detect_capabilities();
     }
 
     pub(crate) fn exclusive(&self) -> Result<OperationLease> {

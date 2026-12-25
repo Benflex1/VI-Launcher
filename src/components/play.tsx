@@ -1,7 +1,8 @@
-import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert } from 'lucide-react'
+import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleCheck, CircleX, Clock3, Cpu, Gamepad2, HardDrive, Play, ShieldCheck, Square, TriangleAlert, Wrench } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { api, type Preflight, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
 import { Button } from './ui/button'
+import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
 import { availablePresets, duration, Empty, formatBytes, formatDate, metric, Notice, Select, SessionLogDialog } from './shared'
 import type { Preset } from '@/lib/api'
 import { fallbackNotice } from '@/lib/catalogue'
@@ -23,11 +24,13 @@ interface Props {
   onDiagnostics: () => void
   onSessionOptions: (keepAwake: boolean, performanceProfile: boolean) => void
   onPlayWithMods: (enabled: boolean) => void
+  /** Reads the launcher's state again, after a runtime was set up. */
+  refresh: () => Promise<void>
 }
 
 export const RECOVERED = 'VI Launcher closed while this session was running and found it again when it started. Stop works as usual. Live numbers and the session log come back with your next session.'
 
-export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods }: Props) {
+export function PlayPage({ setup, runtime, settings, status, pending, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods, refresh }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const required = new Set(runtime?.requires ?? [])
@@ -52,13 +55,16 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
   ].filter((part): part is string => Boolean(part)))]
   const renderSize = !currentMode ? 'Preset applies on next launch'
     : setElsewhere ? currentMode.internal : `${currentMode.internal} internal render`
-  const preflight = usePreflight(runtime?.id, Boolean(active))
+  const { preflight, check } = usePreflight(runtime?.id, Boolean(active))
+  // One step comes before Play then: getting what the runtime needs to start.
+  const missing = active ? null : preflight?.missing
+  const setUp = useSetUp(runtime?.id, missing?.command, async () => { await Promise.all([refresh(), check()]) })
   const [logOpen, setLogOpen] = useState(false)
   const blocking = preflight?.checks.find(check => check.state === 'Fail')
   // A build that differs from the reviewed one, or a user runtime whose files
   // changed since it was trusted, is confirmed once, on Play.
   const confirm = Boolean(runtime?.needsAcceptance || runtime?.wrapperChanged)
-  const issue = (confirm ? null : runtime?.launchIssue) || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
+  const issue = missing ? status.external : (confirm ? null : runtime?.launchIssue) || status.external || (!setup.mock && missingRequired.length > 0 && `This runtime requires ${missingRequired.map(cap => cap.label).join(', ')}. ${missingRequired.map(cap => cap.hint).filter(Boolean).join(' ')} See System below.`) || blocking?.detail
   const sessionState = active?.outcome || (status.external ? 'Runtime busy' : 'Idle')
   const mods = useMods(setup, runtime)
   // With mods on, Play is modded whenever enabled mods can load. If they
@@ -75,7 +81,7 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
           <p className="session-state" role="status"><i className={active ? 'live' : ''} />{sessionState}</p>
         </div>
         <p className="hero-script" aria-hidden>Vice City</p>
-        <h2>{active?.kind === 'PrepareShaders' ? 'Preparing shaders' : active?.kind === 'Benchmark' ? 'Benchmark running' : active ? 'Session active' : status.external ? 'Runtime busy' : issue || !runtime ? 'Runtime unavailable' : 'Ready to play'}</h2>
+        <h2>{active?.kind === 'PrepareShaders' ? 'Preparing shaders' : active?.kind === 'Benchmark' ? 'Benchmark running' : active ? 'Session active' : status.external ? 'Runtime busy' : missing ? 'Not set up yet' : issue || !runtime ? 'Runtime unavailable' : 'Ready to play'}</h2>
         <p className="hero-description">{active
           ? `${active.runtime} · ${active.progress?.phase ?? (status.gamePid ? 'Game process active' : active.outcome)} · ${duration(active.seconds)} elapsed`
           : runtime ? `${runtime.revision} · ${currentMode?.output.replace('x', ' × ') ?? 'Default output'}` : 'Choose an audited Xbox Series runtime.'}</p>
@@ -92,7 +98,11 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
             </Button>
             <Button size="lg" variant="outline" onClick={onDiagnostics}><Activity /> Live diagnostics</Button>
           </> : <>
-            {confirm
+            {missing
+              ? <Button size="lg" className="play-button" onClick={setUp.start} disabled={pending || setUp.running || byHand(missing) || Boolean(issue)}>
+                <Wrench /> Set up
+              </Button>
+              : confirm
               ? <Button size="lg" className="play-button" onClick={() => onAcceptAndPlay(session)} disabled={pending || Boolean(issue)}>
                 <ShieldCheck /> Accept &amp; Play
               </Button>
@@ -100,13 +110,19 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
                 <Play fill="currentColor" /> Play
               </Button>}
             {runtime?.detailedTiming && <Button size="lg" variant="outline" onClick={() => onDiagnosticPlay(session)}
-              disabled={pending || Boolean(issue) || confirm}><Activity /> Diagnostic Play</Button>}
+              disabled={pending || Boolean(issue) || confirm || Boolean(missing)}><Activity /> Diagnostic Play</Button>}
           </>}
         </div>
       </div>
     </section>
     {issue && <Notice error>{issue}</Notice>}
-    {confirm && !issue && runtime?.hash && <Notice>
+    {setUp.problem && <Notice error>{setUp.problem}</Notice>}
+    {missing && !setUp.running && <div className="install-warning" role="note" aria-label={`What ${runtime?.name} needs`}>
+      <Wrench size={20} aria-hidden />
+      <div><strong>{runtime?.name} needs something more to start</strong><NeedsNote missing={missing} /></div>
+    </div>}
+    {setUp.running && <InstallState progress={setUp.progress} onCancel={setUp.cancel} />}
+    {confirm && !issue && !missing && runtime?.hash && <Notice>
       {runtime.trust === 'official'
         ? <>This {runtime.name} executable is not the reviewed build. Accept &amp; Play trusts this exact file
           (SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) for this installation and remembers it.</>
@@ -194,6 +210,26 @@ export function PlayPage({ setup, runtime, settings, status, pending, onRuntime,
 
 const PREFLIGHT_INTERVAL = 15_000
 
+/** Gets what the runtime needs to start. The click on Set up shows it first. */
+function useSetUp(runtime: string | undefined, command: string | null | undefined, onDone: () => Promise<void>) {
+  const [running, setRunning] = useState(false)
+  const [problem, setProblem] = useState('')
+  const progress = useInstallProgress(running)
+  const start = async () => {
+    if (!runtime) return
+    setRunning(true)
+    setProblem('')
+    try {
+      await api.setUpRuntime(runtime, command)
+    } catch (error) {
+      setProblem(String(error))
+    }
+    await onDone().catch(error => setProblem(String(error)))
+    setRunning(false)
+  }
+  return { running, problem, progress, start: () => void start(), cancel: () => void api.cancelRuntimeInstall().catch(() => undefined) }
+}
+
 /** Polls the pre-launch checks while the page is visible and no session runs. */
 function usePreflight(runtime: string | undefined, active: boolean) {
   const [preflight, setPreflight] = useState<Preflight | null>(null)
@@ -216,7 +252,8 @@ function usePreflight(runtime: string | undefined, active: boolean) {
     void poll()
     return () => { canceled = true; clearTimeout(timer) }
   }, [runtime, active])
-  return preflight?.runtime === runtime ? preflight : null
+  const check = () => api.preflight().then(setPreflight)
+  return { preflight: preflight?.runtime === runtime ? preflight : null, check }
 }
 
 const stateIcon = { Ok: CircleCheck, Warn: TriangleAlert, Fail: CircleX }

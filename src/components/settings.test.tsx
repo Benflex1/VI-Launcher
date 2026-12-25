@@ -62,3 +62,28 @@ describe('Settings as the place for updates', () => {
     expect(screen.getByText(/set "execution" in host.json/)).toBeInTheDocument()
   })
 })
+
+describe('Proton', () => {
+  const found = [{ name: 'GE-Proton11-16', path: '/s/GE-Proton11-16' }, { name: 'Proton - Experimental', path: '/s/Proton - Experimental' }]
+  const page = () => <SettingsPage setup={makeSetup({ mock: false })} pending={false} run={run} refresh={vi.fn()} open={vi.fn()} />
+
+  it('is chosen among the ones on this computer, or automatically', async () => {
+    vi.spyOn(api, 'protons').mockResolvedValue({ chosen: null, found })
+    const choose = vi.spyOn(api, 'setProton').mockResolvedValue(undefined)
+    render(page())
+    const select = await screen.findByLabelText('Proton')
+    expect(select).toHaveValue('')
+    await userEvent.selectOptions(select, 'GE-Proton11-16')
+    expect(choose).toHaveBeenLastCalledWith('/s/GE-Proton11-16')
+  })
+
+  it('says when the chosen one is gone', async () => {
+    vi.spyOn(api, 'protons').mockResolvedValue({ chosen: '/s/GE-Proton12-1', found })
+    const choose = vi.spyOn(api, 'setProton').mockResolvedValue(undefined)
+    render(page())
+    const select = await screen.findByLabelText('Proton')
+    expect(select).toHaveDisplayValue('/s/GE-Proton12-1 (missing, Automatic is used)')
+    await userEvent.selectOptions(select, 'Automatic')
+    expect(choose).toHaveBeenLastCalledWith(null)
+  })
+})

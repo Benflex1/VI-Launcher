@@ -151,18 +151,31 @@ folder field.
 
 ## An installed runtime does not start
 
-- Read the session log (Diagnostics). The launcher-written wrapper says what is
-  missing: `umu-run` (install umu-launcher) or the game
-  executable in the game folder chosen in Settings.
+- **Not set up yet** on Play means that a program the runtime needs is missing.
+  **Set up** gets it. If your system has no password prompt for the launcher
+  (`pkexec`), run the shown command in a terminal, then choose **Set up** or
+  **Look again**.
+- Otherwise read the session log (Diagnostics). The launcher-written wrapper says
+  what is missing, for example the game executable in the game folder chosen in
+  Settings.
+- `bwrap: setting up uid map: Permission denied` in the log: your system lets only
+  programs with an AppArmor profile make containers (Ubuntu since 23.10).
+  Choose **Set up** on Play, or run
+  `sudo apt install bubblewrap apparmor-profiles`, then
+  `sudo apparmor_parser -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict`
+  and
+  `sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/`.
+  This is Ubuntu's own profile, and Ubuntu 25.04 and newer turn it on by
+  themselves. To undo it, delete the link and restart.
 - The runtime chooses its Proton. LarpCity on an AMD card skips GE-Proton
   before 11-16 and proton-cachyos 11.0 builds before 20261120, which end the
   game before its first frame, and asks for GE-Proton 11-16 or newer, or
   Proton Experimental, when nothing else is installed.
-- To use a specific Proton, write its folder to
+- To use a specific Proton, choose it in Settings under Advanced. For one
+  runtime only, write its folder to
   `~/.local/share/vi-launcher/runtimes/<id>/state/proton-path`.
 - The first Play runs the runtime's one-time setup (for LarpCity the
-  Microsoft shader compiler, for VIctory Bogdy the same through `curl`
-  and `cabextract`). It needs the
+  Microsoft shader compiler, for VIctory Bogdy the same). It needs the
   network; a failed step is retried on the next Play.
 - LarpCity starts in a window: choose borderless in its settings menu (F10)
   or press Alt+Enter; the game remembers the choice. Settings the menu marks
@@ -185,9 +198,9 @@ folder field.
 - If Play stops because umu-launcher or the runtime cannot download a Proton
   build, allow the network for one Play, then block it again.
 - `bubblewrap cannot make a network namespace for the game` means
-  unprivileged user namespaces are off or restricted (Ubuntu 24.04 restricts
-  them through AppArmor); the line quotes bubblewrap's own message. The game
-  then plays with network.
+  unprivileged user namespaces are off or restricted (Ubuntu since 23.10 allows
+  no container inside a container); the line quotes bubblewrap's own message.
+  The game then plays with network.
 - Inside the namespace only the loopback network exists: an X server reached
   over TCP (`DISPLAY=localhost:10.0`, for example through `ssh -X`) cannot be
   reached. Allow the network for that runtime.

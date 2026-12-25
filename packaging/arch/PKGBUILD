@@ -21,6 +21,7 @@ optdepends=(
   'power-profiles-daemon: hold the performance power profile during play'
   'kde-inhibit: keep the screen awake on KDE'
   'curl: download runtime releases from upstream projects'
+  'polkit: password prompt for installing packages a runtime needs'
   'libarchive: offline source build support'
 )
 makedepends=('base-devel' 'nodejs' 'npm' 'rustup' 'pkgconf')
