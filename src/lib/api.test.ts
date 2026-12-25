@@ -81,13 +81,13 @@ describe('Tauri IPC contract', () => {
   it('maps update notification calls to their commands without extra data', async () => {
     await api.launcherUpdate()
     await api.checkLauncherUpdate(true)
-    await api.launcherUpdateSettings(true, 'stable')
+    await api.launcherUpdateSettings(true, false, 'stable')
     await api.dismissLauncherUpdate('0.6.0', true)
     await api.openReleaseLink('https://github.com/Benflex1/VI-Launcher/releases/tag/v0.6.0')
     expect(invoke.mock.calls).toEqual([
       ['launcher_update_view'],
       ['launcher_update_check', { automatic: true }],
-      ['launcher_update_settings', { autoCheck: true, channel: 'stable' }],
+      ['launcher_update_settings', { autoCheck: true, autoInstall: false, channel: 'stable' }],
       ['launcher_update_dismiss', { version: '0.6.0', remindLater: true }],
       ['open_release_link', { url: 'https://github.com/Benflex1/VI-Launcher/releases/tag/v0.6.0' }],
     ])

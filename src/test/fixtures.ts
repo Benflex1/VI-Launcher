@@ -228,6 +228,8 @@ export function makeLauncherUpdate(overrides: Partial<LauncherUpdate> = {}): Lau
     hidden: null,
     snoozedUntil: null,
     error: null,
+    autoInstall: false,
+    install: { kind: 'appImage', command: 'curl -fsSL https://example.org/install.sh | sh', ready: null, previous: null },
     ...overrides,
   }
 }

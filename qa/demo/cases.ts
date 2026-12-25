@@ -1,4 +1,4 @@
-import type { PlayState, Setup } from '@/lib/api'
+import type { LauncherUpdate, PlayState, Setup } from '@/lib/api'
 import { makeLatestSaves, makeLauncherUpdate, makePreflight, makeStatus, newerRelease } from '@/test/fixtures'
 import { active, catalog, found, history, larp, logs, mods, setup } from './answers'
 import { updates } from './mods'
@@ -11,6 +11,10 @@ const play = (play: PlayState, more: Parameters<typeof makeStatus>[0] = {}) => (
 const withSetup = (more: Partial<Setup>) => ({ setup_data: { ...setup, ...more } })
 const on = (page: string, then?: Case['show'], answers?: Case['answers']): Case =>
   ({ answers, show: async hand => { await hand.open(page); await then?.(hand) } })
+const newVersion = (install: Partial<LauncherUpdate['install']> = {}) => ({ launcher_update_view: makeLauncherUpdate({
+  installed: '0.11.0', status: 'available', available: { ...newerRelease, version: '0.12.0', name: 'VI Launcher v0.12.0', prerelease: false },
+  installedPrerelease: false, channel: 'stable', lastChecked: 1_798_190_000, install: { ...makeLauncherUpdate().install, ...install },
+}) })
 const firstRun = { ...withSetup({ needsSetup: true, runtimes: [], installations: [], prefs: { selected: '', settings: {} } }), runtime_catalog: catalog.map(runtime => ({ ...runtime, installed: null })) }
 const missing = { downloads: [{ name: 'umu-launcher', size: 0 }], packages: ['bubblewrap', 'zstd'], command: 'pkexec pacman -S --needed --noconfirm bubblewrap zstd', help: null, optional: false }
 
@@ -96,8 +100,11 @@ export const cases: Record<string, Case> = {
   }),
   'diagnostics-recordings': on('Diagnostics', hand => hand.press('Recordings')),
   settings: on('Settings', hand => hand.press('Advanced')),
-  updates: on('Settings', async hand => { await hand.press('Updates'); await hand.press('Release notes'); await hand.press('Official downloads') },
-    { launcher_update_view: makeLauncherUpdate({ installed: '0.9.5', status: 'available', available: { ...newerRelease, version: '0.10.0', name: 'VI Launcher v0.10.0', prerelease: false }, installedPrerelease: false, channel: 'stable', lastChecked: 1_798_190_000 }) }),
+  updates: on('Settings', async hand => { await hand.press('Updates'); await hand.press('Release notes'); await hand.press('Update from a terminal instead') }, newVersion()),
+  'updates-running': on('Settings', async hand => { await hand.press('Updates'); await hand.press('Update and restart'); await hand.see('Downloading') },
+    { ...newVersion(), install_launcher_update: never }),
+  'updates-restart': on('Settings', hand => hand.press('Updates'), newVersion({ ready: '0.12.0', previous: '/home/lucia/.local/share/vi-launcher/launcher-update/previous.AppImage' })),
+  'updates-by-hand': on('Settings', hand => hand.press('Updates'), newVersion({ kind: 'other' })),
   'first-run': { answers: firstRun, show: hand => hand.see('Make sure VIctory Bogdy is safe') },
   'first-run-choose': { answers: { ...firstRun, find_game: ['/home/lucia/Games/vi', '/mnt/games/vi-copy'] }, show: async hand => {
     await hand.press('Choose another')
