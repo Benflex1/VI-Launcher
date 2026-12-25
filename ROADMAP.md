@@ -92,7 +92,7 @@ Patch releases on top of `v0.9.4` while 0.10 is built.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| F06 | P0 | VODKA, which its developer ended on 24 December 2026, is not offered any more. Whoever has it installed sees **No longer available**, keeps playing, and can delete it. Vodka Continued, a fork by another developer, is offered as a runtime of its own. |
+| F06 | P0 | VODKA, which its developer ended on 24 December 2026, is not offered any more. Whoever has it installed sees **No longer available**, keeps playing, and can delete it. No successor is offered until the maintainer has looked into them. |
 | F03 | P1 | A real source build of LarpCity, run end to end and played once. Until now only stand-in projects were built. VODKA is dropped from this item, because the project has ended. |
 
 ## 0.10 — Native, and nothing to set up
