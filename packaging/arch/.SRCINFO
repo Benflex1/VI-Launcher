@@ -1,6 +1,6 @@
 pkgbase = pierhead
 	pkgdesc = Independent desktop launcher and runtime manager for compatibility runtimes
-	pkgver = 0.9.5
+	pkgver = 0.10.0
 	pkgrel = 1
 	url = https://github.com/Benflex1/VI-Launcher
 	arch = x86_64
@@ -29,7 +29,7 @@ pkgbase = pierhead
 	replaces = vi-launcher
 	options = !debug
 	options = !lto
-	source = pierhead-0.9.5.tar.gz
+	source = pierhead-0.10.0.tar.gz
 	sha256sums = aed904850fc5781d15cd8baccef47db59042671576cdf20d1e4bf49576380d7d
 
 pkgname = pierhead

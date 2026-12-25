@@ -459,7 +459,7 @@ impl Slot {
             .map_err(|_| "Install state unavailable".to_owned())?;
         if let Some(current) = progress.as_ref() {
             return Err(format!(
-                "Another install ({}) is running. Wait until it finishes.",
+                "{} is being installed. Wait until it finishes.",
                 current.id
             ));
         }
@@ -722,7 +722,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
 }
 
 /// The SHA-256 a `SHA256SUMS.txt` (`<hex>  <name>` lines) gives for `name`.
-fn sum_for(sums: &str, name: &str) -> Option<String> {
+pub(crate) fn sum_for(sums: &str, name: &str) -> Option<String> {
     sums.lines().find_map(|line| {
         let (hex, file) = line.trim().split_once(char::is_whitespace)?;
         let file = file.trim_start().trim_start_matches('*');

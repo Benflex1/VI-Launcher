@@ -57,11 +57,19 @@ named in the message, or rename the file (for example to `host.json.bak`) to
 return to automatic detection. Runtime folders, game files and saves are not
 touched, and you can choose folders again in Settings.
 
-## Launcher update checks
+## Launcher updates
 
 - Automatic checks are **off by default**. Turn them on, or check manually, on
-  **Settings → Updates**. Nothing is downloaded or installed; the page links
-  to the official release page.
+  **Settings → Updates**.
+- *Cannot write to …*: the AppImage is in a folder that belongs to the system.
+  Move it to a folder of your own, for example `~/Applications`.
+- *Did not show a password prompt*: your session has no polkit agent. Copy the
+  command under **Update from a terminal instead**.
+- *Not signed with Pierhead's key*: the files are not the ones the project
+  published. Do not install them by hand either, and please open an issue.
+- An update that does not start on your computer is not installed; the running
+  version stays. The AppImage that the last update replaced is
+  `launcher-update/previous.AppImage` in the data directory.
 - *Cannot reach api.github.com*: check the connection, VPN or proxy. A manual
   check can be repeated at any time.
 - *Limiting requests (HTTP 403/429)*: GitHub limits anonymous requests per hour

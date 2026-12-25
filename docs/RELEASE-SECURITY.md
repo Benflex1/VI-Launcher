@@ -42,6 +42,22 @@ or publish anything.
   fails the job if any file needs a newer glibc than 2.35 or if no ELF file was
   found. `scripts/test-glibc-baseline.sh` and `shellcheck` run in CI.
 
+The last step before publishing is `scripts/sign-release.sh <folder> <private key>`.
+It checks the downloaded artifacts against `SHA256SUMS` and writes
+`SHA256SUMS.sig`, an Ed25519 signature that the launcher and `install.sh` require.
+The private key stays with the owner and is not on GitHub, so access to the
+repository, its workflows or its releases is not enough to give users another
+file. The public key is `packaging/release-key.pem`; it is compiled into the
+launcher and repeated in `install.sh`. A release without the signature can only be
+installed by hand. If the key is lost, users have to install one release by hand,
+because the launchers they have do not know a new key.
+
+The launcher takes a file only if the signed list names it, its name says the
+version of the release, and that version is newer than its own, so an older
+signed file cannot be passed off as an update. For the Arch package, the
+administrator's part copies the file to a folder only root can write to and checks
+it again before pacman gets it.
+
 Publication remains an owner-approved manual step. Publish the exact CI-built
 artifacts if you want the attestations to match the published bytes. AppImage
 builds are not bit-for-bit reproducible, so a separately built AppImage will not

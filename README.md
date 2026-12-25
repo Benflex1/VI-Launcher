@@ -3,7 +3,7 @@
 
   <h1>Pierhead</h1>
 
-  <p>Called VI Launcher up to 0.9.5. Runtimes, saves, settings and mods stay where they are.</p>
+  <p>Called VI Launcher up to 0.10. Runtimes, saves, settings and mods stay where they are.</p>
 
   <p><strong>An independent Linux desktop launcher and runtime manager for Xbox Series compatibility runtimes.</strong></p>
 
@@ -11,7 +11,7 @@
 
   <p>
     <a href="https://github.com/Benflex1/VI-Launcher/releases/latest">
-      <img src="https://img.shields.io/badge/Download-v0.9.5-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download v0.9.5" />
+      <img src="https://img.shields.io/badge/Download-v0.10.0-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download Pierhead v0.10.0" />
     </a>
   </p>
 
@@ -52,7 +52,7 @@
 - **Isolation per runtime.** Multiple installations can coexist with separate graphics settings and save profiles.
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
-- **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. By itself the launcher only reads public files of this repository: the list of installable runtimes, at most once an hour when you open a page that shows it, and, if you turn it on, the release list for the launcher update check. When you browse mods, or open the Mods page with mods from there, it reads aVIary's public list of mods and their pictures from GitHub, and what you install. No request sends an identifier or anything about you or your computer.
+- **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. By itself the launcher only reads public files of this repository: the list of installable runtimes, at most once an hour when you open a page that shows it, and, if you turn it on, the release list for the launcher update check. When you browse mods, or open the Mods page with mods from there, it reads aVIary's public list of mods and their pictures from GitHub, and what you install. No request sends an identifier or anything about you or your computer. A launcher update is downloaded when you ask for it, or by itself if you choose that.
 - **Mods without the bookkeeping.** Find a mod under **Mods → Browse** and install it with everything it needs in one click, or add an archive you have; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load on runtimes with a verified mod contract and on trusted runtimes that load mods themselves, such as LarpCity.
 
 ## Features
@@ -66,11 +66,17 @@
 - Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.
 - Portable AppImage, Arch package and deterministic source tarball.
-- Launcher update notifications (manual, or an opt-in daily check) with stable and pre-release channels. The launcher only notifies; it never downloads or installs an update.
+- Launcher updates in one click, with stable and pre-release channels and an opt-in daily check. Only files with the project's signature are installed, and an AppImage can keep itself current if you choose that.
 
 ## Getting started
 
-1. **Download** the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/latest) and verify `SHA256SUMS`.
+1. **Install** it with one command. It takes the pacman package on Arch and its relatives and the AppImage everywhere else, and checks the signature first:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install.sh | sh
+   ```
+
+   Or download the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/latest) yourself and verify `SHA256SUMS`.
 2. Have the game files on a disk of this computer. A **runtime** comes from its own project: the launcher installs one for you, or uses one you have.
 3. Finish the first-run setup: the launcher finds your game and offers the runtime for your computer. You can also open the **Runtimes** tab later to install another community runtime in one click or to use a runtime folder you already have. Nothing is moved or executed during import.
 4. Review **Graphics**; changes are saved automatically.
@@ -82,7 +88,7 @@ See the [installation guide](docs/INSTALL.md) for dependencies, first-run steps 
 
 | Platform | Status |
 | --- | --- |
-| **Linux x86_64** — Wayland or X11 | **Released** (v0.9.5) — AppImage, Arch package, source build |
+| **Linux x86_64** — Wayland or X11 | **Released** (v0.10.0) — AppImage, Arch package, source build |
 | **Windows, macOS, ARM** | **Not planned** |
 
 ## Runtime support
@@ -109,9 +115,9 @@ A checksum proves transport integrity, not that a runtime is safe. Installed and
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
 - Artifacts from v0.7.0 on are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
-- The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. An optional, off-by-default self-update of the AppImage is planned for 0.12, and runtime version choice, pinning and rollback for 0.11; see the roadmap.
+- Runtimes always update to their newest release. Choosing a version, pinning it and going back are planned; see the roadmap.
 
-See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.5.md) for this build.
+See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.10.0.md) for this build.
 
 ## Community and contributing
 
@@ -128,7 +134,7 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 
 - [Installation and first run](docs/INSTALL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Release notes](docs/RELEASE-NOTES-v0.9.5.md)
+- [Release notes](docs/RELEASE-NOTES-v0.10.0.md)
 - [Testing guide](docs/TESTING-GUIDE.md)
 - [Compatibility matrix](docs/COMPATIBILITY-MATRIX.md)
 - [Known limitations](docs/KNOWN-LIMITATIONS.md)

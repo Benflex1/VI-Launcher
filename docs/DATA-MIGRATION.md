@@ -5,7 +5,7 @@ Pierhead keeps launcher state in two XDG directories:
 - `${XDG_CONFIG_HOME:-~/.config}/vi-launcher`
 - `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`
 
-They keep the name the launcher had up to 0.9.5, and so does the application ID
+They keep the name the launcher had up to 0.10, and so does the application ID
 (`dev.vilauncher.desktop`).
 
 Runtime installations, game files and save profiles are never migrated or

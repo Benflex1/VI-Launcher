@@ -1,20 +1,35 @@
 # Installation
 
-Pierhead is a Linux desktop application. Up to 0.9.5 it was called VI Launcher,
-so the files of that release have the old name. The release artifacts are built from the tagged commit and published on the
-[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.9.5).
+Pierhead is a Linux desktop application. Up to 0.10 it was called VI Launcher,
+so the files of that release have the old name. The release artifacts are built
+from the tagged commit and published on the
+[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.10.0).
 They never contain game runtimes, game files or shaders.
 
 Source: <https://github.com/Benflex1/VI-Launcher>.
 
-## AppImage (recommended for testing)
+## One command
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.5/vi-launcher-0.9.5-x86_64.AppImage
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.5/SHA256SUMS
+curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install.sh | sh
+```
+
+[The script](../install.sh) takes the pacman package on Arch and its relatives
+and the AppImage everywhere else, which it puts into `~/.local/bin` with an entry
+in the application menu. It checks the release's signature and the file's
+checksum first. Run it again to update, or with `| sh -s -- --remove` to
+uninstall; settings, saves and runtimes stay.
+
+The sections below do the same by hand.
+
+## AppImage
+
+```bash
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.10.0/vi-launcher-0.10.0-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.10.0/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.9.5-x86_64.AppImage
-./vi-launcher-0.9.5-x86_64.AppImage
+chmod +x vi-launcher-0.10.0-x86_64.AppImage
+./vi-launcher-0.10.0-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
@@ -47,9 +62,9 @@ makepkg -si
 Or install the published package directly:
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.5/vi-launcher-0.9.5-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.10.0/vi-launcher-0.10.0-1-x86_64.pkg.tar.zst
 sha256sum -c SHA256SUMS --ignore-missing
-sudo pacman -U vi-launcher-0.9.5-1-x86_64.pkg.tar.zst
+sudo pacman -U vi-launcher-0.10.0-1-x86_64.pkg.tar.zst
 ```
 
 Install `libayatana-appindicator` too if you want the tray icon. Releases up to
@@ -126,16 +141,36 @@ first name, so that an update finds everything. Removing the
 application does not delete these directories; remove them manually only after
 backing up anything you want to keep.
 
-## Updating from an earlier release
+## Updating
 
-**From VI Launcher (0.9.5 and older) to Pierhead:** close VI Launcher first.
+**Settings → Updates → Update and restart** does it: the launcher downloads the
+new version, checks its signature, puts it in place and starts it. An AppImage is
+replaced where it is, after the new one has started once, and the old one is kept
+in the data folder. The Arch package goes through pacman, so your system asks for
+your password. The same page can look for new versions once a day and, for an
+AppImage, install them by itself; both are off until you choose them.
 
-- Arch package: `sudo pacman -U` with the new package asks whether to remove
-  `vi-launcher`, because one replaces the other. Answer yes. The command
-  `vi-launcher` and icons pinned to a panel start Pierhead.
-- AppImage: use the new file and delete the old one.
+A copy that you built yourself cannot do that. It shows the command from the top
+of this page instead.
 
-Your runtimes, saves, settings and mods stay where they are.
+Releases up to 0.9.6 only tell you about a new version. Run the command once to
+get from there to 0.10; for an AppImage of yours, give it the path:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install.sh | sh -s -- ~/Applications/VI-Launcher.AppImage
+```
+
+### What happens to your data
+
+**From VI Launcher (0.10 and older) to Pierhead:** the update in the launcher and
+the command do it. Your runtimes, saves, settings and mods stay where they are.
+
+- Arch package: pacman replaces `vi-launcher` with `pierhead`. If you install the
+  package yourself, it asks whether to remove `vi-launcher`; answer yes.
+- An AppImage keeps the place and file name you gave it. The one that the command
+  put into `~/.local/bin` becomes `pierhead` the next time you run the command.
+
+The command `vi-launcher` and icons pinned to a panel start Pierhead.
 
 On first start, the launcher validates its existing preferences, session
 history, runtime and installation records, archived-recording IDs, mod profiles
@@ -159,6 +194,14 @@ downloaded files before running them:
 
 ```bash
 sha256sum -c SHA256SUMS
+```
+
+From 0.9.6 on, `SHA256SUMS` is signed. `install.sh` and the launcher check that by
+themselves. By hand, with the key from
+[`packaging/release-key.pem`](../packaging/release-key.pem):
+
+```bash
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
 ```
 
 The checksum proves the download was not corrupted or altered in transit. It
