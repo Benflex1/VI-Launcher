@@ -70,6 +70,17 @@ impl Availability {
             _ => None,
         }
     }
+
+    /// Why the runtime cannot use mods.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Available { .. } => None,
+            Self::Unavailable { reason }
+            | Self::LoaderDisabled { reason }
+            | Self::NoLoader { reason }
+            | Self::Unknown { reason } => Some(reason),
+        }
+    }
 }
 
 /// CNF adapters whose source contains the native plugin loader (verified for

@@ -179,6 +179,10 @@ remembers the projects their host has blocked or no longer has, and the folder
 `mod-catalogue` with the last signed [list of mods](MOD-CATALOGUE.md) and copies
 of its pictures.
 
+The record of a mod installed from that list has the extra field `source.asset`.
+An older launcher does not read such a record and shows the mod as missing; it
+changes nothing, and the mod is back with the newer launcher.
+
 ## Future extensibility
 
 New features add a new versioned document rather than overloading an existing

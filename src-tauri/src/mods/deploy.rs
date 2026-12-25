@@ -486,6 +486,7 @@ mod tests {
                 manifest: record.manifest.as_ref(),
                 files: &record.files,
                 consented: true,
+                listed: false,
             })
             .collect();
         plan::analyse(&inputs, contract, &BTreeMap::new())

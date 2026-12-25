@@ -458,7 +458,7 @@ impl Slot {
             .map_err(|_| "Install state unavailable".to_owned())?;
         if let Some(current) = progress.as_ref() {
             return Err(format!(
-                "Another runtime ({}) is being installed. Wait until it finishes.",
+                "Another install ({}) is running. Wait until it finishes.",
                 current.id
             ));
         }

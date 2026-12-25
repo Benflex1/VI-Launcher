@@ -580,6 +580,7 @@ impl ModProfiles {
                     manifest: record.manifest.as_ref(),
                     files: &record.files,
                     consented: entry.consent.granted(record),
+                    listed: record.source.asset.is_some(),
                 }),
                 None if item.enabled => missing.push(Issue::MissingFromLibrary {
                     id: item.id.clone(),

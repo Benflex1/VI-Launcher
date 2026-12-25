@@ -42,6 +42,19 @@ describe('Tauri IPC contract', () => {
     expect(invoke).toHaveBeenNthCalledWith(4, 'mods_picture', { id: 'companion-pets', index: 0, size: 'small' })
   })
 
+  it('installs a mod only as the offer said', async () => {
+    const offer = {
+      installation: 'larpcity.037de6c51b5e8012', id: 'kerosene', name: 'Kerosene', identity: 'ab'.repeat(32),
+      steps: [], download: 0, turnsOff: [], sharedHotkeys: [],
+    }
+    await modsApi.offer(offer.installation, offer.id)
+    await modsApi.acceptOffer(offer)
+    expect(invoke).toHaveBeenNthCalledWith(1, 'mods_offer', { installation: offer.installation, id: 'kerosene' })
+    expect(invoke).toHaveBeenNthCalledWith(2, 'mods_accept_offer', {
+      installation: offer.installation, id: 'kerosene', identity: offer.identity,
+    })
+  })
+
   it('names the project the user saw when installing or building', async () => {
     await api.installRuntime('larpcity', 'https://git.larpcity.xyz/larpcity/larp', false)
     await api.buildRuntime('larpcity', 'https://git.larpcity.xyz/larpcity/larp', true)

@@ -22,6 +22,9 @@ pub struct ModInput<'a> {
     pub files: &'a [ScannedFile],
     /// Whether the user consented to run this exact digest's code.
     pub consented: bool,
+    /// Whether it came from the signed list, whose curators say where each
+    /// plugin belongs.
+    pub listed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -217,13 +220,14 @@ pub fn analyse(
 
     for item in &enabled {
         for file in item.files {
-            if file.class.rejected() || file.class == FileClass::NestedLibrary {
+            let nested = file.class == FileClass::NestedLibrary;
+            if file.class.rejected() || nested && !item.listed {
                 issues.push(Issue::Structural {
                     id: item.id.into(),
                     path: file.path.clone(),
                     detail: "This file cannot be deployed.".into(),
                 });
-            } else if file.class == FileClass::NativePlugin {
+            } else if file.class.executes_code() {
                 if let Some(detail) = file.unloadable() {
                     // Kept as earlier launchers worded it for a missing header.
                     let detail = match detail {
@@ -364,7 +368,11 @@ pub fn analyse(
             });
             continue;
         }
-        let chosen = if candidates.len() == 1 {
+        let same = |(_, file, _): &(&ModInput, &ScannedFile, String)| {
+            file.sha256 == candidates[0].1.sha256
+        };
+        let chosen = if candidates.iter().all(same) {
+            // One mod only, or several that bring the very same file.
             Some(&candidates[0])
         } else {
             let ids: Vec<String> = candidates.iter().map(|(m, _, _)| m.id.to_owned()).collect();
@@ -650,6 +658,7 @@ mod tests {
             manifest,
             files,
             consented: true,
+            listed: false,
         }
     }
 
@@ -913,6 +922,7 @@ mod tests {
                 manifest: manifest.as_ref(),
                 files,
                 consented: true,
+                listed: false,
             })
             .collect();
         let plan = analyse(&mods, Some(&capability(&[])), &BTreeMap::new());

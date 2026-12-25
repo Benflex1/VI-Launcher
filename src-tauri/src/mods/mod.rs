@@ -10,7 +10,8 @@
 //! `docs/RUNTIME-MOD-CONTRACT.md` and `docs/MOD-MANAGEMENT-DESIGN.md`.
 //!
 //! `catalogue` and `pictures` are the list of mods the launcher can offer; they
-//! install nothing.
+//! install nothing. `offer` works out what installing one of them does and does
+//! it, with the package `package` makes from the downloaded file.
 //!
 //! Nothing here loads or executes a mod. Plugin bytes are only copied, hashed
 //! and their PE header is inspected; deployments stay in launcher data and
@@ -23,6 +24,8 @@ pub mod consent;
 pub mod deploy;
 pub mod domain;
 pub mod library;
+pub mod offer;
+pub mod package;
 pub mod pictures;
 pub mod plan;
 pub mod profiles;

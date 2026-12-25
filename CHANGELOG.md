@@ -144,6 +144,9 @@ Semantic Versioning once it reaches a public release.
 - The question before an install, a build or a delete scrolls into view. It
   could open below the visible part of the page, so the button seemed to do
   nothing.
+- A mod whose ZIP was made by a Windows program that writes `\` between folders
+  can be added. It was refused because of unsafe characters.
+- Two mods that bring exactly the same file no longer count as a conflict.
 - An update that finds nothing new to download saves what it learned about the
   package, for example that its release tag can be checked again. The card kept
   the old warning before.

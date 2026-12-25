@@ -343,13 +343,41 @@ pub struct Installed {
     pub issues: Vec<IssueView>,
 }
 
+impl Installed {
+    /// What became of the mod `name`, with the blocking `issues` it would add.
+    pub(super) fn of(
+        document: &ModProfiles,
+        installation: &str,
+        profile: &str,
+        name: &str,
+        issues: Vec<Issue>,
+    ) -> Self {
+        Self {
+            name: name.to_owned(),
+            profile: Some(
+                document.installations[installation].profiles[profile]
+                    .name
+                    .clone(),
+            ),
+            enabled: issues.is_empty(),
+            issues: issues
+                .into_iter()
+                .map(|issue| IssueView {
+                    issue,
+                    blocking: true,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// Why a modded Play cannot start without enabled mods.
 pub const NO_MODS_ENABLED: &str =
     "No mods are enabled. Enable one on the Mods page, or switch mods off on Play.";
 
 pub struct ModService {
     data: PathBuf,
-    library: Library,
+    pub(super) library: Library,
     deployments: Deployments,
 }
 
@@ -410,7 +438,7 @@ impl ModService {
         Ok(ids)
     }
 
-    fn save(&self, document: &ModProfiles) -> Result<(), String> {
+    pub(super) fn save(&self, document: &ModProfiles) -> Result<(), String> {
         document.save(&self.document())
     }
 
@@ -425,7 +453,10 @@ impl ModService {
         self.library.sweep();
     }
 
-    fn target<'a>(targets: &'a [Target], installation: &str) -> Result<&'a Target, String> {
+    pub(super) fn target<'a>(
+        targets: &'a [Target],
+        installation: &str,
+    ) -> Result<&'a Target, String> {
         targets
             .iter()
             .find(|target| target.installation.as_str() == installation)
@@ -912,70 +943,98 @@ impl ModService {
             });
         };
         let key = target.installation.as_str();
-        let profile = match document.installations.get(key).and_then(|e| e.active()) {
-            Some(profile) => profile.to_owned(),
-            None => {
-                let (id, name) = profiles::DEFAULT_PROFILE;
-                document.create_profile(key, id, name, now)?;
-                id.to_owned()
-            }
-        };
-        let present = document.installations[key].profiles[&profile]
-            .mods
-            .iter()
-            .any(|item| item.id == record.id);
-        if present {
-            document.update_mod(key, &profile, &record, now)?;
-        } else {
-            document.add_mod(key, &profile, &record, now)?;
-        }
-        if request.allow_code && ConsentSubject::of(&record).runs_code() {
-            self.library.verify(&record.digest)?;
-            document
-                .installations
-                .entry(key.to_owned())
-                .or_default()
-                .consent
-                .grant(&record, now);
-        }
-
-        // Enabled unless that adds a blocking issue.
-        let records = self.library.records();
-        let contract = target.availability.contract();
-        let blocking = |document: &ModProfiles| {
-            document
-                .analyse(key, &profile, &records, contract)
-                .map(|plan| {
-                    plan.issues
-                        .into_iter()
-                        .filter(|issue| issue.severity() == Severity::Blocking)
-                        .collect::<Vec<_>>()
-                })
-        };
-        document.set_enabled(key, &profile, &record.id, false, now)?;
-        let before = blocking(&document)?;
-        document.set_enabled(key, &profile, &record.id, true, now)?;
-        let added: Vec<Issue> = blocking(&document)?
-            .into_iter()
-            .filter(|issue| !before.contains(issue))
-            .collect();
-        let enabled = added.is_empty();
-        if !enabled {
-            document.set_enabled(key, &profile, &record.id, false, now)?;
-        }
+        let profile = Self::active_profile(&mut document, key, now)?;
+        let added = self.enrol(
+            &mut document,
+            target,
+            &profile,
+            std::slice::from_ref(&record),
+            request.allow_code,
+            now,
+        )?;
         self.save(&document)?;
-        Ok(Installed {
-            name: record.name,
-            profile: Some(document.installations[key].profiles[&profile].name.clone()),
-            enabled,
-            issues: added
-                .into_iter()
-                .map(|issue| IssueView {
-                    issue,
-                    blocking: true,
-                })
-                .collect(),
-        })
+        Ok(Installed::of(&document, key, &profile, &record.name, added))
+    }
+
+    /// The profile Play uses, created when there is none.
+    pub(super) fn active_profile(
+        document: &mut ModProfiles,
+        installation: &str,
+        now: u64,
+    ) -> Result<String, String> {
+        let active = document
+            .installations
+            .get(installation)
+            .and_then(|entry| entry.active());
+        if let Some(profile) = active {
+            return Ok(profile.to_owned());
+        }
+        let (id, name) = profiles::DEFAULT_PROFILE;
+        document.create_profile(installation, id, name, now)?;
+        Ok(id.to_owned())
+    }
+
+    /// Puts library versions into a profile, in place of other versions of the
+    /// same mods, and enables them. `records` starts with what the later ones
+    /// need. When enabling them all adds blocking issues, these are returned
+    /// and only as many from the start are enabled as add none. `allow_code`
+    /// says that the user was asked about exactly this content.
+    pub(super) fn enrol(
+        &self,
+        document: &mut ModProfiles,
+        target: &Target,
+        profile: &str,
+        records: &[ModRecord],
+        allow_code: bool,
+        now: u64,
+    ) -> Result<Vec<Issue>, String> {
+        let key = target.installation.as_str();
+        for record in records {
+            let present = document.installations[key].profiles[profile]
+                .mods
+                .iter()
+                .any(|item| item.id == record.id);
+            if present {
+                document.update_mod(key, profile, record, now)?;
+            } else {
+                document.add_mod(key, profile, record, now)?;
+            }
+            if allow_code && ConsentSubject::of(record).runs_code() {
+                self.library.verify(&record.digest)?;
+                document
+                    .installations
+                    .entry(key.to_owned())
+                    .or_default()
+                    .consent
+                    .grant(record, now);
+            }
+        }
+        let library = self.library.records();
+        let contract = target.availability.contract();
+        // Enables the first `count`, and says what blocks then.
+        let mut enable = |count: usize| {
+            for (at, record) in records.iter().enumerate() {
+                document.set_enabled(key, profile, &record.id, at < count, now)?;
+            }
+            let plan = document.analyse(key, profile, &library, contract)?;
+            let mut issues = plan.issues;
+            issues.retain(|issue| issue.severity() == Severity::Blocking);
+            Ok::<_, String>(issues)
+        };
+        let before = enable(0)?;
+        let mut problems = vec![];
+        for count in (1..=records.len()).rev() {
+            let mut added = enable(count)?;
+            added.retain(|issue| !before.contains(issue));
+            if added.is_empty() {
+                return Ok(problems);
+            }
+            if problems.is_empty() {
+                problems = added;
+            }
+        }
+        enable(0)?;
+        Ok(problems)
     }
 
     /// Makes the active profile's deployment match its current plan, right
