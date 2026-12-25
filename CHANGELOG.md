@@ -22,6 +22,54 @@ Semantic Versioning once it reaches a public release.
   quick settings below it, and one colour marks what is on or comes next.
   Runtimes and Saves show a list with the details of one entry beside it. Questions
   about a runtime open there, in place of the buttons they answer.
+
+### Changed
+
+- *Keep the screen awake* and the *performance power profile* moved from Play to
+  **Settings → While you play**, and the checks of your computer to **Settings →
+  This computer**. The left side of every page says whether something is missing
+  and leads there.
+
+### Fixed
+
+- A mod whose ZIP was made by a Windows program that writes `\` between folders
+  can be added. It was refused because of unsafe characters.
+- Two mods that bring exactly the same file no longer count as a conflict.
+- Before a mod may run its code, the launcher says what it can do on your runtime.
+  It used to name a sandbox everywhere, but LarpCity and other runtimes that load
+  mods themselves have none: there a mod runs with your user's permissions.
+- Mods that say nothing about your runtime no longer stand under *Needs attention*;
+  the line under their name says so. On a runtime the launcher does not know, that
+  line said they were made for other runtimes.
+
+### Internal
+
+- The layout check opens the real pages with example data in 44 states and five
+  window widths, and measures contrast on the pixels behind each text (X03).
+  Tailwind, five more packages and two fonts are gone.
+
+## [0.10.0] - 2026-12-25
+
+Tagged at `992ee7f`; the published artifacts are the attested bytes of
+release workflow run `51823443818`.
+See the [release notes](docs/RELEASE-NOTES-v0.10.0.md).
+
+The setup does the work: from choosing the game to playing in two clicks,
+natively where the graphics card allows it. This is also the last version anybody
+has to install by hand.
+
+### Added
+
+- **The launcher updates itself in one click** (D01). **Settings → Updates →
+  Update and restart** downloads the new version, checks its signature, puts it in
+  place and starts it, for the AppImage and for the Arch package. An AppImage can
+  also stay current by itself, if you choose that. The AppImage it replaced is
+  kept, and one that does not start on your computer is not installed. Before,
+  the page only linked to the download.
+- **One command installs or updates the launcher:**
+  `curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install.sh | sh`.
+  It takes the pacman package on Arch and its relatives and the AppImage with a
+  menu entry everywhere else.
 - **The runtime list no longer needs a launcher update.** Which runtimes you can
   install is read from this repository when you open the Runtimes page, at most
   once an hour, so a project that is added, moves or ends shows up without a new
@@ -122,10 +170,6 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
-- *Keep the screen awake* and the *performance power profile* moved from Play to
-  **Settings → While you play**, and the checks of your computer to **Settings →
-  This computer**. The left side of every page says whether something is missing
-  and leads there.
 - Settings that are exactly those of a preset are shown as that preset. *Custom*
   is listed only while it applies.
 - Play waits for a graphics change that is still being saved, and does not start
@@ -162,27 +206,28 @@ Semantic Versioning once it reaches a public release.
 - The question before an install, a build or a delete scrolls into view. It
   could open below the visible part of the page, so the button seemed to do
   nothing.
-- A mod whose ZIP was made by a Windows program that writes `\` between folders
-  can be added. It was refused because of unsafe characters.
-- Two mods that bring exactly the same file no longer count as a conflict.
 - An update that finds nothing new to download saves what it learned about the
   package, for example that its release tag can be checked again. The card kept
   the old warning before.
 
-- Before a mod may run its code, the launcher says what it can do on your runtime.
-  It used to name a sandbox everywhere, but LarpCity and other runtimes that load
-  mods themselves have none: there a mod runs with your user's permissions.
-- Mods that say nothing about your runtime no longer stand under *Needs attention*;
-  the line under their name says so. On a runtime the launcher does not know, that
-  line said they were made for other runtimes.
-
 ### Internal
 
-- The layout check opens the real pages with example data in 44 states and five
-  window widths, and measures contrast on the pixels behind each text (X03).
-  Tailwind, five more packages and two fonts are gone.
 - `qa/speed.py` measures start, page changes, Play and idle use of any launcher
   build against the 1.0 speed targets (D07).
+
+## [0.9.6] - 2026-12-25
+
+Tagged at `8b25f99`; the published artifacts are the attested bytes of
+release workflow run `51818808787`.
+See the [release notes](docs/RELEASE-NOTES-v0.9.6.md).
+
+### Fixed
+
+- **Playing with mods on LarpCity works more than once.** A mod with a folder of
+  its own could be played one time. After that, Play with mods ended before the
+  game started, with "Permission denied" in the session log, until all mods were
+  switched off. Installed copies are repaired when the launcher starts; nothing
+  has to be installed again.
 
 ## [0.9.5] - 2026-12-25
 
