@@ -6,6 +6,21 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- **Vodka Continued** can be installed from the Runtimes page. It goes on from
+  the last VODKA version, comes from another developer on GTAHub and is a
+  runtime of its own: it asks for trust, and nobody's VODKA is updated to it.
+  **Add latest saves** on the Saves page brings your VODKA saves along. Its
+  Linux and AMD support is experimental upstream.
+
+### Changed
+
+- **VODKA is no longer offered.** GitHub blocked its repository on 22 December
+  2026 and its developer ended the project two days later, so installing,
+  updating and building it failed. If you have it installed, the Runtimes page
+  marks it **No longer available**; it keeps playing, and you can delete it.
+
 ## [0.9.4] - 2026-12-21
 
 Tagged at `efc9bc6`; the published artifacts are the attested bytes of
