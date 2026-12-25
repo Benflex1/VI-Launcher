@@ -351,6 +351,8 @@ export type CatalogRuntime = {
   movedFrom?: string | null
   /** What this computer lacks to run it, for example "a processor with AVX2". */
   unmet?: string[]
+  /** Why this is the one to take on this computer. At most one runtime has it. */
+  recommended?: string | null
   /** Why it can no longer be installed, updated or built: its project ended or left the list. */
   retired?: string | null
   /** Why its host does not offer the project any more. Unlike `retired`, trying again may help. */

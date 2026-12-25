@@ -13,7 +13,7 @@
 //!
 //! The format is described in `docs/RUNTIME-LIST.md`.
 
-use crate::gpu::GpuVendor;
+use crate::gpu::{Card, GpuVendor};
 use crate::runtime_build::{self, Pin, Recipe};
 use crate::storage;
 use crate::tools::Tools;
@@ -178,7 +178,8 @@ impl Asset {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Needs {
-    /// Any one of these graphics cards: `amd`, `nvidia`, `intel`.
+    /// Any one of these graphics cards: `amd`, `amd-rdna2` (that or newer),
+    /// `nvidia`, `intel`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub gpu: Vec<String>,
     /// All of these processor features, such as `avx2`.
@@ -186,39 +187,96 @@ pub struct Needs {
     pub cpu: Vec<String>,
 }
 
+/// The names a list may use for graphics cards, in words.
+const CARDS: [(&str, GpuVendor, &str); 4] = [
+    ("amd", GpuVendor::Amd, "AMD"),
+    ("amd-rdna2", GpuVendor::Amd, "AMD (Radeon RX 6000 or newer)"),
+    ("nvidia", GpuVendor::Nvidia, "NVIDIA"),
+    ("intel", GpuVendor::Intel, "Intel"),
+];
+
 impl Needs {
     fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 
+    /// Whether the graphics card will do. `None` when that cannot be told: the
+    /// card is not recognised, or the list asks for something newer than this
+    /// launcher.
+    fn card_fits(&self, card: Option<Card>) -> Option<bool> {
+        if self.gpu.is_empty() {
+            return Some(true);
+        }
+        let card = card.filter(|card| card.vendor != GpuVendor::Other)?;
+        let answers = self.gpu.iter().map(|need| {
+            let (name, vendor, _) = CARDS.iter().find(|(name, ..)| need == name)?;
+            if *vendor != card.vendor {
+                Some(false)
+            } else if *name == "amd-rdna2" {
+                card.core.map(|core| core >= (10, 3))
+            } else {
+                Some(true)
+            }
+        });
+        let answers: Vec<Option<bool>> = answers.collect();
+        if answers.contains(&Some(true)) {
+            Some(true)
+        } else if answers.contains(&None) {
+            None
+        } else {
+            Some(false)
+        }
+    }
+
+    /// Whether this computer is known to have everything.
+    pub fn met(&self, card: Option<Card>, has: impl Fn(&str) -> Option<bool>) -> bool {
+        self.card_fits(card) == Some(true)
+            && self.cpu.iter().all(|feature| has(feature) == Some(true))
+    }
+
     /// What this computer lacks, in words. A need this launcher cannot check,
     /// and a graphics card it does not recognise, are not reported.
-    pub fn unmet(&self, gpu: Option<GpuVendor>, has: impl Fn(&str) -> Option<bool>) -> Vec<String> {
+    pub fn unmet(&self, card: Option<Card>, has: impl Fn(&str) -> Option<bool>) -> Vec<String> {
         let mut unmet: Vec<String> = self
             .cpu
             .iter()
             .filter(|feature| has(feature) == Some(false))
             .map(|feature| format!("a processor with {}", feature.to_ascii_uppercase()))
             .collect();
-        let known = [GpuVendor::Amd, GpuVendor::Nvidia, GpuVendor::Intel];
-        if let Some(gpu) = gpu.filter(|gpu| known.contains(gpu))
-            && !self.gpu.is_empty()
-            && !self
-                .gpu
+        if self.card_fits(card) == Some(false) {
+            let cards: Vec<&str> = CARDS
                 .iter()
-                .any(|need| need.eq_ignore_ascii_case(gpu.label()))
-        {
-            let cards: Vec<&str> = known
-                .iter()
-                .map(|vendor| vendor.label())
-                .filter(|label| self.gpu.iter().any(|need| need.eq_ignore_ascii_case(label)))
+                .filter(|(name, ..)| self.gpu.iter().any(|need| need == name))
+                .map(|(.., words)| *words)
                 .collect();
-            if !cards.is_empty() {
-                unmet.push(format!("an {} graphics card", cards.join(" or ")));
-            }
+            unmet.push(format!("an {} graphics card", cards.join(" or ")));
         }
         unmet
     }
+}
+
+/// The runtime to suggest for this computer among `entries`, and why in one
+/// sentence: a native one when its needs are known to be met, otherwise the
+/// first in the list. Nothing is suggested when none is known to fit.
+pub fn recommended<'a>(
+    entries: impl Iterator<Item = &'a Entry>,
+    card: Option<Card>,
+    has: impl Fn(&str) -> Option<bool>,
+) -> Option<(&'a Entry, String)> {
+    let fitting: Vec<&Entry> = entries
+        .filter(|entry| entry.retired.is_none() && entry.needs.met(card, &has))
+        .collect();
+    if let Some(native) = fitting.iter().find(|entry| entry.kind == Kind::Pengvin) {
+        let card = card.map_or("graphics", |card| card.vendor.label());
+        return Some((
+            native,
+            format!("It runs directly on Linux, without Proton, and supports your {card} card."),
+        ));
+    }
+    let first = fitting.first()?;
+    let why =
+        "It works with any graphics card. No native runtime is known to work on this computer.";
+    Some((first, why.to_owned()))
 }
 
 /// Whether this processor has a feature, for the names a list may use.
@@ -686,26 +744,76 @@ mod tests {
 
     #[test]
     fn needs_are_reported_only_when_they_are_known_to_be_unmet() {
-        let needs = Needs {
-            gpu: vec!["amd".into(), "intel".into()],
+        let needs = |gpu: &[&str]| Needs {
+            gpu: gpu.iter().map(|name| (*name).to_owned()).collect(),
             cpu: vec!["avx2".into(), "future".into()],
         };
+        let card = |vendor: GpuVendor| Some(Card::from(vendor));
         let has = |feature: &str| (feature == "avx2").then_some(false);
         assert_eq!(
-            needs.unmet(Some(GpuVendor::Nvidia), has),
+            needs(&["amd", "intel"]).unmet(card(GpuVendor::Nvidia), has),
             ["a processor with AVX2", "an AMD or Intel graphics card"]
         );
         let has = |feature: &str| (feature == "avx2").then_some(true);
-        for gpu in [Some(GpuVendor::Amd), Some(GpuVendor::Other), None] {
-            assert!(needs.unmet(gpu, has).is_empty(), "{gpu:?}");
+        for gpu in [card(GpuVendor::Amd), card(GpuVendor::Other), None] {
+            assert!(
+                needs(&["amd", "intel"]).unmet(gpu, has).is_empty(),
+                "{gpu:?}"
+            );
         }
+        // Something only a newer launcher knows is neither missing nor met.
+        assert!(
+            needs(&["amd", "new"])
+                .unmet(card(GpuVendor::Nvidia), has)
+                .is_empty()
+        );
+        assert!(!needs(&[]).met(None, has));
+        assert!(Needs::default().met(None, has));
         assert!(
             Needs::default()
-                .unmet(Some(GpuVendor::Nvidia), |_| Some(false))
+                .unmet(card(GpuVendor::Nvidia), |_| Some(false))
                 .is_empty()
         );
         assert_eq!(cpu_has("future"), None);
         assert_eq!(entry("victory-bogdy").unwrap().needs.cpu, ["avx2"]);
+    }
+
+    #[test]
+    fn a_native_runtime_is_suggested_only_where_it_is_known_to_work() {
+        let amd = |core| {
+            Some(Card {
+                vendor: GpuVendor::Amd,
+                core,
+            })
+        };
+        let suggested = |card, avx2| {
+            let entries = built_in().entries.iter();
+            recommended(entries, card, |_| Some(avx2)).map(|(entry, why)| (entry.id.as_str(), why))
+        };
+        for core in [(10, 3), (11, 0), (12, 0)] {
+            let (id, why) = suggested(amd(Some(core)), true).unwrap();
+            assert_eq!(id, "pengvin", "{core:?}");
+            assert!(why.contains("supports your AMD card"), "{why}");
+        }
+        // RDNA 1, an older card or kernel, other makers, no card found.
+        for card in [
+            amd(Some((10, 1))),
+            amd(None),
+            Some(GpuVendor::Nvidia.into()),
+            Some(GpuVendor::Intel.into()),
+            None,
+        ] {
+            assert_eq!(suggested(card, true).unwrap().0, "larpcity", "{card:?}");
+        }
+        assert_eq!(suggested(amd(Some((11, 0))), false).unwrap().0, "larpcity");
+
+        let pengvin = &entry("pengvin").unwrap().needs;
+        let missing = |card| pengvin.unmet(card, |_| Some(true));
+        assert_eq!(
+            missing(amd(Some((10, 1)))),
+            ["an AMD (Radeon RX 6000 or newer) graphics card"]
+        );
+        assert!(missing(amd(None)).is_empty(), "that is not known");
     }
 
     #[test]

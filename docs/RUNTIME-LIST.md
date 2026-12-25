@@ -23,7 +23,7 @@ a check or the safety warning off.
 | `tag` | Only for a project that replaces one rolling release in place. |
 | `buildable` | Offers **Build from source**, for the kinds that have a recipe. |
 | `summary`, `note` | One or two sentences about the project. |
-| `needs` | `gpu`: any one of `amd`, `nvidia`, `intel`. `cpu`: all of `avx`, `avx2`, `avx512f`, `bmi2`, `fma`. The card says what a computer lacks. |
+| `needs` | `gpu`: any one of `amd`, `amd-rdna2` (Radeon RX 6000 or newer), `nvidia`, `intel`. `cpu`: all of `avx`, `avx2`, `avx512f`, `bmi2`, `fma`. The card says what a computer lacks. |
 | `retired` | Why the project can no longer be installed. |
 
 A new source, a new kind or a new check is code and needs a launcher release.
@@ -73,6 +73,15 @@ blocked or gone, the card says **No longer available**, with the reason and
 home. A missing release, a rate limit or a host that is down do not count, and
 nothing is asked before the user presses a button. The launcher never looks for
 a mirror.
+
+## Which runtime is recommended
+
+One runtime at most is marked **Recommended for this computer** and comes first,
+with the reason. It is the native one when everything in its `needs` is known to
+be there, otherwise the first entry of the list whose `needs` are met. So the
+order in the file matters. A card that cannot be identified is not reported as
+missing, but it does not count as supported either. The generation of an AMD
+card is what the `amdgpu` driver reports (Linux 5.18 or newer).
 
 ## In the launcher
 

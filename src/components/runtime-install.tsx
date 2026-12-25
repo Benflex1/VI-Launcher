@@ -126,6 +126,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   }
 
   const busy = Boolean(installing) || disabled
+  const suggests = found.some(runtime => !runtime.problem) || catalog?.some(runtime => runtime.recommended)
   const asking = confirming !== null || deleting !== null || building !== null || using !== null
   return <section className="panel padded" aria-label="Install a runtime">
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
@@ -152,7 +153,9 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
         return <div className="setting-row" key={runtime.id}>
           <div>
             <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}{runtime.installed.built ? ' · built' : ''}</span>}
-              {ended && <span className="status-chip attention tag">No longer available</span>}</strong>
+              {ended && <span className="status-chip attention tag">No longer available</span>}
+              {runtime.recommended && <span className="status-chip good tag">Recommended for this computer</span>}</strong>
+            {runtime.recommended && <p>{runtime.recommended}</p>}
             <p>{ended ?? `${runtime.summary}${runtime.note ? ` ${runtime.note}` : ''}`}</p>
             {runtime.installed?.sourceWarning && <p className="source-warning" role="note" aria-label={`Source of ${runtime.name}`}>
               <ShieldAlert size={14} aria-hidden /> {runtime.installed.sourceWarning}
@@ -170,7 +173,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
               onCancel={buildRunning ? () => void api.cancelRuntimeInstall().catch(error => setMessage({ text: String(error), error: true })) : undefined} />}
           </div>
           <span className="actions">
-            {!runtime.retired && <BusyButton size="sm" variant={runtime.installed || ended ? 'outline' : 'default'} busy={installing === runtime.id}
+            {!runtime.retired && <BusyButton size="sm" variant={runtime.installed || ended || (suggests && !runtime.recommended) ? 'outline' : 'default'} busy={installing === runtime.id}
               disabled={busy || asking} aria-label={ended ? `Try ${runtime.name} again` : `${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
               onClick={() => start(runtime, Boolean(runtime.cost ?? runtime.installed?.built))}>
               {ended ? <><RefreshCw /> Try again</> : runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}

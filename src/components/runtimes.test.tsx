@@ -181,6 +181,14 @@ describe('Runtime installs', () => {
     expect(screen.getByRole('alertdialog')).toHaveTextContent(/saves, settings and mods stay/)
   })
 
+  it('says which runtime to take on this computer, and why', async () => {
+    const why = 'It runs directly on Linux, without Proton, and supports your AMD card.'
+    render(runtimesPage({ catalog: [{ ...larpcity, id: 'pengvin', name: 'PengVIn', installed: null, recommended: why }, { ...vodka, retired: null }] }))
+    expect(await screen.findByText('Recommended for this computer')).toBeInTheDocument()
+    expect(screen.getByText(why)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Install VODKA' })).toBeEnabled()
+  })
+
   it('says why a found runtime cannot be used', async () => {
     const problem = 'PengVIn keeps its saves in /mnt/nas, outside its own folder, where VI Launcher cannot back them up.'
     render(runtimesPage({ found: [{ id: 'pengvin', name: 'PengVIn', root: null, problem }] }))

@@ -133,15 +133,15 @@ pub(crate) fn forget_installation(app: State<'_, App>, id: String) -> Result<()>
 /// The runtimes VI Launcher can install, with the release installed of each.
 #[tauri::command]
 pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install::CatalogView>> {
-    let (data, gpu, homes, used, found) = {
+    let (data, card, homes, used, found) = {
         let state = engine(&app)?;
         let homes = pengvin::Homes::of_user(&state.home);
         (
             state.data.clone(),
-            state.gpu.as_ref().map(|gpu| gpu.vendor),
+            state.gpu.as_ref().map(gpu::GpuDevice::card),
             homes.clone(),
             state.runtime_of_pengvin(&homes).is_some(),
-            state.found_pengvin(&homes).is_some(),
+            state.found_pengvin(&homes),
         )
     };
     let installed = pengvin_build::installed(&homes)
@@ -155,9 +155,18 @@ pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install
             ..Default::default()
         });
     let list = runtime_list::current(&data);
-    let mut runtimes = runtime_install::catalog_with(&data, &list, gpu, installed);
-    // One that is there and not used yet is offered as such (`found_runtimes`).
-    runtimes.retain(|runtime| !(found && runtime.id == pengvin::ID));
+    let mut runtimes = runtime_install::catalog_with(&data, &list, card, installed);
+    // One that is there and not used yet is offered as such (`found_runtimes`),
+    // before all others.
+    runtimes.retain(|runtime| found.is_none() || runtime.id != pengvin::ID);
+    if !matches!(found, Some(Ok(_))) {
+        let unbuildable: &[&str] = if !used && pengvin_build::fixed_system() {
+            &[pengvin::ID]
+        } else {
+            &[]
+        };
+        runtime_install::recommend(&mut runtimes, &list, card, unbuildable);
+    }
     Ok(runtimes)
 }
 
