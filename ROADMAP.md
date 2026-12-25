@@ -89,6 +89,9 @@ press Play. Find a mod, press Install.
     ended, is no longer offered; an installed copy keeps working (F06).
   - `v0.9.6` ([notes](docs/RELEASE-NOTES-v0.9.6.md)): LarpCity starts again
     with a mod that has a folder of its own.
+- **v0.10.0** (25 December 2026, [notes](docs/RELEASE-NOTES-v0.10.0.md)): the
+  milestone below, with native play, a setup that does the work, and one-click
+  updates of the launcher.
 
 ## 0.9.x — Fixes
 
@@ -102,6 +105,9 @@ What the 0.9 patch releases left open.
 
 Goal: on a fresh Linux install, choosing the game folder and pressing one
 button is enough to play, natively where the graphics card allows it.
+
+**Released** as `v0.10.0` on 25 December 2026. The two sessions of the gate, played
+by a person, are still open.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |

@@ -8,6 +8,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [0.10.0] - 2026-12-25
 
+Tagged at `992ee7f`; the published artifacts are the attested bytes of
+release workflow run `51823443818`.
+See the [release notes](docs/RELEASE-NOTES-v0.10.0.md).
+
 The setup does the work: from choosing the game to playing in two clicks,
 natively where the graphics card allows it. This is also the last version anybody
 has to install by hand.
@@ -171,6 +175,8 @@ has to install by hand.
 
 ## [0.9.6] - 2026-12-25
 
+Tagged at `8b25f99`; the published artifacts are the attested bytes of
+release workflow run `51818808787`.
 See the [release notes](docs/RELEASE-NOTES-v0.9.6.md).
 
 ### Fixed
