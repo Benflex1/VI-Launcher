@@ -228,12 +228,8 @@ pub fn source_ref(
 pub fn release_notes(tools: &Tools, entry: &Entry, tag: &str) -> Result<String, String> {
     match entry.source {
         Source::GitHub | Source::Radicle => Ok(String::new()),
-        Source::Gtahub | Source::LarpCity => {
-            let url = format!(
-                "{}/api/v1/repos/{}/releases/tags/{tag}",
-                entry.source.web(),
-                entry.repo
-            );
+        Source::Gitea => {
+            let url = format!("{}/releases/tags/{tag}", entry.api());
             let body = runtime_install::fetch_text(tools, entry, &url, "Accept: application/json")?;
             let release: serde_json::Value =
                 serde_json::from_slice(&body).map_err(|error| error.to_string())?;

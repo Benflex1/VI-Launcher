@@ -93,7 +93,7 @@ describe('Runtime installs', () => {
   it('warns on the card when a package cannot be traced to its tag', async () => {
     const warning = 'This VIctory Bogdy v2.4.0 package says it was built from commit d188cf0a, but the v2.4.0 tag is commit c04aca807b4d.'
     const bogdy: CatalogRuntime = {
-      id: 'victory-bogdy', name: 'VIctory Bogdy', url: 'https://git.gtahub.st/ByBogdy/victory-bogdy', summary: 'AMD runtime.', note: null, buildable: false,
+      id: 'victory-bogdy', name: 'VIctory Bogdy', url: 'https://git.victorybogdy.com/victory-bogdy/victory-bogdy', summary: 'AMD runtime.', note: null, buildable: false,
       installed: { tag: 'v2.4.0', asset: 'victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip', sha256: 'a'.repeat(64), installedAt: 1, sourceWarning: warning },
     }
     render(runtimesPage({ catalog: [bogdy, larpcity] }))
@@ -287,6 +287,15 @@ describe('Runtime installs', () => {
     expect(install).not.toHaveBeenCalled()
     await userEvent.click(within(warning).getByRole('button', { name: 'I trust it, install' }))
     await waitFor(() => expect(install).toHaveBeenCalledWith('larpcity', moved.url, true))
+  })
+
+  it('says before an install that the computer lacks something', async () => {
+    const unmet = ['an AMD (Radeon RX 6000 or newer) graphics card']
+    render(runtimesPage({ catalog: [{ ...larpcity, movedFrom: 'https://old.example/larp', unmet }] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Update LarpCity' }))
+    const warning = screen.getByRole('alertdialog', { name: 'Trust LarpCity?' })
+    expect(warning).toHaveTextContent('needs an AMD (Radeon RX 6000 or newer) graphics card, which this computer does not have')
+    expect(warning).toHaveTextContent('It replaces the version you have.')
   })
 
   it('shows the known list at once and the new one when it changed', async () => {

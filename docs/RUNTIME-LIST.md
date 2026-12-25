@@ -16,7 +16,8 @@ a check or the safety warning off.
 | --- | --- |
 | `id` | Letters, digits, `-` and `_`. Never changes: it names the install folder and the save profile. |
 | `name` | Shown to the user. Letters, digits, spaces and `._+-`, at most 40. |
-| `source` | Where releases come from and how they are checked. `github`: the SHA-256 GitHub records. `gtahub`, `larpcity`: the project's own `SHA256SUMS.txt` on that forge. `radicle`: the source, signed by the maintainer the project's ID names. |
+| `source` | Where releases come from and how they are checked. `github`: the SHA-256 GitHub records. `gitea`: the project's own `SHA256SUMS.txt`, on the forge named by `host`. `radicle`: the source, signed by the maintainer the project's ID names. |
+| `host` | With `gitea` only: `git.larpcity.xyz` or `git.victorybogdy.com`, the forges the launcher knows. |
 | `repo` | `owner/name` on that source, or the project's ID on Radicle (without `rad:`). |
 | `kind` | What is in the package, which decides how it is started and built: `larp-linux`, `vodka`, `victory-bogdy`, or `pengvin`, which goes with `radicle`. |
 | `package` | The file of a release: `{"name": …}`, or `{"prefix": …, "suffix": …}` around the version. `"split": true` when it is published in numbered parts. Left out for `radicle`, which has source only. |
@@ -26,8 +27,8 @@ a check or the safety warning off.
 | `needs` | `gpu`: any one of `amd`, `amd-rdna2` (Radeon RX 6000 or newer), `nvidia`, `intel`. `cpu`: all of `avx`, `avx2`, `avx512f`, `bmi2`, `fma`. The card says what a computer lacks. |
 | `retired` | Why the project can no longer be installed. |
 
-A new source, a new kind or a new check is code and needs a launcher release.
-Launchers that do not know an entry's `source` or `kind` leave that entry out,
+A new source, host or kind, or a new check, is code and needs a launcher release.
+Launchers that do not know an entry's `source`, `host` or `kind` leave that entry out,
 so it can be listed as soon as the first launcher supports it.
 
 ### Radicle
@@ -60,7 +61,9 @@ the first key, is refused.
 
 **A project ended:** set `retired` to the reason. New users no longer see it;
 an installed copy keeps working and says why there are no updates.
-**A project moved:** change `source` and `repo`. Everyone who installed it is
+**A project moved:** change `source`, `host` and `repo`, and only after the old
+page says so itself: whoever asks for the change may not speak for the project.
+A forge the launcher does not know needs a release first. Everyone who installed it is
 asked to trust the new project before the next update; until then their copy
 stays as it is.
 **Removing an entry** has the same effect as retiring it, without a reason.

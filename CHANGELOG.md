@@ -41,6 +41,12 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- **VIctory Bogdy comes from its new home,** `git.victorybogdy.com`. The project
+  moved there in December 2026 and its old page on GTAHub gets no more
+  versions, so the launcher stayed at 2.5.0. An installed copy asks you to trust
+  the new page before its next update. New versions run on AMD Radeon RX 6000
+  and newer only; the card and the question say so on other computers. DLSS and
+  Reflex are gone from its Graphics page.
 - If the project behind an installed runtime moves, you are asked to trust the
   new project before the next update. Until then your copy stays as it is.
 - An installed runtime stays on the Runtimes page, with **Delete**, even when the
@@ -48,6 +54,8 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- VIctory Bogdy starts without the audio switch its project dropped as the likely
+  cause of quiet phone calls.
 - **The launcher no longer animates while you do nothing.** The background
   picture drifted all the time, which kept the processor or graphics card busy
   on every page, also beside a running game.
