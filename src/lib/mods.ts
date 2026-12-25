@@ -52,7 +52,8 @@ export type Manifest = {
   license: string | null; description: string | null; homepage: string | null
   runtimes: { family: 'cnf' | 'victory'; releases: string[] }[]; requires: string[]; conflicts: string[]
 }
-export type Source = { kind: SourceKind; name: string }
+/** `asset` is only there for a mod from the signed list. */
+export type Source = { kind: SourceKind; name: string; asset?: string }
 
 export type InstallationView = {
   installationId: string; runtimeId: string; name: string; version: string; root: string
@@ -136,6 +137,22 @@ export type CataloguePage = CatalogueCard & {
   conflicts: string[]
   versions: { version: string; released: string; size: number; changelog: string }[]
 }
+/** One mod an install downloads, or only turns on (`download` is 0 and `digest` set). */
+export type OfferStep = {
+  id: string; name: string; author: string; homepage: string; license: string; version: string | null
+  download: number; replaces: { version: string | null; listed: boolean } | null
+  digest: string | null; asset: string | null
+}
+/** Everything pressing Install does. `identity` goes back unchanged. */
+export type Offer = {
+  installation: string; id: string; name: string; identity: string
+  /** What the mod needs first, the mod itself last. */
+  steps: OfferStep[]
+  download: number
+  /** Enabled mods it does not work with. */
+  turnsOff: { id: string; name: string }[]
+  sharedHotkeys: { key: string; with: string }[]
+}
 
 export const modsApi = {
   /** The stored list, at once. `refreshCatalogue` fetches a newer one. */
@@ -143,6 +160,13 @@ export const modsApi = {
   /** Asks at most once an hour; true when there is a newer list. */
   refreshCatalogue: () => invoke<boolean>('mods_refresh_catalogue'),
   catalogueEntry: (id: string) => invoke<CataloguePage>('mods_catalogue_entry', { id }),
+  /** What installing a mod does, or the reason why it cannot be installed. */
+  offer: (installation: string, id: string) => invoke<Offer>('mods_offer', { installation, id }),
+  /**
+   * Installs exactly what the offer said. Watched and cancelled like a runtime's
+   * install (`api.installProgress`, `api.cancelRuntimeInstall`).
+   */
+  acceptOffer: ({ installation, id, identity }: Offer) => invoke<Installed>('mods_accept_offer', { installation, id, identity }),
   /** A picture as a `data:` address, fetched by the back end the first time. */
   picture: (id: string, index: number, size: 'small' | 'large') => invoke<string>('mods_picture', { id, index, size }),
   state: (installation?: string | null) => invoke<ModsView>('mods_state', { installation: installation ?? null }),

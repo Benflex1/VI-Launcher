@@ -57,7 +57,8 @@ launcher does not distribute runtime binaries and cannot patch them.
 - The list of mods is used only with its publisher's Ed25519 signature, whose
   key is compiled in, and never replaced by an older one. Its pictures are
   decoded by the launcher with size and memory limits, and the window gets a
-  newly drawn copy.
+  newly drawn copy. A mod from the list is checked against the SHA-256 in it
+  before it is opened, and installed only as the user was shown.
 - Sandboxing is optional. When sandboxing is explicitly requested and fails,
   the launcher reports the failure; it does not silently run unsandboxed.
 - Untrusted runtime manifests are data-only and cannot supply executable code.

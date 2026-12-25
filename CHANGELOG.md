@@ -6,6 +6,12 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Fixed
+
+- A mod whose ZIP was made by a Windows program that writes `\` between folders
+  can be added. It was refused because of unsafe characters.
+- Two mods that bring exactly the same file no longer count as a conflict.
+
 ## [0.10.0] - 2026-12-25
 
 Tagged at `992ee7f`; the published artifacts are the attested bytes of

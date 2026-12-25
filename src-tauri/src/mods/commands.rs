@@ -4,9 +4,10 @@
 //!
 //! None of these commands launches anything or changes how a session starts.
 
-use super::catalogue::{self, Catalogue, Entry, Kind};
+use super::catalogue::{self, Asset, Catalogue, Entry, Kind};
 use super::domain::{self, Availability, ManifestFamily};
 use super::library::SourceKind;
+use super::offer::{self, Offer};
 use super::pictures::{self, Size};
 use super::service::{
     ConsentRequest, Edit, InstallRequest, Installed, IntegrityProblem, ModService, ModsView,
@@ -15,7 +16,7 @@ use super::service::{
 use crate::cancel::CancelToken;
 use crate::contract::RuntimeContract;
 use crate::tools::Tools;
-use crate::{App, Engine, OperationLease, Result, engine, err};
+use crate::{App, Engine, OperationLease, Result, engine, err, runtime_install};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -266,21 +267,34 @@ pub(crate) struct CatalogueView {
 
 const NATIVE_LIST: &str = "There is no signed list of mods for native Linux runtimes. You can add mods from a file or a folder.";
 
-/// What the browser lists for a runtime. The catalogue holds Windows mods
-/// only, so a runtime that is known to load nothing but `.so` gets none.
-fn browse(catalogue: Option<&Catalogue>, availability: Option<&Availability>) -> CatalogueView {
-    if let Some(Availability::Available { contract }) = availability
-        && contract.formats.iter().all(|format| format == "so")
-    {
+/// What the browser lists for a runtime: the mods that can be installed for
+/// it, with everything they need ([`offer::fits`]).
+fn browse(catalogue: Option<&Catalogue>, target: Option<&Target>) -> CatalogueView {
+    let availability = target.map(|target| &target.availability);
+    // The catalogue holds Windows mods only.
+    let native = availability
+        .and_then(Availability::contract)
+        .is_some_and(|contract| contract.formats.iter().all(|format| format == "so"));
+    let unavailable = if native {
+        Some(NATIVE_LIST)
+    } else {
+        availability.and_then(Availability::reason)
+    };
+    if let Some(reason) = unavailable {
         return CatalogueView {
-            unavailable: Some(NATIVE_LIST.into()),
+            unavailable: Some(reason.into()),
             ..Default::default()
         };
     }
     CatalogueView {
         generated: catalogue.map(|catalogue| catalogue.generated.clone()),
         mods: catalogue.map_or_else(Vec::new, |catalogue| {
-            catalogue.entries.iter().map(Card::of).collect()
+            catalogue
+                .entries
+                .iter()
+                .filter(|entry| offer::fits(catalogue, entry, target).is_ok())
+                .map(Card::of)
+                .collect()
         }),
         unavailable: None,
     }
@@ -391,10 +405,7 @@ pub(crate) async fn mods_catalogue(
         let target = targets
             .iter()
             .find(|target| Some(target.installation.as_str()) == installation.as_deref());
-        Ok(browse(
-            catalogue::current(&data).as_deref(),
-            target.map(|target| &target.availability),
-        ))
+        Ok(browse(catalogue::current(&data).as_deref(), target))
     })
     .await
 }
@@ -441,17 +452,92 @@ pub(crate) async fn mods_picture(
     .await
 }
 
+/// What installing a mod from the list does, for the page to show next to
+/// Install. Needs no network.
+#[tauri::command]
+pub(crate) async fn mods_offer(
+    app: State<'_, App>,
+    installation: String,
+    id: String,
+) -> Result<Offer> {
+    let (data, targets) = {
+        let state = engine(app.inner())?;
+        (state.data.clone(), targets(&state))
+    };
+    blocking(move || {
+        let (catalogue, _) = listed(&data, &id)?;
+        ModService::new(&data).offer(&targets, &catalogue, &installation, &id)
+    })
+    .await
+}
+
+/// Installs a mod from the list with everything it needs, exactly as the
+/// offer with this `identity` said. The download can be cancelled and
+/// watched like a runtime's. The last step is refused while the game runs.
+#[tauri::command]
+pub(crate) async fn mods_accept_offer(
+    app: State<'_, App>,
+    installation: String,
+    id: String,
+    identity: String,
+) -> Result<Installed> {
+    let (data, tools) = online(app.inner())?.ok_or("Not available in synthetic mode.")?;
+    let targets_now = {
+        let state = engine(app.inner())?;
+        if state.active.is_some() {
+            return Err(SESSION_RUNNING.into());
+        }
+        targets(&state)
+    };
+    let slot = format!("mod:{id}");
+    let _slot = runtime_install::Slot::claim(&slot)?;
+    let cancel = runtime_install::install_token();
+    let (catalogue, download) = blocking(move || {
+        let (catalogue, _) = listed(&data, &id)?;
+        let service = ModService::new(&data);
+        let offer = service.offer(&targets_now, &catalogue, &installation, &id)?;
+        if offer.identity != identity {
+            return Err(offer::CHANGED.into());
+        }
+        let total = offer.download;
+        let get = |step: &offer::Step, asset: &Asset, file: &Path, done: u64| {
+            let phase = format!("Downloading {}", step.name);
+            runtime_install::fetch_file(
+                &tools,
+                &asset.url,
+                asset.size,
+                file,
+                &cancel,
+                |received| runtime_install::report(&slot, &phase, done + received, total),
+                |error| {
+                    let reason = runtime_install::network_reason("GitHub", error);
+                    format!(
+                        "Could not get {}: {reason} Nothing was installed.",
+                        step.name
+                    )
+                },
+            )
+        };
+        let download = service.fetch(&catalogue, offer, &cancel, get)?;
+        Ok((catalogue, download))
+    })
+    .await?;
+    let (targets, service, lease) = mutation(app.inner())?;
+    blocking(move || {
+        let _lease = lease;
+        service.accept(&targets, &catalogue, &download, crate::storage::now())
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Target, absolute, default_installation};
     use crate::contract::InstallationId;
     use crate::mods::domain::Availability;
 
-    /// The Mods page opens on the runtime Play uses, not on the first
-    /// runtime with an active installation.
-    #[test]
-    fn the_mods_page_opens_on_the_runtime_selected_for_play() {
-        let target = |id: &str, runtime: &str, active: bool| Target {
+    fn target(id: &str, runtime: &str, active: bool) -> Target {
+        Target {
             installation: InstallationId::parse(id).unwrap(),
             runtime_id: runtime.into(),
             name: runtime.into(),
@@ -463,7 +549,13 @@ mod tests {
             availability: Availability::Unknown {
                 reason: "test".into(),
             },
-        };
+        }
+    }
+
+    /// The Mods page opens on the runtime Play uses, not on the first
+    /// runtime with an active installation.
+    #[test]
+    fn the_mods_page_opens_on_the_runtime_selected_for_play() {
         let targets = [
             target("cnf-v124-amd.00000000000000a1", "cnf-v124-amd", true),
             target("larpcity.00000000000000b1", "larpcity", false),
@@ -493,19 +585,32 @@ mod tests {
         vise["name"] = "VISE".into();
         let mut pets = published("companion-pets");
         pets["conflicts"] = serde_json::json!(["vise", "not-listed"]);
-        let list = catalogue(vec![pets, vise]);
+        let mut elsewhere = published("elsewhere");
+        for version in elsewhere["versions"].as_array_mut().unwrap() {
+            version["install"][0]["to"] = "{exe}/plugins/".into();
+        }
+        let list = catalogue(vec![pets, vise, elsewhere]);
 
         let runtime = |formats: &[&str]| {
             let mut contract = crate::mod_contract::tests::synthetic(&adapter);
             contract.formats = formats.iter().map(|format| (*format).into()).collect();
-            Availability::Available {
+            let mut target = target("larpcity.037de6c51b5e8012", "larpcity", true);
+            target.availability = Availability::Available {
                 contract: Box::new(contract),
-            }
+            };
+            target
         };
         let native = browse(Some(&list), Some(&runtime(&["so"])));
-        assert!(native.mods.is_empty() && native.unavailable.is_some());
+        assert!(native.mods.is_empty());
+        assert_eq!(native.unavailable.as_deref(), Some(super::NATIVE_LIST));
+        let mut unknown = runtime(&["dll"]);
+        unknown.availability = Availability::NoLoader {
+            reason: "No loader here.".into(),
+        };
+        let none = browse(Some(&list), Some(&unknown));
+        assert_eq!(none.unavailable.as_deref(), Some("No loader here."));
         let windows = browse(Some(&list), Some(&runtime(&["dll", "asi"])));
-        assert_eq!(windows.mods.len(), 2);
+        assert_eq!(windows.mods.len(), 2, "not the one for another folder");
         assert_eq!(windows.mods[0].version, "1.10.0");
         assert_eq!(windows.unavailable, None);
         assert_eq!(browse(Some(&list), None).mods.len(), 2);

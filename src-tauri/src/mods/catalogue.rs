@@ -14,12 +14,14 @@
 //! Opening the list never waits for the network: [`current`] reads the stored
 //! copy, [`refresh`] fetches a newer one at most once an hour.
 
+use super::package;
 use crate::launcher_update;
 use crate::tools::Tools;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
@@ -108,6 +110,21 @@ pub struct Asset {
     pub size: u64,
 }
 
+impl Asset {
+    /// The file's own name, which [`below`] has made sure is one.
+    pub fn file_name(&self) -> String {
+        let last = self.url.rsplit('/').next().unwrap_or_default();
+        let mut parts = last.split('%');
+        let mut name = parts.next().unwrap_or_default().as_bytes().to_vec();
+        for part in parts {
+            let (code, rest) = part.split_at_checked(2).unwrap_or_default();
+            name.extend(u8::from_str_radix(code, 16));
+            name.extend(rest.as_bytes());
+        }
+        String::from_utf8_lossy(&name).into_owned()
+    }
+}
+
 /// Which files of the archive go where: `from` is a pattern, `to` a folder
 /// below `{exe}/` or `{mods}/`.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -170,6 +187,42 @@ pub struct Catalogue {
 impl Catalogue {
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    /// The mod with everything it needs, each after what it needs itself.
+    pub fn with_needs<'a>(&'a self, entry: &'a Entry) -> Result<Vec<&'a Entry>, String> {
+        fn visit<'a>(
+            list: &'a Catalogue,
+            entry: &'a Entry,
+            seen: &mut BTreeSet<String>,
+            order: &mut Vec<&'a Entry>,
+        ) -> Result<(), String> {
+            // Two mods that need each other are installed together.
+            if !seen.insert(entry.id.clone()) {
+                return Ok(());
+            }
+            for needed in &entry.requires {
+                let (name, id) = (&entry.name, &needed.id);
+                let other = list
+                    .entry(id)
+                    .ok_or_else(|| format!("{name} needs {id}, which is not in the list."))?;
+                let newest = &other.newest().version;
+                if let Some(min) = &needed.min
+                    && compare(newest, min) == Ordering::Less
+                {
+                    return Err(format!(
+                        "{name} needs {} {min}, and the list has {newest}.",
+                        other.name
+                    ));
+                }
+                visit(list, other, seen, order)?;
+            }
+            order.push(entry);
+            Ok(())
+        }
+        let mut order = vec![];
+        visit(self, entry, &mut BTreeSet::new(), &mut order)?;
+        Ok(order)
     }
 }
 
@@ -369,7 +422,11 @@ impl PublishedVersion {
         let offered = value["available"].as_bool() != Some(false)
             && only(value, &VERSION_KEYS)
             && rules.is_some_and(|rules| {
-                !rules.is_empty() && rules.iter().all(|rule| only(rule, &RULE_KEYS))
+                !rules.is_empty()
+                    && rules.iter().all(|rule| {
+                        only(rule, &RULE_KEYS)
+                            && rule["from"].as_str().is_none_or(package::readable)
+                    })
             })
             && value["asset"]["url"]
                 .as_str()
@@ -399,6 +456,13 @@ impl PublishedVersion {
                 "{:?} to {:?} leaves the mod folder",
                 rule.from, rule.to
             ));
+        }
+        if let Some(rule) = read
+            .install
+            .iter()
+            .find(|rule| package::is_pattern(&rule.from) && !rule.to.ends_with('/'))
+        {
+            return Err(format!("{:?} is not a folder", rule.to));
         }
         if !read.keep_on_update.iter().all(|path| is_target(path)) {
             return Err("it keeps files outside the mod folder".into());
@@ -434,6 +498,18 @@ fn natural(text: &str) -> Vec<(bool, u128, &str)> {
         rest = after;
     }
     runs
+}
+
+/// Compares two version numbers of one mod.
+pub fn compare(one: &str, other: &str) -> Ordering {
+    let number = launcher_update::Version::parse;
+    match (number(one), number(other)) {
+        (Some(one), Some(other)) => one.cmp(&other),
+        _ => {
+            let text = |version: &'_ str| version.trim_start_matches('v').to_owned();
+            natural(&text(one)).cmp(&natural(&text(other)))
+        }
+    }
 }
 
 /// Sorts by version number, because the order in the list says nothing. One
@@ -744,8 +820,8 @@ pub(crate) mod tests {
                 "size": 1000
             },
             "builds": { "larpcity": "untested" },
-            "install": [{ "from": "plugins/**", "to": "{exe}/plugins/" }],
-            "keep_on_update": ["{exe}/plugins/pets.ini"],
+            "install": [{ "from": "plugins/**", "to": "{mods}/" }],
+            "keep_on_update": ["{mods}/pets.ini"],
             "changelog": { "en": "Better pets.", "nl": "Betere dieren." }
         })
     }
@@ -799,7 +875,8 @@ pub(crate) mod tests {
         let newest = entry.newest();
         assert_eq!(newest.version, "1.10.0");
         assert_eq!(newest.tried["larpcity"], Tried::Untested);
-        assert_eq!(newest.install[0].to, "{exe}/plugins/");
+        assert_eq!(newest.install[0].to, "{mods}/");
+        assert_eq!(newest.asset.file_name(), "pets.zip");
         assert_eq!(newest.changelog, "Better pets.");
         let order: Vec<&str> = entry.versions.iter().map(|v| v.version.as_str()).collect();
         assert_eq!(order, ["1.10.0", "1.10.0-beta", "1.9.0"]);
@@ -824,7 +901,7 @@ pub(crate) mod tests {
     #[test]
     fn a_version_that_asks_for_more_than_files_is_left_out() {
         type Change = fn(&mut Value);
-        let asks: [(&str, Change); 9] = [
+        let asks: [(&str, Change); 10] = [
             ("installer", |v| {
                 v["installer"] = json!({ "file": "Setup.exe" })
             }),
@@ -837,6 +914,9 @@ pub(crate) mod tests {
             ("a web page", |v| v["install"][0]["web"] = json!(true)),
             ("nothing to place", |v| v["install"] = json!([])),
             ("gone", |v| v["available"] = json!(false)),
+            ("an unknown pattern", |v| {
+                v["install"][0]["from"] = json!("plugins/[ab].dll")
+            }),
             ("another project's file", |v| {
                 v["asset"]["url"] =
                     json!("https://github.com/other/pets/releases/download/v1/a.zip");
@@ -901,12 +981,15 @@ pub(crate) mod tests {
     #[test]
     fn an_entry_with_a_mistake_does_not_take_the_others_away() {
         type Change = fn(&mut Value);
-        let mistakes: [(&str, Change); 10] = [
+        let mistakes: [(&str, Change); 11] = [
             ("target above", |e| {
                 e["versions"][0]["install"][0]["to"] = json!("{exe}/../up/")
             }),
             ("target elsewhere", |e| {
                 e["versions"][0]["install"][0]["to"] = json!("/etc/")
+            }),
+            ("many files to one name", |e| {
+                e["versions"][0]["install"][0]["to"] = json!("{mods}/a.dll")
             }),
             ("source above", |e| {
                 e["versions"][0]["install"][0]["from"] = json!("../**")

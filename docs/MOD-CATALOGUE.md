@@ -1,7 +1,8 @@
 # The mod catalogue
 
-The list behind the mod browser (B01 in the [roadmap](../ROADMAP.md)). The back
-end is finished; the page is built with the visual system (X03).
+The list behind the mod browser and what installing from it does (B01 to B04 in
+the [roadmap](../ROADMAP.md)). The back end is finished for mods that live in the
+mods folder; the page is built with the visual system (X03).
 
 ## Where it comes from
 
@@ -34,11 +35,57 @@ leaves out
 The newest version is the one with the highest version number. On 25 December
 2026 that left 376 of 413 entries.
 
+**For a runtime** only those are shown whose newest version, and everything it
+needs,
+
+- puts files in the mods folder and nowhere else (`{mods}/`, or `{exe}/mods/`,
+  which is the same folder);
+- has no plugin type that the runtime does not load;
+- is not marked as broken on that runtime.
+
+That was 209 mods for a runtime that loads `.dll` and `.asi`. Most of the others
+put files next to the game's program, nearly always for VISE. That takes modded
+wrappers that place them, tested with the real game.
+
+## What Install does
+
+Pressing Install is the consent to run the mod's code, so the launcher works out
+an **offer** first and the page shows it: every mod that is downloaded, with its
+publisher, licence, version and size, every mod that is turned off, and hotkeys
+that another enabled mod uses too. The install sends the offer's identity back.
+If anything in it has changed by then, nothing is installed.
+
+1. **Dependencies come first.** One that is installed and new enough stays; one
+   that is off is turned on; one that is too old is updated.
+2. **Each file is checked** against the SHA-256 in the signed list before it is
+   opened, and unpacked with the same limits as a mod from disk.
+3. **Only the files the entry names** go into the package, where it wants them.
+   Patterns work as in aVIary and skip scripts. The launcher adds a
+   `vi-mod.json` made from the entry.
+4. **The package takes the way of every mod**: scan, library, profile,
+   consent, conflict check, deployment. Scripts, protected runtime files, 32-bit
+   and disguised programs are refused. Two things are different, because a
+   curator vouches for them: a plugin may lie in a folder of its own, and a mod
+   may consist of scripts only when it needs another mod that loads them.
+5. **The profile changes at the end and at once.** A mod that would block Play,
+   for example because two mods bring different files with the same name, stays
+   off and the reason is given.
+
+The download can be cancelled and leaves nothing behind. The rest of the launcher
+can be used meanwhile. Mods do not change while the game runs, so when it was
+started during the download, the last step is refused and nothing is installed.
+
+The library record keeps the SHA-256 of the downloaded file. So a version is not
+downloaded twice, and an update can tell it from your own copy of the same mod.
+A launcher from before this change cannot read these records and shows the mods
+as missing; they are back with the newer one.
+
 ## What is contacted, and when
 
 | When | Where |
 | --- | --- |
 | The browser is opened, at most once an hour | `raw.githubusercontent.com`: first the 88-byte signature, and the list (3 MB, less when compressed) only when the signature changed. `api.github.com` when the first serves a list and a signature that do not belong together, which happens for some minutes after a publication. |
+| A mod is installed | `github.com` and the server it sends release files from, for the files in the offer |
 | A picture is shown for the first time, and again after 30 days | `raw.githubusercontent.com`, only for addresses in the signed list |
 
 The requests say nothing about the user. The page opens from the stored copy and
@@ -60,3 +107,10 @@ cargo test --manifest-path src-tauri/Cargo.toml the_published_list -- --ignored 
 
 fetches the published list and some of its pictures into an empty folder and
 says how many could be used.
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml the_published_mods -- --ignored --nocapture
+```
+
+installs every sixth of the fitting mods up to 5 MB, each into an empty folder,
+and prepares it for a session of the reviewed runtime. No mod is run.

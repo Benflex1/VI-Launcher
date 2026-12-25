@@ -259,6 +259,7 @@ pub(crate) mod tests {
             source: Source {
                 kind: SourceKind::Folder,
                 name: id.into(),
+                asset: None,
             },
             imported_at: 1,
             total_bytes: 2,

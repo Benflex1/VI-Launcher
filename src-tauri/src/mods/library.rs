@@ -59,6 +59,10 @@ const MAX_RECORD_BYTES: u64 = 4 * 1024 * 1024;
 pub struct Source {
     pub kind: SourceKind,
     pub name: String,
+    /// For a mod from the signed list: the SHA-256 the list gives for the
+    /// downloaded file. Mods from disk have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asset: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,11 +200,21 @@ impl Library {
         StagingArea::new(&self.staging()).map_err(|error| error.to_string())
     }
 
+    /// A private folder to download and unpack in, removed when dropped. It
+    /// has room for `bytes`.
+    pub fn stage(&self, bytes: u64) -> Result<StagingDir, String> {
+        let area = self.area()?;
+        staging::ensure_free_space(area.root(), bytes)?;
+        area.create("mod-download")
+            .map_err(|error| error.to_string())
+    }
+
     /// Scans a selected folder without copying anything.
     pub fn preview_folder(&self, selected: &Path) -> Result<ImportPreview, String> {
         let source = Source {
             kind: SourceKind::Folder,
             name: display_name(selected)?,
+            asset: None,
         };
         self.preview_tree(selected, source)
     }
@@ -262,6 +276,7 @@ impl Library {
             Source {
                 kind: SourceKind::Archive,
                 name,
+                asset: None,
             },
         )?;
         Ok((stage, preview))
@@ -318,6 +333,52 @@ impl Library {
         self.import_tree(selected, preview, expected_digest, chosen_id, now)
     }
 
+    /// Imports a package the launcher made from a file of the signed list
+    /// (`super::package`), whose SHA-256 is `asset`.
+    pub fn import_listed(
+        &self,
+        package: &Path,
+        name: String,
+        asset: &str,
+        now: u64,
+    ) -> Result<ModRecord, String> {
+        let source = Source {
+            kind: SourceKind::Archive,
+            name,
+            asset: Some(asset.to_owned()),
+        };
+        let mut preview = self.preview_tree(package, source)?;
+        // Scripts are loaded by the mod they need, not by the runtime.
+        let scripts = |manifest: &ModManifest| !manifest.requires.is_empty();
+        if preview.scan.manifest.as_ref().is_some_and(scripts) {
+            let none = |problem: &PackageProblem| matches!(problem, PackageProblem::NoPlugins);
+            preview.scan.problems.retain(|problem| !none(problem));
+        }
+        // The list says which plugins belong in a folder of their own, where
+        // the mod or its loader looks for them. They still have to be some.
+        for problem in std::mem::take(&mut preview.scan.problems) {
+            let PackageProblem::NestedPlugin { path } = &problem else {
+                preview.scan.problems.push(problem);
+                continue;
+            };
+            let file = preview.scan.files.iter().find(|file| file.path == *path);
+            if let Some(detail) = file.and_then(ScannedFile::unloadable) {
+                preview.scan.problems.push(PackageProblem::NotX64Plugin {
+                    path: path.clone(),
+                    detail: detail.into(),
+                });
+            }
+        }
+        if !preview.scan.importable() {
+            return Err(describe_problems(&preview.scan.problems));
+        }
+        let digest = preview.scan.digest.clone();
+        let outcome = self.import_tree(package, preview, &digest, None, now)?;
+        Ok(match outcome {
+            ImportOutcome::Added { record } | ImportOutcome::AlreadyPresent { record } => *record,
+        })
+    }
+
     fn import_tree(
         &self,
         selected: &Path,
@@ -336,7 +397,10 @@ impl Library {
             ));
         }
         if !preview.scan.importable() {
-            return Err(describe_problems(&preview.scan.problems));
+            return Err(format!(
+                "This folder cannot be imported: {}",
+                describe_problems(&preview.scan.problems)
+            ));
         }
         let id = match (&preview.scan.manifest, chosen_id) {
             (Some(manifest), Some(chosen)) if chosen != manifest.id => {
@@ -564,7 +628,7 @@ fn describe_problems(problems: &[PackageProblem]) -> String {
         PackageProblem::NoPlugins => "The folder contains no .dll or .asi plugin".into(),
     });
     format!(
-        "This folder cannot be imported: {}{}",
+        "{}{}",
         first.unwrap_or_default(),
         if problems.len() > 1 {
             format!(" (and {} more problems)", problems.len() - 1)

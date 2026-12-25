@@ -426,6 +426,21 @@ fn create_dirs(dest: &Path, relative: &str) -> Result<(), ArchiveError> {
     Ok(())
 }
 
+/// Older Windows programs write `\` between the folders of a ZIP. Content for
+/// a Windows runtime cannot mean anything else by it, so it is read as `/`
+/// before any check; a drive letter stays refused.
+fn windows_name(raw: String) -> Result<String, ArchiveError> {
+    if !raw.contains('\\') {
+        return Ok(raw);
+    }
+    if raw.contains(':') {
+        return Err(ArchiveError::Unsafe(format!(
+            "Absolute archive entry is not allowed: {raw}"
+        )));
+    }
+    Ok(raw.replace('\\', "/"))
+}
+
 fn extract_zip(archive: &Path, sink: &mut Sink) -> Result<(), ArchiveError> {
     let file = File::open(archive)?;
     let mut zip = zip::ZipArchive::new(file)
@@ -444,6 +459,10 @@ fn extract_zip(archive: &Path, sink: &mut Sink) -> Result<(), ArchiveError> {
             .name()
             .map_err(|error| ArchiveError::Malformed(format!("Invalid ZIP entry name: {error}")))?
             .to_string();
+        let raw = match sink.policy.collisions {
+            Collisions::CaseInsensitive => windows_name(raw)?,
+            Collisions::Exact => raw,
+        };
         if let Some(mode) = entry.unix_mode() {
             let kind = mode & 0o170000;
             if kind != 0 && kind != 0o100000 && kind != 0o040000 {
@@ -452,7 +471,7 @@ fn extract_zip(archive: &Path, sink: &mut Sink) -> Result<(), ArchiveError> {
                 )));
             }
         }
-        if entry.is_dir() {
+        if entry.is_dir() || raw.ends_with('/') {
             sink.directory(&raw)?;
         } else {
             let size = entry.size();
@@ -705,6 +724,34 @@ pub(crate) mod tests {
             run(&link, Format::Zip, Policy::RUNTIME).1,
             Err(ArchiveError::Unsafe(_))
         ));
+    }
+
+    #[test]
+    fn a_mod_packed_with_backslashes_is_unpacked_and_checked_like_any_other() {
+        let zip = |names: &[&str]| {
+            let entries: Vec<_> = names.iter().map(|name| (*name, Some(&b"x"[..]))).collect();
+            zip_bytes(&entries)
+        };
+        let (_dest, report) = run(
+            &zip(&["mods\\a.dll", "mods\\data\\b.txt"]),
+            Format::Zip,
+            Policy::MOD,
+        );
+        let files: Vec<_> = report.unwrap().files.into_iter().map(|f| f.path).collect();
+        assert_eq!(files, ["mods/a.dll", "mods/data/b.txt"]);
+        for name in ["a\\..\\..\\b", "\\etc\\b", "C:\\b", "\\\\server\\b"] {
+            let result = run(&zip(&[name]), Format::Zip, Policy::MOD).1;
+            assert!(matches!(result, Err(ArchiveError::Unsafe(_))), "{name}");
+        }
+        let twice = run(
+            &zip(&["mods\\a.dll", "mods/A.dll"]),
+            Format::Zip,
+            Policy::MOD,
+        )
+        .1;
+        assert!(matches!(twice, Err(ArchiveError::Collision(_))));
+        let runtime = run(&zip(&["app\\a.dll"]), Format::Zip, Policy::RUNTIME).1;
+        assert!(matches!(runtime, Err(ArchiveError::Unsafe(_))));
     }
 
     #[test]

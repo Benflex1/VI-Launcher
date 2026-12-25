@@ -106,6 +106,8 @@ mod interfaces are in [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
 - `catalogue.rs` and `pictures.rs`: the signed [list of mods](MOD-CATALOGUE.md)
   and small copies of its pictures, in `<data>/mod-catalogue`. They install
   nothing;
+- `offer.rs` and `package.rs`: what installing a mod from the list does, and the
+  package made of the downloaded file. The rest is the way of a mod from disk;
 - `service.rs` and `commands.rs`: the Mods page IPC. Every change holds the
   operation lease and is refused during a session. `ModEvents` subscribes to
   installation changes; nothing transfers between installations.
