@@ -1,5 +1,5 @@
 [package]
-name = "vi-launcher"
+name = "pierhead"
 version = "0.9.5"
 description = "Linux desktop launcher for compatibility runtimes"
 edition = "2024"

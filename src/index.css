@@ -28,8 +28,6 @@
   --warn: #ffcb6b;
   --bad: #ff8f8a;
 
-  --mark: linear-gradient(180deg, #8fb7ff, #e79bd0 45%, #ff9f7a 72%, #ffc070);
-
   --small: 7px;
   --radius: 9px;
   --card-radius: 13px;
@@ -98,17 +96,8 @@ h3 { font-size: 15px; }
 @keyframes arrive { from { opacity: 0; } }
 
 .rail { display: flex; flex-direction: column; min-height: 0; padding: 27px 12px 16px; }
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 12px 24px; font-size: 15px; font-weight: 600; }
-.brand b {
-  font-size: 25px;
-  font-weight: 900;
-  line-height: 1;
-  letter-spacing: -.04em;
-  background: var(--mark);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
+.brand { display: flex; align-items: center; gap: 11px; padding: 0 14px 24px; font-size: 17px; font-weight: 640; letter-spacing: -.01em; }
+.brand svg { height: 24px; flex: none; fill: var(--lamp); }
 .rail nav { display: grid; gap: 3px; }
 .rail button {
   display: flex;
@@ -594,9 +583,8 @@ kbd { padding: 4px 10px; background: var(--raised); border-radius: var(--small);
   .rail { padding: 24px 10px 12px; }
   .rail button { padding: 0 13px; }
   .window-controls { top: 20px; right: 14px; }
-  .brand { padding: 0 7px 20px; }
-  .brand p { display: none; }
-  .rail button span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .brand { padding: 0 13px 20px; }
+  .rail button span, .brand p { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .stage { grid-template-columns: minmax(0, 1fr) 268px; gap: 16px 20px; padding: 58px 20px 18px 14px; }
   .about { margin-top: 8px; font-size: 14.5px; }
   .launch { margin-top: 16px; }

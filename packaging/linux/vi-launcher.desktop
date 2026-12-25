@@ -1,10 +1,10 @@
+# The entry up to 0.9.5, hidden from menus, for icons people pinned. Started by its
+# old name, the window has the old ID and belongs to the pinned icon.
 [Desktop Entry]
 Type=Application
-Name=VI Launcher
-Comment=Launch and manage Xbox Series compatibility runtimes
+Name=Pierhead
 Exec=vi-launcher
-Icon=vi-launcher
-Categories=Game;
-Keywords=GTA;GTA VI;GTA 6;GTA6;Grand Theft Auto;Vice City;Xbox;
+Icon=pierhead
 Terminal=false
+NoDisplay=true
 StartupWMClass=vi-launcher

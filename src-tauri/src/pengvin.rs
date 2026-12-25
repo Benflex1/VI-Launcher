@@ -113,7 +113,7 @@ pub fn problem(homes: &Homes) -> Option<String> {
 fn describe(homes: &Homes, root: PathBuf) -> Result<Found, String> {
     if boxed(homes) {
         return Err(
-            "PengVIn runs in a Distrobox on this system, and VI Launcher cannot start it there yet. Start it from the application menu."
+            "PengVIn runs in a Distrobox on this system, and Pierhead cannot start it there yet. Start it from the application menu."
                 .into(),
         );
     }
@@ -134,7 +134,7 @@ fn describe(homes: &Homes, root: PathBuf) -> Result<Found, String> {
         && !storage::id(&format!("{ID}-{name}"))
     {
         return Err(format!(
-            "The PengVIn profile {name:?} has a name VI Launcher cannot use for backups."
+            "The PengVIn profile {name:?} has a name Pierhead cannot use for backups."
         ));
     }
     let saves_of = |table: &toml::Table| {
@@ -149,7 +149,7 @@ fn describe(homes: &Homes, root: PathBuf) -> Result<Found, String> {
         None => "saves".to_owned(),
         Some(path) => below(homes, &root, &path).ok_or_else(|| {
             format!(
-                "PengVIn keeps its saves in {}, outside its own folder, where VI Launcher cannot back them up.",
+                "PengVIn keeps its saves in {}, outside its own folder, where Pierhead cannot back them up.",
                 path.display()
             )
         })?,
@@ -158,7 +158,7 @@ fn describe(homes: &Homes, root: PathBuf) -> Result<Found, String> {
         path.to_str()
             .filter(|text| !text.contains(char::is_control))
             .map(str::to_owned)
-            .ok_or("PengVIn is in a folder whose name VI Launcher cannot use.")
+            .ok_or("PengVIn is in a folder whose name Pierhead cannot use.")
     };
     Ok(Found {
         homes: [
@@ -248,7 +248,7 @@ fn wrapper(found: &Found) -> String {
         )
 }
 
-/// A setting of PengVIn that VI Launcher can set for the sessions it starts.
+/// A setting of PengVIn that Pierhead can set for the sessions it starts.
 struct Setting {
     id: &'static str,
     label: &'static str,
@@ -468,10 +468,10 @@ pub fn descriptor(found: &Found) -> Value {
 }
 
 const WRAPPER: &str = r#"#!/usr/bin/env bash
-# Written by VI Launcher, which keeps it: nothing is added to PengVIn's folder.
+# Written by Pierhead, which keeps it: nothing is added to PengVIn's folder.
 # Called as: vi-launch.sh <mode> <game folder>
 set -euo pipefail
-root="${VI_INSTALLATION_ROOT:?VI Launcher did not name the installation}"
+root="${VI_INSTALLATION_ROOT:?Pierhead did not name the installation}"
 export XDG_DATA_HOME=@DATA@
 export XDG_CONFIG_HOME=@CONFIG@
 export XDG_CACHE_HOME=@CACHE@
@@ -505,7 +505,7 @@ for shared in "$run"/wayland-* "$run"/gamescope-* "$run"/pipewire-* "$run"/pulse
 done
 
 if [[ "${VI_SESSION:-}" == modded ]]; then
-    # VI Launcher names this mod profile's own folders and the prepared mods.
+    # Pierhead names this mod profile's own folders and the prepared mods.
     mod_folder() {
         local i kind source
         for ((i = 0; i < ${VI_MOD_STATE_COUNT:-0}; i++)); do
@@ -516,10 +516,10 @@ if [[ "${VI_SESSION:-}" == modded ]]; then
                 return
             fi
         done
-        echo "VI Launcher did not name the modded $1 folder." >&2
+        echo "Pierhead did not name the modded $1 folder." >&2
         return 1
     }
-    mods="${VI_MOD_DEPLOYMENT:?VI Launcher did not name the prepared mods}"
+    mods="${VI_MOD_DEPLOYMENT:?Pierhead did not name the prepared mods}"
     saves="$(mod_folder saves)"
     config="$(mod_folder config)"
     mod_data="$(mod_folder mod-data)"

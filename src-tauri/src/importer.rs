@@ -1,4 +1,4 @@
-//! Non-destructive import of a previous VI Launcher data directory.
+//! Non-destructive import of a previous Pierhead data directory.
 //!
 //! The importer copies, verifies and never moves or deletes anything. It is
 //! idempotent: a marker records the source path and a digest of the important

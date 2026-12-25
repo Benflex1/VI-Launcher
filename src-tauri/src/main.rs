@@ -324,7 +324,7 @@ fn require_dev(state: &Engine) -> Result<()> {
     } else {
         Err(
             "This is part of the development runtime workflow and is disabled in release builds. \
-             Set VI_LAUNCHER_DEV=1 before starting VI Launcher to enable it."
+             Set VI_LAUNCHER_DEV=1 before starting Pierhead to enable it."
                 .into(),
         )
     }
@@ -344,8 +344,8 @@ fn startup_failure_message(error: &str, data: &Path) -> String {
     // already names the file and the recovery.
     if error.contains(crate::paths::HOST_CONFIG) && !error.to_ascii_lowercase().contains("migrat") {
         return format!(
-            "VI Launcher could not read its host settings.\n\n{error}\n\n\
-             After fixing or moving the file, start VI Launcher again.\n\n\
+            "Pierhead could not read its host settings.\n\n{error}\n\n\
+             After fixing or moving the file, start Pierhead again.\n\n\
              Runtime installations, game files and saves were not modified."
         );
     }
@@ -362,20 +362,20 @@ fn startup_failure_message(error: &str, data: &Path) -> String {
     .any(|needle| error.to_ascii_lowercase().contains(needle));
     if !migration {
         return format!(
-            "VI Launcher could not start.\n\n{error}\n\n\
-             Close any other running VI Launcher instance and try again. If the problem persists, \
-             start VI Launcher from a terminal to see the full message.\n\n\
+            "Pierhead could not start.\n\n{error}\n\n\
+             Close any other running Pierhead instance and try again. If the problem persists, \
+             start Pierhead from a terminal to see the full message.\n\n\
              Runtime installations, game files and saves were not modified."
         );
     }
     format!(
-        "VI Launcher stopped while preparing its saved data.\n\n\
+        "Pierhead stopped while preparing its saved data.\n\n\
          {error}\n\n\
          Recovery:\n\
          - Do not delete {migrations} or its pending.json journal.\n\
          - The original bytes of migrated documents are in the latest from-*-to-* backup.\n\
-         - Repair the named file, or restore it from that backup, then start VI Launcher again.\n\
-         - If the error says the data was written by a newer VI Launcher, update VI Launcher. \
+         - Repair the named file, or restore it from that backup, then start Pierhead again.\n\
+         - If the error says the data was written by a newer Pierhead, update Pierhead. \
          Older releases do not read newer data; downgrading requires restoring the pre-migration backup.\n\n\
          Runtime installations, game files and saves were not modified.",
         migrations = data.join("migrations").display()
@@ -396,9 +396,8 @@ fn run_legacy_import(source: &Path) -> Result<()> {
     let home = crate::platform::home_dir().ok_or("Cannot determine the home directory")?;
     let paths = AppPaths::resolve(&home, false);
     storage::private_dir(&paths.data).map_err(err)?;
-    let _instance = storage::lock(&paths.data.join("instance.lock")).map_err(|_| {
-        "Close the running VI Launcher before importing old launcher data.".to_owned()
-    })?;
+    let _instance = storage::lock(&paths.data.join("instance.lock"))
+        .map_err(|_| "Close the running Pierhead before importing old launcher data.".to_owned())?;
     data_migration::run(&paths)?;
     let host = HostConfig::load(&paths.host_config())?;
     let roots = host.runtime_roots(&home);
@@ -597,7 +596,7 @@ fn main() -> Result<()> {
                     handle
                         .dialog()
                         .message(message)
-                        .title("VI Launcher cannot start")
+                        .title("Pierhead cannot start")
                         .kind(tauri_plugin_dialog::MessageDialogKind::Error)
                         .show(move |_| std::process::exit(1));
                     return Ok(());
@@ -608,18 +607,17 @@ fn main() -> Result<()> {
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 while let Some(app_state) = monitor.upgrade() {
-                    let (delay, notifications, tools) =
-                        if let Ok(mut state) = app_state.lock() {
-                            state.tick();
-                            let delay = if state.active.is_some() { 250 } else { 1000 };
-                            (
-                                delay,
-                                std::mem::take(&mut state.notifications),
-                                state.tools.clone(),
-                            )
-                        } else {
-                            (1000, vec![], Tools::default())
-                        };
+                    let (delay, notifications, tools) = if let Ok(mut state) = app_state.lock() {
+                        state.tick();
+                        let delay = if state.active.is_some() { 250 } else { 1000 };
+                        (
+                            delay,
+                            std::mem::take(&mut state.notifications),
+                            state.tools.clone(),
+                        )
+                    } else {
+                        (1000, vec![], Tools::default())
+                    };
                     drop(app_state);
                     // The in-app message already covers a launcher the player is looking at.
                     let focused = handle
@@ -653,8 +651,10 @@ fn main() -> Result<()> {
                 && (state.active.is_some() || state.operation.load(Ordering::Acquire))
             {
                 api.prevent_close();
-                state.status.notice =
-                    Some("Wait for the current operation or stop the session before closing VI Launcher.".into());
+                state.status.notice = Some(
+                    "Wait for the current operation or stop the session before closing Pierhead."
+                        .into(),
+                );
             }
         })
         .invoke_handler(tauri::generate_handler![

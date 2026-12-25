@@ -193,7 +193,7 @@ impl Pinned {
         if sha256_file(&archive)? != self.sha256 {
             let _ = fs::remove_file(&archive);
             return Err(format!(
-                "The downloaded {} is not the file VI Launcher knows, so it was deleted. Try again.",
+                "The downloaded {} is not the file Pierhead knows, so it was deleted. Try again.",
                 self.name
             ));
         }
@@ -1357,11 +1357,7 @@ tail -c "+$((have + 1))" '{0}' >>"$out"
             ..pinned
         };
         let error = wrong.fetch(&world.computer.tools, &folder, "x", &cancel);
-        assert!(
-            error
-                .unwrap_err()
-                .contains("not the file VI Launcher knows")
-        );
+        assert!(error.unwrap_err().contains("not the file Pierhead knows"));
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     }
 

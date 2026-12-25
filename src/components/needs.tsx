@@ -18,7 +18,7 @@ export function NeedsNote({ missing, along = false }: { missing?: Missing | null
   const single = missing.downloads.length === 1
   return <>
     {missing.downloads.length > 0 && <p>
-      VI Launcher {also}downloads {listed(missing.downloads.map(download => download.name))}{size > 1024 * 1024 && ` (${formatBytes(size)})`} into
+      Pierhead {also}downloads {listed(missing.downloads.map(download => download.name))}{size > 1024 * 1024 && ` (${formatBytes(size)})`} into
       its own folder and deletes {single ? 'it' : 'them'} with the last runtime that needs {single ? 'it' : 'them'}.
     </p>}
     {missing.packages.length > 0 && missing.command && <p>

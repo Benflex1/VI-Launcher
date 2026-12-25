@@ -445,7 +445,7 @@ impl List {
     pub fn offered(&self, id: &str) -> Result<&Entry, String> {
         let entry = self
             .entry(id)
-            .ok_or_else(|| format!("{id} is not a runtime VI Launcher can install"))?;
+            .ok_or_else(|| format!("{id} is not a runtime Pierhead can install"))?;
         match &entry.retired {
             Some(why) => Err(format!("{} is no longer available. {why}", entry.name)),
             None => Ok(entry),

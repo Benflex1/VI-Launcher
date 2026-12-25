@@ -162,7 +162,7 @@ pub fn fits<'a>(
         let newest = item.newest();
         if !package::in_mods_folder(newest) {
             return Err(format!(
-                "{} puts files next to the game's program, which VI Launcher does not do yet.",
+                "{} puts files next to the game's program, which Pierhead does not do yet.",
                 item.name
             ));
         }

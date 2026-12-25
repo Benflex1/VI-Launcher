@@ -132,7 +132,7 @@ pub(crate) fn forget_installation(app: State<'_, App>, id: String) -> Result<()>
     state.refresh()
 }
 
-/// The runtimes VI Launcher can install, with the release installed of each.
+/// The runtimes Pierhead can install, with the release installed of each.
 #[tauri::command]
 pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install::CatalogView>> {
     let (computer, card, homes, used, found) = {

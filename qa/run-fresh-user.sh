@@ -7,7 +7,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
-BIN="$ROOT/src-tauri/target/release/vi-launcher"
+BIN="$ROOT/src-tauri/target/release/pierhead"
 FRESH="$HERE/fresh-home"
 
 GAMES="$FRESH/home/Games"

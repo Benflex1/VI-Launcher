@@ -213,7 +213,7 @@ describe('First-time setup', () => {
   })
 
   it('tells the user when the computer is outside the supported configuration', () => {
-    mount(makeSetup({ needsSetup: true, unsupportedHost: 'VI Launcher supports 64-bit Intel/AMD (x86_64) Linux only; this computer is aarch64.' }))
+    mount(makeSetup({ needsSetup: true, unsupportedHost: 'Pierhead supports 64-bit Intel/AMD (x86_64) Linux only; this computer is aarch64.' }))
     expect(screen.getByRole('alert')).toHaveTextContent('aarch64')
   })
 })

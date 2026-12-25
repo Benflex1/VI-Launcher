@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Pierhead
+Comment=Launch and manage Xbox Series compatibility runtimes
+Exec=pierhead
+Icon=pierhead
+Categories=Game;
+Keywords=GTA;GTA VI;GTA 6;GTA6;Grand Theft Auto;Vice City;Xbox;
+Terminal=false
+StartupWMClass=pierhead

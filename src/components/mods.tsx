@@ -74,7 +74,7 @@ export function ImportPreviewPanel({ preview, target, powers, disabled, onInstal
     {needsConsent && <label className="check">
       <input type="checkbox" checked={allowCode} disabled={disabled} onChange={event => setAllowCode(event.target.checked)} />
       <span><strong>Let this mod run code in the game</strong>
-        <small>{code.map(file => file.path).join(', ')} {code.length === 1 ? 'is a program' : 'are programs'}. On this runtime a mod {powers}. VI Launcher does not check what mods do.</small></span>
+        <small>{code.map(file => file.path).join(', ')} {code.length === 1 ? 'is a program' : 'are programs'}. On this runtime a mod {powers}. Pierhead does not check what mods do.</small></span>
     </label>}
     <More open={!blocked && !validId(id)} summary="Details">
       <div className="rows">
@@ -421,7 +421,7 @@ export function ModsPage({ pending, running, installs, run, say }: {
     <dialog ref={consentDialog} className="dialog" onClose={() => setConsent(null)} aria-label="Allow native code">
       {consent && installation && <>
         <h2>Allow {consent.name} to run?</h2>
-        <p>This version contains native code that {supported ? `the runtime loads into the game. It ${powers(installation.availability)}.` : 'a runtime would load into the game process. This installation cannot load mods, so nothing runs now; your choice is kept for this exact version.'} VI Launcher does not review mods.</p>
+        <p>This version contains native code that {supported ? `the runtime loads into the game. It ${powers(installation.availability)}.` : 'a runtime would load into the game process. This installation cannot load mods, so nothing runs now; your choice is kept for this exact version.'} Pierhead does not review mods.</p>
         <ul className="files" aria-label="Code files">
           {consent.request.subject.codeFiles.map(file => <li key={file.path}>
             <span className="mono">{file.path}</span>

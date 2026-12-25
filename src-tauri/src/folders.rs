@@ -54,7 +54,7 @@ pub fn inspect(path: &Path) -> Check {
         Ok(metadata) if metadata.is_dir() => {
             if let Err(error) = std::fs::read_dir(path) {
                 return Check::invalid(if error.kind() == io::ErrorKind::PermissionDenied {
-                    "VI Launcher is not allowed to read that folder. Choose a folder you own, \
+                    "Pierhead is not allowed to read that folder. Choose a folder you own, \
                      or change its permissions in your file manager."
                         .to_owned()
                 } else {
@@ -82,14 +82,14 @@ pub fn inspect(path: &Path) -> Check {
                     "That folder does not exist yet. Use Create folder, or choose an existing folder."
                         .to_owned()
                 } else {
-                    "That folder does not exist and VI Launcher cannot create it there. \
+                    "That folder does not exist and Pierhead cannot create it there. \
                      Choose a folder inside your home directory."
                         .to_owned()
                 }),
             }
         }
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Check::invalid(
-            "VI Launcher is not allowed to look inside the parent folder (permission denied). \
+            "Pierhead is not allowed to look inside the parent folder (permission denied). \
              Choose a folder you own.",
         ),
         Err(error) => Check::invalid(format!("That folder cannot be used ({error}).")),

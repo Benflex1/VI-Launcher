@@ -47,7 +47,7 @@ interface Props {
   open: (page: 'Graphics' | 'Runtimes' | 'Mods' | 'Saves' | 'Settings') => void
 }
 
-export const RECOVERED = 'VI Launcher closed while this session was running and found it again when it started. Stop works as usual. Live numbers and the session log come back with your next session.'
+export const RECOVERED = 'Pierhead closed while this session was running and found it again when it started. Stop works as usual. Live numbers and the session log come back with your next session.'
 
 /** Every headline of the page. qa/layout-check.mjs measures them all. */
 export const headlines = {

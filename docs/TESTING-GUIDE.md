@@ -1,4 +1,4 @@
-# VI Launcher testing guide
+# Pierhead testing guide
 
 Thank you for testing. A report that says "this failed" with a short
 environment description is more useful than one that says "works fine".

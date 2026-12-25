@@ -51,7 +51,7 @@ describe('Application shell', () => {
     vi.spyOn(api, 'setup').mockResolvedValue(makeSetup({ needsSetup: true }))
     render(<App />)
 
-    expect(await screen.findByText('Welcome to VI Launcher')).toBeInTheDocument()
+    expect(await screen.findByText('Welcome to Pierhead')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Skip setup' }))
     expect(complete).toHaveBeenCalledOnce()
   })

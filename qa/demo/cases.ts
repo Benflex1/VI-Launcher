@@ -97,7 +97,7 @@ export const cases: Record<string, Case> = {
   'diagnostics-recordings': on('Diagnostics', hand => hand.press('Recordings')),
   settings: on('Settings', hand => hand.press('Advanced')),
   updates: on('Settings', async hand => { await hand.press('Updates'); await hand.press('Release notes'); await hand.press('Official downloads') },
-    { launcher_update_view: makeLauncherUpdate({ installed: '0.9.5', status: 'available', available: { ...newerRelease, version: '0.10.0', name: 'VI Launcher v0.10.0', prerelease: false }, installedPrerelease: false, channel: 'stable', lastChecked: 1_798_190_000 }) }),
+    { launcher_update_view: makeLauncherUpdate({ installed: '0.9.5', status: 'available', available: { ...newerRelease, version: '0.10.0', name: 'Pierhead v0.10.0', prerelease: false }, installedPrerelease: false, channel: 'stable', lastChecked: 1_798_190_000 }) }),
   'first-run': { answers: firstRun, show: hand => hand.see('Make sure VIctory Bogdy is safe') },
   'first-run-choose': { answers: { ...firstRun, find_game: ['/home/lucia/Games/vi', '/mnt/games/vi-copy'] }, show: async hand => {
     await hand.press('Choose another')

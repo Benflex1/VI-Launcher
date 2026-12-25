@@ -55,7 +55,7 @@ pub struct InstallationView {
 pub enum Trust {
     /// Shipped with the launcher.
     Official,
-    /// Imported from a previous VI Launcher setup.
+    /// Imported from a previous Pierhead setup.
     Legacy,
     /// Supplied by the user.
     User,
@@ -165,14 +165,14 @@ impl State {
     pub fn load(path: &Path) -> Result<Self, String> {
         match storage::json::<Self>(path) {
             Ok(state) if state.version > STATE_VERSION => Err(format!(
-                "{} uses state schema {}; this launcher supports up to {STATE_VERSION}. Update VI Launcher. The file was not changed.",
+                "{} uses state schema {}; this launcher supports up to {STATE_VERSION}. Update Pierhead. The file was not changed.",
                 path.display(),
                 state.version
             )),
             Ok(state) => Ok(state),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(format!(
-                "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting VI Launcher.",
+                "Cannot read {}: {error}. The file was not changed. Restore it from a migration backup or repair it before starting Pierhead.",
                 path.display()
             )),
         }

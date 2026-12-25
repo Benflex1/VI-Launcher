@@ -73,11 +73,8 @@ impl Engine {
             storage::private_dir(&fixture).map_err(err)?;
             if !save.exists() {
                 storage::private_dir(&save).map_err(err)?;
-                fs::write(
-                    save.join("synthetic-slot.txt"),
-                    "VI Launcher save fixture\n",
-                )
-                .map_err(err)?;
+                fs::write(save.join("synthetic-slot.txt"), "Pierhead save fixture\n")
+                    .map_err(err)?;
             }
             let recording = fixture.join("cnf-eval/recordings/controller-demo");
             if !recording.exists() {
@@ -198,7 +195,7 @@ impl Engine {
                 ended.outcome = "Ended".into();
                 ended.recovered = true;
                 ended.explanation = Some(
-                    "VI Launcher closed during this session, and the session ended before the launcher started again, so how it ended is unknown.".into(),
+                    "Pierhead closed during this session, and the session ended before the launcher started again, so how it ended is unknown.".into(),
                 );
                 if let Err(error) = self.remember_session(ended, telemetry::Trace::default()) {
                     self.status.notice = Some(error);
@@ -207,7 +204,7 @@ impl Engine {
             // The record stays, so the next start tries again.
             Err(error) => {
                 self.status.notice = Some(format!(
-                    "A session from before VI Launcher restarted may still be running, but it could not be taken over: {error}"
+                    "A session from before Pierhead restarted may still be running, but it could not be taken over: {error}"
                 ));
             }
         }
@@ -534,7 +531,7 @@ impl Engine {
                     .is_some_and(|text| runtime_install::ours(&text));
                 if !ours {
                     return Err(format!(
-                        "A runtime named {} that VI Launcher did not install was imported earlier. Remove {} first. Nothing was installed.",
+                        "A runtime named {} that Pierhead did not install was imported earlier. Remove {} first. Nothing was installed.",
                         entry.id,
                         existing.display()
                     ));
@@ -841,7 +838,7 @@ impl Engine {
             .map_err(|error| format!("Cannot read {}: {error}", descriptor_path.display()))?;
         if adapter.version == 0 || adapter.version > adapters::MANIFEST_VERSION {
             return Err(format!(
-                "The runtime descriptor uses manifest schema {}; this launcher supports up to {}. Update VI Launcher. Nothing was changed.",
+                "The runtime descriptor uses manifest schema {}; this launcher supports up to {}. Update Pierhead. Nothing was changed.",
                 adapter.version,
                 adapters::MANIFEST_VERSION
             ));

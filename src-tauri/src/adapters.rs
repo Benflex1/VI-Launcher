@@ -42,7 +42,7 @@ pub struct GameDirArg {
 
 /// Shown for a reviewed runtime whose launch root could not be verified
 /// against its pinned wrapper bytes. Such a runtime never launches.
-pub const UNVERIFIED_LAUNCH_ROOT: &str = "VI Launcher could not verify which installation this runtime's reviewed launch wrapper starts, so it will not launch it. Choose another reviewed runtime on the Runtimes page.";
+pub const UNVERIFIED_LAUNCH_ROOT: &str = "Pierhead could not verify which installation this runtime's reviewed launch wrapper starts, so it will not launch it. Choose another reviewed runtime on the Runtimes page.";
 
 /// Which installation a runtime's launch wrapper starts. It is part of the
 /// descriptor, so for a reviewed runtime it is reviewed together with the
@@ -1207,7 +1207,7 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
         sample.family = Family::Mock;
         sample.name = "CNF mock runtime".into();
         sample.revision = "Synthetic dataset".into();
-        sample.provenance = "VI Launcher development fixture".into();
+        sample.provenance = "Pierhead development fixture".into();
         sample.cache_compatibility = "Mock adapter v1".into();
         sample.profile = "mock".into();
         sample.save_path = "mock-saves".into();

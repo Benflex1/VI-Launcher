@@ -1,4 +1,4 @@
-pkgbase = vi-launcher
+pkgbase = pierhead
 	pkgdesc = Independent desktop launcher and runtime manager for compatibility runtimes
 	pkgver = 0.9.5
 	pkgrel = 1
@@ -25,9 +25,11 @@ pkgbase = vi-launcher
 	optdepends = curl: download runtime releases from upstream projects
 	optdepends = polkit: password prompt for installing packages a runtime needs
 	optdepends = libarchive: offline source build support
+	conflicts = vi-launcher
+	replaces = vi-launcher
 	options = !debug
 	options = !lto
-	source = vi-launcher-0.9.5.tar.gz
+	source = pierhead-0.9.5.tar.gz
 	sha256sums = aed904850fc5781d15cd8baccef47db59042671576cdf20d1e4bf49576380d7d
 
-pkgname = vi-launcher
+pkgname = pierhead

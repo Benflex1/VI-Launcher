@@ -16,7 +16,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-pin}"
 VERSION="$(node -p "require('$ROOT/package.json').version")"
 ARCH_VERSION="${VERSION//-/_}"
-NAME="vi-launcher-$ARCH_VERSION"
+NAME="pierhead-$ARCH_VERSION"
 
 PKGVER="$(sed -n 's/^pkgver=//p' "$ROOT/packaging/arch/PKGBUILD" | head -n1)"
 if [ "$PKGVER" != "$ARCH_VERSION" ]; then

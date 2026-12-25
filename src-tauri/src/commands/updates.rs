@@ -120,7 +120,7 @@ pub(crate) fn launcher_update_dismiss(
 #[tauri::command]
 pub(crate) fn open_release_link(app: State<'_, App>, url: String) -> Result<()> {
     if !launcher_update::is_official_link(&url) {
-        return Err("Only official VI Launcher release links can be opened.".into());
+        return Err("Only official Pierhead release links can be opened.".into());
     }
     let (_, tools, ..) = update_snapshot(app.inner())?;
     let opener = tools.find("xdg-open").ok_or(

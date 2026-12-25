@@ -93,7 +93,7 @@ describe('Launcher update notifications', () => {
   it('discloses network behaviour and never claims telemetry or automatic installation', () => {
     mount(makeLauncherUpdate())
     const text = document.body.textContent ?? ''
-    expect(text).toContain('api.github.com/repos/Benflex1/VI-Launcher/releases')
+    expect(text).toContain('api.github.com/repositories/1490209194/releases')
     expect(text).toMatch(/no identifiers, versions, usage data or paths/)
     expect(text).toMatch(/no telemetry/)
     expect(text).toMatch(/Nothing is downloaded or run/)

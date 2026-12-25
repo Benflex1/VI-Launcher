@@ -225,7 +225,7 @@ export function FirstRuntime({ installs, disabled }: { installs: RuntimeInstalls
   </section>
   return <section className="section" aria-label="Install a runtime">
     <h2>Choose a runtime</h2>
-    <p className="text">The program that runs the game. VI Launcher downloads the newest release and checks it against the SHA-256 the project publishes with it.</p>
+    <p className="text">The program that runs the game. Pierhead downloads the newest release and checks it against the SHA-256 the project publishes with it.</p>
     <div className="rows">
       {found.map(runtime => <div className="row" key={`found-${runtime.id}`}>
         <div><strong>{runtime.name}</strong><p>{runtime.problem ?? foundNote(runtime)}</p></div>

@@ -1,4 +1,4 @@
-# VI Launcher — Roadmap to v1.0
+# Pierhead — Roadmap to v1.0
 
 Updated 25 December 2026. Baseline: `v0.9.5`, published 25 December 2026.
 The product direction is in [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md);
@@ -114,7 +114,7 @@ button is enough to play, natively where the graphics card allows it.
 | N04 | P0 | **Done.** Saves follow the user. Switching between a Proton and a native runtime offers *Continue with your latest saves* in one click, in both directions, with the existing backup and add-only rules. |
 | X02 | P0 | **Done.** Quick settings on Play: preset, upscaler, frame generation and network access. They are the Graphics page's settings, not a copy; a changed-from-preset mark, Undo and Reset. Each preset says in plain words who it is for and what it gives up. PengVIn's own settings appear there and on the Graphics page. |
 | N05 | P1 | **Done.** Native sessions are not second class: FPS, frame times and how the run ended, taken from what the runtime records. |
-| X12 | P0 | The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The address of the runtime list (R05) keeps answering launchers released before the rename. The maintainer settled on the name on 25 December 2026. |
+| X12 | P0 | **Done, except the name of the repository** ([why](docs/V1-PRODUCT-SPEC.md#10-decisions)). The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The address of the runtime list (R05) keeps answering launchers released before the rename. The maintainer settled on the name on 25 December 2026. |
 | X11 | P1 | **Done.** Shaders are prepared before the first play and after an update, with progress on Play, where the runtime has a command for it: VIctory Bogdy, and PengVIn, which does it in its own start. LarpCity has none. |
 
 Gate: on a machine or container that never had the launcher, on Arch and on
@@ -187,7 +187,7 @@ tests on the five distribution families; the speed targets met.
 
 Goal: confirm what is built, not add to it. 1.0 is reached when someone who has
 never used a terminal can play natively, with mods, on Linux. Stable refers to
-VI Launcher's workflows, not to the runtimes it starts.
+Pierhead's workflows, not to the runtimes it starts.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |

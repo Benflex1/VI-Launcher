@@ -295,7 +295,7 @@ pub fn read_sessions(path: &Path) -> Result<Option<SessionsDocument>, String> {
         }
         if document.version > SESSIONS_VERSION {
             return Err(format!(
-                "{} uses session-history schema {}; this launcher supports up to {}. Update VI Launcher. The file was not changed.",
+                "{} uses session-history schema {}; this launcher supports up to {}. Update Pierhead. The file was not changed.",
                 path.display(),
                 document.version,
                 SESSIONS_VERSION
@@ -1132,7 +1132,7 @@ pub fn launch_root_contract(
                 Ok(RootContract::Declared)
             } else {
                 Err(format!(
-                    "This runtime's reviewed wrapper always starts the installation in {}, not the selected one ({}), so it would start a copy VI Launcher did not verify. Select the installation in {}, or import this folder with a descriptor whose wrapper reads ${INSTALLATION_ROOT_ENV}.",
+                    "This runtime's reviewed wrapper always starts the installation in {}, not the selected one ({}), so it would start a copy Pierhead did not verify. Select the installation in {}, or import this folder with a descriptor whose wrapper reads ${INSTALLATION_ROOT_ENV}.",
                     fixed.display(),
                     root.display(),
                     fixed.display()
@@ -1760,7 +1760,7 @@ impl Active {
             };
             if contract == RootContract::Undeclared && !wrapper_reaches(&code, runtime_root, home) {
                 return Err(format!(
-                    "The wrapper for this installation ({}) names a different folder, so it would start another copy than the one VI Launcher verified. Select the installation it was written for, use a wrapper that reads ${INSTALLATION_ROOT_ENV}, or declare launchRoot in the descriptor.",
+                    "The wrapper for this installation ({}) names a different folder, so it would start another copy than the one Pierhead verified. Select the installation it was written for, use a wrapper that reads ${INSTALLATION_ROOT_ENV}, or declare launchRoot in the descriptor.",
                     runtime_root.display()
                 ));
             }

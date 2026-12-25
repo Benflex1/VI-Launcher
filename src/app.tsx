@@ -42,6 +42,9 @@ const initialStatus: Status = { play: null, gamePid: null, active: null, history
 /** What the graphics settings of a runtime were before a change. */
 type Step = { runtime: string; settings: Settings }
 
+/** A P whose opening is the sun behind the deck of a pier; the same shape as packaging/linux/pierhead.svg. */
+const Mark = () => <svg viewBox="0 0 126 172" aria-hidden><path fillRule="evenodd" d="M0 172V0h68a58 58 0 0 1 0 116H38v56zM36 75h62a31 31 0 0 0-62 0z" /></svg>
+
 export function App() {
   const [page, setPage] = useState<PageName>('Play')
   const [setup, setSetup] = useState<Setup | null>(null)
@@ -330,7 +333,7 @@ export function App() {
     onMouseDown={event => { if (event.button === 0 && event.detail === 1 && isHandle(event.target)) windowAction('drag') }}>
     {scene && <div className="scene" key={scene} data-place={scene} aria-hidden style={{ backgroundImage: picture(scene) }} />}
     <aside className="rail" data-drag>
-      <div className="brand"><b aria-label="VI">VI</b><p>Launcher</p></div>
+      <div className="brand"><Mark /><p>Pierhead</p></div>
       {!welcome && <nav aria-label="Launcher pages">
         {pages.map(({ title, icon: Icon }, index) => <button key={title} type="button" onClick={() => show(title)}
           title={`${title} (Alt+${index + 1})`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={section(page) === title ? 'page' : undefined}>
@@ -343,8 +346,8 @@ export function App() {
           <Activity size={17} /><span>Playing, {duration(status.active.seconds)}</span>
         </button>}
         {launcherUpdate?.available && !launcherUpdate.hidden && <button type="button" onClick={() => show('Updates')}
-          title={`VI Launcher ${launcherUpdate.available.version} is available`}
-          aria-label={`VI Launcher ${launcherUpdate.available.version} is available. Open Updates`}>
+          title={`Pierhead ${launcherUpdate.available.version} is available`}
+          aria-label={`Pierhead ${launcherUpdate.available.version} is available. Open Updates`}>
           <ArrowUpCircle size={17} /><span>Update available</span>
         </button>}
         {setup && !welcome && <button type="button" className={ready ? 'good' : 'warn'} title={system} onClick={() => { setAtSystem(true); setPage('Settings') }}>

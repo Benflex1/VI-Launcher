@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Resize the VI Launcher window via a one-shot KWin script (KDE Wayland/X11).
+# Resize the Pierhead window via a one-shot KWin script (KDE Wayland/X11).
 # Usage: qa/resize-window.sh WIDTH [HEIGHT]
 set -euo pipefail
 W="${1:?width}"; H="${2:-900}"
@@ -13,7 +13,7 @@ function windows() {
 }
 for (const c of windows()) {
   const name = (c.caption || c.resourceName || '').toString();
-  if (name.includes('VI Launcher')) {
+  if (name.includes('Pierhead')) {
     const g = c.frameGeometry;
     c.frameGeometry = { x: g.x, y: g.y, width: width, height: height };
   }

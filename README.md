@@ -1,7 +1,9 @@
 <div align="center">
-  <img src="src-tauri/icons/icon.png" width="96" alt="VI Launcher logo" />
+  <img src="src-tauri/icons/icon.png" width="96" alt="Pierhead logo" />
 
-  <h1>VI Launcher</h1>
+  <h1>Pierhead</h1>
+
+  <p>Called VI Launcher up to 0.9.5. Runtimes, saves, settings and mods stay where they are.</p>
 
   <p><strong>An independent Linux desktop launcher and runtime manager for Xbox Series compatibility runtimes.</strong></p>
 
@@ -9,7 +11,7 @@
 
   <p>
     <a href="https://github.com/Benflex1/VI-Launcher/releases/latest">
-      <img src="https://img.shields.io/badge/Download-v0.9.5-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.9.5" />
+      <img src="https://img.shields.io/badge/Download-v0.9.5-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download v0.9.5" />
     </a>
   </p>
 
@@ -44,7 +46,7 @@
 
 <p align="center"><sub>Screenshots of the development version with example data; the mods in them do not exist. No game or runtime binary is included.</sub></p>
 
-## Why VI Launcher
+## Why Pierhead
 
 - **Import-first by design.** Point the launcher at an existing runtime folder. Supported reviewed layouts are recognised automatically from the folder or its installation root; other builds use a `vi-runtime.json` descriptor. Importing does not move or execute its files, and nothing is bundled or redistributed.
 - **Isolation per runtime.** Multiple installations can coexist with separate graphics settings and save profiles.
@@ -85,7 +87,7 @@ See the [installation guide](docs/INSTALL.md) for dependencies, first-run steps 
 
 ## Runtime support
 
-VI Launcher is an import-first launcher. It does not include or download game files, runtime binaries or shaders.
+Pierhead is an import-first launcher. It does not include or download game files, runtime binaries or shaders.
 
 | Runtime source | What to expect |
 | --- | --- |
@@ -143,6 +145,6 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 
 ## License and independence
 
-VI Launcher is an independent project, not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, Microsoft, or any runtime project. Game and console names are descriptive compatibility references only.
+Pierhead is an independent project, not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, Microsoft, or any runtime project. Game and console names are descriptive compatibility references only.
 
-VI Launcher is licensed under the [Mozilla Public License 2.0](LICENSE). Project artwork and icons are AI-generated for this project by the owner and released under the same license; see [docs/ASSETS.md](docs/ASSETS.md).
+Pierhead is licensed under the [Mozilla Public License 2.0](LICENSE). Project artwork and icons are AI-generated for this project by the owner and released under the same license; see [docs/ASSETS.md](docs/ASSETS.md).

@@ -60,7 +60,7 @@ limitation.
 ## Packaged GUI smoke testing
 
 The existing synthetic runtime smoke is a real Rust process test
-(`vi-launcher --mock-smoke`). It exercises supervision, leases, telemetry,
+(`pierhead --mock-smoke`). It exercises supervision, leases, telemetry,
 backups, cancellation and history without a display.
 
 Automating the packaged GUI would need a real WebKitGTK window plus a driver

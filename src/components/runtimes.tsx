@@ -102,8 +102,8 @@ function Line({ entry, selected, installs }: { entry: Entry; selected: boolean; 
 
 /** Where a runtime came from, for one that is not on the list. */
 function origin(runtime: Runtime) {
-  if (runtime.trust === 'official') return 'Reviewed build bundled with VI Launcher'
-  if (runtime.trust === 'legacy') return 'Carried over from an earlier VI Launcher setup'
+  if (runtime.trust === 'official') return 'Reviewed build bundled with Pierhead'
+  if (runtime.trust === 'legacy') return 'Carried over from an earlier setup of this launcher'
   return 'Imported from your folder'
 }
 
@@ -192,7 +192,7 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
         {fact('Reviewed SHA-256', runtime.trust === 'official' && runtime.expectedHash && runtime.expectedHash !== runtime.hash && <span className="mono">{runtime.expectedHash}</span>)}
       </dl>
     </More>}
-    {!runtime && listed && !over && <p className="text">The newest release is downloaded from the project and checked against the SHA-256 it publishes{listed.cost ? '; this one is built on this computer from signed source' : ''}. VI Launcher does not review these projects.</p>}
+    {!runtime && listed && !over && <p className="text">The newest release is downloaded from the project and checked against the SHA-256 it publishes{listed.cost ? '; this one is built on this computer from signed source' : ''}. Pierhead does not review these projects.</p>}
   </article>
 }
 
@@ -210,7 +210,7 @@ function FromFolder({ locked, pending, importRuntime }: {
   }
   return <>
     <h2>Use one from a folder</h2>
-    <p className="text">Choose the folder of a runtime you already have. It is used where it is. VI Launcher knows the usual layouts; any other needs a <code>vi-runtime.json</code> that describes it.</p>
+    <p className="text">Choose the folder of a runtime you already have. It is used where it is. Pierhead knows the usual layouts; any other needs a <code>vi-runtime.json</code> that describes it.</p>
     {importing ? <TrustWarning name={`the runtime in ${importing.folder}`}><div className="actions">
       <Button onClick={() => importRuntime(importing.folder, importing.descriptor, true)}>I trust it, import</Button>
       <Button variant="quiet" onClick={() => setImporting(null)}>Cancel</Button>

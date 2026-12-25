@@ -1,9 +1,12 @@
 # Persistent data and migration contract
 
-VI Launcher keeps launcher state in two XDG directories:
+Pierhead keeps launcher state in two XDG directories:
 
 - `${XDG_CONFIG_HOME:-~/.config}/vi-launcher`
 - `${XDG_DATA_HOME:-~/.local/share}/vi-launcher`
+
+They keep the name the launcher had up to 0.9.5, and so does the application ID
+(`dev.vilauncher.desktop`).
 
 Runtime installations, game files and save profiles are never migrated or
 modified by this contract. Migrations run before the engine reads state and are

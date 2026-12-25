@@ -23,7 +23,7 @@ impl LaunchProfile {
             "generic" => Ok(Self::Generic),
             "cnf" => Ok(Self::Cnf),
             other => Err(format!(
-                "Unsupported launch profile '{other}'. Update VI Launcher or use a reviewed runtime descriptor."
+                "Unsupported launch profile '{other}'. Update Pierhead or use a reviewed runtime descriptor."
             )),
         }
     }

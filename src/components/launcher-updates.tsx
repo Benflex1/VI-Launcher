@@ -6,7 +6,7 @@ import { BusyButton, formatBytes, formatDate, More, Notice, Page, Row, Section, 
 
 const REMIND_DAYS = 3
 
-/** Update notifications for VI Launcher itself. Informational only: it reads
+/** Update notifications for Pierhead itself. Informational only: it reads
  * public release metadata and links to the official release page. Nothing is
  * downloaded, installed or run by the launcher. */
 export function UpdatesPage({ update, onUpdate, run, pending, mock, back }: {
@@ -54,7 +54,7 @@ export function UpdatesPage({ update, onUpdate, run, pending, mock, back }: {
     {update.error && <Notice error>{update.error}{update.status === 'available' ? ' The result below is from the last successful check.' : ''}</Notice>}
     {mock && <Notice>Update checks are disabled in synthetic mode.</Notice>}
 
-    {release && <Section title={release.name || `VI Launcher ${release.version}`} label="Available launcher update"
+    {release && <Section title={release.name || `Pierhead ${release.version}`} label="Available launcher update"
       aside={release.publishedAt && <p>Published {release.publishedAt.slice(0, 10)}</p>}>
       {update.hidden && <p className="text">{update.hidden === 'dismissed' ? 'You dismissed this version, so it is not announced.' : 'A reminder is set, so it is not announced for now.'} A newer release is announced again.</p>}
       <div className="actions">
@@ -80,7 +80,7 @@ export function UpdatesPage({ update, onUpdate, run, pending, mock, back }: {
           </Row>)}
         </div>
       </More>}
-      <p className="text">VI Launcher never downloads or installs updates itself. Download from the release page, then check the file against <code>SHA256SUMS</code> as described in the project's security notes. If you installed from a package manager, update through it instead.</p>
+      <p className="text">Pierhead never downloads or installs updates itself. Download from the release page, then check the file against <code>SHA256SUMS</code> as described in the project's security notes. If you installed from a package manager, update through it instead.</p>
     </Section>}
 
     <Section title="How it checks">
@@ -92,13 +92,13 @@ export function UpdatesPage({ update, onUpdate, run, pending, mock, back }: {
             <option value="prerelease">Pre-releases</option>
           </Select>
         </Row>
-        <Row title="Check automatically" description="Off by default. When on, VI Launcher checks once a day while it is open, never during a session.">
+        <Row title="Check automatically" description="Off by default. When on, Pierhead checks once a day while it is open, never during a session.">
           <Toggle checked={update.autoCheck} disabled={pending || mock} onChange={event => setAuto(event.target.checked)}>{update.autoCheck ? 'On' : 'Off'}</Toggle>
         </Row>
       </div>
       <p className="text">
         <strong>Network use.</strong> A check sends one HTTPS request to <code>{update.endpoint.replace('https://', '').split('?')[0]}</code> for
-        the official release list. GitHub sees your IP address and a generic client name; VI Launcher sends no identifiers,
+        the official release list. GitHub sees your IP address and a generic client name; Pierhead sends no identifiers,
         versions, usage data or paths. Nothing is downloaded or run, and there is no telemetry.
       </p>
     </Section>

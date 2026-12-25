@@ -438,7 +438,7 @@ export function ModDetails({ id, card, installation, powers, presence, installed
             {refused && <Notice>{refused}</Notice>}
             {offer && <>
               <OfferEffects offer={offer} along={along} />
-              <p>A mod is a program of its own. On this runtime it {powers}. aVIary's curators review the list; VI Launcher does not check the code. Install it only if you trust {mod.author}.</p>
+              <p>A mod is a program of its own. On this runtime it {powers}. aVIary's curators review the list; Pierhead does not check the code. Install it only if you trust {mod.author}.</p>
             </>}
           </>}
         {keeping}

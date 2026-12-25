@@ -62,7 +62,7 @@ export function SettingsPage({ setup, pending, playing = false, atSystem = false
 
   return <Page title="Settings">
     <Section label="Launcher">
-      <div className="rows"><Row title="Launcher updates" description="Look for a newer VI Launcher and read what changed.">
+      <div className="rows"><Row title="Launcher updates" description="Look for a newer Pierhead and read what changed.">
         <Button variant="secondary" onClick={() => open('Updates')}>Updates</Button>
       </Row></div>
     </Section>
@@ -94,7 +94,7 @@ export function SettingsPage({ setup, pending, playing = false, atSystem = false
         <Switch label="Use the performance power profile" value={setup.performanceProfile} disabled={pending || !setup.performanceAvailable}
           description={setup.performanceAvailable ? 'The power profile you had comes back after the session.' : 'It needs power-profiles-daemon, which is not installed.'}
           change={value => save(() => api.sessionOptions(setup.keepAwake, value), later)} />
-        {protons && protons.found.length > 0 && <Row title="Proton" description="For the Windows runtimes VI Launcher installed. Automatic lets each runtime take the one on this computer that suits it, or VI Launcher's own. Applies from the next session.">
+        {protons && protons.found.length > 0 && <Row title="Proton" description="For the Windows runtimes Pierhead installed. Automatic lets each runtime take the one on this computer that suits it, or Pierhead's own. Applies from the next session.">
           <Select aria-label="Proton" value={protons.chosen ?? ''} disabled={pending}
             onChange={event => {
               const path = event.target.value || null

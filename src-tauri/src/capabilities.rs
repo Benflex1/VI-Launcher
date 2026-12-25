@@ -54,7 +54,7 @@ pub struct Capability {
 /// wording says when a feature only matters for one execution mode.
 pub fn fix_hint(id: &str) -> &'static str {
     match id {
-        DISPLAY => "Start VI Launcher from a graphical desktop session (Wayland or X11).",
+        DISPLAY => "Start Pierhead from a graphical desktop session (Wayland or X11).",
         WAYLAND => "Log in to a Wayland session, or choose a runtime that also works on X11.",
         X11 => "Log in to an X11 session, or enable XWayland in your desktop settings.",
         AUDIO => "Install and start PipeWire (with its PulseAudio bridge) or PulseAudio.",
@@ -292,7 +292,7 @@ impl HostCapabilities {
                 Some(item) if !item.available => Some(format!("{}: {}", item.label, item.detail)),
                 Some(_) => None,
                 None if KNOWN.contains(id) => Some(format!("{id}: not detected on this host")),
-                None => Some(format!("{id}: unknown capability (update VI Launcher)")),
+                None => Some(format!("{id}: unknown capability (update Pierhead)")),
             })
             .collect()
     }

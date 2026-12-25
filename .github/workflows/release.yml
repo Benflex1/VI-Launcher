@@ -76,14 +76,14 @@ jobs:
       - name: Build and verify source tarball
         run: scripts/pin-arch-checksum.sh --check
       - name: Print source checksum
-        run: sha256sum release-artifacts/vi-launcher-*.tar.gz
+        run: sha256sum release-artifacts/pierhead-*.tar.gz
       - name: Reject development artifacts in the source tarball
         # pipefail matters: without it a failing `tar -tzf` would make the
         # grep exit 1, skip both bodies and pass the step silently.
         run: |
           set -euo pipefail
           shopt -s nullglob
-          tarballs=(release-artifacts/vi-launcher-*.tar.gz)
+          tarballs=(release-artifacts/pierhead-*.tar.gz)
           if [ "${#tarballs[@]}" -ne 1 ]; then
             echo "Expected exactly one source tarball, found ${#tarballs[@]}." >&2
             exit 1
@@ -100,12 +100,12 @@ jobs:
       - name: Attest source tarball provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: release-artifacts/vi-launcher-*.tar.gz
+          subject-path: release-artifacts/pierhead-*.tar.gz
       - name: Retain the attested source tarball
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vi-launcher-${{ steps.meta.outputs.version }}-source
-          path: release-artifacts/vi-launcher-*.tar.gz*
+          name: pierhead-${{ steps.meta.outputs.version }}-source
+          path: release-artifacts/pierhead-*.tar.gz*
           if-no-files-found: error
           retention-days: 90
 
@@ -177,16 +177,16 @@ jobs:
           [ "${#appdirs[@]}" -eq 1 ] || { echo "Expected one AppDir, found ${#appdirs[@]}." >&2; exit 1; }
           scripts/glibc-baseline.sh scan "${appdirs[0]}" 2.35
       - name: Print AppImage checksum
-        run: sha256sum release-artifacts/vi-launcher-*-x86_64.AppImage
+        run: sha256sum release-artifacts/pierhead-*-x86_64.AppImage
       - name: Attest AppImage provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: release-artifacts/vi-launcher-*-x86_64.AppImage
+          subject-path: release-artifacts/pierhead-*-x86_64.AppImage
       - name: Retain the attested AppImage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vi-launcher-${{ steps.meta.outputs.version }}-appimage
-          path: release-artifacts/vi-launcher-*-x86_64.AppImage*
+          name: pierhead-${{ steps.meta.outputs.version }}-appimage
+          path: release-artifacts/pierhead-*-x86_64.AppImage*
           if-no-files-found: error
           retention-days: 90
 
@@ -220,7 +220,7 @@ jobs:
         run: |
           scripts/pin-arch-checksum.sh --check
           version=$(node -p "require('./package.json').version")
-          name="vi-launcher-${version//-/_}.tar.gz"
+          name="pierhead-${version//-/_}.tar.gz"
           cp "release-artifacts/$name" packaging/arch/
       - name: Build package as an unprivileged user
         run: |
@@ -230,18 +230,18 @@ jobs:
       - name: Collect package
         run: |
           mkdir -p release-artifacts
-          cp packaging/arch/vi-launcher-*.pkg.tar.zst release-artifacts/
+          cp packaging/arch/pierhead-*.pkg.tar.zst release-artifacts/
       - name: Print Arch package checksum
-        run: sha256sum release-artifacts/vi-launcher-*.pkg.tar.zst
+        run: sha256sum release-artifacts/pierhead-*.pkg.tar.zst
       - name: Attest Arch package provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: release-artifacts/vi-launcher-*.pkg.tar.zst
+          subject-path: release-artifacts/pierhead-*.pkg.tar.zst
       - name: Retain the attested Arch package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vi-launcher-${{ steps.meta.outputs.version }}-arch
-          path: release-artifacts/vi-launcher-*.pkg.tar.zst
+          name: pierhead-${{ steps.meta.outputs.version }}-arch
+          path: release-artifacts/pierhead-*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 90
 
@@ -266,7 +266,7 @@ jobs:
       - name: Download the retained artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: vi-launcher-${{ steps.meta.outputs.version }}-*
+          pattern: pierhead-${{ steps.meta.outputs.version }}-*
           path: release-artifacts
           merge-multiple: true
       # Re-hashes the downloaded bytes against the file just written. This only
@@ -277,9 +277,9 @@ jobs:
           set -euo pipefail
           cd release-artifacts
           shopt -s nullglob
-          appimages=(vi-launcher-*-x86_64.AppImage)
-          packages=(vi-launcher-*-1-x86_64.pkg.tar.zst)
-          sources=(vi-launcher-*.tar.gz)
+          appimages=(pierhead-*-x86_64.AppImage)
+          packages=(pierhead-*-1-x86_64.pkg.tar.zst)
+          sources=(pierhead-*.tar.gz)
           if [ "${#appimages[@]}" -ne 1 ] || [ "${#packages[@]}" -ne 1 ] || [ "${#sources[@]}" -ne 1 ]; then
             echo "Expected exactly one AppImage, Arch package and source tarball." >&2
             printf 'AppImage: %s\n' "${appimages[@]}" >&2
@@ -316,7 +316,7 @@ jobs:
       - name: Retain the verified checksums
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vi-launcher-${{ steps.meta.outputs.version }}-checksums
+          name: pierhead-${{ steps.meta.outputs.version }}-checksums
           path: release-artifacts/SHA256SUMS
           if-no-files-found: error
           retention-days: 90

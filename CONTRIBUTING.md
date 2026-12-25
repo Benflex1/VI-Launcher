@@ -1,6 +1,6 @@
-# Contributing to VI Launcher
+# Contributing to Pierhead
 
-Thanks for helping improve VI Launcher. This is an independent, import-first
+Thanks for helping improve Pierhead. This is an independent, import-first
 Linux launcher; contributions of code, documentation, testing and runtime
 reports are all useful.
 
@@ -22,7 +22,7 @@ Questions and early ideas are welcome in
 
 ## Ground rules
 
-- VI Launcher is an independent launcher. Do not commit runtime binaries,
+- Pierhead is an independent launcher. Do not commit runtime binaries,
   game files, shader caches or anything that redistributes another project's
   content.
 - Runtime descriptors are metadata only: launch recipes, option schemas,
@@ -129,7 +129,7 @@ or Bubblewrap. Before a release, run the short end-to-end session in
 the [product spec](docs/V1-PRODUCT-SPEC.md#7-speed) with the release build:
 
 ```bash
-npm run speed -- --check path/to/vi-launcher   # needs Xvfb, dbus-daemon, PyGObject
+npm run speed -- --check path/to/pierhead   # needs Xvfb, dbus-daemon, PyGObject
 ```
 
 It takes about a minute, opens no window and does not touch your launcher data.
@@ -173,7 +173,7 @@ layout.
 
 ## License
 
-VI Launcher is licensed under the [Mozilla Public License 2.0](LICENSE). Project
+Pierhead is licensed under the [Mozilla Public License 2.0](LICENSE). Project
 artwork and icons are released under the same license; see
 [`docs/ASSETS.md`](docs/ASSETS.md) and
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md).
