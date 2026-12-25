@@ -1,0 +1,70 @@
+# The runtime list
+
+Which runtimes the launcher offers to install is data:
+[`catalog/runtimes.json`](../catalog/runtimes.json). A merged change to that
+file reaches every launcher from 0.10 on the next time its runtime list is
+opened. No release is needed to add a project, follow one that moved, or stop
+offering one that ended.
+
+## What an entry can and cannot do
+
+An entry chooses among things the launcher already implements. It cannot bring
+an address, a script, a command or a digest of its own, and nothing in it turns
+a check or the safety warning off.
+
+| Key | Meaning |
+| --- | --- |
+| `id` | Letters, digits, `-` and `_`. Never changes: it names the install folder and the save profile. |
+| `name` | Shown to the user. Letters, digits, spaces and `._+-`, at most 40. |
+| `source` | Where releases come from and how they are checked. `github`: the SHA-256 GitHub records. `gtahub`, `larpcity`: the project's own `SHA256SUMS.txt` on that forge. |
+| `repo` | `owner/name` on that source. |
+| `kind` | What is in the package, which decides how it is started and built: `larp-linux`, `vodka` or `victory-bogdy`. |
+| `package` | The file of a release: `{"name": …}`, or `{"prefix": …, "suffix": …}` around the version. `"split": true` when it is published in numbered parts. |
+| `tag` | Only for a project that replaces one rolling release in place. |
+| `buildable` | Offers **Build from source**, for the kinds that have a recipe. |
+| `summary`, `note` | One or two sentences about the project. |
+| `needs` | `gpu`: any one of `amd`, `nvidia`, `intel`. `cpu`: all of `avx`, `avx2`, `avx512f`, `bmi2`, `fma`. The card says what a computer lacks. |
+| `retired` | Why the project can no longer be installed. |
+
+A new source, a new kind or a new check is code and needs a launcher release.
+Launchers that do not know an entry's `source` or `kind` leave that entry out,
+so it can be listed as soon as the first launcher supports it.
+
+## Changing the list
+
+1. Edit the file and raise `revision` by one. Launchers keep the list with the
+   highest revision; CI refuses a change without a higher one.
+2. Run `cargo test --manifest-path src-tauri/Cargo.toml runtime_list`. It
+   refuses unknown keys, unsafe names and duplicate IDs.
+3. For a new or moved project, look at the project first: users are told that
+   nobody reviews it, but the list still sends them there. Install it once with
+   a launcher built from the branch.
+4. Merge. GitHub serves the file from `master` after a few minutes.
+
+**A project ended:** set `retired` to the reason. New users no longer see it;
+an installed copy keeps working and says why there are no updates.
+**A project moved:** change `source` and `repo`. Everyone who installed it is
+asked to trust the new project before the next update; until then their copy
+stays as it is.
+**Removing an entry** has the same effect as retiring it, without a reason.
+Prefer `retired`.
+
+## In the launcher
+
+- The list is read when a page that shows it is opened, at most once an hour,
+  from one address compiled into the build
+  (`https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/catalog/runtimes.json`).
+  The request is a plain download and says nothing about the user or their
+  computer.
+- The page shows the list it knows at once: the newer of the fetched copy
+  (`runtime-list.json` in the data folder) and the one embedded in the build.
+- A list that is not valid, needs a newer launcher or is older than the known
+  one is ignored as a whole, and so is an answer that is not the list.
+- An installed copy keeps the entry it came from in its `vi-install.json`. A
+  changed list never changes an installed runtime by itself.
+
+The list is not signed. Whoever can merge into `master` can change it, and
+GitHub and HTTPS vouch for the transport. A changed list can therefore point an
+entry at another project on a known host, which users are asked to trust before
+anything is installed. It is signed together with the launcher's own updates
+from 0.12 (roadmap D01).

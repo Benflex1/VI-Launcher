@@ -18,6 +18,7 @@ function runtimesPage(overrides: {
   catalog?: CatalogRuntime[]
 } = {}) {
   vi.spyOn(api, 'runtimeCatalog').mockResolvedValue(overrides.catalog ?? [])
+  vi.spyOn(api, 'refreshRuntimeCatalog').mockResolvedValue(false)
   return <RuntimesPage
     setup={overrides.setup ?? makeSetup()}
     pending={false}
@@ -69,7 +70,7 @@ describe('Runtime installs', () => {
   }
   const larpcity: CatalogRuntime = {
     id: 'larpcity', name: 'LarpCity', url: 'https://git.larpcity.xyz/larpcity/larp', summary: 'Linux package.', note: null,
-    installed: { tag: 'v1.3.1', asset: 'larp-v1.3.1-linux-linux-FULL.zip', sha256: 'a'.repeat(64), installedAt: 1 }, present: true, buildable: true,
+    installed: { tag: 'v1.3.1', asset: 'larp-v1.3.1-linux-linux-FULL.zip', sha256: 'a'.repeat(64), installedAt: 1 }, present: true, buildable: true, buildFetches: true,
   }
 
   it('asks the user to make sure a runtime is safe before installing it', async () => {
@@ -83,7 +84,7 @@ describe('Runtime installs', () => {
     expect(install).not.toHaveBeenCalled()
     await userEvent.click(within(warning).getByRole('button', { name: 'I trust it, install' }))
     await waitFor(() => expect(onInstalled).toHaveBeenCalledWith({ id: 'vodka', tag: 'v0.7.0', unchanged: false }, true))
-    expect(install).toHaveBeenCalledWith('vodka')
+    expect(install).toHaveBeenCalledWith('vodka', vodka.url, true)
     expect(await screen.findByText(/VODKA v0.7.0 is installed and selected/)).toBeInTheDocument()
   })
 
@@ -137,7 +138,7 @@ describe('Runtime installs', () => {
     expect(await screen.findByText('v0.7.6')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(install).toHaveBeenCalledWith('vodka')
+    expect(install).toHaveBeenCalledWith('vodka', vodka.url, false)
     expect(await screen.findByText(/already installed/)).toBeInTheDocument()
   })
 
@@ -156,7 +157,7 @@ describe('Runtime installs', () => {
     const trust = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
     expect(build).not.toHaveBeenCalled()
     await userEvent.click(within(trust).getByRole('button', { name: 'I trust it, build' }))
-    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka'))
+    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, true))
     expect(install).not.toHaveBeenCalled()
     expect(onInstalled).toHaveBeenCalledWith({ id: 'vodka', tag: 'v0.7.6', unchanged: false }, true)
     expect(await screen.findByText(/VODKA v0.7.6 is built and installed and selected/)).toBeInTheDocument()
@@ -177,11 +178,51 @@ describe('Runtime installs', () => {
     render(runtimesPage({ catalog: [built] }))
     expect(await screen.findByText('v0.7.6 · built')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
-    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka'))
+    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, false))
     expect(install).not.toHaveBeenCalled()
     await userEvent.click(await screen.findByRole('button', { name: 'Remove build files of VODKA' }))
     await waitFor(() => expect(removeFiles).toHaveBeenCalledWith('vodka'))
     expect(await screen.findByText(/Removed 3.* of build files from VODKA/)).toBeInTheDocument()
+  })
+
+  it('asks for trust again before updating a runtime whose project moved', async () => {
+    const moved: CatalogRuntime = { ...larpcity, url: 'https://github.com/newhome/larp', movedFrom: larpcity.url }
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'larpcity', tag: 'v1.4.0', unchanged: false })
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ catalog: [moved] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Update LarpCity' }))
+    const warning = screen.getByRole('alertdialog', { name: 'Trust LarpCity?' })
+    expect(warning).toHaveTextContent('Your copy came from git.larpcity.xyz/larpcity/larp')
+    expect(warning).toHaveTextContent('github.com/newhome/larp')
+    expect(install).not.toHaveBeenCalled()
+    await userEvent.click(within(warning).getByRole('button', { name: 'I trust it, install' }))
+    await waitFor(() => expect(install).toHaveBeenCalledWith('larpcity', moved.url, true))
+  })
+
+  it('shows the known list at once and the new one when it changed', async () => {
+    const page = runtimesPage({ catalog: [larpcity] })
+    let answer: (changed: boolean) => void = () => undefined
+    vi.spyOn(api, 'refreshRuntimeCatalog').mockReturnValue(new Promise(resolve => { answer = resolve }))
+    render(page)
+    expect(await screen.findByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
+    vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([larpcity, vodka])
+    answer(true)
+    expect(await screen.findByRole('button', { name: 'Install VODKA' })).toBeInTheDocument()
+  })
+
+  it('keeps the known list without a message when it cannot be refreshed', async () => {
+    const page = runtimesPage({ catalog: [larpcity] })
+    vi.spyOn(api, 'refreshRuntimeCatalog').mockRejectedValue('offline')
+    render(page)
+    expect(await screen.findByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
+    expect(screen.queryByText(/offline/)).toBeNull()
+  })
+
+  it('says what the computer lacks for a runtime', async () => {
+    render(runtimesPage({ catalog: [{ ...vodka, unmet: ['a processor with AVX2', 'an AMD graphics card'] }, larpcity] }))
+    expect(await screen.findByRole('note', { name: 'Requirements of VODKA' }))
+      .toHaveTextContent('It needs a processor with AVX2 and an AMD graphics card, which this computer does not have.')
+    expect(screen.queryByRole('note', { name: 'Requirements of LarpCity' })).toBeNull()
   })
 
   it('cancels a running build', async () => {

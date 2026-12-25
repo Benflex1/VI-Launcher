@@ -172,6 +172,10 @@ missing, malformed or written by a newer launcher, the defaults apply (automatic
 update checks off) and the file is rewritten on the next change. Deleting it
 loses no user data.
 
+`runtime-list.json` (the last fetched [runtime list](RUNTIME-LIST.md) and when it
+was fetched) is disposable in the same way: without it, the list embedded in the
+build applies until the next one is fetched.
+
 ## Future extensibility
 
 New features add a new versioned document rather than overloading an existing

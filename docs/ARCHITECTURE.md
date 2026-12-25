@@ -115,10 +115,19 @@ mod interfaces are in [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
 
 ## Runtime installs
 
-`runtime_install.rs` holds a compiled-in catalogue of five upstream projects,
-each with its release-asset rule and launch style. An install reads the newest
-release from the GitHub API through `curl` (HTTPS only, redirects included),
-takes the asset's name, size and SHA-256 digest from the response, and builds
+`runtime_list.rs` owns the list of installable projects
+([RUNTIME-LIST.md](RUNTIME-LIST.md)): the file format and its checks, the copy
+embedded in the build, and the newer copy fetched from the repository. An entry
+is data that chooses a `Source` (host and digest check) and a `Kind` (program,
+wrapper, build recipe); both are code. `vi-install.json` keeps the entry an
+install came from, so an installed copy never depends on the list, and
+`consent` refuses an install or update whose project page is not the one the
+user saw and trusted.
+
+`runtime_install.rs` installs an entry. It reads the newest
+release from the project's host through `curl` (HTTPS only, redirects included),
+takes the asset's name and size from the response and its SHA-256 from GitHub's
+record or the project's `SHA256SUMS.txt`, and builds
 the download link from the validated repository, tag and file name. The file
 is downloaded into `<data>/runtimes/.staging`, must match the digest, and is
 unpacked with `archive::extract` under `Policy::RUNTIME`. `place` swaps it in

@@ -31,16 +31,24 @@ launcher does not distribute runtime binaries and cannot patch them.
 - No telemetry is sent. Diagnostic reports are created only on request and
   previewed before they are saved.
 - The launcher contacts the network only for explicit upstream browsing,
-  runtime installs and launcher update notifications. The update check reads the public release
+  runtime installs, the list of installable runtimes and launcher update
+  notifications. The runtime list is one public file of this repository, read
+  at most once an hour when a page that shows it is opened. The update check reads the public release
   list of this repository (`api.github.com/repos/Benflex1/VI-Launcher/releases`)
   on request, or once a day if the user opted in; automatic checks are off by
   default. It sends no identifiers, versions or usage data, builds every link
   it shows from validated names, and never downloads, installs or runs anything.
-- Runtime installs (Runtimes page) cover five fixed upstream projects and
-  start only after the user confirms the safety warning for the project. The launcher
-  reads the release from `api.github.com`, builds the download link from
-  validated tag and file names, refuses a file without a SHA-256 recorded by
-  GitHub or that does not match it, unpacks archives with the bounded
+- Runtime installs (Runtimes page) cover the projects of the
+  [runtime list](docs/RUNTIME-LIST.md) and start only after the user confirms
+  the safety warning for the project. The list is data: it can name a project
+  on a host the launcher knows, but no other host, script or digest, and it
+  cannot turn a check or the warning off. It is protected by HTTPS and by who
+  can merge into this repository; it is not signed yet. If it names another
+  project for an installed runtime, the user is asked to trust that project
+  before the next update. The launcher
+  reads the release from the project's host, builds the download link from
+  validated tag and file names, refuses a file without a SHA-256 published by
+  the project or its host or that does not match it, unpacks archives with the bounded
   extractor and runs nothing until Play. Confirming the warning records the
   installed executable and wrapper as trusted; Play asks again only if they
   change later. Importing a runtime folder shows the same warning.

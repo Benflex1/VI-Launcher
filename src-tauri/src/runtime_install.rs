@@ -1,8 +1,9 @@
 //! One-click installation of community runtimes.
 //!
-//! The catalogue is fixed and compiled in: five upstream projects, each with the
-//! rule that picks its release asset and the way the launcher starts it. An
-//! install always takes the project's newest release:
+//! Which projects can be installed comes from the runtime list
+//! ([`crate::runtime_list`]); this module implements every way a package can
+//! be fetched, checked and started. An install always takes the project's
+//! newest release:
 //!
 //! 1. The release is read from the GitHub API. The tag and asset names are
 //!    validated, and the download link is built from them, never taken from the
@@ -22,6 +23,8 @@
 
 use crate::archive::{self, Format, Policy};
 use crate::cancel::CancelToken;
+use crate::gpu::GpuVendor;
+use crate::runtime_list::{self, Entry, Kind, List, Source, safe_name};
 use crate::staging::StagingArea;
 use crate::storage;
 use crate::tools::Tools;
@@ -59,178 +62,6 @@ const MAX_ASSET: u64 = 2 * 1024 * 1024 * 1024;
 /// The environment variable that carries the console profile option.
 const CONSOLE_ENV: &str = "RUNTIME_CONSOLE";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asset {
-    Exact(&'static str),
-    Pattern {
-        prefix: &'static str,
-        suffix: &'static str,
-    },
-    /// An archive published in numbered parts (`<name>.001`, `<name>.002`,
-    /// ...) whose joined name matches the pattern; the parts are downloaded
-    /// in order and joined before the digest is checked.
-    Split {
-        prefix: &'static str,
-        suffix: &'static str,
-    },
-}
-
-impl Asset {
-    fn matches(self, name: &str) -> bool {
-        match self {
-            Self::Exact(exact) => name == exact,
-            Self::Pattern { prefix, suffix } | Self::Split { prefix, suffix } => {
-                name.len() > prefix.len() + suffix.len()
-                    && name.starts_with(prefix)
-                    && name.ends_with(suffix)
-            }
-        }
-    }
-
-    /// For a split archive, the joined name and part number of `name`.
-    fn part(self, name: &str) -> Option<(&str, u32)> {
-        let Self::Split { .. } = self else {
-            return None;
-        };
-        let (joined, number) = name.rsplit_once('.')?;
-        if number.len() != 3 || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-            return None;
-        }
-        let number: u32 = number.parse().ok()?;
-        (number > 0 && self.matches(joined)).then_some((joined, number))
-    }
-}
-
-/// Where a project publishes its releases.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
-    /// GitHub, which records a SHA-256 for every release file.
-    GitHub,
-    /// The GTAHub forge (Gitea), which records none: the release must carry
-    /// the project's own `SHA256SUMS.txt` naming the package.
-    Gtahub,
-    /// LarpCity's own forge (Gitea), checked the same way as GTAHub. Its
-    /// GitHub repository is blocked (HTTP 451) since 2026-12-15.
-    LarpCity,
-}
-
-impl Source {
-    pub(crate) fn web(self) -> &'static str {
-        match self {
-            Self::GitHub => "https://github.com",
-            Self::Gtahub => "https://git.gtahub.st",
-            Self::LarpCity => "https://git.larpcity.xyz",
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::GitHub => "GitHub",
-            Self::Gtahub => "GTAHub",
-            Self::LarpCity => "git.larpcity.xyz",
-        }
-    }
-}
-
-/// How a package is started. Each kind has its own wrapper.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Launch {
-    /// larp release package with its own `linux/run.sh` (LarpCity).
-    LarpLinux,
-    /// VODKA portable package with `linux/run.sh`.
-    Vodka,
-    /// VIctory Bogdy's Windows package with its own `linux/play.sh`.
-    Bogdy,
-}
-
-/// One project in the catalogue.
-#[derive(Debug)]
-pub struct Entry {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub repo: &'static str,
-    pub summary: &'static str,
-    pub note: Option<&'static str>,
-    /// `None` takes the newest non-prerelease release; a tag names a rolling
-    /// release that is replaced in place upstream.
-    tag: Option<&'static str>,
-    asset: Asset,
-    launch: Launch,
-    pub(crate) source: Source,
-    /// How to build it from source, for the runtimes that can be.
-    pub build: Option<&'static crate::runtime_build::Recipe>,
-    /// Files its package lacks, fetched from their publishers and checked
-    /// against pinned digests, for downloads and builds alike.
-    pub extras: &'static [crate::runtime_build::Pin],
-    /// Why it can no longer be installed, for a project that ended. An
-    /// installed copy keeps working and stays listed until it is deleted.
-    retired: Option<&'static str>,
-}
-
-impl Entry {
-    /// The project's page.
-    pub fn web(&self) -> String {
-        format!("{}/{}", self.source.web(), self.repo)
-    }
-}
-
-pub const CATALOG: [Entry; 3] = [
-    Entry {
-        id: "vodka",
-        name: "VODKA",
-        repo: "skuza-oss/vodka",
-        summary: "Portable runtime with its own Linux scripts.",
-        note: None,
-        tag: None,
-        asset: Asset::Exact("vodka-win64.zip"),
-        launch: Launch::Vodka,
-        source: Source::GitHub,
-        build: Some(&crate::runtime_build::VODKA),
-        extras: crate::runtime_build::VODKA_FSR,
-        retired: Some(
-            "Its developer ended the project on 24 December 2026, so there are no more updates. An installed copy keeps working. Be careful with other downloads under this name.",
-        ),
-    },
-    Entry {
-        id: "larpcity",
-        name: "LarpCity",
-        repo: "larpcity/larp",
-        summary: "The upstream larp runtime, Linux package.",
-        note: Some(
-            "From LarpCity's own forge, git.larpcity.xyz, checked against the SHA-256 the project publishes with each release.",
-        ),
-        tag: None,
-        asset: Asset::Pattern {
-            prefix: "larp-",
-            suffix: "-linux-linux-FULL.zip",
-        },
-        launch: Launch::LarpLinux,
-        source: Source::LarpCity,
-        build: Some(&crate::runtime_build::LARPCITY),
-        extras: &[],
-        retired: None,
-    },
-    Entry {
-        id: "victory-bogdy",
-        name: "VIctory Bogdy",
-        repo: "ByBogdy/victory-bogdy",
-        summary: "VIctory-based runtime tuned for AMD Radeon cards.",
-        note: Some(
-            "From GTAHub, checked against the SHA-256 the project publishes with each release. Needs a processor with AVX2, umu-run, and cabextract for the shader compiler it fetches on first Play. Linux support is experimental upstream.",
-        ),
-        tag: None,
-        asset: Asset::Split {
-            prefix: "victory-bogdy-",
-            suffix: "-windows-x64-x86-64-v3.zip",
-        },
-        launch: Launch::Bogdy,
-        source: Source::Gtahub,
-        build: None,
-        extras: &[],
-        retired: None,
-    },
-];
-
 /// True for a link the launcher may hand to the browser: an `https` URL with
 /// a host, no credentials and only printable ASCII. Runtime project and
 /// release pages are opened this way.
@@ -245,22 +76,6 @@ pub fn is_web_link(url: &str) -> bool {
         && url.bytes().all(|byte| {
             byte.is_ascii_graphic() && !matches!(byte, b'"' | b'\\' | b'`' | b'<' | b'>')
         })
-}
-
-pub fn entry(id: &str) -> Result<&'static Entry, String> {
-    CATALOG
-        .iter()
-        .find(|entry| entry.id == id)
-        .ok_or_else(|| format!("{id} is not a runtime VI Launcher can install"))
-}
-
-/// The entry to install, update or build; a retired one is refused.
-pub fn offered(id: &str) -> Result<&'static Entry, String> {
-    let entry = entry(id)?;
-    match entry.retired {
-        Some(why) => Err(format!("{} is no longer available. {why}", entry.name)),
-        None => Ok(entry),
-    }
 }
 
 /// The release an install takes.
@@ -325,25 +140,42 @@ pub struct Installed {
     /// install or update could not fetch, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extras_warning: Option<String>,
+    /// The list entry this copy was installed from. It writes the copy's
+    /// launch files, whatever the list says later. Installs before 0.10 have
+    /// none.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "runtime_list::recorded"
+    )]
+    pub entry: Option<Entry>,
 }
 
-/// A catalogue entry as the Runtimes page shows it.
+/// A runtime as the Runtimes page shows it.
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogView {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: String,
+    pub name: String,
     pub url: String,
-    pub summary: &'static str,
-    pub note: Option<&'static str>,
+    pub summary: String,
+    pub note: Option<String>,
     pub installed: Option<Installed>,
     /// It can be built from source.
     pub buildable: bool,
+    /// Its build also fetches files from their publishers, checked against
+    /// digests in the launcher.
+    pub build_fetches: bool,
     /// Something of an install is left to delete, even without a complete
     /// install record.
     pub present: bool,
     /// Why it can no longer be installed, updated or built.
-    pub retired: Option<&'static str>,
+    pub retired: Option<String>,
+    /// The project page the installed copy came from, when the list now names
+    /// another one. Updating needs the user's trust in the new project.
+    pub moved_from: Option<String>,
+    /// What this computer lacks to run it, as far as the launcher can tell.
+    pub unmet: Vec<String>,
 }
 
 pub fn root(data: &Path, id: &str) -> PathBuf {
@@ -370,22 +202,117 @@ pub fn remove(data: &Path, id: &str) -> Result<(), String> {
     }
 }
 
-/// The runtimes to list: those on offer, and retired ones that are installed.
-pub fn catalog(data: &Path) -> Vec<CatalogView> {
-    CATALOG
+/// The entry an installed copy was installed from. Copies from before the
+/// launcher recorded it fall back to the embedded entry of the same project.
+pub fn installed_entry(data: &Path, id: &str) -> Option<Entry> {
+    installed(data, id)?.entry.or_else(|| {
+        let project = project(data, id)?;
+        runtime_list::built_in()
+            .entry(id)
+            .filter(|entry| entry.web() == project)
+            .cloned()
+    })
+}
+
+/// The page of the project an installed copy came from.
+pub fn project(data: &Path, id: &str) -> Option<String> {
+    let recorded = installed(data, id).and_then(|installed| installed.entry);
+    recorded.map(|entry| entry.web()).or_else(|| {
+        let descriptor: Value = storage::json(&root(data, id).join(DESCRIPTOR)).ok()?;
+        descriptor["upstream"].as_str().map(str::to_owned)
+    })
+}
+
+/// Refuses to install, update or build unless the user agreed to exactly this
+/// project: `seen` is the page they were shown, and `trusted` says that they
+/// confirmed the safety warning for it. A copy that already came from the
+/// project needs no second confirmation.
+pub fn consent(data: &Path, entry: &Entry, seen: &str, trusted: bool) -> Result<(), String> {
+    let page = entry.web();
+    if seen != page {
+        return Err(format!(
+            "The runtime list changed: {} now comes from {page}. Look at that page and try again. Nothing was installed.",
+            entry.name
+        ));
+    }
+    if !trusted && project(data, &entry.id).as_deref() != Some(page.as_str()) {
+        return Err(format!(
+            "Confirm that you trust {page} first. Nothing was installed."
+        ));
+    }
+    Ok(())
+}
+
+/// The runtimes to show: those on offer, and every installed copy, whether
+/// the list still offers it or not.
+pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogView> {
+    let view = |entry: &Entry| {
+        let url = entry.web();
+        CatalogView {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            summary: entry.summary.clone(),
+            note: entry.note.clone(),
+            installed: installed(data, &entry.id),
+            buildable: entry.build().is_some() && entry.retired.is_none(),
+            build_fetches: entry.build().is_some_and(|recipe| !recipe.pins.is_empty()),
+            present: fs::symlink_metadata(root(data, &entry.id)).is_ok(),
+            retired: entry.retired.clone(),
+            moved_from: project(data, &entry.id).filter(|project| *project != url),
+            unmet: entry.needs.unmet(gpu, runtime_list::cpu_has),
+            url,
+        }
+    };
+    let mut views: Vec<CatalogView> = list
+        .entries
         .iter()
-        .map(|entry| CatalogView {
-            id: entry.id,
-            name: entry.name,
-            url: entry.web(),
-            summary: entry.summary,
-            note: entry.note,
-            installed: installed(data, entry.id),
-            buildable: entry.build.is_some() && entry.retired.is_none(),
-            present: fs::symlink_metadata(root(data, entry.id)).is_ok(),
-            retired: entry.retired,
-        })
+        .map(view)
         .filter(|view| view.retired.is_none() || view.present)
+        .collect();
+    for id in unlisted(data, list) {
+        let entry = installed_entry(data, &id);
+        views.push(CatalogView {
+            name: entry
+                .as_ref()
+                .map_or_else(|| id.clone(), |entry| entry.name.clone()),
+            url: project(data, &id).unwrap_or_default(),
+            summary: String::new(),
+            note: None,
+            installed: installed(data, &id),
+            buildable: false,
+            build_fetches: false,
+            present: true,
+            retired: Some(UNLISTED.into()),
+            moved_from: None,
+            unmet: vec![],
+            id,
+        });
+    }
+    views
+}
+
+const UNLISTED: &str = "It is no longer in the runtime list, so there are no more updates here. An installed copy keeps working.";
+
+/// Installed copies the list does not name.
+fn unlisted(data: &Path, list: &List) -> Vec<String> {
+    let mut ids: Vec<String> = installed_ids(data)
+        .into_iter()
+        .filter(|id| list.entry(id).is_none())
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Every runtime with an install folder, also one that is a link to another
+/// disk.
+pub fn installed_ids(data: &Path) -> Vec<String> {
+    fs::read_dir(data.join(RUNTIMES))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|item| item.path().is_dir())
+        .filter_map(|item| item.file_name().into_string().ok())
+        .filter(|name| storage::id(name))
         .collect()
 }
 
@@ -477,19 +404,8 @@ impl Drop for Slot {
     }
 }
 
-/// A tag or asset name that can be placed in a URL path and a file name.
-fn safe_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && name != "."
-        && name != ".."
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b'+'))
-}
-
 pub(crate) fn api_url(entry: &Entry) -> String {
-    match (entry.source, entry.tag) {
+    match (entry.source, entry.tag.as_deref()) {
         (Source::GitHub, Some(tag)) => format!(
             "https://api.github.com/repos/{}/releases/tags/{tag}",
             entry.repo
@@ -532,7 +448,7 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         return Err(format!("The newest {} release is a draft", entry.name));
     }
     let tag = value["tag_name"].as_str().unwrap_or_default();
-    if !safe_name(tag) || entry.tag.is_some_and(|expected| expected != tag) {
+    if !safe_name(tag) || entry.tag.as_deref().is_some_and(|expected| expected != tag) {
         return Err(format!(
             "The newest {} release has an unexpected tag",
             entry.name
@@ -651,7 +567,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
             entry.name
         ));
     }
-    let (asset, parts) = if let Asset::Split { .. } = entry.asset {
+    let (asset, parts) = if entry.asset.split() {
         let mut joined: Option<&str> = None;
         let mut parts: Vec<(u32, &str, u64)> = vec![];
         for (name, size) in &files {
@@ -890,7 +806,7 @@ fn download(
                 break status;
             }
             let received = fs::metadata(&target).map_or(0, |meta| meta.len());
-            report(entry.id, "Downloading", done + received, release.size);
+            report(&entry.id, "Downloading", done + received, release.size);
             std::thread::sleep(Duration::from_millis(250));
         };
         if !status.success() {
@@ -1103,10 +1019,10 @@ fn stage(
     release: &Release,
     fetch: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<Staged, String> {
-    let dir = staging(data, entry.id)?;
+    let dir = staging(data, &entry.id)?;
     let file = dir.path().join(&release.asset);
     fetch(&file)?;
-    report(entry.id, "Verifying", release.size, release.size);
+    report(&entry.id, "Verifying", release.size, release.size);
     let digest = sha256_file(&file)?;
     if digest != release.sha256 {
         return Err(format!(
@@ -1123,7 +1039,7 @@ fn stage(
     let mut package = "app".to_owned();
     match Format::from_name(&release.asset) {
         Some(format) => {
-            report(entry.id, "Unpacking", release.size, release.size);
+            report(&entry.id, "Unpacking", release.size, release.size);
             archive::extract(&file, format, &app, Policy::RUNTIME, &CancelToken::new()).map_err(
                 |error| format!("The {} package cannot be unpacked: {error}", entry.name),
             )?;
@@ -1163,17 +1079,17 @@ pub fn stage_bytes(
 
 /// The executable whose digest Accept & Play shows, relative to the package.
 fn binary(entry: &Entry) -> String {
-    match entry.launch {
-        Launch::LarpLinux => "bin/larp.exe".into(),
-        Launch::Vodka => "vodka.exe".into(),
-        Launch::Bogdy => "victory-amd.exe".into(),
+    match entry.kind {
+        Kind::LarpLinux => "bin/larp.exe".into(),
+        Kind::Vodka => "vodka.exe".into(),
+        Kind::VictoryBogdy => "victory-amd.exe".into(),
     }
 }
 
 fn linux_script(entry: &Entry) -> Option<&'static str> {
-    match entry.launch {
-        Launch::LarpLinux | Launch::Vodka => Some("linux/run.sh"),
-        Launch::Bogdy => Some("linux/play.sh"),
+    match entry.kind {
+        Kind::LarpLinux | Kind::Vodka => Some("linux/run.sh"),
+        Kind::VictoryBogdy => Some("linux/play.sh"),
     }
 }
 
@@ -1186,7 +1102,7 @@ pub fn place(
     release: &Release,
     staged: Staged,
 ) -> Result<PathBuf, String> {
-    let root = root(data, entry.id);
+    let root = root(data, &entry.id);
     storage::private_dir(&root).map_err(|error| error.to_string())?;
     // The save and cache folders the descriptor names exist before the
     // first Play, so Saves can list and back them up.
@@ -1214,6 +1130,27 @@ pub fn place(
     let _ = crate::staging::remove_tree(&old);
 
     write_launch_files(&root, entry, release)?;
+    write_record(&root, entry, release, storage::now())?;
+    Ok(root)
+}
+
+/// Brings the generated files and the record of an installed copy up to date
+/// without touching its package, for an update to the release it already is.
+pub fn renew(data: &Path, entry: &Entry, release: &Release) -> Result<PathBuf, String> {
+    let root = root(data, &entry.id);
+    let installed_at =
+        installed(data, &entry.id).map_or_else(storage::now, |installed| installed.installed_at);
+    write_launch_files(&root, entry, release)?;
+    write_record(&root, entry, release, installed_at)?;
+    Ok(root)
+}
+
+fn write_record(
+    root: &Path,
+    entry: &Entry,
+    release: &Release,
+    installed_at: u64,
+) -> Result<(), String> {
     storage::write_json(
         &root.join(RECORD),
         &Installed {
@@ -1221,20 +1158,18 @@ pub fn place(
             asset: release.asset.clone(),
             sha256: release.sha256.clone(),
             updated: release.updated.clone(),
-            installed_at: storage::now(),
+            installed_at,
             built: release.built.clone(),
             source_warning: release.source_warning.clone(),
             extras_warning: release.extras_warning.clone(),
+            entry: Some(entry.clone()),
         },
     )
-    .map_err(|error| error.to_string())?;
-    Ok(root)
+    .map_err(|error| error.to_string())
 }
 
 /// Writes the wrapper and descriptor this launcher generates for `release`.
-/// An update to the newest release that is already installed rewrites them
-/// too, so fixes to the generated files reach installs without a download.
-pub fn write_launch_files(root: &Path, entry: &Entry, release: &Release) -> Result<(), String> {
+fn write_launch_files(root: &Path, entry: &Entry, release: &Release) -> Result<(), String> {
     let wrapper = root.join(WRAPPER);
     storage::write_text(&wrapper, &wrapper_script(entry, release))
         .map_err(|error| error.to_string())?;
@@ -1314,10 +1249,10 @@ struct GameSettings {
 }
 
 impl GameSettings {
-    fn of(launch: Launch) -> Option<Self> {
-        match launch {
+    fn of(kind: Kind) -> Option<Self> {
+        match kind {
             // skuza-oss/vodka v0.7.6.
-            Launch::Vodka => Some(Self {
+            Kind::Vodka => Some(Self {
                 resolutions: &[
                     "3840x2400",
                     "3840x2160",
@@ -1337,7 +1272,7 @@ impl GameSettings {
                 ultra_quality: true,
             }),
             // LarpCity and VIctory Bogdy have their own options.
-            Launch::LarpLinux | Launch::Bogdy => None,
+            Kind::LarpLinux | Kind::VictoryBogdy => None,
         }
     }
 
@@ -1650,10 +1585,10 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
     });
     // LarpCity's run.sh sets these through the environment, which locks them
     // in the game's own settings menu (F10): the launcher offers them instead.
-    let larpcity = entry.launch == Launch::LarpLinux;
+    let larpcity = entry.kind == Kind::LarpLinux;
     // LarpCity and VODKA load native mods themselves; their wrappers follow
     // the modded-session protocol (PRELUDE).
-    let mods = matches!(entry.launch, Launch::LarpLinux | Launch::Vodka)
+    let mods = matches!(entry.kind, Kind::LarpLinux | Kind::Vodka)
         .then(|| json!({ "formats": ["dll", "asi"], "asiHosts": ["vicehook.dll"] }));
     let mut options = vec![console];
     let mut groups = json!([]);
@@ -1698,10 +1633,10 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
             { "id": "display", "label": "Display", "options": ["fps"] },
             { "id": "rendering", "label": "Rendering", "options": ["upscaler", "upscaler-mode", "console"] }
         ]);
-    } else if let Some(game) = GameSettings::of(entry.launch) {
+    } else if let Some(game) = GameSettings::of(entry.kind) {
         options.extend(game.options());
         groups = game.groups();
-    } else if entry.launch == Launch::Bogdy {
+    } else if entry.kind == Kind::VictoryBogdy {
         options.extend(bogdy_options());
         groups = json!([
             { "id": "display", "label": "Display", "options": ["resolution", "window-mode", "vsync", "fps"] },
@@ -1735,7 +1670,7 @@ fn descriptor(entry: &Entry, release: &Release) -> Value {
     let mut descriptor = json!({
         "version": 2,
         "id": entry.id,
-        "family": if entry.launch == Launch::Bogdy { "Victory" } else { "Cnf" },
+        "family": if entry.kind == Kind::VictoryBogdy { "Victory" } else { "Cnf" },
         "name": entry.name,
         "revision": release.tag,
         "release": release.tag,
@@ -2095,18 +2030,18 @@ offline bash "$app/linux/play.sh" --console "$console" "$exe"
 "#;
 
 fn wrapper_script(entry: &Entry, release: &Release) -> String {
-    let body = match entry.launch {
-        Launch::LarpLinux => LARP_LINUX,
-        Launch::Vodka => VODKA,
-        Launch::Bogdy => BOGDY,
+    let body = match entry.kind {
+        Kind::LarpLinux => LARP_LINUX,
+        Kind::Vodka => VODKA,
+        Kind::VictoryBogdy => BOGDY,
     };
-    let settings = if GameSettings::of(entry.launch).is_some() {
+    let settings = if GameSettings::of(entry.kind).is_some() {
         GAME_SETTINGS
     } else {
         ""
     };
     format!("{PRELUDE}{settings}{body}")
-        .replace("@NAME@", entry.name)
+        .replace("@NAME@", &entry.name)
         .replace("@TAG@", &release.tag)
         .replace("@URL@", &entry.web())
         .replace("@RESOLUTIONS@", &BOGDY_RESOLUTIONS.join(" | "))
@@ -2116,6 +2051,7 @@ fn wrapper_script(entry: &Entry, release: &Release) -> String {
 mod tests {
     use super::*;
     use crate::archive::tests::zip_bytes;
+    use crate::runtime_list::{built_in, entry};
 
     fn release_json(tag: &str, assets: &[(&str, Option<&str>)]) -> Vec<u8> {
         let assets: Vec<Value> = assets
@@ -2284,7 +2220,7 @@ mod tests {
 
     #[test]
     fn every_installed_runtime_offers_network_access_blocked_by_default() {
-        for entry in &CATALOG {
+        for entry in &built_in().entries {
             let release = sample("x.zip", b"x");
             let options = descriptor(entry, &release)["options"].clone();
             let network = options
@@ -2309,7 +2245,7 @@ mod tests {
     #[test]
     fn vodka_gets_amd_fsr_beside_its_program() {
         let vodka = entry("vodka").unwrap();
-        let paths: Vec<_> = vodka.extras.iter().map(|pin| pin.path).collect();
+        let paths: Vec<_> = vodka.extras().iter().map(|pin| pin.path).collect();
         assert_eq!(
             paths,
             [
@@ -2320,7 +2256,7 @@ mod tests {
                 "fsr/amd_fidelityfx_loader_dx12.dll",
             ]
         );
-        for pin in &vodka.extras[1..] {
+        for pin in &vodka.extras()[1..] {
             let name = pin.path.trim_start_matches("fsr/");
             let larp = crate::runtime_build::LARPCITY
                 .pins
@@ -2332,8 +2268,8 @@ mod tests {
                 (larp.url, larp.sha256, larp.size)
             );
         }
-        assert!(entry("larpcity").unwrap().extras.is_empty());
-        assert!(entry("victory-bogdy").unwrap().extras.is_empty());
+        assert!(entry("larpcity").unwrap().extras().is_empty());
+        assert!(entry("victory-bogdy").unwrap().extras().is_empty());
     }
 
     /// A package's build-info.json names the commit it was built from; one
@@ -2497,15 +2433,10 @@ mod tests {
 
     #[test]
     fn every_generated_wrapper_is_valid_bash_and_every_descriptor_validates() {
-        for entry in &CATALOG {
+        for entry in &built_in().entries {
             let release = Release {
                 tag: "v1.0.0".into(),
-                asset: match entry.asset {
-                    Asset::Exact(name) => name.into(),
-                    Asset::Pattern { prefix, suffix } | Asset::Split { prefix, suffix } => {
-                        format!("{prefix}1.0.0{suffix}")
-                    }
-                },
+                asset: entry.asset.sample(),
                 size: 1,
                 sha256: "a".repeat(64),
                 updated: String::new(),
@@ -2765,11 +2696,16 @@ mod tests {
         assert!(error.contains("on git.larpcity.xyz"), "{error}");
     }
 
+    /// The page of a launcher that knows only the embedded list.
+    fn shown(data: &Path) -> Vec<CatalogView> {
+        catalog(data, built_in(), None)
+    }
+
     #[test]
     fn bogdy_is_listed_with_its_gtahub_page() {
         let data = tempfile::tempdir().unwrap();
-        let view = catalog(data.path());
-        let ids: Vec<_> = view.iter().map(|item| item.id).collect();
+        let view = shown(data.path());
+        let ids: Vec<_> = view.iter().map(|item| item.id.as_str()).collect();
         assert_eq!(ids, ["larpcity", "victory-bogdy"]);
         let bogdy = view.iter().find(|item| item.id == "victory-bogdy").unwrap();
         assert_eq!(bogdy.url, "https://git.gtahub.st/ByBogdy/victory-bogdy");
@@ -2783,8 +2719,12 @@ mod tests {
         let data = PathBuf::from(std::env::var("VI_TEST_INSTALL_DIR").unwrap());
         let only = std::env::var("VI_TEST_RUNTIME").ok();
         let tools = Tools::default();
-        for entry in CATALOG.iter().filter(|entry| entry.retired.is_none()) {
-            if only.as_ref().is_some_and(|id| id != entry.id) {
+        for entry in built_in()
+            .entries
+            .iter()
+            .filter(|entry| entry.retired.is_none())
+        {
+            if only.as_ref().is_some_and(|id| *id != entry.id) {
                 continue;
             }
             let release = fetch_release(&tools, entry).unwrap();
@@ -2802,15 +2742,11 @@ mod tests {
     fn a_retired_runtime_is_listed_only_where_it_is_installed() {
         let data = tempfile::tempdir().unwrap();
         let listed = || {
-            catalog(data.path())
+            shown(data.path())
                 .into_iter()
                 .find(|item| item.id == "vodka")
         };
         assert!(listed().is_none());
-        let error = offered("vodka").unwrap_err();
-        assert!(error.contains("no longer available"), "{error}");
-        assert!(offered("larpcity").is_ok() && offered("victory-bogdy").is_ok());
-        assert!(entry("vodka").is_ok(), "it can still be deleted");
 
         fs::create_dir_all(root(data.path(), "vodka")).unwrap();
         let left = listed().unwrap();
@@ -2818,10 +2754,150 @@ mod tests {
         assert!(!left.buildable);
         assert!(left.retired.unwrap().contains("developer ended"));
         assert!(
-            catalog(data.path())
+            shown(data.path())
                 .iter()
                 .all(|item| item.id == "vodka" || item.retired.is_none())
         );
+    }
+
+    /// Installs `entry` with a minimal package for its launch files.
+    fn put(data: &Path, entry: &Entry) -> PathBuf {
+        let zip = zip_bytes(&[
+            (binary(entry).as_str(), Some(b"MZ")),
+            (linux_script(entry).unwrap(), Some(b"#!/bin/bash\n")),
+        ]);
+        let release = sample(&entry.asset.sample(), &zip);
+        let staged = stage_bytes(data, entry, &release, &zip).unwrap();
+        place(data, entry, &release, staged).unwrap()
+    }
+
+    fn list_with(change: impl FnOnce(&mut Vec<Entry>)) -> List {
+        let mut list = built_in().clone();
+        change(&mut list.entries);
+        list
+    }
+
+    /// The list can drop a runtime; what is installed stays shown, so it can
+    /// be deleted, and keeps the launch files of the entry it came from.
+    #[test]
+    fn an_installed_copy_does_not_depend_on_the_list() {
+        let data = tempfile::tempdir().unwrap();
+        let larpcity = entry("larpcity").unwrap();
+        let root = put(data.path(), larpcity);
+        fs::create_dir_all(data.path().join("runtimes/.staging")).unwrap();
+        let empty = list_with(Vec::clear);
+        let view = catalog(data.path(), &empty, None);
+        assert_eq!(view.len(), 1);
+        let copy = &view[0];
+        assert_eq!(
+            (copy.id.as_str(), copy.name.as_str()),
+            ("larpcity", "LarpCity")
+        );
+        assert!(copy.present && copy.installed.is_some() && !copy.buildable);
+        assert!(
+            copy.retired
+                .as_ref()
+                .unwrap()
+                .contains("no longer in the runtime list")
+        );
+        assert_eq!(
+            installed_entry(data.path(), "larpcity").as_ref(),
+            Some(larpcity)
+        );
+
+        // The folder was moved to another disk.
+        let moved = data.path().join("another-disk");
+        fs::rename(&root, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &root).unwrap();
+        assert_eq!(installed_ids(data.path()), ["larpcity"]);
+        assert_eq!(catalog(data.path(), &empty, None).len(), 1);
+
+        // An entry of a launcher that knew more counts as not recorded: the
+        // descriptor still names the project.
+        let mut record: Value = storage::json(&root.join(RECORD)).unwrap();
+        record["entry"]["kind"] = "from-the-future".into();
+        storage::write_json(&root.join(RECORD), &record).unwrap();
+        assert!(installed(data.path(), "larpcity").unwrap().entry.is_none());
+        assert_eq!(
+            installed_entry(data.path(), "larpcity").as_ref(),
+            Some(larpcity)
+        );
+        assert_eq!(project(data.path(), "larpcity"), Some(larpcity.web()));
+    }
+
+    /// Installs by 0.9.x recorded no entry; their descriptor names the
+    /// project, and an embedded entry is used only while it is the same one.
+    #[test]
+    fn copies_from_before_the_list_keep_their_project() {
+        let data = tempfile::tempdir().unwrap();
+        let root = put(data.path(), entry("larpcity").unwrap());
+        let mut record: Value = storage::json(&root.join(RECORD)).unwrap();
+        record.as_object_mut().unwrap().remove("entry");
+        storage::write_json(&root.join(RECORD), &record).unwrap();
+        assert!(installed_entry(data.path(), "larpcity").is_some());
+        assert!(shown(data.path())[0].moved_from.is_none());
+
+        let mut descriptor: Value = storage::json(&root.join(DESCRIPTOR)).unwrap();
+        descriptor["upstream"] = "https://github.com/larpcity/larp".into();
+        storage::write_json(&root.join(DESCRIPTOR), &descriptor).unwrap();
+        assert!(installed_entry(data.path(), "larpcity").is_none());
+        assert_eq!(
+            shown(data.path())[0].moved_from.as_deref(),
+            Some("https://github.com/larpcity/larp")
+        );
+    }
+
+    /// Trust belongs to a project page: a first install and a project that
+    /// moved need the user's word, and the page they saw must be the one used.
+    #[test]
+    fn trust_is_asked_for_each_project() {
+        let data = tempfile::tempdir().unwrap();
+        let larpcity = entry("larpcity").unwrap();
+        let page = larpcity.web();
+        let refused = |entry: &Entry, seen: &str, trusted| {
+            consent(data.path(), entry, seen, trusted).unwrap_err()
+        };
+        assert!(refused(larpcity, &page, false).contains("Confirm that you trust"));
+        assert_eq!(consent(data.path(), larpcity, &page, true), Ok(()));
+        put(data.path(), larpcity);
+        assert_eq!(consent(data.path(), larpcity, &page, false), Ok(()));
+
+        let moved = list_with(|entries| entries[1].repo = "newhome/larp".into());
+        let entry = moved.entry("larpcity").unwrap();
+        // The list changed after the page was drawn.
+        assert!(refused(entry, &page, true).contains("The runtime list changed"));
+        assert!(refused(entry, &entry.web(), false).contains("newhome/larp"));
+        assert_eq!(consent(data.path(), entry, &entry.web(), true), Ok(()));
+        let view = catalog(data.path(), &moved, None);
+        assert_eq!(view[0].moved_from.as_deref(), Some(page.as_str()));
+        // Until the user updates, the copy keeps its project.
+        assert_eq!(project(data.path(), "larpcity"), Some(page));
+    }
+
+    /// An update to the release that is already installed records what was
+    /// found out this time, and not a new install.
+    #[test]
+    fn an_update_without_a_download_renews_the_record() {
+        let data = tempfile::tempdir().unwrap();
+        let larpcity = entry("larpcity").unwrap();
+        put(data.path(), larpcity);
+        let before = installed(data.path(), "larpcity").unwrap();
+        let mut release = before.release();
+        release.source_warning = Some("The tag moved.".into());
+        renew(data.path(), larpcity, &release).unwrap();
+        let after = installed(data.path(), "larpcity").unwrap();
+        assert_eq!(after.source_warning.as_deref(), Some("The tag moved."));
+        assert_eq!(after.installed_at, before.installed_at);
+        assert_eq!(after.entry.as_ref(), Some(larpcity));
+    }
+
+    #[test]
+    fn a_card_says_what_the_computer_lacks() {
+        let data = tempfile::tempdir().unwrap();
+        let list = list_with(|entries| entries[1].needs.gpu = vec!["amd".into()]);
+        let unmet = |gpu| catalog(data.path(), &list, gpu)[0].unmet.clone();
+        assert_eq!(unmet(Some(GpuVendor::Nvidia)), ["an AMD graphics card"]);
+        assert!(unmet(Some(GpuVendor::Amd)).is_empty() && unmet(None).is_empty());
     }
 
     /// The parts are joined in order before the digest is checked, and the
@@ -3127,7 +3203,7 @@ mod tests {
     #[test]
     fn installed_larp_runtimes_receive_saves_and_their_launch_files_are_recognised() {
         let release = sample("v1.0.0.zip", b"zip");
-        for entry in &CATALOG {
+        for entry in &built_in().entries {
             let mut adapter: crate::adapters::Adapter =
                 serde_json::from_value(descriptor(entry, &release)).unwrap();
             adapter.normalize();
@@ -3332,12 +3408,7 @@ mod tests {
         };
         for id in ["larpcity", "vodka"] {
             let entry = entry(id).unwrap();
-            let asset = match entry.asset {
-                Asset::Exact(name) => name.to_owned(),
-                Asset::Pattern { prefix, suffix } | Asset::Split { prefix, suffix } => {
-                    format!("{prefix}1.0.0{suffix}")
-                }
-            };
+            let asset = entry.asset.sample();
             let release = sample(&asset, b"x");
             for chosen in [false, true] {
                 let dir = tempfile::tempdir().unwrap();
@@ -3508,7 +3579,7 @@ mod tests {
     #[test]
     fn only_larpcity_can_be_built_and_pins_are_well_formed() {
         let data = tempfile::tempdir().unwrap();
-        let buildable: Vec<_> = catalog(data.path())
+        let buildable: Vec<_> = shown(data.path())
             .into_iter()
             .filter(|item| item.buildable)
             .map(|item| item.id)

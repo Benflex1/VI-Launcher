@@ -3032,7 +3032,7 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
     fs::create_dir_all(home.join("Games")).unwrap();
     let data = home.join("data");
     let mut state = test_engine(home, data.clone(), false).unwrap();
-    let larpcity = runtime_install::entry("larpcity").unwrap();
+    let larpcity = runtime_list::entry("larpcity").unwrap();
     let descriptor = home.join("config/runtimes/larpcity.json");
     let package = |exe: &[u8]| {
         crate::archive::tests::zip_bytes(&[
@@ -3123,7 +3123,7 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
     assert_eq!(view.launch_issue, None, "the rewritten wrapper is trusted");
 
     // A descriptor with the same id that the user imported is never replaced.
-    let vodka = runtime_install::entry("vodka").unwrap();
+    let vodka = runtime_list::entry("vodka").unwrap();
     let foreign = home.join("config/runtimes/vodka.json");
     let mut theirs: serde_json::Value = storage::json(&descriptor).unwrap();
     theirs["id"] = "vodka".into();
@@ -3150,7 +3150,7 @@ fn install_vodka(home: &Path) -> (Engine, PathBuf, PathBuf) {
     fs::create_dir_all(home.join("Games")).unwrap();
     let data = home.join("data");
     let mut state = test_engine(home, data.clone(), false).unwrap();
-    let vodka = runtime_install::entry("vodka").unwrap();
+    let vodka = runtime_list::entry("vodka").unwrap();
     let zip = crate::archive::tests::zip_bytes(&[
         ("vodka.exe", Some(b"MZ")),
         ("linux/run.sh", Some(b"#!/bin/bash\n")),
@@ -3245,6 +3245,22 @@ fn older_launch_files_are_refreshed_only_while_the_install_is_trusted() {
     assert_eq!(view.launch_issue, None, "the refreshed wrapper is trusted");
     assert_eq!(state.refresh_installed_runtimes(), (vec![], vec![]));
 
+    // A copy whose project the list does not name any more keeps its own
+    // entry, whatever this launcher's list says.
+    let record = root.join("vi-install.json");
+    let mut value: serde_json::Value = storage::json(&record).unwrap();
+    value["entry"]["repo"] = "earlier/vodka".into();
+    storage::write_json(&record, &value).unwrap();
+    assert_eq!(
+        state.refresh_installed_runtimes(),
+        (vec!["VODKA".to_owned()], vec![])
+    );
+    let written = fs::read_to_string(&descriptor).unwrap();
+    assert!(
+        written.contains("https://github.com/earlier/vodka"),
+        "{written}"
+    );
+
     older(&mut state);
     fs::write(root.join("app/vodka.exe"), b"MZ changed").unwrap();
     assert_eq!(state.refresh_installed_runtimes(), (vec![], vec![]));
@@ -3264,16 +3280,15 @@ fn deleting_an_installed_runtime_clears_everything_but_its_backups() {
     assert!(descriptor.is_file());
     fs::write(root.join("state/data/save.bin"), b"progress").unwrap();
     let backup = storage::backup(&data, &root.join("state/data"), "vodka", "Manual").unwrap();
-    let vodka = runtime_install::entry("vodka").unwrap();
     let listed = |data: &Path| {
-        runtime_install::catalog(data)
+        runtime_install::catalog(data, runtime_list::built_in(), None)
             .into_iter()
             .find(|item| item.id == "vodka")
     };
     let before = listed(&data).unwrap();
     assert!(before.present && before.installed.is_some());
 
-    state.delete_runtime(vodka).unwrap();
+    state.delete_runtime("vodka").unwrap();
     assert!(!root.exists());
     assert!(!descriptor.exists());
     assert!(state.adapter("vodka").is_err());
@@ -3287,12 +3302,12 @@ fn deleting_an_installed_runtime_clears_everything_but_its_backups() {
         "backups stay"
     );
     // Deleting again, or a runtime left with only its descriptor, is fine.
-    state.delete_runtime(vodka).unwrap();
+    state.delete_runtime("vodka").unwrap();
 
     // A descriptor with the same ID that the user imported is left alone.
     let theirs = br#"{"id":"vodka","provenance":"My own build"}"#;
     fs::write(&descriptor, theirs).unwrap();
-    state.delete_runtime(vodka).unwrap();
+    state.delete_runtime("vodka").unwrap();
     assert_eq!(fs::read(&descriptor).unwrap(), theirs);
 }
 
@@ -3305,7 +3320,7 @@ fn a_built_runtime_installs_like_a_download_and_names_its_source() {
     fs::create_dir_all(home.join("Games")).unwrap();
     let data = home.join("data");
     let mut state = test_engine(home, data.clone(), false).unwrap();
-    let vodka = runtime_install::entry("vodka").unwrap();
+    let vodka = runtime_list::entry("vodka").unwrap();
     let src = home.join("checkout");
     for (from, _) in std::iter::once(&runtime_build::VODKA.exe).chain(runtime_build::VODKA.copies) {
         fs::create_dir_all(src.join(from).parent().unwrap()).unwrap();

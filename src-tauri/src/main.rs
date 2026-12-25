@@ -28,6 +28,7 @@ mod registry;
 mod research;
 mod runtime_build;
 mod runtime_install;
+mod runtime_list;
 mod runtime_profile;
 mod session;
 mod sidecar;
@@ -638,6 +639,7 @@ fn main() -> Result<()> {
             commands::setup::first_run,
             commands::runtimes::import_runtime,
             commands::runtimes::runtime_catalog,
+            commands::runtimes::refresh_runtime_catalog,
             commands::runtimes::open_runtime_folder,
             commands::runtimes::open_web_link,
             commands::runtimes::runtime_install_progress,
