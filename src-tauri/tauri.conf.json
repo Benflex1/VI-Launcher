@@ -15,8 +15,8 @@
       "title": "VI Launcher",
       "width": 1360,
       "height": 900,
-      "minWidth": 740,
-      "minHeight": 580,
+      "minWidth": 640,
+      "minHeight": 440,
       "decorations": false,
       "transparent": true
     }],

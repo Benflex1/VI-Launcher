@@ -3,7 +3,7 @@ import { ArrowUpRight, Copy, Download, RefreshCw, RotateCw } from 'lucide-react'
 import { api, type LauncherRelease, type LauncherUpdate, type UpdateChannel } from '@/lib/api'
 import { Button } from './ui/button'
 import { InstallState, useInstallProgress } from './needs'
-import { BusyButton, formatDate, Notice, Page, Row, Section, Select, type Run } from './shared'
+import { BusyButton, formatDate, More, Notice, Page, Row, Section, Select, type Run } from './shared'
 
 const REMIND_DAYS = 3
 
@@ -96,7 +96,7 @@ export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, b
     {mock && <Notice>Update checks are disabled in synthetic mode.</Notice>}
 
     {release && <Section title={release.name || `VI Launcher ${release.version}`} label="Available launcher update"
-      aside={release.publishedAt && <span>Published {release.publishedAt.slice(0, 10)}</span>}>
+      aside={release.publishedAt && <p>Published {release.publishedAt.slice(0, 10)}</p>}>
       {update.hidden && <p className="text">{update.hidden === 'dismissed' ? 'You dismissed this version, so it is not announced.' : 'A reminder is set, so it is not announced for now.'} A newer release is announced again.</p>}
       {waiting ? <p className="text">It is installed and starts the next time you open VI Launcher.</p>
         : kind === 'pacman' ? <p className="text">Your system asks for your password to install the package.</p>
@@ -113,14 +113,12 @@ export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, b
       </div>
       {installer.busy && !waiting && <InstallState progress={progress} onCancel={() => void api.cancelRuntimeInstall()} />}
       {installer.error && <Notice error>{installer.error}</Notice>}
-      <details className="more">
-        <summary>Release notes</summary>
+      <More summary="Release notes">
         <p className="release-notes">{release.notes || 'No release notes supplied.'}</p>
-      </details>
-      {kind !== 'other' && <details className="more">
-        <summary>Update from a terminal instead</summary>
+      </More>
+      {kind !== 'other' && <More summary="Update from a terminal instead">
         {terminal}
-      </details>}
+      </More>}
     </Section>}
 
     <Section title="New versions">

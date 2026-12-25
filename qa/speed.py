@@ -39,7 +39,7 @@ import tempfile
 import time
 from pathlib import Path
 
-SCREEN = (1360, 900)  # The launcher's default window, so it fills the screen.
+SCREEN = (1360, 948)  # The launcher's default window and room for a panel, or it would open smaller.
 PAGES = ["Play", "Graphics", "Runtimes", "Mods", "Saves", "Diagnostics", "Settings"]
 RUNTIME = "speed-probe"
 TILE = (64 * 4, 20)  # Bytes and rows of the picture compared at once.

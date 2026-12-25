@@ -4,7 +4,7 @@ import { api, type Protons, type Setup } from '@/lib/api'
 import { describeFolder } from '@/lib/folders'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
-import { Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
+import { More, Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
 
 /** Where Settings leads. */
 export type SettingsTarget = 'Updates'
@@ -122,13 +122,12 @@ export function SettingsPage({ setup, pending, playing = false, atSystem = false
       </>}
     </Section></div>
 
-    <Section label="Advanced"><details className="more">
-      <summary>Advanced</summary>
+    <Section label="Advanced"><More summary="Advanced">
       <div className="rows"><Switch label="Launcher memory watchdog" value={setup.watchdogEnabled} disabled={pending}
         description="Watches the available memory with runtimes that support it, and asks the game to stop when it stays critical. Turn it off to leave that to the runtime. Applies from the next session."
         change={value => save(() => api.setWatchdog(value), value ? 'Watchdog enabled' : 'Watchdog disabled')} /></div>
       <p className="text">To require a systemd scope or Bubblewrap for every launch, set "execution" in host.json.</p>
-    </details></Section>
+    </More></Section>
   </Page>
 }
 

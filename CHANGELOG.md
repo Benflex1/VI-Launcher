@@ -39,6 +39,13 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- **The window fits the screen.** On a Steam Deck, a small laptop or a Full HD
+  screen at 150 or 200 %, it opened larger than the screen, with Play or the
+  window buttons out of reach. It fills such a screen now, and can be made as
+  small as 640 × 440. With larger system text the pages rearrange, up to 200 %.
+- **Screen readers get everything on the pages.** Messages, the state of a
+  runtime, the values on Graphics and Diagnostics and the progress of an install
+  were left out, and parts that fold open were read as plain text.
 - **Mods keep their settings** on LarpCity and other runtimes that load mods
   themselves. The mods folder was made anew at every start and its files could not
   be written, so everything a mod or you had changed was gone with the next Play.

@@ -2,7 +2,7 @@ import { Activity, Camera, CircleDot, Copy, Download, RefreshCw, Square, Termina
 import { useEffect, useRef, useState } from 'react'
 import { api, type Artifact, type Benchmark, type CnfSnapshot, type CnfSource, type Kind, type Metrics, type Runtime, type RuntimeMemory, type SessionTrace, type Settings, type Status, type Session } from '@/lib/api'
 import { Button } from './ui/button'
-import { duration, Empty, formatBytes, formatDate, metric, Notice, Page, Row, Section, Select, SessionLogDialog, type Run } from './shared'
+import { duration, Empty, formatBytes, formatDate, metric, More, Notice, Page, Row, Section, Select, SessionLogDialog, type Run } from './shared'
 
 const tabs = ['Live', 'Sessions', 'Benchmarks', 'Recordings'] as const
 type Tab = typeof tabs[number]
@@ -49,8 +49,8 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
       {(devTools ? tabs : tabs.filter(name => name !== 'Benchmarks')).map(name => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
     </div>}>
     {tab === 'Live' && <>
-      <Section title="This session" aside={<span>{active ? `${active.runtime}, ${active.outcome}${active.synthetic ? ', synthetic' : ''}` : 'No session is running'}</span>}>
-        <div className="stats">
+      <Section title="This session" aside={<p>{active ? `${active.runtime}, ${active.outcome}${active.synthetic ? ', synthetic' : ''}` : 'No session is running'}</p>}>
+        <dl className="stats">
           {[
             [metrics?.periodicFps ? 'Real FPS, runtime report' : 'Real FPS', metric(metrics?.realFps)],
             ['Measured generated FPS', metric(metrics?.generatedFps)],
@@ -66,8 +66,8 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
             ['Peak scope RAM', formatBytes(metrics?.peaks.ramBytes)],
             ['Peak VRAM, sampled', formatBytes(metrics?.peaks.vramBytes)],
             ['Peak GTT, sampled', formatBytes(metrics?.peaks.gttBytes)],
-          ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
-        </div>
+          ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+        </dl>
         {metrics?.pressure && <Notice error>{metrics.pressure}</Notice>}
         <div className="charts">
           <MetricChart title="Frame time" points={points.map(point => point.frameMs)} unit="ms" value={metric(metrics?.frameMs, 'ms')} />
@@ -80,16 +80,15 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
           <MetricChart title="Host swap, in + out" points={points.map(point => swapPages(point.hostSwapInPages, point.hostSwapOutPages))}
             unit="pages" value={metric(swapPages(metrics?.hostSwapInPages, metrics?.hostSwapOutPages), 'pages')} />
         </div>
-        {(metrics?.scopeAnonBytes != null || metrics?.hostSwapInPages != null) && <details className="more">
-          <summary>Memory counters</summary>
-          <div className="stats">
-            <div><span>Scope anonymous</span><strong>{formatBytes(metrics?.scopeAnonBytes)}</strong></div>
-            <div><span>Scope file-backed</span><strong>{formatBytes(metrics?.scopeFileBytes)}</strong></div>
-            <div><span>Host swap in, pages/sample</span><strong>{metrics?.hostSwapInPages ?? '—'}</strong></div>
-            <div><span>Host swap out, pages/sample</span><strong>{metrics?.hostSwapOutPages ?? '—'}</strong></div>
-          </div>
+        {(metrics?.scopeAnonBytes != null || metrics?.hostSwapInPages != null) && <More summary="Memory counters">
+          <dl className="stats">
+            <div><dt>Scope anonymous</dt><dd>{formatBytes(metrics?.scopeAnonBytes)}</dd></div>
+            <div><dt>Scope file-backed</dt><dd>{formatBytes(metrics?.scopeFileBytes)}</dd></div>
+            <div><dt>Host swap in, pages/sample</dt><dd>{metrics?.hostSwapInPages ?? '—'}</dd></div>
+            <div><dt>Host swap out, pages/sample</dt><dd>{metrics?.hostSwapOutPages ?? '—'}</dd></div>
+          </dl>
           <p>Host swap counters cover the whole system. Scope memory excludes unrelated processes.</p>
-        </details>}
+        </More>}
         {metrics?.runtimeMemory && <RuntimeMemoryDetails memory={metrics.runtimeMemory} />}
         <p className="text">Lows use the last 2,048 real-frame intervals. Hitch totals count observed real frames. VRAM and GTT are device-wide.</p>
       </Section>
@@ -141,16 +140,16 @@ function MetricChart({ title, points, total, value, unit, timeline }: {
     ? [timeline.start, (timeline.start + timeline.end) / 2, timeline.end].map(timelineTime)
     : ['−30 s', '−15 s', 'Now']
   return <section className="chart" aria-label={`${title} history`}>
-    <div><strong>{title}</strong><span>{total ? `${value} / ${formatBytes(total)}` : value}</span></div>
+    <div><strong>{title}</strong><p>{total ? `${value} / ${formatBytes(total)}` : value}</p></div>
     <div className="plot">
-      <div className="plot-axis"><span>{axis(ceiling)} {unit}</span><span>{axis(ceiling / 2)}</span><span>0</span></div>
+      <div className="plot-axis" aria-hidden><span>{axis(ceiling)} {unit}</span><span>{axis(ceiling / 2)}</span><span>0</span></div>
       <div>
         <svg viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label={`${title}, ${times[0]} to ${times[2]}. ${value}`}>
           <path className="plot-grid" d="M0 1H240 M0 30H240 M0 59H240 M120 0V60" />
           <path className="plot-line" d={trace} />
           {markerX != null && <line className="plot-marker" x1={markerX} x2={markerX} y1="0" y2="60" />}
         </svg>
-        <div className="plot-times">{times.map((label, index) => <span key={index}>{label}</span>)}</div>
+        <div className="plot-times" aria-hidden>{times.map((label, index) => <span key={index}>{label}</span>)}</div>
       </div>
     </div>
   </section>
@@ -158,9 +157,8 @@ function MetricChart({ title, points, total, value, unit, timeline }: {
 
 function RuntimeMemoryDetails({ memory, title = 'CNF texture and descriptor memory' }: { memory: RuntimeMemory; title?: string }) {
   const mib = (value: number | null) => value == null ? '—' : `${value.toLocaleString()} MiB`
-  return <details className="more">
-    <summary>{title}{memory.atMs != null && `, ${timelineTime(memory.atMs)}`}</summary>
-    <div className="stats">
+  return <More summary={<>{title}{memory.atMs != null && `, ${timelineTime(memory.atMs)}`}</>}>
+    <dl className="stats">
       {[
         ['Texture heap mapped', mib(memory.heapMib)],
         ['Texture heap used', mib(memory.heapTakenMib)],
@@ -177,9 +175,9 @@ function RuntimeMemoryDetails({ memory, title = 'CNF texture and descriptor memo
           ['MiB loaded', memory.mipsLoadMib],
           ['Mip quarantine count', memory.mipsQuarantine],
         ] as const).filter(([, value]) => value != null).map(([label, value]) => [label, value?.toLocaleString()]),
-      ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value ?? '—'}</strong></div>)}
-    </div>
-  </details>
+      ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>)}
+    </dl>
+  </More>
 }
 
 function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Metrics; trace: SessionTrace; liveSidecar?: boolean }) {
@@ -210,7 +208,7 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
       {hitch ? nearby ? `Nearest sample at ${timelineTime(nearby.atMs)} (${(Math.abs(nearby.atMs - hitch.atMs) / 1000).toFixed(1)} s from the hitch).` : 'No resource sample within five seconds of this hitch.'
         : trace.hitches.length ? 'Select an observed hitch to inspect the surrounding 30 seconds.' : liveSidecar || totals ? 'Sidecar summaries report hitch totals. Launcher sessions with per-frame timing can also show individual hitch timestamps.' : 'No individual hitches were recorded.'}
     </p>
-    <div className="stats">
+    <dl className="stats">
       {[
         ['Peak scope RAM', formatBytes(peaks.ramBytes)], ['Peak VRAM, sampled', formatBytes(peaks.vramBytes)],
         ['Peak GTT, sampled', formatBytes(peaks.gttBytes)], ['Available host RAM', formatBytes(nearby?.hostAvailable)],
@@ -221,8 +219,8 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
         ...(nearby?.privateDirtyBytes == null ? [] : [['Process private dirty', formatBytes(nearby.privateDirtyBytes)]]),
         ...(nearby?.scopeAnonBytes == null ? [] : [['Scope anonymous', formatBytes(nearby.scopeAnonBytes)]]),
         ...(nearby?.scopeFileBytes == null ? [] : [['Scope file-backed', formatBytes(nearby.scopeFileBytes)]]),
-      ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
-    </div>
+      ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
     <div className="charts">
       <MetricChart title="Frame time" points={visible.map(p => p.frameMs)} unit="ms" timeline={timeline} value={metric(nearby?.frameMs, 'ms')} />
       <MetricChart title="CPU preparation" points={visible.map(p => p.cpuPrepMs)} unit="ms" timeline={timeline} value={metric(nearby?.cpuPrepMs, 'ms')} />
@@ -233,9 +231,8 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
       <MetricChart title="Host swap, in + out" points={visible.map(p => swapPages(p.swapInPages, p.swapOutPages))} unit="pages"
         timeline={timeline} value={metric(swapPages(nearby?.swapInPages, nearby?.swapOutPages), 'pages')} />
     </div>
-    {totals && <details className="more">
-      <summary>CNF sidecar report</summary>
-      <div className="stats">
+    {totals && <More summary="CNF sidecar report">
+      <dl className="stats">
         {[
           [metrics.periodicFps ? 'Median real FPS, meter' : 'Real FPS, frame intervals', metric(metrics.realFps)],
           ['1% low', metric(metrics.frameStats.lowOne, 'FPS')], ['0.1% low', metric(metrics.frameStats.lowTenth, 'FPS')],
@@ -247,9 +244,9 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
           ['Peak CPU preparation', metric(totals.maxPrepMs, 'ms')], ['Peak reported GPU wait', metric(totals.maxGpuMs, 'ms')],
           ['Minimum available RAM', formatBytes(totals.minAvailableBytes)],
           ['Total swap in / out', swapPages(totals.swapInPages, totals.swapOutPages) == null ? '—' : `${totals.swapInPages} / ${totals.swapOutPages} pages`],
-        ].map(([label, value]) => <div key={label}><span>{label}</span><strong>{value}</strong></div>)}
-      </div>
-    </details>}
+        ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+    </More>}
     {memory && <RuntimeMemoryDetails memory={memory} />}
     {totals?.peakRuntimeMemory && <RuntimeMemoryDetails memory={totals.peakRuntimeMemory} title="Peak texture and descriptor counters" />}
   </div>
@@ -386,7 +383,7 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
     if (preview && dialog && !dialog.open) dialog.showModal()
   }, [preview])
   const selected = history.filter(session => comparison.includes(session.id)).sort((x, y) => x.started - y.started)
-  return <Section title="Session history" aside={history.length > 1 && <span>Select two sessions to compare</span>}>
+  return <Section title="Session history" aside={history.length > 1 && <p>Select two sessions to compare</p>}>
     {selected.length === 2 && <SessionComparison a={selected[0]} b={selected[1]} />}
     {exported && <Notice>Report saved to {exported}</Notice>}
     <div className="rows">{history.map(session => <div key={session.id}><div className="row">
@@ -508,14 +505,14 @@ function BenchmarkChart({ a, b }: { a: Benchmark; b: Benchmark }) {
     a.tenthPercentLow ?? 0, b.tenthPercentLow ?? 0, 10) / 10) * 10
   return <figure className="bars">
     <figcaption>{a.workload}, {a.window?.toFixed(0)} s, FPS</figcaption>
-    <div className="bars-key"><span>{a.variant}</span><span>{b.variant}</span></div>
+    <div className="bars-key"><p>{a.variant}</p><p>{b.variant}</p></div>
     {metrics.map(([label, first, second]) => first != null || second != null ? <div key={label}>
       <strong>{label}</strong>
       {[first, second].map((value, i) => <div key={i} className="bar-line">
-        <i style={{ width: `${(value ?? 0) * 100 / ceiling}%` }} /><span>{metric(value)}</span>
+        <i style={{ width: `${(value ?? 0) * 100 / ceiling}%` }} /><p><span className="sr-only">{[a, b][i].variant}: </span>{metric(value)}</p>
       </div>)}
     </div> : null)}
-    <div className="plot-times"><span>0</span><span>{ceiling / 2}</span><span>{ceiling}</span></div>
+    <div className="plot-times" aria-hidden><span>0</span><span>{ceiling / 2}</span><span>{ceiling}</span></div>
     {(a.hitches != null || b.hitches != null) && <p className="text">Hitches ≥50 ms, {a.hitches ?? '—'} / {b.hitches ?? '—'}</p>}
   </figure>
 }
@@ -542,7 +539,7 @@ function Recordings({ pending, run, active, launchIssue, capture, recordable, ru
       </Row>}
       {!recordable && !capture && <p className="text">This runtime cannot record with the graphics settings you chose.</p>}
     </Section>
-    {runtime && <Section title="In-game controls" aside={<span>{runtime.name}</span>}><div className="rows">
+    {runtime && <Section title="In-game controls" aside={<p>{runtime.name}</p>}><div className="rows">
       {cnf ? <>
         <Row title="Graphics and runtime settings"><kbd>F10</kbd></Row>
         <Row title="Performance overlay" description={hotkey === 'F9' ? 'During a recording session, F9 starts or stops recording instead.' : 'Available while recording.'}><kbd>F9</kbd></Row>

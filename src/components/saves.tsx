@@ -4,7 +4,7 @@ import { api, type Backup, type BackupFile, type DiskUsage, type LatestSaves, ty
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
 import { ListDetail } from './list-detail'
-import { Banner, BusyButton, Cover, Empty, formatBytes, formatDate, Notice, Page, Row, Section, Select, type Run } from './shared'
+import { Banner, BusyButton, Cover, Empty, formatBytes, formatDate, More, Notice, Page, Row, Section, Select, type Run } from './shared'
 
 type SaveAction =
   | { kind: 'restore' | 'delete'; backup: Backup }
@@ -150,8 +150,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
           <dt>Profile</dt><dd>{profile.id}{profile.isolated && ', only for this runtime'}</dd>
         </dl>}
         <Section title="Backups">
-          {kept.map(backup => <details className="more" key={backup.id}>
-            <summary><span>{formatDate(backup.created)}</span> {backup.reason}</summary>
+          {kept.map(backup => <More key={backup.id} summary={<><span>{formatDate(backup.created)}</span> {backup.reason}</>}>
             <p className="text">{formatBytes(backup.inventory.bytes)} in {count(backup.inventory.files, 'file')}, {backup.id}</p>
             {owner(backup) && <p className="text">Installation: {owner(backup)}</p>}
             {files[backup.id] && <FileList files={files[backup.id]} total={backup.inventory.files} />}
@@ -163,7 +162,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
               })}>Inspect files</Button>}
               <Button size="sm" variant="quiet" disabled={locked} onClick={() => setAction({ kind: 'delete', backup })}><Trash2 /> Delete</Button>
             </div>
-          </details>)}
+          </More>)}
           {!kept.length && <p className="text">No backups yet. VI Launcher makes one before each session.</p>}
           <div className="rows"><Row title="Backups before each session" description="How many are kept for each profile. Backups you made yourself, and the ones made before a restore, are never removed for you.">
             <Select aria-label="Automatic backups to keep" value={setup.snapshotLimit} disabled={pending}
@@ -282,17 +281,17 @@ function DiskUsagePanel() {
     {problem && <Notice error>{problem}</Notice>}
     <BusyButton variant={usage ? 'secondary' : 'primary'} busy={scanning} onClick={() => void scan()}>{scanning ? 'Scanning…' : usage ? <><RefreshCw /> Scan again</> : 'Scan disk usage'}</BusyButton>
     {usage && <>
-      <Section title="Launcher data" aside={<span>{sum(usage.launcher)}</span>}>
+      <Section title="Launcher data" aside={<p>{sum(usage.launcher)}</p>}>
         <p className="text mono">{usage.dataPath}</p>
-        <div className="rows">{usage.launcher.map(item => <Row key={item.id} title={item.label}><span className="value">{formatBytes(item.bytes)}</span></Row>)}</div>
+        <div className="rows">{usage.launcher.map(item => <Row key={item.id} title={item.label}><div className="value">{formatBytes(item.bytes)}</div></Row>)}</div>
       </Section>
-      <Section title="Games folder" aside={<span>{sum(usage.games)}</span>}>
+      <Section title="Games folder" aside={<p>{sum(usage.games)}</p>}>
         <p className="text">A folder nothing uses may still hold your own files. Look into it before you delete it yourself.</p>
         <div className="rows">{usage.games.map(folder => <Row key={folder.name} title={folder.name} description={<>
           {folder.uses.length ? `Used by ${folder.uses.join(', ')}` : 'Nothing in the launcher uses it'}<br />
           <span className="mono">{folder.path}</span>
           <span className="usage" aria-hidden><span style={{ width: `${Math.max(0.5, folder.bytes / largest * 100)}%` }} /></span>
-        </>}><span className="value">{!folder.complete && 'More than '}{formatBytes(folder.bytes)}</span></Row>)}</div>
+        </>}><div className="value">{!folder.complete && 'More than '}{formatBytes(folder.bytes)}</div></Row>)}</div>
         {!usage.games.length && <Empty title="No folders found" />}
       </Section>
     </>}

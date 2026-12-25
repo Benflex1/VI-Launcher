@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react'
 import type { Runtime, Settings } from '@/lib/api'
 import { availablePresets, changedFrom, currentMode, list, modeControl, optionControl, presetNote, resolvePreset, size, type Control } from '@/lib/graphics'
 import { Button } from './ui/button'
-import { Empty, Page, Row, Section, Select } from './shared'
+import { Empty, More, Page, Row, Section, Select } from './shared'
 
 /** Every change is saved right away by `change`. */
 export function GraphicsPage({ runtime, running, draft, change, undo, pending }: {
@@ -18,9 +18,9 @@ export function GraphicsPage({ runtime, running, draft, change, undo, pending }:
   if (!runtime || !draft) return <Page title="Graphics"><Empty title="No runtime selected" /></Page>
   const mode = currentMode(runtime, draft)
   const row = (control: Control | null) => control && <Row key={control.id} title={control.label} description={control.description}>
-    {control.unavailable ? <span className="value">{control.unavailable}</span>
+    {control.unavailable ? <div className="value">{control.unavailable}</div>
       : control.choices.length > 1 ? <ControlSelect control={control} disabled={pending} change={change} />
-        : <span className="value">{control.choices[0]?.label}</span>}
+        : <div className="value">{control.choices[0]?.label}</div>}
   </Row>
   const options = (chosen: typeof runtime.options) => chosen.map(option => row(optionControl(runtime, draft, option)))
   const grouped = (id: string) => new Set(runtime.optionGroups.find(group => group.id === id)?.options ?? [])
@@ -37,7 +37,7 @@ export function GraphicsPage({ runtime, running, draft, change, undo, pending }:
   const display = [
     row(modeControl(runtime, draft, 'output')),
     /\d/.test(mode.output) && <Row key="effective" title="Effective resolution" description="Output size and estimated internal render size for this preset.">
-      <span className="value">{size(mode.output)} output, {mode.internal} internal</span>
+      <div className="value">{size(mode.output)} output, {mode.internal} internal</div>
     </Row>,
     ...options(displayOptions),
   ].filter(Boolean)
@@ -45,7 +45,7 @@ export function GraphicsPage({ runtime, running, draft, change, undo, pending }:
     ...(['upscaler', 'quality', 'frameGeneration'] as const).map(field => row(modeControl(runtime, draft, field))),
     ...options(renderingOptions),
     rayTracing && <Row key="ray-tracing" title="Ray tracing" description={consoleProfile ? 'Follows the console profile and its in-game settings.' : 'Fixed by this build.'}>
-      <span className="value">{rayTracing}</span>
+      <div className="value">{rayTracing}</div>
     </Row>,
   ].filter(Boolean)
   return <Page title="Graphics">
@@ -66,12 +66,11 @@ export function GraphicsPage({ runtime, running, draft, change, undo, pending }:
     {rendering.length > 0 && <Section title="Rendering and upscaling"><div className="rows">{rendering}</div></Section>}
     {networkOptions.length > 0 && <Section title="Network"><div className="rows">{options(networkOptions)}</div></Section>}
     <Section label="More settings">
-      {compatibilityOptions.length > 0 && <details className="more">
-        <summary>{runtime.optionGroups.find(group => group.id === 'compatibility')?.label ?? 'Memory and compatibility'}</summary>
+      {compatibilityOptions.length > 0 && <More summary={<>{runtime.optionGroups.find(group => group.id === 'compatibility')?.label ?? 'Memory and compatibility'}</>}>
         <div className="rows">{runtime.retainedMipsMib != null && <Row title="Retained mip budget" description="Fixed for the reviewed streaming candidate.">
-          <span className="value">{runtime.retainedMipsMib.toLocaleString()} MiB</span>
+          <div className="value">{runtime.retainedMipsMib.toLocaleString()} MiB</div>
         </Row>}{options(compatibilityOptions)}</div>
-      </details>}
+      </More>}
       <Environment env={draft.env ?? {}} pending={pending} change={env => change({ ...draft, env })} />
     </Section>
   </Page>
@@ -127,8 +126,7 @@ function Environment({ env, pending, change }: {
     setName('')
     setValue('')
   }
-  return <details className="more" open={entries.length > 0}>
-    <summary>Environment variables{entries.length > 0 ? ` (${entries.length})` : ''}</summary>
+  return <More open={entries.length > 0} summary={<>Environment variables{entries.length > 0 ? ` (${entries.length})` : ''}</>}>
     <p className="text">Passed to this runtime on every Play. Use them for runtime settings the launcher does not offer. Variables the launcher or an option above sets cannot be overridden here.</p>
     <div className="rows">
       {entries.map(([key, current]) => <Row key={key} title={key} description={current || 'Empty value'}>
@@ -143,5 +141,5 @@ function Environment({ env, pending, change }: {
         </div>
       </Row>
     </div>
-  </details>
+  </More>
 }

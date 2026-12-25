@@ -70,7 +70,7 @@ export function App() {
   const wasPreparing = useRef(false)
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
-    const check = () => setMaximized(window.innerWidth >= screen.availWidth && window.innerHeight >= screen.availHeight)
+    const check = () => void api.windowMaximized().then(setMaximized).catch(() => undefined)
     check()
     window.addEventListener('resize', check)
     return () => window.removeEventListener('resize', check)
@@ -333,7 +333,7 @@ export function App() {
     onMouseDown={event => { if (event.button === 0 && event.detail === 1 && isHandle(event.target)) windowAction('drag') }}>
     {scene && <div className="scene" key={scene} data-place={scene} aria-hidden style={{ backgroundImage: picture(scene) }} />}
     <aside className="rail" data-drag>
-      <div className="brand"><b aria-label="VI">VI</b><span>Launcher</span></div>
+      <div className="brand"><b aria-label="VI">VI</b><p>Launcher</p></div>
       {!welcome && <nav aria-label="Launcher pages">
         {pages.map(({ title, icon: Icon }, index) => <button key={title} type="button" onClick={() => show(title)}
           title={`${title} (Alt+${index + 1})`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={section(page) === title ? 'page' : undefined}>

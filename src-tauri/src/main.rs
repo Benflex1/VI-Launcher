@@ -41,6 +41,7 @@ mod runtime_install;
 mod runtime_list;
 mod runtime_profile;
 mod runtime_source;
+mod screen;
 mod session;
 mod sidecar;
 mod staging;
@@ -331,6 +332,12 @@ fn require_dev(state: &Engine) -> Result<()> {
 /// Actionable startup text for data loading or migration failures. It is shown
 /// in a native dialog and written to stderr. Runtime installations, game files
 /// and save profiles are outside this path and are never modified.
+fn fit_screen(window: &tauri::Window) {
+    if let Err(error) = screen::fit(window) {
+        eprintln!("Could not fit the window to the screen: {error}");
+    }
+}
+
 fn startup_failure_message(error: &str, data: &Path) -> String {
     // host.json problems are not data migration problems; their own text
     // already names the file and the recovery.
@@ -634,9 +641,17 @@ fn main() -> Result<()> {
             app.manage(app_state);
             app.manage(Starting::default());
             tray::setup(app);
+            if let Some(window) = app.get_webview_window("main") {
+                fit_screen(&window.as_ref().window());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
+            // Now the desktop has put it on one of its screens.
+            static SHOWN: std::sync::Once = std::sync::Once::new();
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                SHOWN.call_once(|| fit_screen(window));
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && let Ok(mut state) = engine(window.state::<App>().inner())
                 && (state.active.is_some() || state.operation.load(Ordering::Acquire))
@@ -664,6 +679,7 @@ fn main() -> Result<()> {
             commands::diagnostics::diagnostic_preview,
             tray::minimize_launcher,
             tray::window_control,
+            tray::window_maximized,
             commands::runtimes::rescan_runtimes,
             commands::play::session_status,
             commands::play::session_trace,

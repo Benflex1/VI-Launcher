@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Shows every page of the launcher in every state of qa/demo/cases.ts in a real
-// browser, at five window sizes, and measures what a person would stumble over:
+// browser, at six window sizes, and measures what a person would stumble over:
 //  - something is wider than its place, or text is cut off
 //  - texts or controls lie on top of each other
 //  - text has too little contrast
 //  - a control is too small, has no name, cannot be reached with Tab, or does
 //    not show that it has the focus
+//  - a text does not reach a screen reader
 //  - a headline of Play does not fit
 //
 //   npm run test:layout                          everything
@@ -25,7 +26,7 @@ import { parseArgs } from 'node:util'
 import { build } from 'vite'
 
 const { values: options } = parseArgs({ options: { only: { type: 'string', default: '' }, pictures: { type: 'string' } } })
-const sizes = [[740, 580], [900, 700], [1024, 720], [1360, 900], [1920, 1080]]
+const sizes = [[640, 440], [740, 580], [900, 700], [1024, 720], [1360, 900], [1920, 1080]]
 const work = mkdtempSync(join(tmpdir(), 'vi-layout-'))
 const site = join(work, 'site')
 const sleep = ms => new Promise(done => setTimeout(done, ms))
@@ -120,6 +121,8 @@ async function inspect(behind) {
       scrolls ||= !now && ['auto', 'scroll'].includes(overflowY)
       if (scrolls) { box.top = -Infinity; box.bottom = Infinity }
       else { box.top = Math.max(box.top, top); box.bottom = Math.min(box.bottom, bottom) }
+      // It lies over the page, whose edges do not cut it off.
+      if (parent.tagName === 'DIALOG') break
     }
     return box
   }
@@ -139,6 +142,18 @@ async function inspect(behind) {
       if (element.closest(sideways)) continue
       if (rect.right > box.right + 1 || rect.left < box.left - 1 || rect.bottom > box.bottom + 2 || rect.top < box.top - 2) problems.add(`Cut off: ${describe(element)}`)
     }
+  }
+  // WebKitGTK leaves out the text of a span that is laid out as a block, also
+  // by a flex or grid around it, unless what is around it reads its text itself.
+  const reads = 'p, li, h1, h2, h3, button, a, label, summary, td, th, pre, strong, small, [role]:not([role="group"], [role="status"], [role="alert"])'
+  for (const { element } of texts) {
+    let part = element
+    let block = false
+    while (part.tagName === 'SPAN' && !part.matches(reads)) {
+      block ||= !getComputedStyle(part).display.startsWith('inline')
+      part = part.parentElement
+    }
+    if (block && !part.matches(`span, ${reads}`) && !element.closest('[aria-hidden="true"]')) problems.add(`Screen readers do not get: ${describe(element)}`)
   }
   const ruler = document.createElement('canvas').getContext('2d')
   for (const select of root.querySelectorAll('select')) {
@@ -281,7 +296,7 @@ try {
   }
 
   const first = await open()
-  await first.visit('play', sizes[3])
+  await first.visit('play', sizes[4])
   const names = (await first.run(() => window.demo.cases)).filter(name => options.only.split(',').some(start => name.startsWith(start)))
   const fonts = await first.run(() => document.fonts.load('900 20px "Archivo Variable"').then(found => found.length))
   if (!fonts) throw new Error('The typeface did not load, so nothing could be measured.')
@@ -310,7 +325,7 @@ try {
         }
         if (name === 'play') problems.push(...await run(headlines))
         // Tab goes the same way at every size, except where a page turns into one column.
-        if (size === sizes[0] || size === sizes[3]) {
+        if (size === sizes[0] || size === sizes[4]) {
           for (let presses = 0; presses < 250; presses++) {
             await tab('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
             await tab('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })

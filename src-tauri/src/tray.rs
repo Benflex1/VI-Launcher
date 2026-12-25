@@ -143,6 +143,13 @@ pub fn window_control(app: AppHandle, action: &str) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+/// The page has no rounded corners then.
+#[tauri::command]
+pub fn window_maximized(app: AppHandle) -> bool {
+    app.get_webview_window("main")
+        .is_some_and(|window| window.is_maximized().unwrap_or_default())
+}
+
 /// Sends a desktop notification through the freedesktop notification service.
 /// Arguments go straight to busctl without a shell, and failures are ignored.
 pub fn notify(tools: &Tools, title: &str, body: &str) {

@@ -150,7 +150,7 @@ the browser is built with it once.
 | B07 | P1 | When a modded session crashes, Play names the mods that changed since the last good session and offers *Turn off and retry* and *Play without mods*. |
 | B08 | P0 | Native mods without a ready-made file are built by the launcher, in a sandbox without network access once the sources are fetched. 33 of the 36 mods in PengVIn's catalogue need this, so there is no native mod browser without it. |
 | B09 | P1 | Share a mod set as a file or one line of text: names, versions and digests only. Importing installs what is missing from the catalogue. |
-| X04 | P0 | Accessibility and layout: everything reachable by keyboard with visible focus, status never by colour alone, WCAG AA contrast, reduced motion respected, no overflow at the minimum window size and at 100–200 % scaling. |
+| X04 | P0 | **Done**, except that nobody has used it with a screen reader day to day. Accessibility and layout: everything reachable by keyboard with visible focus, status never by colour alone, WCAG AA contrast, reduced motion respected, no overflow at the minimum window size and at 100–200 % scaling. |
 | R06 | P1 | Live telemetry for modded sessions (#10). |
 | R07 | P1 | The first modded session reuses the vanilla pipeline caches instead of compiling its own (#13). |
 
