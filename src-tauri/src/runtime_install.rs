@@ -3360,6 +3360,7 @@ mod tests {
                 let folder = deploy.join("overlay");
                 fs::create_dir(&folder).unwrap();
                 fs::write(folder.join("hud.ini"), b"x=1").unwrap();
+                use std::os::unix::fs::PermissionsExt;
                 let mode = |path: &Path, mode| {
                     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
                 };
