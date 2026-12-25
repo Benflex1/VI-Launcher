@@ -32,9 +32,17 @@
     <td align="center"><sub>Play: one button, with the runtime, mods and quick settings below it</sub></td>
     <td align="center"><sub>Runtimes: install, update or use one you already have</sub></td>
   </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/mods.webp" alt="Mods page: a grid of mods with pictures, search, kinds and sorting" /></td>
+    <td width="50%"><img src="docs/screenshots/mod.webp" alt="The page of one mod: pictures, Install, what installing it does, and its data" /></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Mods: browse, search and install in one click</sub></td>
+    <td align="center"><sub>A mod: what Install does is said before you press it</sub></td>
+  </tr>
 </table>
 
-<p align="center"><sub>Screenshots of the development version with example data. No game or runtime binary is included.</sub></p>
+<p align="center"><sub>Screenshots of the development version with example data; the mods in them do not exist. No game or runtime binary is included.</sub></p>
 
 ## Why VI Launcher
 
@@ -42,8 +50,8 @@
 - **Isolation per runtime.** Multiple installations can coexist with separate graphics settings and save profiles.
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
-- **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. By itself the launcher only reads public files of this repository: the list of installable runtimes, at most once an hour when you open a page that shows it, and, if you turn it on, the release list for the launcher update check. Neither request sends an identifier or anything about you or your computer.
-- **Mods without the bookkeeping.** Install a mod archive in one step; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load on runtimes with a verified mod contract and on trusted runtimes that load mods themselves, such as LarpCity.
+- **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. By itself the launcher only reads public files of this repository: the list of installable runtimes, at most once an hour when you open a page that shows it, and, if you turn it on, the release list for the launcher update check. When you browse mods, it reads aVIary's public list of mods and their pictures from GitHub, and what you install. No request sends an identifier or anything about you or your computer.
+- **Mods without the bookkeeping.** Find a mod under **Mods → Browse** and install it with everything it needs in one click, or add an archive you have; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load on runtimes with a verified mod contract and on trusted runtimes that load mods themselves, such as LarpCity.
 
 ## Features
 
@@ -51,6 +59,7 @@
 - Per-runtime graphics presets that say what they give up, quick settings on Play with Undo, advanced options and hardware-aware recommendations.
 - Session history, standalone telemetry/benchmark import and privacy-safe report export.
 - Save backup, restore (including modded saves), migration, retention and disk-usage controls.
+- A mod browser with search, kinds and pictures, for runtimes that load Windows mods, from a list its curators sign.
 - A mod library with profiles, conflict and load-order checks and per-version code consent, and a Mods On/Off switch on Play.
 - Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.

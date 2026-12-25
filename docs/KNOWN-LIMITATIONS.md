@@ -78,6 +78,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
   installed LarpCity and VODKA do. Their modded Play gets separate saves, Wine
   prefix and settings, but no sandbox and no review: the separation relies on
   the runtime's wrapper. Every other runtime is organize-only.
+  **Browse** lists the mods of aVIary's signed list that go into the mods
+  folder of the selected runtime. Mods that put files next to the game's
+  program are left out, and there is no list for native Linux runtimes yet.
   Accepted limitations of modded sessions:
   - no live telemetry in the launcher (#10);
   - the first modded session compiles its own pipeline caches (#13).

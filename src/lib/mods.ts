@@ -18,6 +18,16 @@ export type Availability =
   | { state: 'noLoader'; reason: string }
   | { state: 'unknown'; reason: string }
 
+/**
+ * What a mod's code may do on a runtime. Only a reviewed contract comes with a
+ * sandbox. A runtime that loads mods itself runs them as the user, with every
+ * file in reach; Play only takes the network away.
+ */
+export const powers = (availability: Availability | undefined) =>
+  availability?.state === 'available' && availability.contract.mechanism !== 'runtime-declared'
+    ? "runs inside the game's sandbox, which holds the modded saves and caches"
+    : "runs with your user's permissions and can read and change your files"
+
 export type Declaration = 'silent' | 'thisRelease' | 'otherReleases' | 'otherRuntimes'
 export type ConsentState = 'notRequired' | 'granted' | 'required' | 'changedSinceConsent'
 export type FileClass = 'nativePlugin' | 'nestedLibrary' | 'data' | 'manifest' | 'installer' | 'protectedName' | 'shaderReplacement' | 'gameArchive'
@@ -183,4 +193,120 @@ export const modsApi = {
   revokeConsent: (installation: string, modId: string) => invoke<number>('mods_revoke_consent', { installation, modId }),
   adopt: (from: string, to: string) => invoke<number>('mods_adopt_profiles', { from, to }),
   forgetDetached: (installation: string) => invoke<void>('mods_forget_detached', { installation }),
+}
+
+export const declarationLabel: Record<Declaration, string> = {
+  thisRelease: 'Declared for this release',
+  otherReleases: 'Declared for other releases',
+  otherRuntimes: 'Declared for other runtimes',
+  silent: 'No compatibility declared',
+}
+
+export function issueText(issue: IssueView, name: (id: string) => string): string {
+  switch (issue.kind) {
+    case 'capabilityUnavailable': return 'This installation cannot load mods, so the profile cannot be deployed.'
+    case 'fileCollision': return issue.winner
+      ? `${issue.path} is supplied by ${issue.mods.map(name).join(' and ')}; ${name(issue.winner)} is used.`
+      : `${issue.path} is supplied by ${issue.mods.map(name).join(' and ')}. Only one can be used; choose which.`
+    case 'fileFolderClash': return `${issue.path} is a file in one mod and a folder in another (${issue.mods.map(name).join(', ')}).`
+    case 'missingDependency': return issue.installedButDisabled
+      ? `${name(issue.id)} requires ${name(issue.requires)}, which is in this profile but disabled.`
+      : `${name(issue.id)} requires ${issue.requires}, which is not in this profile.`
+    case 'declaredIncompatibility': return `${name(issue.id)} and ${name(issue.with)} declare that they are incompatible.`
+    case 'structural': return `${name(issue.id)}: ${issue.path}: ${issue.detail}`
+    case 'unknownCompatibility': return `${name(issue.id)}: compatibility with this release is unknown (${declarationLabel[issue.declaration].toLowerCase()}).`
+    case 'consentRequired': return `${name(issue.id)} contains native code you have not allowed to run.`
+    case 'staleResolution': return `A saved choice for ${issue.path} no longer applies.`
+    case 'folderCaseMismatch': return `${issue.mods.map(name).join(' and ')} use the folders ${issue.spellings.join(' and ')}, which differ only in letter case. The runtime treats them as one folder.`
+    case 'duplicateMod': return `${name(issue.id)} is enabled more than once.`
+    case 'missingFromLibrary': return `${name(issue.id)} (${issue.digest.slice(0, 12)}) is no longer in the library. Import it again or remove it from this profile.`
+  }
+}
+
+export function problemText(problem: PackageProblem): string {
+  switch (problem.kind) {
+    case 'rejectedFile': return ({
+      installer: `${problem.path} is an installer or script. VI Launcher never runs it.`,
+      protectedName: `${problem.path} would replace a module the runtime depends on.`,
+      shaderReplacement: `${problem.path} would replace reviewed shaders.`,
+      gameArchive: `${problem.path} is a game archive and cannot be loaded as a mod.`,
+    } as Record<string, string>)[problem.class] ?? `${problem.path} cannot be imported.`
+    case 'notX64Plugin': return `${problem.path}: ${problem.detail}.`
+    case 'hiddenExecutable': return `${problem.path} starts like a Windows or Linux program but has a data file name. It would not be listed as code when you allow the mod to run, so the package is refused.`
+    case 'nestedPlugin': return `${problem.path} is below the top folder, where the runtime does not load plugins.`
+    case 'caseCollision': return `${problem.paths.join(' and ')} differ only in letter case.`
+    case 'invalidManifest': return `vi-mod.json: ${problem.problems.join('; ')}`
+    case 'noPlugins': return 'The package contains no .dll, .asi or .so plugin.'
+  }
+}
+
+/** What the browser can be narrowed down to, in this order. */
+const kinds: Record<string, string> = {
+  gameplay: 'Gameplay', vehicles: 'Vehicles', characters: 'Characters', camera: 'Camera', music: 'Music', menus: 'Menus', tools: 'Tools', coop: 'Co-op',
+}
+export const kindName = (kind: string) => kinds[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1)
+
+export type Filter = { text: string; kind: string; sort: 'popular' | 'new' | 'name' }
+
+/** The kinds that are there: the known ones first, so their order stays. */
+export function kindsOf(mods: CatalogueCard[]) {
+  const there = new Set(mods.flatMap(mod => mod.categories))
+  return [...Object.keys(kinds).filter(kind => there.has(kind)), ...[...there].filter(kind => !(kind in kinds)).sort()]
+}
+
+/** Every word must be somewhere; a mod whose name has them comes first. */
+export function narrow(mods: CatalogueCard[], { text, kind, sort }: Filter) {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+  const has = (where: string) => words.every(word => where.toLowerCase().includes(word))
+  const byName = (a: CatalogueCard, b: CatalogueCard) => a.name.localeCompare(b.name)
+  const order = {
+    popular: (a: CatalogueCard, b: CatalogueCard) => b.downloads - a.downloads || byName(a, b),
+    new: (a: CatalogueCard, b: CatalogueCard) => b.released.localeCompare(a.released) || byName(a, b),
+    name: byName,
+  }[sort]
+  return mods
+    .filter(mod => (!kind || mod.categories.includes(kind)) && has([mod.name, mod.author, mod.summary, ...mod.categories.map(kindName)].join(' ')))
+    .sort((a, b) => (words.length ? Number(has(b.name)) - Number(has(a.name)) : 0) || order(a, b))
+}
+
+/** Whether Play has a listed mod: the listed version, an older one, or the user's own copy. */
+export function presence({ profile, library }: { profile?: ProfileView; library: LibraryModView[] }, card: { id: string; version: string }) {
+  const mod = profile?.mods.find(mod => mod.id === card.id)
+  if (!mod) return 'none' as const
+  const own = !library.flatMap(mod => mod.versions).find(version => version.digest === mod.digest)?.source.asset
+  return own ? 'own' as const : mod.version !== card.version ? 'older' as const : mod.enabled ? 'on' as const : 'off' as const
+}
+export type Presence = ReturnType<typeof presence>
+
+/** What came along with a mod and what nothing else in the profile needs. */
+export function leftOver({ profile, library }: { profile?: ProfileView; library: LibraryModView[] }, removed: string) {
+  const mods = profile?.mods ?? []
+  const versions = new Map(library.flatMap(mod => mod.versions).map(version => [version.digest, version]))
+  const needs = (id: string) => versions.get(mods.find(mod => mod.id === id)?.digest ?? '')?.manifest?.requires ?? []
+  const gone = new Set([removed])
+  for (const id of gone) for (const need of needs(id)) gone.add(need)
+  // Sets grow while they are walked, so this follows the whole chain. Then
+  // everything stays that something else needs, or that the user added.
+  for (let kept = true; kept;) {
+    kept = false
+    for (const id of [...gone]) {
+      const mod = mods.find(mod => mod.id === id)
+      const listed = mod && versions.get(mod.digest)?.source.asset
+      if (id !== removed && (!listed || mods.some(other => !gone.has(other.id) && needs(other.id).includes(id)))) kept = gone.delete(id)
+    }
+  }
+  return mods.filter(mod => gone.has(mod.id) && mod.id !== removed)
+}
+
+/** The lines of a text written in Markdown, for release notes. The marks go,
+ * the words stay; nothing in it becomes a link, a picture or code. */
+export function lines(markdown: string) {
+  let code = false
+  return markdown.split('\n').flatMap(line => {
+    if (/^\s*(```|~~~)/.test(line)) { code = !code; return [] }
+    if (code) return []
+    const [, mark = '', rest = ''] = /^\s*(#{1,6}\s|[-*+]\s|>\s?)?(.*)$/.exec(line) ?? []
+    const text = rest.replace(/<[^>]*>/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|`)/g, '').trim()
+    return text ? [{ kind: mark.startsWith('#') ? 'heading' as const : /^[-*+]/.test(mark) ? 'item' as const : 'text' as const, text }] : []
+  })
 }

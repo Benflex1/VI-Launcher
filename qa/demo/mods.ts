@@ -1,0 +1,54 @@
+/// <reference types="vite/client" />
+import type { CatalogueCard, CataloguePage, CatalogueView, Offer } from '@/lib/mods'
+
+/** Mods that do not exist, with pictures made for this check. */
+const files = import.meta.glob<string>('./pictures/*.webp', { eager: true, query: '?url', import: 'default' })
+const shots: Record<string, string[]> = {
+  cinecam: ['camera', 'heron', 'storm'], 'companion-pets': ['pets'], 'storm-season': ['storm', 'heron'], 'garage-plus': ['garage', 'camera'], 'wild-glades': ['heron', 'camera', 'storm', 'pets'],
+}
+const card = (id: string, name: string, author: string, category: string, downloads: number, version: string, released: number, size: number, summary: string): CatalogueCard => ({
+  id, name, author, summary, kind: id === 'hookline' ? 'framework' : 'mod', categories: category.split(' '), downloads, version, released: `2026-12-${String(released).padStart(2, '0')}`, size: size * 1024, pictures: shots[id]?.length ?? 0,
+})
+const cards = [
+  card('companion-pets', 'Companion Pets', 'Marlow', 'gameplay', 48_210, '1.1.3', 19, 42_000, 'Adopt a dog, take it along in the car and teach it to wait outside the shop.'),
+  card('cinecam', 'CineCam', 'Ines Falk', 'camera', 39_870, '2.4.0', 21, 1900, 'A free camera with rails, depth of field and slow motion for your own films.'),
+  card('hookline', 'Hookline', 'tidewater', 'tools', 35_004, '3.2.1', 22, 860, 'Loads script mods. Most of the others use it.'),
+  card('garage-plus', 'Garage Plus', 'Okonedo', 'vehicles', 22_431, '0.9', 23, 12_400, 'Twelve more spaces, and every car keeps its paint, plates and dents.'),
+  card('storm-season', 'Storm Season', 'Halden', 'gameplay', 18_902, '1.6', 24, 6300, 'Storms build up over days, bend the palms and flood low streets.'),
+  card('dial-in', 'Dial In', 'radiocat', 'music', 15_377, '1.0.4', 11, 540, 'Plays your own music folder as a station, with a host who talks over the end.'),
+  card('controller-icons', 'Controller Icons', 'pixelpier', 'menus', 14_120, '3.0', 8, 2100, 'Shows the buttons of the controller you really hold.'),
+  card('wild-glades', 'Wild Glades', 'Ines Falk', 'gameplay camera', 12_046, '2.0', 20, 88_000, 'Forty more animals in the wetlands, with their own hours and habits.'),
+  card('linen', 'Linen and Leather', 'seamstress', 'characters', 9811, '1.2', 17, 31_000, 'Sixty pieces of clothing, sorted by shop.'),
+  card('two-lanes', 'Two Lanes', 'Okonedo', 'vehicles', 7340, '1.1', 14, 780, 'Traffic that signals, lets you in and pulls over for sirens.'),
+  card('split-tide', 'Split Tide', 'halfmoon', 'coop', 5208, '0.4', 24, 9200, 'Two players on one computer, one screen each.'),
+  card('chaos-vi', 'Chaos VI', 'Marlow', 'gameplay', 4877, '1.8', 6, 1200, 'Something unexpected every thirty seconds.'),
+  card('lens-kit', 'Lens Kit', 'pixelpier', 'camera', 2210, '1.0', 24, 320, 'Old lenses for photo mode, with their flaws.'),
+]
+export const list: CatalogueView = { generated: '2026-12-24T18:20:00Z', mods: cards, unavailable: null }
+
+const page = (id: string): CataloguePage => {
+  const mod = cards.find(card => card.id === id) ?? cards[0]
+  return {
+    ...mod, homepage: `https://github.com/example/${mod.id}`, license: 'MIT', hotkeys: mod.id === 'storm-season' ? ['F7'] : [],
+    description: 'The weather keeps its own calendar. A front needs two or three days to arrive; radio stations mention it before you see it.\n\nPeople take in chairs, boats stay in the harbour, and roads near the water can close.',
+    howToUse: 'It works by itself. Press F7 to see the forecast for the next three days.',
+    requires: mod.id === 'hookline' ? [] : [{ id: 'hookline', name: 'Hookline', min: '3.0' }], conflicts: mod.id === 'storm-season' ? ['Always Sunny'] : [],
+    versions: [
+      { version: mod.version, released: mod.released, size: mod.size, changelog: '## Changed\n\n- Storms no longer begin during a mission.\n- Palms bend with the wind instead of all to one side.\n\n## Fixed\n\n- The forecast could show a day twice.' },
+      { version: '1.5', released: '2026-12-10', size: mod.size, changelog: '- First version with floods.' },
+    ],
+  }
+}
+const offer = (id: string): Offer => {
+  const mod = cards.find(card => card.id === id) ?? cards[0]
+  const step = (mod: CatalogueCard) => ({ id: mod.id, name: mod.name, author: mod.author, homepage: '', license: 'MIT', version: mod.version, download: mod.size, replaces: null, digest: null, asset: 'a' })
+  return { installation: 'larpcity.1', id, name: mod.name, identity: 'i', steps: [step(cards[2]), step(mod)], download: mod.size + cards[2].size, turnsOff: [], sharedHotkeys: [{ key: 'F7', with: 'CineCam' }] }
+}
+
+export const modAnswers: Record<string, unknown> = {
+  mods_catalogue: list,
+  mods_refresh_catalogue: false,
+  mods_catalogue_entry: ({ id }: { id: string }) => page(id),
+  mods_offer: ({ id }: { id: string }) => offer(id),
+  mods_picture: ({ id, index }: { id: string; index: number }) => files[`./pictures/${shots[id][index]}.webp`],
+}

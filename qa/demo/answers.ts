@@ -1,5 +1,6 @@
 import type { CatalogRuntime, DiskUsage, FoundRuntime, Metrics, Runtime, Session, SessionTrace, Setup } from '@/lib/api'
 import type { ModsView, PreviewView } from '@/lib/mods'
+import { modAnswers } from './mods'
 import { makeBackup, makeLauncherUpdate, makePreflight, makeProfile, makeSession, makeSetup, makeStatus, runtime as fixture } from '@/test/fixtures'
 
 /** Made-up answers of the back end: a computer on which everything is set up. */
@@ -105,17 +106,17 @@ export const mods: ModsView = {
   problem: null, detached: [], installation: 'larpcity.1',
   installations: [
     { installationId: 'larpcity.1', runtimeId: larp.id, name: 'LarpCity', version: 'v1.9.0', root: larp.root, active: true, supported: true, profiles: 2,
-      availability: { state: 'available', contract: { adapterId: 'larpcity', release: 'v1.9.0', asiHosts: [], requiresConsent: true } } },
+      availability: { state: 'available', contract: { adapterId: 'larpcity', release: 'v1.9.0', asiHosts: [], requiresConsent: true, mechanism: 'runtime-declared' } } },
     { installationId: 'cnf-v117-amd.1', runtimeId: cnf.id, name: 'CNF v1.1.7', version: 'v117-amd', root: cnf.root, active: true, supported: false, profiles: 0,
       availability: { state: 'noLoader', reason: 'This build has no mod loader.' } },
   ],
-  library: [['cinecam', 'CineCam', '2.4.0'], ['companion-pets', 'Companion Pets', '1.1.3'], ['controller-icons', 'Controller Icons', '3.0']].map(([id, name, version]) => ({
-    id, name, versions: [{ digest: id.padEnd(64, '0'), name, version, source: { kind: 'archive' as const, name: `${id}.zip` }, importedAt: at(20, 15), totalBytes: 4_300_000,
+  library: [['cinecam', 'CineCam', '2.4.0'], ['companion-pets', 'Companion Pets', '1.1.3'], ['controller-icons', 'Controller Icons', '2.9'], ['chaos-vi', 'Chaos VI', '1.8']].map(([id, name, version]) => ({
+    id, name, versions: [{ digest: id.padEnd(64, '0'), name, version, source: { kind: 'archive' as const, name: `${id}.zip`, asset: 'a' }, importedAt: at(20, 15), totalBytes: 4_300_000,
       files: 12, plugins: [`${id}.asi`], dataFiles: 11, manifest: null, usedBy: [{ installationId: 'larpcity.1', profile: 'Default', detached: false }], deployed: true }],
   })),
   profiles: { installationId: 'larpcity.1', supported: true, selected: 'default', profiles: [
     { id: 'default', name: 'Default', created: at(20, 15), updated: at(24, 15),
-      mods: [mod('cinecam', 'CineCam', '2.4.0'), mod('companion-pets', 'Companion Pets', '1.1.3'), mod('controller-icons', 'Controller Icons', '3.0'), mod('chaos-vi', 'Chaos VI', '1.8', false)],
+      mods: [mod('cinecam', 'CineCam', '2.4.0'), mod('companion-pets', 'Companion Pets', '1.1.3'), mod('controller-icons', 'Controller Icons', '2.9'), mod('chaos-vi', 'Chaos VI', '1.8', false)],
       plan: { issues: [], loadOrder: [{ file: 'cinecam.asi', modId: 'cinecam' }, { file: 'companion-pets.asi', modId: 'companion-pets' }], staged: 34, deployable: true },
       deployment: null, deploymentProblem: null },
     { id: 'chaos', name: 'Chaos night', created: at(21, 15), updated: at(21, 15), mods: [], plan: { issues: [], loadOrder: [], staged: 0, deployable: true }, deployment: null, deploymentProblem: null },
@@ -154,7 +155,7 @@ export const answers: Record<string, unknown> = {
   protons: { chosen: null, found: [{ name: 'GE-Proton11-16', path: '/home/lucia/.steam/GE-Proton11-16' }] },
   mods_state: mods,
   mods_preview: preview,
-  mods_catalogue: { generated: null, mods: [], unavailable: null },
+  ...modAnswers,
   saves: [
     [
       makeProfile({ id: 'larpcity', runtime: ['LarpCity'], acceptsSaves: true, newestSave: at(24, 21, 40), inventory: { files: 14, bytes: 6_100_000 } }),

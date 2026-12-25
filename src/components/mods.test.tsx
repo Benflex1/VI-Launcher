@@ -1,6 +1,8 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useState } from 'react'
+import { useModInstalls } from './mod-browser'
 import { ModsPage } from './mods'
 import { modsApi, type Installed, type ModsView, type PreviewView, type ProfileView, type VersionView } from '@/lib/mods'
 import { pickPath } from '@/lib/picker'
@@ -67,13 +69,24 @@ const preview: PreviewView = {
 
 const run = async (action: () => Promise<void>) => { await action() }
 
+/** The app holds the one install that can run. */
+function Page({ running = false }: { running?: boolean }) {
+  const [said, setSaid] = useState('')
+  const installs = useModInstalls({ say: setSaid, onInstalled: async () => true })
+  return <><ModsPage pending={false} running={running} installs={installs} run={run} say={setSaid} /><p data-testid="said">{said}</p></>
+}
+
 function renderPage(view: ModsView, props: { running?: boolean } = {}) {
   const state = vi.spyOn(modsApi, 'state').mockResolvedValue(view)
-  render(<ModsPage pending={false} running={props.running ?? false} run={run} />)
+  render(<Page running={props.running} />)
   return state
 }
 
-beforeEach(() => { vi.restoreAllMocks() })
+beforeEach(() => {
+  vi.restoreAllMocks()
+  vi.spyOn(modsApi, 'catalogue').mockResolvedValue({ generated: null, mods: [], unavailable: null })
+  vi.spyOn(modsApi, 'refreshCatalogue').mockResolvedValue(false)
+})
 
 const installed = (overrides: Partial<Installed> = {}): Installed => ({ name: 'my-overlay', profile: 'Default', enabled: true, issues: [], ...overrides })
 
@@ -240,7 +253,7 @@ describe('A supported installation', () => {
     renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: 'default', profiles: [ready, night] } }, true))
     const mods = await screen.findByRole('region', { name: 'Your mods' })
     expect(within(mods).getByText('Ready for Play')).toBeInTheDocument()
-    expect(within(mods).getByText(/prepared automatically/)).toBeInTheDocument()
+    expect(within(mods).getByText(/Play with mods loads the ones that are on, and keeps its own saves\./)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Needs attention' })).not.toBeInTheDocument()
     expect(screen.getByText(/1 files, .*Rebuilt automatically when the enabled mods change/)).toBeInTheDocument()
     const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
@@ -269,7 +282,7 @@ describe('A supported installation', () => {
     view.installations[0].availability = { state: 'available', contract: { adapterId: 'larpcity', release: '1.3.1', asiHosts: ['vicehook.dll'], requiresConsent: true, mechanism: 'runtime-declared' } }
     renderPage(view)
     const mods = await screen.findByRole('region', { name: 'Your mods' })
-    expect(within(mods).getByText(/loads them itself, as its descriptor says; modded Play gives it its own saves, Wine prefix and settings/)).toBeInTheDocument()
+    expect(within(mods).getByText(/keeps its own saves, settings and Wine prefix\./)).toBeInTheDocument()
     expect(screen.queryByText(/Organize only/)).not.toBeInTheDocument()
   })
 
@@ -281,7 +294,7 @@ describe('A supported installation', () => {
     } }
     renderPage(view)
     const mods = await screen.findByRole('region', { name: 'Your mods' })
-    expect(within(mods).getByText(/loads them itself, as its descriptor says; modded Play gives it its own saves and settings\./)).toBeInTheDocument()
+    expect(within(mods).getByText(/keeps its own saves and settings\./)).toBeInTheDocument()
     expect(within(mods).queryByText(/Wine prefix/)).not.toBeInTheDocument()
   })
 
@@ -289,6 +302,13 @@ describe('A supported installation', () => {
     renderPage(makeView({}, true))
     await screen.findByRole('region', { name: 'Mod profiles' })
     expect(screen.queryByLabelText('Transfer to')).not.toBeInTheDocument()
+  })
+
+  it('has no note about a mod that says nothing about the runtime, except under its name', async () => {
+    const silent = profile({ plan: { ...ready.plan, issues: [{ kind: 'unknownCompatibility', id: 'hud', declaration: 'silent', blocking: false }] } })
+    renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [silent] } }, true))
+    expect(await screen.findByText('hud.dll, No compatibility declared')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Needs attention' })).toBeNull()
   })
 
   it('shows a damaged prepared copy, which the next Play rebuilds', async () => {

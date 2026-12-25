@@ -13,6 +13,12 @@ const on = (page: string, then?: Case['show'], answers?: Case['answers']): Case 
 const firstRun = { ...withSetup({ needsSetup: true, runtimes: [], installations: [], prefs: { selected: '', settings: {} } }), runtime_catalog: catalog.map(runtime => ({ ...runtime, installed: null })) }
 const missing = { downloads: [{ name: 'umu-launcher', size: 0 }], packages: ['bubblewrap', 'zstd'], command: 'pkexec pacman -S --needed --noconfirm bubblewrap zstd', help: null, optional: false }
 
+/** CineCam brought Hookline along. */
+const needing = { ...mods, library: [
+  ...mods.library.map(mod => mod.id === 'cinecam' ? { ...mod, versions: mod.versions.map(version => ({ ...version, manifest: { requires: ['hookline'] } })) } : mod),
+  { ...mods.library[0], id: 'hookline', name: 'Hookline', versions: mods.library[0].versions.map(version => ({ ...version, digest: 'hookline' })) },
+], profiles: { ...mods.profiles!, profiles: mods.profiles!.profiles.map(profile => ({ ...profile, mods: [...profile.mods, { ...profile.mods[0], id: 'hookline', name: 'Hookline', digest: 'hookline', version: '3.2.1' }].filter(mod => profile.mods.length && mod) })) } }
+
 /** Every state a page can be in that looks different. */
 export const cases: Record<string, Case> = {
   play: {},
@@ -48,6 +54,18 @@ export const cases: Record<string, Case> = {
       { kind: 'missingDependency', id: 'chaos-vi', requires: 'vise', installedButDisabled: false, blocking: true },
     ] } })) } } }),
   'mods-import': on('Mods', async hand => { await hand.press('Choose archive…'); await hand.see('Let this mod run code') }, { 'plugin:dialog|open': '/home/lucia/Downloads/bank-heist-1.2.zip' }),
+  'mods-empty': on('Mods', async hand => { await hand.press('Installed'); await hand.see('No mods installed') }, { mods_state: { ...mods, library: [], profiles: { ...mods.profiles!, profiles: mods.profiles!.profiles.map(profile => ({ ...profile, mods: [] })) } } }),
+  'mods-left': on('Mods', async hand => { await hand.press('Remove CineCam'); await hand.see('Nothing else needs') }, { mods_state: needing }),
+  browse: on('Mods', async hand => { await hand.press('Browse'); await hand.see('Storm Season') }),
+  'browse-one': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Storm Season'); await hand.see('Also installs'); await hand.press('Earlier versions') }),
+  'browse-installing': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Dial In'); await hand.see('Also installs'); await hand.press('Install'); await hand.see('Downloading') },
+    { mods_accept_offer: never, runtime_install_progress: { id: 'mod:dial-in', phase: 'Downloading Hookline', received: 610 * 1024, total: 1400 * 1024 } }),
+  'browse-installed': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Companion Pets'); await hand.see('Show installed mods') }),
+  'browse-nothing': on('Mods', async hand => { await hand.press('Browse'); await hand.type('Search mods', 'submarine'); await hand.see('No mod matches') }),
+  'browse-offline': on('Mods', async hand => { await hand.press('Browse'); await hand.see('could not be read') },
+    { mods_catalogue: { generated: null, mods: [], unavailable: null }, mods_refresh_catalogue: () => { throw 'GitHub could not be reached. Check your connection.' } }),
+  'browse-native': on('Mods', async hand => { await hand.press('Browse'); await hand.see('No mods to browse') },
+    { mods_catalogue: { generated: null, mods: [], unavailable: 'There is no signed list of mods for native Linux runtimes. You can add mods from a file or a folder.' } }),
   saves: on('Saves', hand => hand.see('PengVIn')),
   'saves-one': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('24 Dec 2026'); await hand.press('Inspect files') }),
   'saves-add': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('Add latest saves'); await hand.see('already present') }),

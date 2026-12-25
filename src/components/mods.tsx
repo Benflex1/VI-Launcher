@@ -1,4 +1,5 @@
-// Mods page. Install → enable → Play: an installed mod is enabled in the
+// Mods page: the mods Play loads, and the browser for more (mod-browser.tsx).
+// Install → enable → Play: an installed mod is enabled in the
 // installation's active profile (Default) and prepared automatically before a
 // Play with mods. Profiles have their own panel; the library, the load order
 // and transferring a profile to another runtime are under Advanced.
@@ -6,20 +7,14 @@
 import { ArrowRightLeft, FileArchive, FolderOpen, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './ui/button'
+import { Browse, ModDetails, ModPicture, SearchField, useModList, type ModInstalls, type Place } from './mod-browser'
+import { InstallState } from './needs'
 import { Empty, formatBytes, formatDate, Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
 import { pickPath } from '@/lib/picker'
 import {
-  modsApi, type Availability, type ConsentRequest, type ConsentState, type Declaration, type Edit, type Installed, type InstallationView,
-  type IntegrityProblem, type IssueView, type LibraryModView, type ModsView, type PackageProblem, type PreviewView, type ProfileModView,
-  type ProfileView, type SourceKind, type VersionView,
+  declarationLabel, issueText, leftOver, modsApi, powers, presence, problemText, type Availability, type CatalogueCard, type ConsentRequest, type ConsentState, type Edit, type Filter, type Installed,
+  type InstallationView, type IntegrityProblem, type LibraryModView, type ModsView, type PreviewView, type ProfileModView, type ProfileView, type SourceKind, type VersionView,
 } from '@/lib/mods'
-
-const declarationLabel: Record<Declaration, string> = {
-  thisRelease: 'Declared for this release',
-  otherReleases: 'Declared for other releases',
-  otherRuntimes: 'Declared for other runtimes',
-  silent: 'No compatibility declared',
-}
 
 const consentLabel: Record<ConsentState, string> = {
   notRequired: 'No native code',
@@ -38,44 +33,6 @@ const unavailableTitle = (availability: Availability) => {
   }
 }
 
-export function issueText(issue: IssueView, name: (id: string) => string): string {
-  switch (issue.kind) {
-    case 'capabilityUnavailable': return 'This installation cannot load mods, so the profile cannot be deployed.'
-    case 'fileCollision': return issue.winner
-      ? `${issue.path} is supplied by ${issue.mods.map(name).join(' and ')}; ${name(issue.winner)} is used.`
-      : `${issue.path} is supplied by ${issue.mods.map(name).join(' and ')}. Only one can be used; choose which.`
-    case 'fileFolderClash': return `${issue.path} is a file in one mod and a folder in another (${issue.mods.map(name).join(', ')}).`
-    case 'missingDependency': return issue.installedButDisabled
-      ? `${name(issue.id)} requires ${name(issue.requires)}, which is in this profile but disabled.`
-      : `${name(issue.id)} requires ${issue.requires}, which is not in this profile.`
-    case 'declaredIncompatibility': return `${name(issue.id)} and ${name(issue.with)} declare that they are incompatible.`
-    case 'structural': return `${name(issue.id)}: ${issue.path}: ${issue.detail}`
-    case 'unknownCompatibility': return `${name(issue.id)}: compatibility with this release is unknown (${declarationLabel[issue.declaration].toLowerCase()}).`
-    case 'consentRequired': return `${name(issue.id)} contains native code you have not allowed to run.`
-    case 'staleResolution': return `A saved choice for ${issue.path} no longer applies.`
-    case 'folderCaseMismatch': return `${issue.mods.map(name).join(' and ')} use the folders ${issue.spellings.join(' and ')}, which differ only in letter case. The runtime treats them as one folder.`
-    case 'duplicateMod': return `${name(issue.id)} is enabled more than once.`
-    case 'missingFromLibrary': return `${name(issue.id)} (${issue.digest.slice(0, 12)}) is no longer in the library. Import it again or remove it from this profile.`
-  }
-}
-
-export function problemText(problem: PackageProblem): string {
-  switch (problem.kind) {
-    case 'rejectedFile': return ({
-      installer: `${problem.path} is an installer or script. VI Launcher never runs it.`,
-      protectedName: `${problem.path} would replace a module the runtime depends on.`,
-      shaderReplacement: `${problem.path} would replace reviewed shaders.`,
-      gameArchive: `${problem.path} is a game archive and cannot be loaded as a mod.`,
-    } as Record<string, string>)[problem.class] ?? `${problem.path} cannot be imported.`
-    case 'notX64Plugin': return `${problem.path}: ${problem.detail}.`
-    case 'hiddenExecutable': return `${problem.path} starts like a Windows or Linux program but has a data file name. It would not be listed as code when you allow the mod to run, so the package is refused.`
-    case 'nestedPlugin': return `${problem.path} is below the top folder, where the runtime does not load plugins.`
-    case 'caseCollision': return `${problem.paths.join(' and ')} differ only in letter case.`
-    case 'invalidManifest': return `vi-mod.json: ${problem.problems.join('; ')}`
-    case 'noPlugins': return 'The package contains no .dll, .asi or .so plugin.'
-  }
-}
-
 const validId = (value: string) => /^[A-Za-z0-9_-]{1,100}$/.test(value)
 const slug = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64)
 const short = (digest: string) => digest.slice(0, 12)
@@ -84,10 +41,12 @@ type Confirm = { title: string; body: ReactNode; label: string; danger?: boolean
 
 /** Import preview: nothing is copied until the user confirms. Native code is
  * allowed only by ticking the box for exactly this content. */
-export function ImportPreviewPanel({ preview, target, disabled, onInstall, onCancel }: {
+export function ImportPreviewPanel({ preview, target, powers, disabled, onInstall, onCancel }: {
   preview: PreviewView
   /** Where the mod is enabled, or null to only import it into the library. */
   target: string | null
+  /** What its code may do there. */
+  powers: string
   disabled: boolean
   onInstall: (id: string | null, allowCode: boolean) => void
   onCancel: () => void
@@ -113,7 +72,7 @@ export function ImportPreviewPanel({ preview, target, disabled, onInstall, onCan
     {needsConsent && <label className="check">
       <input type="checkbox" checked={allowCode} disabled={disabled} onChange={event => setAllowCode(event.target.checked)} />
       <span><strong>Let this mod run code in the game</strong>
-        <small>{code.map(file => file.path).join(', ')} runs inside the game's sandbox. VI Launcher does not check what mods do.</small></span>
+        <small>{code.map(file => file.path).join(', ')} {code.length === 1 ? 'is a program' : 'are programs'}. On this runtime a mod {powers}. VI Launcher does not check what mods do.</small></span>
     </label>}
     <details className="more" open={!blocked && !validId(id)}>
       <summary>Details</summary>
@@ -143,7 +102,17 @@ const fileClass = (value: string) => ({
   installer: 'Installer (rejected)', protectedName: 'Protected name (rejected)', shaderReplacement: 'Shader (rejected)', gameArchive: 'Game archive (rejected)',
 } as Record<string, string>)[value] ?? value
 
-export function ModsPage({ pending, running, run }: { pending: boolean; running: boolean; run: Run }) {
+export function ModsPage({ pending, running, installs, run, say }: {
+  pending: boolean; running: boolean; installs: ModInstalls; run: Run; say: (text: string) => void
+}) {
+  /** Without a choice: the installed mods if there are any, otherwise the browser. */
+  const [chosen, setChosen] = useState<'Installed' | 'Browse' | null>(null)
+  /** The mod whose page is open, and where it was opened. */
+  const [details, setDetails] = useState<{ id: string; from: 'Installed' | 'Browse' } | null>(null)
+  const [filter, setFilter] = useState<Filter>({ text: '', kind: '', sort: 'popular' })
+  const place = useRef<Place | null>(null)
+  /** What a removed mod had brought along. */
+  const [left, setLeft] = useState<{ name: string; mods: ProfileModView[] } | null>(null)
   const [view, setView] = useState<ModsView | null>(null)
   const [loadError, setLoadError] = useState('')
   const [preview, setPreview] = useState<{ path: string; data: PreviewView } | null>(null)
@@ -163,7 +132,10 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     setLoadError('')
     return next
   }, [])
-  useEffect(() => { void load().catch(error => setLoadError(String(error))) }, [load])
+  // An install from the list ended, maybe one that began on this page earlier.
+  const known = useRef<string | null>(null)
+  known.current = view?.installation ?? null
+  useEffect(() => { void load(known.current).catch(error => setLoadError(String(error))) }, [load, installs.ended])
   useEffect(() => { if (consent && !consentDialog.current?.open) consentDialog.current?.showModal() }, [consent])
   useEffect(() => { if (confirm && !confirmDialog.current?.open) confirmDialog.current?.showModal() }, [confirm])
 
@@ -185,6 +157,11 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
   const edit = (change: Edit, label?: string) => {
     if (!installationId) return Promise.resolve()
     return act(() => modsApi.edit(installationId, change), label)
+  }
+  const remove = (mod: ProfileModView) => {
+    if (!profile) return
+    const others = leftOver({ profile, library }, mod.id)
+    void edit({ action: 'removeMod', profile: profile.id, modId: mod.id }, 'Removed').then(() => setLeft(others.length ? { name: mod.name, mods: others } : null))
   }
   const ask = (next: Confirm) => setConfirm(next)
   const closeConfirm = () => { confirmDialog.current?.close(); setConfirm(null) }
@@ -210,6 +187,11 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     setConsent({ digest, name, request: await modsApi.consentRequest(installationId, digest) })
   })
 
+  const tab = chosen ?? (!view || !supported || profile?.mods.length ? 'Installed' : 'Browse')
+  const listed = useModList(view ? installationId : undefined, Boolean(view) && tab === 'Browse')
+  const cards = new Map(listed.list?.mods.map(card => [card.id, card]) ?? [])
+  const has = (card: Pick<CatalogueCard, 'id' | 'version'>) => presence({ profile, library }, card)
+
   if (!view) return <Page title="Mods">
     {loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading the mod library…" />}
   </Page>
@@ -217,7 +199,8 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
   const inProfile = new Map(profile?.mods.map(mod => [mod.id, mod]) ?? [])
   const addable = library.flatMap(mod => mod.versions.map(version => ({ mod, version })))
     .filter(({ mod }) => !inProfile.has(mod.id))
-  const attention = profile?.plan.issues.filter(issue => issue.kind !== 'capabilityUnavailable') ?? []
+  // That a mod says nothing about this runtime stands under its name.
+  const attention = profile?.plan.issues.filter(issue => issue.kind !== 'capabilityUnavailable' && issue.kind !== 'unknownCompatibility') ?? []
   const enabled = profile?.mods.filter(mod => mod.enabled).length ?? 0
   const contract = installation?.availability.state === 'available' ? installation.availability.contract : null
   const declared = contract?.mechanism === 'runtime-declared'
@@ -226,7 +209,24 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
   const transferTarget = others.find(item => item.installationId === transferTo) ?? others[0]
   const state = !supported ? 'Organize only' : !enabled ? 'No mods enabled' : profile?.plan.deployable ? 'Ready for Play' : 'Needs attention'
 
-  return <Page title="Mods" actions={<>
+  if (details) {
+    const card = cards.get(details.id)
+    return <ModDetails key={details.id} id={details.id} card={card} installation={installationId} powers={powers(installation?.availability)} installs={installs} say={say}
+      presence={card ? has(card) : 'none'}
+      locked={running ? 'Mods cannot change while the game runs.' : view.problem ? 'Mod profiles cannot be read, so nothing can be installed.' : !installationId ? 'Set up a runtime first.' : false}
+      back={{ label: details.from === 'Browse' ? 'Back to all mods' : 'Back to your mods', open: () => setDetails(null) }}
+      manage={() => { setChosen('Installed'); setDetails(null) }} />
+  }
+  const tabs = <div className="tabs" role="group" aria-label="Mods">
+    {(['Installed', 'Browse'] as const).map(name => <button key={name} type="button" aria-pressed={tab === name}
+      onClick={() => { place.current = null; setChosen(name) }}>{name}{name === 'Installed' && profile?.mods.length ? `, ${profile.mods.length}` : ''}</button>)}
+  </div>
+  if (tab === 'Browse') return <Page key="browse" title="Mods" tabs={tabs} layout="wide" actions={listed.list?.mods.length ? <SearchField filter={filter} change={setFilter} /> : undefined}>
+    <Browse mods={listed} filter={filter} change={setFilter} presence={has} installing={installs.installing?.id ?? null} place={place}
+      open={id => setDetails({ id, from: 'Browse' })} />
+  </Page>
+
+  return <Page key="installed" title="Mods" tabs={tabs} actions={<>
     <Button variant="secondary" disabled={locked} onClick={() => void choose('archive')}><FileArchive /> Choose archive…</Button>
     <Button variant="secondary" disabled={locked} onClick={() => void choose('folder')}><FolderOpen /> Choose folder…</Button>
   </>}>
@@ -241,33 +241,51 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
         ? <Notice error>{installed.name} is installed but stays disabled: {installed.issues.map(issue => issueText(issue, nameOf)).join(' ')}</Notice>
         : <Notice>{installed.name} was added to the library.</Notice>)}
 
+    {installs.installing && <div className="question" role="group" aria-label={`Installing ${installs.installing.name}`}>
+      <strong>Installing {installs.installing.name}</strong>
+      <InstallState progress={installs.progress} onCancel={installs.cancel} />
+    </div>}
+    {left && <div className="question" role="group" aria-label="Not needed any more">
+      <strong>Nothing else needs {left.mods.map(mod => mod.name).join(' and ')}</strong>
+      <p>{left.mods.length === 1 ? 'It was' : 'They were'} only there for {left.name}.</p>
+      <div className="actions">
+        <Button variant="secondary" disabled={locked} onClick={() => {
+          const { mods } = left
+          setLeft(null)
+          void act(async () => { for (const mod of mods) await modsApi.edit(installationId!, { action: 'removeMod', profile: profile!.id, modId: mod.id }) }, 'Removed')
+        }}>Remove {left.mods.length === 1 ? 'it' : 'them'} too</Button>
+        <Button variant="quiet" onClick={() => setLeft(null)}>Keep</Button>
+      </div>
+    </div>}
+
     {preview && <ImportPreviewPanel key={preview.data.digest} preview={preview.data} disabled={locked || Boolean(view.problem)}
-      target={installation ? `${installation.name}` : null} onCancel={() => setPreview(null)}
+      target={installation ? `${installation.name}` : null} powers={powers(installation?.availability)} onCancel={() => setPreview(null)}
       onInstall={(id, allowCode) => void install(id, allowCode)} />}
 
-    {installation && profiles && <Section title={profiles.profiles.length > 1 && profile ? profile.name : 'Your mods'} label="Your mods"
+    {installation && profiles && <Section title="Your mods"
       aside={state === 'Ready for Play' ? <State tone="good">{state}</State> : state === 'Needs attention' ? <State tone="warn">{state}</State> : <span>{state}</span>}>
-      <p className="text">For {installation.name} {installation.version}.{supported && <> Enabled mods load when Play is set to use mods. They are prepared automatically and keep their own saves.{declared
-        ? ` ${installation.name} loads them itself, as its descriptor says; modded Play gives it its own saves${ownPrefix ? ', Wine prefix' : ''} and settings.`
-        : ''}</>}</p>
+      <p className="text">{profiles.profiles.length > 1 && profile ? `Profile ${profile.name}, for` : 'For'} {installation.name} {installation.version}.{supported && ` Play with mods loads the ones that are on, and keeps its own saves${!declared ? '' : ownPrefix ? ', settings and Wine prefix' : ' and settings'}.`}</p>
       <div className="rows">
-        {profile?.mods.map(mod => <Row key={mod.id} title={`${mod.name}${mod.version ? ` ${mod.version}` : ''}`}
-          description={mod.missing ? `Missing from the library (${short(mod.digest)})` : `${mod.plugins.join(', ') || 'no plugins'}${mod.declaration && mod.declaration !== 'thisRelease' ? `, ${declarationLabel[mod.declaration]}` : ''}`}>
+        {profile?.mods.map(mod => <ModLine key={mod.id} mod={mod} card={cards.get(mod.id)}
+          open={cards.has(mod.id) && has(cards.get(mod.id)!) !== 'own' ? () => setDetails({ id: mod.id, from: 'Installed' }) : undefined}>
           <span className="actions">
             {mod.newer && <Button size="sm" variant="secondary" disabled={locked} aria-label={`Update ${mod.name}`}
               onClick={() => void edit({ action: 'updateMod', profile: profile.id, digest: mod.newer! }, 'Updated; allow its code again')}>Update</Button>}
             {mod.consent && mod.consent !== 'notRequired' && <Button size="sm" variant={mod.consent === 'granted' ? 'quiet' : 'secondary'} disabled={locked}
-              aria-label={`${consentLabel[mod.consent]}: ${mod.name}`} onClick={() => void openConsent(mod.digest, mod.name)}>
-              {mod.consent === 'granted' ? <ShieldCheck /> : <ShieldAlert />} {consentLabel[mod.consent]}
+              aria-label={`${consentLabel[mod.consent]}: ${mod.name}`} title={mod.consent === 'granted' ? 'It may run its code. Look at it or withdraw that.' : undefined} onClick={() => void openConsent(mod.digest, mod.name)}>
+              {mod.consent === 'granted' ? <ShieldCheck /> : <><ShieldAlert /> {consentLabel[mod.consent]}</>}
             </Button>}
             <Toggle checked={mod.enabled} disabled={locked} aria-label={`Enable ${mod.name}`}
               onChange={event => void edit({ action: 'setEnabled', profile: profile.id, modId: mod.id, enabled: event.target.checked })} />
             <Button size="sm" variant="quiet" disabled={locked} aria-label={`Remove ${mod.name}`}
-              onClick={() => void edit({ action: 'removeMod', profile: profile.id, modId: mod.id }, 'Removed')}><Trash2 /></Button>
+              onClick={() => remove(mod)}><Trash2 /></Button>
           </span>
-        </Row>)}
+        </ModLine>)}
       </div>
-      {!profile?.mods.length && <Empty title="No mods installed">Choose a .zip, .tar.gz or .tgz archive, or a mod folder. You see what it contains before anything is copied, and Play loads it next time.</Empty>}
+      {!profile?.mods.length && <div className="empty"><strong>No mods installed</strong>
+        <p>Find some under Browse, or choose a .zip, .tar.gz or .tgz archive or a mod folder you have. You see what it contains before anything is copied, and Play loads it next time.</p>
+        <Button variant="secondary" onClick={() => setChosen('Browse')}>Browse mods</Button>
+      </div>}
     </Section>}
 
     {profile && attention.length > 0 && <Section title="Needs attention" aside={
@@ -280,14 +298,14 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
                 <option value="">Choose a mod</option>
                 {issue.mods.map(id => <option key={id} value={id}>{nameOf(id)}</option>)}
               </Select>
-            : issue.kind === 'consentRequired'
-              ? <Button size="sm" variant="secondary" disabled={locked} onClick={() => void openConsent(issue.digest, nameOf(issue.id))}>Review code</Button>
-              : issue.kind === 'unknownCompatibility' && <span className="value">Unknown</span>}
+            : issue.kind === 'consentRequired' &&
+              <Button size="sm" variant="secondary" disabled={locked} onClick={() => void openConsent(issue.digest, nameOf(issue.id))}>Review code</Button>}
         </Row>)}
       </div>
     </Section>}
 
-    {installation && profiles && <Section title="Mod profiles">
+    {installation && profiles && <Section label="Mod profiles"><details className="more" open={profiles.profiles.length > 1}>
+      <summary>Mod profiles<span>{profile?.name}</span></summary>
       <p className="text">Each profile is its own set of mods with its own saves. Play with mods uses the profile chosen here; the saves you play without mods are never touched.</p>
       <div className="rows">
         {profiles.profiles.length > 0 && profile && <>
@@ -318,7 +336,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
           </span>
         </Row>
       </div>
-    </Section>}
+    </details></Section>}
 
     <Section label="Advanced"><details className="more">
       <summary>Advanced</summary>
@@ -386,7 +404,7 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
     <dialog ref={consentDialog} className="dialog" onClose={() => setConsent(null)} aria-label="Allow native code">
       {consent && installation && <>
         <h2>Allow {consent.name} to run?</h2>
-        <p>This version contains native code that {supported ? 'the runtime loads into the game process. It runs inside the runtime sandbox with access to the modded saves and caches.' : 'a runtime would load into the game process. This installation cannot load mods, so nothing runs now; your choice is kept for this exact version.'} VI Launcher does not review mods.</p>
+        <p>This version contains native code that {supported ? `the runtime loads into the game. It ${powers(installation.availability)}.` : 'a runtime would load into the game process. This installation cannot load mods, so nothing runs now; your choice is kept for this exact version.'} VI Launcher does not review mods.</p>
         <ul className="files" aria-label="Code files">
           {consent.request.subject.codeFiles.map(file => <li key={file.path}>
             <span className="mono">{file.path}</span>
@@ -415,6 +433,18 @@ export function ModsPage({ pending, running, run }: { pending: boolean; running:
       </>}
     </dialog>
   </Page>
+}
+
+/** A mod in the profile. One from the list leads to its page. */
+function ModLine({ mod, card, open, children }: { mod: ProfileModView; card?: CatalogueCard; open?: () => void; children: ReactNode }) {
+  const name = `${mod.name}${mod.version ? ` ${mod.version}` : ''}`
+  return <div className="row mod-line">
+    <ModPicture mod={open && card ? card : { id: mod.id, pictures: 0, categories: ['tools'] }} />
+    <div>{open ? <button type="button" className="mod-name" onClick={open}>{name}</button> : <strong>{name}</strong>}
+      <p>{mod.missing ? `Missing from the library (${short(mod.digest)})`
+        : `${mod.plugins.join(', ') || 'no plugins'}${mod.declaration && mod.declaration !== 'thisRelease' ? `, ${declarationLabel[mod.declaration]}` : ''}`}</p></div>
+    {children}
+  </div>
 }
 
 type Addable = { mod: LibraryModView; version: VersionView }

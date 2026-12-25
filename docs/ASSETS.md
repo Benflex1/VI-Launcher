@@ -9,6 +9,8 @@ recorded here with its author, source and license before it is merged.
 | `public/biscayne.webp` | Background art up to 0.9.5, not shown any more | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `public/vice-sunset.webp` | Background art up to 0.9.5, not shown any more | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `public/scenes/*.webp` (seven pictures and their small covers) | The place of a runtime, behind the pages | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded on 25 December 2026; the owner confirms them with the pull request |
+| `public/kinds/*.webp` (eight still lifes) | Mods without a picture of their own | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded on 25 December 2026; the owner confirms them with the pull request |
+| `qa/demo/pictures/*.webp` (five pictures) | The made-up mods of the layout check and the README's screenshots; not part of the launcher | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded on 25 December 2026; the owner confirms them with the pull request |
 | `src-tauri/icons/icon.png` | Application icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `packaging/linux/vi-launcher.svg` | Desktop icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `docs/screenshots/**` | Documentation | Screenshots of this application | Project documentation | OK (contains only the launcher UI) |
@@ -57,6 +59,10 @@ The seven pictures in `public/scenes` (`pier`, `avenue`, `marina`, `causeway`,
 descriptions of invented places on a subtropical coast. No game picture, logo,
 character, real person or existing building was given or asked for. The covers
 are crops of the same files.
+
+The still lifes in `public/kinds` and the pictures in `qa/demo/pictures` were made
+the same way on the same day: single objects without markings on a dark surface,
+and invented scenes. Pictures of real mods are never stored in this repository.
 
 ## Audit record (2026-12-09)
 

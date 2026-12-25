@@ -7,6 +7,7 @@ import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
 import { SavesPage } from '@/components/saves'
 import { UpdatesPage } from '@/components/launcher-updates'
+import { useModInstalls } from '@/components/mod-browser'
 import { useRuntimeInstalls } from '@/components/runtime-install'
 import { RuntimesPage } from '@/components/runtimes'
 import { DiagnosticsPage } from '@/components/diagnostics'
@@ -85,12 +86,14 @@ export function App() {
   latestStatus.current = readStatus
   // Everything that changes what Play shows ends with this, so the state is
   // read again too.
-  const refreshSetup = useCallback(async () => {
+  const readSetup = useCallback(async () => {
     const data = await api.setup()
     if (data.version !== 1) throw new Error('Unsupported runtime adapter contract.')
     await latestStatus.current().catch(() => undefined)
     setSetup(data)
+    return data
   }, [])
+  const refreshSetup = useCallback(async () => { await readSetup() }, [readSetup])
   useEffect(() => { void refreshSetup().catch(error => setLoadError(String(error))) }, [refreshSetup])
   // Update notification state is read locally. The network is contacted only
   // when the user opted in to automatic checks (the backend enforces the
@@ -305,6 +308,10 @@ export function App() {
     },
     onDeleted: refreshSetup,
   })
+  const modInstalls = useModInstalls({
+    say: (text, error = false) => setMessage({ text, error }),
+    onInstalled: async () => (await readSetup()).playWithMods,
+  })
   const lastStep = steps.filter(step => step.runtime === runtime?.id).at(-1)
   const undo = lastStep && (() => saveGraphics(lastStep.settings, lastStep))
 
@@ -375,7 +382,7 @@ export function App() {
                 await refreshSetup()
               }, 'Runtime imported and selected')}
               open={show} />}
-            {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
+            {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} installs={modInstalls} run={run} say={text => setMessage({ text, error: true })} />}
             {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run} back={() => show('Settings')} update={launcherUpdate} onUpdate={setLauncherUpdate} />}
             {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup}
               compare={comparing} onCompared={() => setComparing(null)} />}
