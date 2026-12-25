@@ -6,6 +6,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-25
+
+See the [release notes](docs/RELEASE-NOTES-v0.9.6.md).
+
 ### Fixed
 
 - **Playing with mods on LarpCity works more than once.** A mod with a folder of
