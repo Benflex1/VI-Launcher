@@ -27,6 +27,7 @@ mod paths;
 mod pengvin;
 mod pengvin_build;
 mod platform;
+mod play_state;
 mod preflight;
 mod radicle;
 mod recommend;
@@ -52,7 +53,9 @@ use execution::ExecutionMode;
 use gpu::GpuDevice;
 use host_config::HostConfig;
 use paths::AppPaths;
+use play_state::{Failure, Fix, Obstacles, PlayState, Start, Starting};
 use registry::{Registry, Runtime, Trust};
+use runtime_install::Progress;
 use serde::{Deserialize, Serialize};
 use session::{Active, LaunchContext, LaunchKind, Summary};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -202,6 +205,10 @@ pub(crate) struct Engine {
     operation: Arc<AtomicBool>,
     /// Shader cache walks by adapter ID, dropped whenever a session ends.
     cache_details: BTreeMap<String, (Instant, Option<preflight::CacheDetails>)>,
+    /// What keeps the runtime with this ID from starting, and when that was
+    /// looked at.
+    obstacle: Option<(Instant, String, Option<PlayState>)>,
+    failure: Option<Failure>,
     /// Desktop notifications waiting for the monitor thread, as (title, body).
     notifications: Vec<(String, String)>,
     /// Screen and power profile holds for the active gameplay session.
@@ -613,6 +620,7 @@ fn main() -> Result<()> {
                 }
             });
             app.manage(app_state);
+            app.manage(Starting::default());
             tray::setup(app);
             Ok(())
         })

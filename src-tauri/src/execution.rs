@@ -65,6 +65,36 @@ pub fn plan(
     })
 }
 
+/// Why [`plan`] would refuse, for the user: what `name` needs and what to do.
+pub fn lacks(
+    mode: ExecutionMode,
+    name: &str,
+    runtime_requires: &[String],
+    capabilities: &HostCapabilities,
+) -> Option<String> {
+    let error = plan(mode, runtime_requires, capabilities).err()?;
+    let lacking: Vec<_> = capabilities
+        .items()
+        .iter()
+        .filter(|item| {
+            !item.available
+                && (runtime_requires.iter().any(|id| id == item.id)
+                    || mode.extra_requirements().contains(&item.id))
+        })
+        .collect();
+    if lacking.is_empty() {
+        // Something this launcher does not know.
+        return Some(error);
+    }
+    let labels: Vec<_> = lacking.iter().map(|item| item.label).collect();
+    let hints: Vec<_> = lacking.iter().map(|item| item.hint).collect();
+    Some(
+        format!("{name} needs {}. {}", labels.join(" and "), hints.join(" "))
+            .trim_end()
+            .into(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +118,44 @@ mod tests {
                 })
                 .collect(),
         )
+    }
+
+    #[test]
+    fn what_a_runtime_lacks_is_said_with_what_to_do() {
+        let capabilities = HostCapabilities::from_items(vec![
+            Capability {
+                id: capabilities::WAYLAND,
+                label: "Wayland",
+                available: false,
+                detail: "no socket".into(),
+                hint: "Log in to a Wayland session.",
+            },
+            Capability {
+                id: capabilities::SYSTEMD,
+                label: "systemd",
+                available: false,
+                detail: "no bus".into(),
+                hint: "",
+            },
+        ]);
+        let lacks = |mode, requires: &[&str]| {
+            let requires: Vec<String> = requires.iter().map(|id| (*id).into()).collect();
+            super::lacks(mode, "CNF", &requires, &capabilities)
+        };
+        assert_eq!(lacks(ExecutionMode::Standard, &[]), None);
+        assert_eq!(
+            lacks(ExecutionMode::Standard, &[capabilities::WAYLAND]).unwrap(),
+            "CNF needs Wayland. Log in to a Wayland session."
+        );
+        assert_eq!(
+            lacks(ExecutionMode::Managed, &[]).unwrap(),
+            "CNF needs systemd."
+        );
+        assert!(
+            lacks(ExecutionMode::Standard, &["telepathy"])
+                .unwrap()
+                .contains("telepathy")
+        );
     }
 
     #[test]

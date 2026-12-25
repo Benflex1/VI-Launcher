@@ -40,6 +40,12 @@ Semantic Versioning once it reaches a public release.
   used, and the question is the same one as before.
 - **Set up on Play.** When something is missing for the selected runtime, Play
   says what and offers **Set up** instead of a start that fails.
+- **Play shows one state with one button** (X01): Play, Cancel, Stop, Retry, Set
+  up, or the button that fixes what is in the way. It says what a start is doing
+  (preparing mods, backing up saves, waiting for umu-launcher) and **Cancel**
+  works the whole time. After a crash or a failed start it gives the reason,
+  the log and **Retry**. A set-up keeps showing how far it is when you leave the
+  page and come back.
 - **Choose the Proton in Settings** (Advanced), for every installed runtime that
   uses one. **Automatic** leaves it to the runtime, as before.
 - Downloads can be cancelled, and one that stopped goes on where it was.
@@ -59,6 +65,8 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- Going back to Play takes 0.08 instead of 0.33 seconds, and a runtime's
+  executable is no longer read completely every time Play looks at it.
 - **VIctory Bogdy comes from its new home,** `git.victorybogdy.com`. The project
   moved there in December 2026 and its old page on GTAHub gets no more
   versions, so the launcher stayed at 2.5.0. An installed copy asks you to trust

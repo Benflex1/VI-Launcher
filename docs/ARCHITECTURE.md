@@ -149,6 +149,20 @@ as `app/` and writes `vi-launch.sh`, `vi-runtime.json` and `vi-install.json`;
 the operation lease like a user import. One install runs at a time; the
 download does not hold the engine lock.
 
+## What Play shows
+
+`play_state.rs` turns what the engine knows into one state, and `session_status`,
+which the page polls, carries it. The page only draws it. What keeps a runtime
+from starting (`Engine::obstacle`) is looked at again after 15 seconds or after
+anything the page changes; an executable is hashed for this only when its
+identity, size or times changed. Right before a start it is always hashed again.
+
+A start holds the engine lock until its session exists. `Starting` is therefore
+kept outside: it refuses a second start at once, says how far the first one is,
+and carries the cancel token that `Active::spawn` checks until the wrapper runs.
+A session counts as *preparing* until its game shows itself: by its process, its
+frame rate, or after a minute without either.
+
 ## Source layout
 
 `main.rs` holds the shared types, startup and command registration;

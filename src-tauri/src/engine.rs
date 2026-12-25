@@ -131,6 +131,8 @@ impl Engine {
             external_at: Instant::now(),
             operation: Arc::new(AtomicBool::new(false)),
             cache_details: BTreeMap::new(),
+            obstacle: None,
+            failure: None,
             notifications: vec![],
             holds: None,
             #[cfg(test)]
@@ -1125,6 +1127,15 @@ impl Engine {
                         ));
                     }
                 }
+                if active.summary.kind.gameplay()
+                    && let Some(reason) = &active.summary.explanation
+                {
+                    self.failure = Some(Failure {
+                        runtime: active.summary.runtime_id.clone(),
+                        reason: reason.clone(),
+                        session: Some(active.summary.id.clone()),
+                    });
+                }
                 let trace = active.take_trace();
                 let logs = active.events();
                 self.notifications
@@ -1182,8 +1193,120 @@ impl Engine {
         trace_error.map_or(Ok(()), Err)
     }
 
+    /// What Play shows now. `installing` is the install that runs, if any.
+    pub(crate) fn play_state(&mut self, installing: Option<Progress>) -> PlayState {
+        if let Some(active) = &mut self.active {
+            let playing = active.playing();
+            return PlayState::of_session(&active.summary, playing);
+        }
+        if let Some(progress) = installing.filter(|progress| progress.id == self.prefs.selected) {
+            return PlayState::setting_up(progress);
+        }
+        if let Some(reason) = &self.status.external {
+            return PlayState::Blocked {
+                reason: reason.clone(),
+                fix: None,
+            };
+        }
+        if let Some(obstacle) = self.obstacle() {
+            return obstacle;
+        }
+        match &self.failure {
+            Some(failure) if failure.runtime == self.prefs.selected => PlayState::Failed {
+                reason: failure.reason.clone(),
+                session: failure.session.clone(),
+            },
+            _ => PlayState::Ready,
+        }
+    }
+
+    /// What keeps the selected runtime from starting, at most 15 seconds old.
+    /// The page has it looked at again after everything it changes.
+    fn obstacle(&mut self) -> Option<PlayState> {
+        if let Some((at, runtime, obstacle)) = &self.obstacle
+            && at.elapsed() < Duration::from_secs(15)
+            && *runtime == self.prefs.selected
+        {
+            return obstacle.clone();
+        }
+        let obstacle = self.look_for_obstacles();
+        self.obstacle = Some((
+            Instant::now(),
+            self.prefs.selected.clone(),
+            obstacle.clone(),
+        ));
+        obstacle
+    }
+
+    fn look_for_obstacles(&self) -> Option<PlayState> {
+        let Ok(adapter) = self.adapter(&self.prefs.selected) else {
+            return Some(PlayState::Blocked {
+                reason: "No runtime is chosen yet.".into(),
+                fix: Some(Fix::Runtimes),
+            });
+        };
+        if self.mock {
+            return None;
+        }
+        let view = adapter.view(&adapter.root, &self.acceptance(adapter));
+        let changed = view.needs_acceptance || view.wrapper_changed;
+        Obstacles {
+            name: &adapter.name,
+            unusable: view.launch_issue.filter(|_| !changed),
+            game_files: preflight::lacking_game_files(adapter, &self.game_directory),
+            missing: self
+                .kind_of(&adapter.id)
+                .and_then(|(kind, root)| self.computer().missing(kind, needs::Step::Play(&root))),
+            capabilities: execution::lacks(
+                self.execution,
+                &adapter.name,
+                &adapter.requires,
+                &self.capabilities,
+            ),
+            changed,
+        }
+        .first()
+    }
+
+    /// Starts a session for Play, which shows how it goes and can cancel it.
+    pub(crate) fn play(
+        &mut self,
+        kind: LaunchKind,
+        session: SessionKind,
+        start: Start,
+    ) -> Result<()> {
+        if self.active.is_some() {
+            return Err("A launcher session is already running".into());
+        }
+        let runtime = self.prefs.selected.clone();
+        if runtime_install::progress().is_some_and(|progress| progress.id == runtime) {
+            return Err("The runtime is being set up. Play when that is done.".into());
+        }
+        self.failure = None;
+        self.obstacle = None;
+        let result = self.start(kind, session, &start);
+        if start.end() {
+            return self.active.as_mut().map_or(Ok(()), Active::stop);
+        }
+        if let Err(reason) = &result
+            && kind.gameplay()
+        {
+            self.failure = Some(Failure {
+                runtime,
+                reason: reason.clone(),
+                session: None,
+            });
+        }
+        result
+    }
+
     pub(crate) fn launch(&mut self, kind: LaunchKind) -> Result<()> {
         self.launch_session(kind, SessionKind::Vanilla)
+    }
+
+    /// A start that nobody watches.
+    pub(crate) fn launch_session(&mut self, kind: LaunchKind, session: SessionKind) -> Result<()> {
+        self.start(kind, session, &Start::alone())
     }
 
     /// The registered modded launch contribution: mod management's live
@@ -1236,7 +1359,7 @@ impl Engine {
         contract::RuntimeContract::of(runtime).capabilities.mods
     }
 
-    pub(crate) fn launch_session(&mut self, kind: LaunchKind, session: SessionKind) -> Result<()> {
+    fn start(&mut self, kind: LaunchKind, session: SessionKind, start: &Start) -> Result<()> {
         self.tick();
         if kind == LaunchKind::Benchmark {
             // Research benchmarks are developer tooling; saved benchmark
@@ -1258,6 +1381,7 @@ impl Engine {
                 if !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
                     return Err("Only Play and Diagnostic Play can start a modded session".into());
                 }
+                start.phase("Preparing your mods")?;
                 Some(self.authorize_modded(adapter)?)
             }
         };
@@ -1281,18 +1405,12 @@ impl Engine {
             watchdog: self.prefs.watchdog_enabled.unwrap_or(true),
             processes: &processes,
             proton: proton.as_deref(),
+            start,
             modded: modded.as_ref(),
         };
         let mut active = Active::spawn(adapter, settings, kind, context)?;
-        let gameplay = matches!(
-            kind,
-            LaunchKind::Play
-                | LaunchKind::DiagnosticPlay
-                | LaunchKind::Record
-                | LaunchKind::Capture
-        );
         let mut problems = vec![];
-        if gameplay && !self.mock {
+        if kind.gameplay() && !self.mock {
             let (holds, failed) = host::Holds::start(
                 &self.tools,
                 self.prefs.keep_awake.unwrap_or(true),

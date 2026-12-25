@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type Missing } from '@/lib/api'
+import { api, type Missing, type PlayState, type Preflight, type Status } from '@/lib/api'
 import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
 import { MODDED_UNAVAILABLE, PlayPage, RECOVERED } from './play'
 import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
@@ -9,24 +9,29 @@ import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtim
 function playPage(overrides: {
   setup?: ReturnType<typeof makeSetup>
   runtime?: typeof runtime
-  status?: ReturnType<typeof makeStatus>
+  status?: Partial<Status>
   onPlay?: (session: 'vanilla' | 'modded') => void
   onAcceptAndPlay?: (session: 'vanilla' | 'modded') => void
   onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
   onStop?: () => void
   onPlayWithMods?: (enabled: boolean) => void
-  refresh?: () => Promise<void>
+  preflight?: Preflight
+  onSetUp?: (command: string | null) => void
+  open?: (page: string) => void
 } = {}) {
   const setup = overrides.setup ?? makeSetup()
   const selected = overrides.runtime ?? runtime
   const settings = makeSettings()
-  const status = overrides.status ?? makeStatus()
+  const status = makeStatus(overrides.status)
   return <PlayPage
     setup={setup}
     runtime={selected}
     settings={settings}
     status={status}
+    play={status.play ?? { state: 'ready' }}
+    preflight={overrides.preflight ?? makePreflight()}
     pending={false}
+    ending={false}
     onRuntime={vi.fn()}
     onPreset={vi.fn()}
     onPlay={overrides.onPlay ?? vi.fn()}
@@ -37,13 +42,14 @@ function playPage(overrides: {
     onDiagnostics={vi.fn()}
     onSessionOptions={vi.fn()}
     onPlayWithMods={overrides.onPlayWithMods ?? vi.fn()}
-    refresh={overrides.refresh ?? vi.fn().mockResolvedValue(undefined)}
+    onSetUp={overrides.onSetUp ?? vi.fn()}
+    onCheckAgain={vi.fn()}
+    open={overrides.open ?? vi.fn()}
   />
 }
 
 describe('Play page session states', () => {
   it('starts Play and Diagnostic Play from an idle state', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     const onPlay = vi.fn()
     const onDiagnosticPlay = vi.fn()
     render(playPage({ onPlay, onDiagnosticPlay }))
@@ -56,7 +62,6 @@ describe('Play page session states', () => {
   })
 
   it('shows Stop and live controls during a session', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     const onStop = vi.fn()
     render(playPage({
       status: makeStatus({ active: makeSession({ outcome: 'Running' }), gamePid: 4321 }),
@@ -69,20 +74,10 @@ describe('Play page session states', () => {
     expect(screen.getByRole('button', { name: 'Live diagnostics' })).toBeInTheDocument()
   })
 
-  it('disables Play for an unsupported runtime and explains the issue', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
-    render(playPage({
-      runtime: { ...runtime, launchIssue: 'Runtime executable hash differs from the reviewed build.' },
-    }))
-
-    expect(screen.getByText(/hash differs from the reviewed build/i)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
-  })
-
   it('confirms a changed executable once with Accept & Play', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     const onAcceptAndPlay = vi.fn()
     render(playPage({
+      status: { play: { state: 'blocked', reason: 'It changed.', fix: 'accept' } },
       runtime: { ...runtime, hashMismatch: true, needsAcceptance: true, launchIssue: 'The executable hash differs from the reviewed build.' },
       onAcceptAndPlay,
     }))
@@ -94,9 +89,9 @@ describe('Play page session states', () => {
   })
 
   it('asks again on Play when a trusted runtime\'s files changed', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     const onAcceptAndPlay = vi.fn()
     render(playPage({
+      status: { play: { state: 'blocked', reason: 'It changed.', fix: 'accept' } },
       runtime: { ...runtime, trust: 'user', hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'The executable hash differs from the reviewed build.' },
       onAcceptAndPlay,
     }))
@@ -106,38 +101,23 @@ describe('Play page session states', () => {
     expect(onAcceptAndPlay).toHaveBeenCalledWith('vanilla')
   })
 
-  it('disables Play when a required capability is missing', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
-    render(playPage({
-      setup: makeSetup({
-        health: [{ id: 'wayland', label: 'Wayland', available: false, detail: 'Wayland socket unavailable', hint: 'Log in to a Wayland session, or choose a runtime that also works on X11.' }],
-      }),
-      runtime: { ...runtime, requires: ['wayland'] },
-    }))
-
-    expect(screen.getByText(/This runtime requires Wayland/i)).toBeInTheDocument()
-    expect(screen.getByText(/Log in to a Wayland session/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled()
-  })
-
   it('keeps Play available when optional host metrics are missing', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight({
+    const preflight = makePreflight({
       checks: [
-        { id: 'game', label: 'Game files', state: 'Ok', detail: 'Required game files are in place' },
+        { id: 'controller', label: 'Controller', state: 'Ok', detail: 'Fixture controller' },
         { id: 'vram', label: 'GPU memory', state: 'Warn', detail: 'GPU memory counters are unavailable for this device. Play is not blocked.' },
       ],
-    }))
-    render(playPage())
+    })
+    render(playPage({ preflight }))
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled())
     // Only the check that needs attention is listed.
     const checks = screen.getByRole('region', { name: 'Before you play' })
     expect(checks).toHaveTextContent('GPU memory')
-    expect(checks).not.toHaveTextContent('Game files')
+    expect(checks).not.toHaveTextContent('Controller')
   })
 
   it('shows a session found after a launcher restart as running, with Stop', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     const onStop = vi.fn()
     render(playPage({ onStop, status: makeStatus({ active: makeSession({ outcome: 'Running', recovered: true }) }) }))
     expect(await screen.findByText(RECOVERED)).toBeInTheDocument()
@@ -147,7 +127,6 @@ describe('Play page session states', () => {
   })
 
   it('says when the game keeps network access that should be blocked', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     const { rerender } = render(playPage({
       status: makeStatus({ active: makeSession({ outcome: 'Running', network: { state: 'open', reason: 'no-bubblewrap' } }), gamePid: 4321 }),
     }))
@@ -166,9 +145,7 @@ describe('Play page session states', () => {
   })
 
   it('shows no pre-launch checks while everything is in order', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     render(playPage())
-    await waitFor(() => expect(api.preflight).toHaveBeenCalled())
     expect(screen.queryByRole('region', { name: 'Before you play' })).not.toBeInTheDocument()
     expect(screen.queryByText(/memory cap/)).not.toBeInTheDocument()
   })
@@ -187,7 +164,6 @@ describe('Graphics summary', () => {
 
 describe('Missing selected installation', () => {
   it('says which installation Play uses when the selected one is missing', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     const setup = makeSetup({ missingActive: [{ runtimeId: runtime.id, root: '/srv/games/b', using: '/srv/Games' }] })
     render(playPage({ setup }))
     expect(await screen.findByText(/The selected installation at \/srv\/games\/b was not found\. Play uses \/srv\/Games instead\./)).toBeInTheDocument()
@@ -216,7 +192,6 @@ describe('Play page session type', () => {
   const mods = () => screen.getByRole('combobox', { name: 'Mods' })
 
   it('keeps mods off with the reason on a runtime that cannot load them', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     const state = vi.spyOn(modsApi, 'state').mockResolvedValue(view(2, false, false))
     const onPlay = vi.fn()
     render(playPage({ setup: setup(), onPlay }))
@@ -229,7 +204,6 @@ describe('Play page session type', () => {
   })
 
   it('says when no mods are enabled or the mods cannot be read', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     vi.spyOn(modsApi, 'state').mockResolvedValue(view(0))
     const onPlay = vi.fn()
     const { unmount } = render(playPage({ setup: setup(), runtime: available, onPlay }))
@@ -248,7 +222,6 @@ describe('Play page session type', () => {
   })
 
   it('plays with the enabled mods by default and switches them off on request', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     vi.spyOn(modsApi, 'state').mockResolvedValue(view(2))
     const onPlay = vi.fn()
     const onDiagnosticPlay = vi.fn()
@@ -265,8 +238,16 @@ describe('Play page session type', () => {
     expect(onPlayWithMods).toHaveBeenCalledWith(false)
   })
 
+  it('waits for the mods before it offers Play, so none start without them', async () => {
+    let answer = (_: ModsView) => {}
+    vi.spyOn(modsApi, 'state').mockReturnValue(new Promise(resolve => { answer = resolve }))
+    render(playPage({ setup: setup(), runtime: available }))
+    expect(screen.getByRole('button', { name: /^Play$/ })).toBeDisabled()
+    answer(view(2))
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Play$/ })).toBeEnabled())
+  })
+
   it('never turns a Play with mods that need attention into a vanilla one', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     vi.spyOn(modsApi, 'state').mockResolvedValue(view(1, false))
     const onPlay = vi.fn()
     render(playPage({ setup: setup(), runtime: available, onPlay }))
@@ -276,7 +257,6 @@ describe('Play page session type', () => {
   })
 
   it('plays without mods while they are switched off', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight())
     vi.spyOn(modsApi, 'state').mockResolvedValue(view(2))
     const onPlay = vi.fn()
     const onPlayWithMods = vi.fn()
@@ -290,58 +270,95 @@ describe('Play page session type', () => {
   })
 })
 
-describe('Setting up a runtime', () => {
+describe('What Play offers', () => {
   const missing: Missing = {
     downloads: [{ name: 'umu-launcher', size: 430_080 }, { name: 'GE-Proton', size: 599_002_993 }],
     packages: ['python'], command: 'pacman -S --needed --noconfirm python', help: 'Run this in a terminal: sudo pacman …', optional: false,
     why: 'Ubuntu lets the container start only with this profile.',
   }
+  const hero = () => within(screen.getByRole('region', { name: 'Session controls' }))
+  const show = (play: PlayState, overrides: Parameters<typeof playPage>[0] = {}) => {
+    return render(playPage({ ...overrides, status: makeStatus({ play, ...overrides.status }) }))
+  }
 
-  it('offers Set up instead of Play, says what it gets, and then offers Play', async () => {
-    const preflight = vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight({ missing }))
-    let finish = () => {}
-    const setUp = vi.spyOn(api, 'setUpRuntime').mockReturnValue(new Promise(resolve => { finish = () => resolve() }))
-    vi.spyOn(api, 'installProgress').mockResolvedValue({ id: runtime.id, phase: 'Downloading GE-Proton', received: 299_501_496, total: 599_002_993 })
-    const cancel = vi.spyOn(api, 'cancelRuntimeInstall').mockResolvedValue(undefined)
-    const refresh = vi.fn().mockResolvedValue(undefined)
-    render(playPage({ refresh }))
+  it('has one main action for every state', () => {
+    const blocked = (fix: 'accept' | 'gameFolder' | 'runtimes' | 'checkAgain' | null): PlayState => ({ state: 'blocked', reason: 'Because.', fix })
+    const preparing = (task: 'start' | 'setUp' | 'shaders'): PlayState => ({ state: 'preparing', task, phase: 'Working', received: 0, total: 0 })
+    const states: [PlayState, string, string, boolean][] = [
+      [{ state: 'ready' }, 'Ready to play', 'Play', true],
+      [{ state: 'running' }, 'Session active', 'Stop', true],
+      [{ state: 'stopping' }, 'Stopping', 'Stopping', false],
+      [preparing('start'), 'Starting', 'Cancel', true],
+      [preparing('setUp'), 'Setting up', 'Cancel', true],
+      [preparing('shaders'), 'Preparing shaders', 'Cancel', true],
+      [{ state: 'setupMissing', missing }, 'Not set up yet', 'Set up', true],
+      [{ state: 'failed', reason: 'Because.', session: 'fixture-session' }, 'Ended with an error', 'Retry', true],
+      [{ state: 'failed', reason: 'Because.', session: null }, 'Could not start', 'Retry', true],
+      [blocked('accept'), 'Runtime changed', 'Accept & Play', true],
+      [blocked('gameFolder'), 'Game files missing', 'Choose the folder', true],
+      [blocked('runtimes'), 'Runtime unavailable', 'Choose a runtime', true],
+      [blocked('checkAgain'), 'Not ready yet', 'Check again', true],
+      [blocked(null), 'Runtime busy', 'Play', false],
+    ]
+    for (const [play, title, action, enabled] of states) {
+      const page = show(play)
+      expect(hero().getByRole('heading', { name: title })).toBeInTheDocument()
+      const buttons = hero().getAllByRole('button').filter(button => button.textContent?.trim() !== 'Diagnostic Play')
+      expect(buttons.map(button => button.textContent?.trim())).toEqual([action])
+      if (enabled) expect(buttons[0]).toBeEnabled()
+      else expect(buttons[0]).toBeDisabled()
+      page.unmount()
+    }
+  })
 
-    await screen.findByText('Not set up yet')
-    expect(screen.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Diagnostic Play' })).toBeDisabled()
+  it('offers Set up with what it gets', async () => {
+    const onSetUp = vi.fn()
+    show({ state: 'setupMissing', missing }, { onSetUp })
     const note = screen.getByRole('note', { name: `What ${runtime.name} needs` })
     expect(note).toHaveTextContent(/downloads umu-launcher and GE-Proton \(/)
     expect(note).toHaveTextContent('asks for your password and runs: pacman -S --needed --noconfirm python')
     expect(note).toHaveTextContent('only with this profile')
-
     await userEvent.click(screen.getByRole('button', { name: 'Set up' }))
-    expect(setUp).toHaveBeenCalledWith(runtime.id, missing.command)
-    expect(await screen.findByText(/Downloading GE-Proton · .* of /)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel the install' }))
-    expect(cancel).toHaveBeenCalled()
-
-    preflight.mockResolvedValue(makePreflight())
-    finish()
-    expect(await screen.findByRole('button', { name: 'Play' })).toBeEnabled()
-    expect(refresh).toHaveBeenCalled()
+    expect(onSetUp).toHaveBeenCalledWith(missing.command)
   })
 
-  it('says why a set up failed and offers it again', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight({ missing }))
-    vi.spyOn(api, 'setUpRuntime').mockRejectedValue('Nothing was installed, because the password prompt was closed.')
-    render(playPage())
-    await userEvent.click(await screen.findByRole('button', { name: 'Set up' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('the password prompt was closed')
-    expect(screen.getByRole('button', { name: 'Set up' })).toBeEnabled()
+  it('shows how far it is, and another runtime can be chosen during a set-up only', async () => {
+    const onStop = vi.fn()
+    const downloading = { state: 'preparing', phase: 'Downloading GE-Proton', received: 299_501_496, total: 599_002_993 } as const
+    const page = show({ ...downloading, task: 'setUp' }, { onStop })
+    expect(screen.getByText(/Downloading GE-Proton · .* of /)).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveValue(downloading.received)
+    expect(screen.getByRole('combobox', { name: 'Runtime' })).toBeEnabled()
+    // Not by the second half of a double click on Play.
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onStop).not.toHaveBeenCalled()
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600)
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(onStop).toHaveBeenCalledOnce()
+    page.unmount()
+    show({ ...downloading, task: 'start' })
+    expect(screen.getByRole('combobox', { name: 'Runtime' })).toBeDisabled()
   })
 
-  it('offers no button that cannot work', async () => {
-    vi.spyOn(api, 'preflight').mockResolvedValue(makePreflight({
-      missing: { ...missing, command: null, help: 'This system does not take additional packages.' },
-    }))
-    render(playPage())
-    expect(await screen.findByRole('button', { name: 'Set up' })).toBeDisabled()
-    expect(screen.getByRole('note', { name: `What ${runtime.name} needs` }))
-      .toHaveTextContent('It needs python. This system does not take additional packages.')
+  it('leads from a failure to its log and to the page that fixes it', async () => {
+    vi.spyOn(api, 'sessionLog').mockResolvedValue(['last words'])
+    const open = vi.fn()
+    show({ state: 'failed', reason: 'Choose the game folder in Settings.', session: 'fixture-session' }, {
+      open, status: { history: [makeSession({ outcome: 'Failed', explanation: 'Choose the game folder in Settings.', hasLog: true })] },
+    })
+    // Once, not also as the last session's explanation.
+    expect(screen.getByText(/Choose the game folder in Settings/)).toBeInTheDocument()
+    const alert = within(screen.getByRole('alert'))
+    await userEvent.click(alert.getByRole('button', { name: 'Open Settings' }))
+    expect(open).toHaveBeenCalledWith('Settings')
+    await userEvent.click(alert.getByRole('button', { name: 'View log' }))
+    expect(await screen.findByText('last words')).toBeInTheDocument()
+  })
+
+  it('takes a failure from an earlier day for history', () => {
+    show({ state: 'ready' }, { status: { history: [makeSession({ outcome: 'Failed', explanation: 'The game ran out of memory.' })] } })
+    expect(screen.getByText('Ready to play')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('The game ran out of memory.')).toBeInTheDocument()
   })
 })

@@ -5,7 +5,10 @@ use crate::*;
 
 #[tauri::command]
 pub(crate) fn setup_data(app: State<'_, App>) -> Result<serde_json::Value> {
-    engine(&app)?.setup_json()
+    let mut state = engine(&app)?;
+    // The page reads this after everything that can change what Play shows.
+    state.obstacle = None;
+    state.setup_json()
 }
 
 #[tauri::command]

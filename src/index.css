@@ -460,6 +460,7 @@ main { position: relative; overflow: auto; }
   box-shadow: 0 10px 26px -12px #ff4d6dcc, inset 0 1px 0 #ffffff40;
 }
 .hero-actions > button.stop-live:hover { filter: brightness(1.08); background: linear-gradient(100deg, var(--coral-pink), #e8335a); }
+.hero-actions > button.cancel-button { min-width: 200px; font-size: 16px; font-weight: 750; }
 .stop-button:disabled { opacity: .55; }
 
 /* ───────── Glass panels ───────── */
@@ -978,6 +979,7 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 .session-compare td.better { color: var(--teal); }
 .session-compare td.worse { color: var(--danger); }
 .inline-action { margin-left: auto; font-size: 12px; }
+.notice .inline-action { margin-left: 10px; }
 
 /* Session log dialog */
 .log-dialog { width: min(920px, calc(100vw - 32px)); }

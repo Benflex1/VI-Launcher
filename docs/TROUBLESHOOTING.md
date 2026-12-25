@@ -153,8 +153,10 @@ folder field.
 
 - **Not set up yet** on Play means that a program the runtime needs is missing.
   **Set up** gets it. If your system has no password prompt for the launcher
-  (`pkexec`), run the shown command in a terminal, then choose **Set up** or
-  **Look again**.
+  (`pkexec`), Play says **Not ready yet** and shows a command instead. Run it in
+  a terminal, then choose **Check again**.
+- **Could not start** and **Ended with an error** on Play come with the reason
+  and, after a session, with its log. **Retry** starts the game again.
 - Otherwise read the session log (Diagnostics). The launcher-written wrapper says
   what is missing, for example the game executable in the game folder chosen in
   Settings.

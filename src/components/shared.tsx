@@ -144,3 +144,16 @@ export function WebLink({ href, className, children, onError }: {
     api.openWebLink(href).catch(error => onError?.(String(error)))
   }}>{children}</a>
 }
+
+const fixes = [
+  [/on the Mods page/, 'Mods'],
+  [/on the Saves page/, 'Saves'],
+  [/on the Runtimes page/, 'Runtimes'],
+  [/in Settings/, 'Settings'],
+] as const
+
+/** Backend errors name the place where they are fixed. This is the way there. */
+export function fixFor(problem: string) {
+  const page = fixes.find(([pattern]) => pattern.test(problem))?.[1]
+  return page && { page, label: `Open ${page}` }
+}

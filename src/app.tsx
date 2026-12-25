@@ -1,8 +1,8 @@
 import { Activity, ArrowUpCircle, Boxes, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type Kind, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type Status } from '@/lib/api'
+import { api, type Kind, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
-import { PlayPage } from '@/components/play'
+import { PlayPage, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
 import { SavesPage, UpdatesPage } from '@/components/library'
 import { RuntimesPage } from '@/components/runtimes'
@@ -10,7 +10,7 @@ import { DiagnosticsPage } from '@/components/diagnostics'
 import { SettingsPage, type SettingsTarget } from '@/components/settings'
 import { ModsPage } from '@/components/mods'
 import { OnboardingView } from '@/components/onboarding'
-import { duration, Empty, Header, Notice, resolvePreset } from '@/components/shared'
+import { duration, Empty, fixFor, Header, Notice, resolvePreset } from '@/components/shared'
 
 const pages = [
   { title: 'Play', icon: Gamepad2 },
@@ -24,18 +24,13 @@ const pages = [
 /** Updates opens from Settings (and the topbar chip). */
 type Page = typeof pages[number]['title'] | SettingsTarget
 const section = (page: Page) => (page === 'Updates' ? 'Settings' : page)
-/** Backend errors name the place where they are fixed; the toast opens it. */
-const fixes: [RegExp, Page, string][] = [
-  [/on the Mods page/, 'Mods', 'Open Mods'],
-  [/on the Saves page/, 'Saves', 'Open Saves'],
-  [/on the Runtimes page/, 'Runtimes', 'Open Runtimes'],
-  [/in Settings/, 'Settings', 'Open Settings'],
-]
-
 const isControl = (target: EventTarget) => target instanceof Element && Boolean(target.closest('button, a, input, select, summary'))
 const windowAction = (action: Parameters<typeof api.window>[0]) => void api.window(action).catch(() => undefined)
 
-const initialStatus: Status = { gamePid: null, active: null, history: [], logs: [], external: null, notice: null }
+/** What the page shows from the click until the back end reports the same. */
+const begun = (task: 'start' | 'setUp'): PlayState => ({ state: 'preparing', task, phase: 'Getting ready', received: 0, total: 0 })
+const under = (play: PlayState | null) => play !== null && ['preparing', 'running', 'stopping'].includes(play.state)
+const initialStatus: Status = { play: null, gamePid: null, active: null, history: [], logs: [], external: null, notice: null }
 
 export function App() {
   const [page, setPage] = useState<Page>('Play')
@@ -46,7 +41,14 @@ export function App() {
   const [message, setMessage] = useState<{ text: string; error: boolean }>()
   const [loadError, setLoadError] = useState('')
   const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdate | null>(null)
+  const [starting, setStarting] = useState(false)
+  /** The runtime being set up from Play. */
+  const [settingUp, setSettingUp] = useState<string | null>(null)
+  const [ending, setEnding] = useState(false)
+  const cancelled = useRef(false)
   const busy = useRef(false)
+  const shown = useRef<Page>(page)
+  shown.current = page
   const scroll = useRef<HTMLElement>(null)
   const wasPreparing = useRef(false)
   const [maximized, setMaximized] = useState(false)
@@ -56,9 +58,23 @@ export function App() {
     window.addEventListener('resize', check)
     return () => window.removeEventListener('resize', check)
   }, [])
+  // Answers can overtake each other; only the one to the last question counts.
+  const asked = useRef(0)
+  const includeLogs = page === 'Diagnostics'
+  const readStatus = useCallback(async () => {
+    const turn = ++asked.current
+    const next = await api.status(includeLogs)
+    if (turn === asked.current) setStatus(current => ({ ...current, ...next }))
+    return next.play
+  }, [includeLogs])
+  const latestStatus = useRef(readStatus)
+  latestStatus.current = readStatus
+  // Everything that changes what Play shows ends with this, so the state is
+  // read again too.
   const refreshSetup = useCallback(async () => {
     const data = await api.setup()
     if (data.version !== 1) throw new Error('Unsupported runtime adapter contract.')
+    await latestStatus.current().catch(() => undefined)
     setSetup(data)
   }, [])
   useEffect(() => { void refreshSetup().catch(error => setLoadError(String(error))) }, [refreshSetup])
@@ -86,9 +102,8 @@ export function App() {
       let delay = 4000
       try {
         if (document.visibilityState === 'visible') {
-          const next = await api.status(page === 'Diagnostics')
-          if (!canceled) setStatus(next)
-          delay = next.active ? 750 : 2500
+          const play = await readStatus()
+          delay = play?.state === 'running' ? 750 : under(play) || starting || settingUp !== null ? 400 : 2500
         }
       } catch {
         // Keep the last confirmed state while the desktop bridge is busy.
@@ -104,7 +119,8 @@ export function App() {
     void poll()
     document.addEventListener('visibilitychange', resume)
     return () => { canceled = true; clearTimeout(timer); document.removeEventListener('visibilitychange', resume) }
-  }, [page])
+    // The click starts a new round, so what follows it shows at once.
+  }, [readStatus, starting, settingUp])
   useEffect(() => {
     const preparing = status.active?.kind === 'PrepareShaders'
     if (wasPreparing.current && !preparing && status.history[0]?.outcome === 'Completed') {
@@ -136,6 +152,13 @@ export function App() {
   const runtime = setup?.runtimes.find(build => build.id === setup.prefs.selected)
   const settings = runtime ? setup?.prefs.settings[runtime.id] : undefined
   useEffect(() => { setDraft(settings) }, [settings])
+  const preflight = usePreflight(runtime?.id, page === 'Play' && !status.active)
+  const waiting = starting ? 'start' : settingUp !== null && settingUp === runtime?.id ? 'setUp' : null
+  const play = waiting && !under(status.play) ? begun(waiting) : status.play
+  // A runtime whose files changed while the launcher was open: the question
+  // needs their new digest.
+  const unasked = play?.state === 'blocked' && play.fix === 'accept' && Boolean(runtime) && !runtime?.needsAcceptance && !runtime?.wrapperChanged
+  useEffect(() => { if (unasked) void refreshSetup().catch(() => undefined) }, [unasked, refreshSetup])
 
   const run = async (action: () => Promise<void>, label?: string) => {
     if (busy.current) return
@@ -162,20 +185,55 @@ export function App() {
     await refreshSetup()
   }, 'Graphics preset saved')
   // Vanilla sends exactly `{ kind }`; only a modded choice adds `session`.
-  const launch = (kind: Kind, session: SessionKind = 'vanilla') => void run(async () => {
-    await (session === 'modded' ? api.launch(kind, session) : api.launch(kind))
-    setStatus(await api.status(page === 'Diagnostics'))
+  const launch = (kind: Kind, session: SessionKind = 'vanilla', before?: () => Promise<void>) => void run(async () => {
+    setStarting(true)
+    try {
+      await before?.()
+      await (session === 'modded' ? api.launch(kind, session) : api.launch(kind))
+      await readStatus().catch(() => undefined)
+    } catch (error) {
+      const play = await readStatus().catch(() => null)
+      // Play itself says why, with Retry.
+      if (shown.current !== 'Play' || play?.state !== 'failed' || play.reason !== String(error)) throw error
+    } finally {
+      setStarting(false)
+    }
   })
   // The one-time confirmation of a build that differs from the reviewed one,
   // or of an imported runtime whose files changed since it was trusted.
-  const acceptAndPlay = (session: SessionKind) => void run(async () => {
-    if (!runtime?.hash) return
-    await api.accept(runtime.id, runtime.hash, runtime.wrapperChanged)
-    await refreshSetup()
-    await (session === 'modded' ? api.launch('Play', session) : api.launch('Play'))
-    setStatus(await api.status(page === 'Diagnostics'))
-  })
-  const stop = () => void run(async () => { await api.stop(); setStatus(await api.status(page === 'Diagnostics')) })
+  const acceptAndPlay = (session: SessionKind) => {
+    const digest = runtime?.hash
+    if (runtime && digest) launch('Play', session, async () => {
+      await api.accept(runtime.id, digest, runtime.wrapperChanged)
+      await refreshSetup()
+    })
+  }
+  /** Stop and Cancel. It has to work while a start is under way, so it does not wait its turn. */
+  const stop = async () => {
+    cancelled.current = true
+    setEnding(true)
+    try {
+      await api.stop()
+      await readStatus()
+    } catch (error) {
+      setMessage({ text: String(error), error: true })
+    } finally {
+      setEnding(false)
+    }
+  }
+  /** Gets what the runtime needs. It can take minutes, so nothing else waits for it. */
+  const setUp = async (id: string, command: string | null) => {
+    cancelled.current = false
+    setMessage(undefined)
+    setSettingUp(id)
+    try {
+      await api.setUpRuntime(id, command)
+    } catch (error) {
+      if (!cancelled.current) setMessage({ text: String(error), error: true })
+    }
+    await refreshSetup().catch(error => setMessage({ text: String(error), error: true }))
+    setSettingUp(null)
+  }
   // Graphics changes are shown at once and saved in the background; a
   // refused change returns to the saved settings with the reason.
   const saveGraphics = (next: Settings) => {
@@ -187,6 +245,7 @@ export function App() {
     })
   }
 
+  const fix = message?.error ? fixFor(message.text) : undefined
   return <div className="shell" data-page={page.toLowerCase()} data-maximized={maximized || undefined}>
     <div className="backdrop" aria-hidden><div className="backdrop-art" /></div>
     <header className="topbar" onDoubleClick={event => { if (!isControl(event.target)) windowAction('maximize') }}
@@ -240,12 +299,15 @@ export function App() {
       ) : (
       <div className="content" key={page}>
       {section(page) !== page && <button type="button" className="back-link" onClick={() => setPage('Settings')}><ChevronLeft size={15} /> Settings</button>}
-      {!setup ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
+      {!setup || (page === 'Play' && !play) ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
       {setup && <>
-        {page === 'Play' && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} pending={pending} refresh={refreshSetup}
+        {page === 'Play' && play && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} play={play} preflight={preflight} pending={pending} ending={ending}
           onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
-          onStop={stop} onPrepare={() => launch('PrepareShaders')}
+          onStop={() => void stop()} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')}
+          onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}
+          onCheckAgain={() => void run(async () => { await api.rescan(); await refreshSetup() })}
+          open={setPage}
           onSessionOptions={(keepAwake, performanceProfile) => void run(async () => {
             await api.sessionOptions(keepAwake, performanceProfile)
             await refreshSetup()
@@ -276,15 +338,14 @@ export function App() {
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
           devTools={setup.devTools}
           onImported={history => setStatus(current => ({ ...current, history }))}
-          launchIssue={Boolean(status.external || runtime?.launchIssue || setup.health.some(cap => !cap.available && runtime?.requires.includes(cap.id)))} onLaunch={launch} onStop={stop} run={run} />}
+          launchIssue={play?.state !== 'ready' && play?.state !== 'failed'} onLaunch={launch} onStop={() => void stop()} run={run} />}
         {page === 'Settings' && <SettingsPage setup={setup} pending={pending} run={run} refresh={refreshSetup} open={setPage} />}
       </>}
       </div>
       )}
     </main>
     {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>
-      {message.error && fixes.filter(([pattern, target]) => pattern.test(message.text) && target !== page).slice(0, 1).map(([, target, label]) =>
-        <Button key={target} size="sm" variant="outline" onClick={() => { setPage(target); setMessage(undefined) }}>{label}</Button>)}
+      {fix && fix.page !== page && <Button size="sm" variant="outline" onClick={() => { setPage(fix.page); setMessage(undefined) }}>{fix.label}</Button>}
       <Button aria-label="Dismiss message" variant="ghost" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
     </div>}
   </div>
