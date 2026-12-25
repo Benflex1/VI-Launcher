@@ -180,43 +180,84 @@ impl System {
         if seen != command {
             return Err("What is missing on this computer changed. Look at it again.".into());
         }
-        let pkexec = tools.find("pkexec").ok_or_else(|| {
-            format!(
-                "Your system has no password prompt for this (pkexec). {}",
-                self.by_hand(programs)
-            )
-        })?;
-        let output = std::process::Command::new(pkexec)
-            .args(["/bin/sh", "-c"])
-            .arg(format!("export LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive PATH=/usr/sbin:/usr/bin:/sbin:/bin; {command}"))
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| format!("The password prompt could not start: {error}"))?;
-        if output.status.success() {
-            return Ok(());
-        }
-        let by_hand = self.by_hand(programs);
-        // pkexec's own answers: the prompt was closed, or there is none.
-        Err(match output.status.code() {
-            Some(126) => format!(
-                "Nothing was installed, because the password prompt was closed. Try again, or: {by_hand}"
-            ),
-            Some(127) => format!("Your system did not show a password prompt. {by_hand}"),
-            _ => {
-                let said = [&output.stdout[..], b"\n", &output.stderr[..]].concat();
-                let said = String::from_utf8_lossy(&said);
-                let lines: Vec<&str> = said
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .collect();
-                format!(
-                    "The packages could not be installed. An outdated system is the usual reason: update it and try again. {by_hand}\n{}",
-                    lines[lines.len().saturating_sub(5)..].join("\n")
-                )
-            }
-        })
+        as_root(
+            tools,
+            &format!("export DEBIAN_FRONTEND=noninteractive; {command}"),
+            &[],
+            "The packages could not be installed. An outdated system is the usual reason: update it and try again.",
+            &self.by_hand(programs),
+        )
     }
+}
+
+/// Copies the package where only root can change it, checks it there and
+/// installs that copy. The new package may take the place of one with another
+/// name, which pacman asks about (`--ask 4` says yes to that question alone).
+const INSTALL_FILE: &str = r#"set -e
+folder=$(mktemp -d)
+trap 'rm -rf "$folder"' EXIT
+cp -- "$1" "$folder/$2"
+echo "$3  $folder/$2" | sha256sum --check --quiet
+pacman -U --noconfirm --ask 4 "$folder/$2""#;
+
+/// Installs the downloaded pacman package `file` behind the system's password
+/// prompt. `name` is its plain file name and `sha256` its checked digest.
+pub fn install_file(tools: &Tools, file: &Path, name: &str, sha256: &str) -> Result<(), String> {
+    let file = file.to_string_lossy();
+    as_root(
+        tools,
+        INSTALL_FILE,
+        &[&file, name, sha256],
+        "The package could not be installed. Nothing was changed.",
+        "Install it from a terminal instead.",
+    )
+}
+
+/// Runs a shell script as administrator, after the system asked for the
+/// password.
+fn as_root(
+    tools: &Tools,
+    script: &str,
+    arguments: &[&str],
+    failed: &str,
+    by_hand: &str,
+) -> Result<(), String> {
+    let pkexec = tools.find("pkexec").ok_or_else(|| {
+        format!("Your system has no password prompt for this (pkexec). {by_hand}")
+    })?;
+    let output = std::process::Command::new(pkexec)
+        .args(["/bin/sh", "-c"])
+        .arg(format!(
+            "export LC_ALL=C.UTF-8 PATH=/usr/sbin:/usr/bin:/sbin:/bin; {script}"
+        ))
+        .arg("sh")
+        .args(arguments)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("The password prompt could not start: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    // pkexec's own answers: the prompt was closed, or there is none.
+    Err(match output.status.code() {
+        Some(126) => format!(
+            "Nothing was installed, because the password prompt was closed. Try again, or: {by_hand}"
+        ),
+        Some(127) => format!("Your system did not show a password prompt. {by_hand}"),
+        _ => {
+            let said = [&output.stdout[..], b"\n", &output.stderr[..]].concat();
+            let said = String::from_utf8_lossy(&said);
+            let lines: Vec<&str> = said
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .collect();
+            format!(
+                "{failed} {by_hand}\n{}",
+                lines[lines.len().saturating_sub(5)..].join("\n")
+            )
+        }
+    })
 }
 
 #[cfg(test)]
@@ -324,7 +365,7 @@ mod tests {
         answer(0).unwrap();
         let ran = std::fs::read_to_string(&log).unwrap();
         assert!(ran.starts_with("/bin/sh\n-c\n"), "{ran}");
-        assert!(ran.trim_end().ends_with(&format!("; {shown}")), "{ran}");
+        assert!(ran.trim_end().ends_with(&format!("; {shown}\nsh")), "{ran}");
         for (code, expected) in [
             (126, "the password prompt was closed"),
             (127, "did not show a password prompt"),
