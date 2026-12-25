@@ -48,7 +48,7 @@
 ## Features
 
 - Runtime discovery across configurable folders, in-place import, automatic recognition of supported reviewed layouts and multiple installations per runtime.
-- Per-runtime graphics presets, advanced options and hardware-aware recommendations.
+- Per-runtime graphics presets that say what they give up, quick settings on Play with Undo, advanced options and hardware-aware recommendations.
 - Session history, standalone telemetry/benchmark import and privacy-safe report export.
 - Save backup, restore (including modded saves), migration, retention and disk-usage controls.
 - A mod library with profiles, conflict and load-order checks and per-version code consent, and a Mods On/Off switch on Play.

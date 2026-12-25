@@ -240,6 +240,171 @@ fn wrapper(found: &Found) -> String {
             "@PROFILE@",
             &quoted(found.profile.as_deref().unwrap_or("default")),
         )
+        .replace(
+            "@SETTINGS@",
+            &SETTINGS
+                .map(|setting| format!("hand_on {} {}", setting.key, setting.env))
+                .join("\n"),
+        )
+}
+
+/// A setting of PengVIn that VI Launcher can set for the sessions it starts.
+struct Setting {
+    id: &'static str,
+    label: &'static str,
+    description: &'static str,
+    env: &'static str,
+    /// PengVIn's key. The wrapper hands the chosen value on for it.
+    key: &'static str,
+    values: &'static [(&'static str, &'static str)],
+}
+
+/// The value of every setting below that leaves it to PengVIn.
+const OWN: &str = "pengvin";
+
+/// PengVIn does not start with a key or value it does not know, so these are
+/// the ones that every version from 0.3.0 has.
+const SETTINGS: [Setting; 8] = [
+    Setting {
+        id: "resolution",
+        label: "Output resolution",
+        description: "The size of the picture on your monitor.",
+        env: "RUNTIME_RESOLUTION",
+        key: "display.output",
+        values: &[
+            ("monitor", "The monitor's"),
+            ("1280x720", "1280 × 720"),
+            ("1920x1080", "1920 × 1080"),
+            ("1920x1200", "1920 × 1200"),
+            ("2560x1080", "2560 × 1080"),
+            ("2560x1440", "2560 × 1440"),
+            ("2560x1600", "2560 × 1600"),
+            ("3440x1440", "3440 × 1440"),
+            ("3840x2160", "3840 × 2160"),
+            ("5120x1440", "5120 × 1440"),
+        ],
+    },
+    Setting {
+        id: "vsync",
+        label: "Vertical sync",
+        description: "Stops tearing and adds a little input delay.",
+        env: "RUNTIME_VSYNC",
+        key: "display.vsync",
+        values: &[("false", "Off"), ("true", "On")],
+    },
+    Setting {
+        id: "fps",
+        label: "Frame rate limit",
+        description: "Fewer frames use less power and make less heat.",
+        env: "RUNTIME_FRAME_RATE",
+        key: "display.frame_interval",
+        values: &[
+            ("30", "30 FPS"),
+            ("40", "40 FPS"),
+            ("60", "60 FPS"),
+            ("120", "120 FPS"),
+            ("game", "The game's own"),
+            ("unlimited", "Unlimited"),
+        ],
+    },
+    Setting {
+        id: "upscaler",
+        label: "Upscaler",
+        description: "Makes the full picture from a smaller one that the game renders. FSR 4 needs a Radeon RX 6000 or newer. PengVIn downloads FSR, DLSS and XeSS before their first use, which needs Network access.",
+        env: "RUNTIME_UPSCALER",
+        key: "display.upscaler",
+        values: &[
+            ("title", "The game's own"),
+            ("fsr4", "AMD FSR 4"),
+            ("fsr3", "AMD FSR 3.1"),
+            ("dlss", "NVIDIA DLSS"),
+            ("xess", "Intel XeSS"),
+            ("off", "Off (full size)"),
+        ],
+    },
+    Setting {
+        id: "upscaler-mode",
+        label: "Upscaler mode",
+        description: "How small the game renders. Smaller is faster and less sharp.",
+        env: "RUNTIME_UPSCALER_MODE",
+        key: "display.upscaler_quality",
+        values: &[
+            ("native", "Native (anti-aliasing only)"),
+            ("ultra_quality", "Ultra quality"),
+            ("quality", "Quality"),
+            ("balanced", "Balanced"),
+            ("performance", "Performance"),
+            ("ultra_performance", "Ultra performance"),
+        ],
+    },
+    Setting {
+        id: "frame-generation",
+        label: "Frame generation",
+        description: "Generated pictures between the real ones: smoother motion, a little more input delay. Needs FSR, DLSS or XeSS as the upscaler.",
+        env: "RUNTIME_FRAME_GENERATION",
+        key: "display.frame_generation",
+        values: &[
+            ("off", "Off"),
+            ("fsr", "AMD FSR"),
+            ("lite", "DLSS Lite"),
+            ("full", "DLSS Full"),
+            ("xefg", "Intel XeFG"),
+        ],
+    },
+    Setting {
+        id: "ray-tracing",
+        label: "Ray tracing",
+        description: "Off is faster. Newer versions call it Minimal and keep a few effects.",
+        env: "RUNTIME_RAY_TRACING",
+        key: "display.ray_tracing",
+        values: &[("on", "On"), ("off", "Off")],
+    },
+    Setting {
+        id: "console-profile",
+        label: "Console profile",
+        description: "The console whose graphics settings the game uses. Series S needs the least memory.",
+        env: "RUNTIME_CONSOLE",
+        key: "graphics.preset",
+        values: &[
+            ("series_s", "Series S"),
+            ("series_x", "Series X"),
+            ("ps5", "PlayStation 5"),
+            ("ps5_pro", "PlayStation 5 Pro"),
+        ],
+    },
+];
+
+fn options() -> Vec<Value> {
+    let mut options: Vec<Value> = SETTINGS
+        .iter()
+        .map(|setting| {
+            let mut values: serde_json::Map<String, Value> = setting
+                .values
+                .iter()
+                .map(|(value, label)| ((*value).to_owned(), json!(label)))
+                .collect();
+            values.insert(OWN.into(), json!("Set in PengVIn"));
+            json!({
+                "id": setting.id,
+                "label": setting.label,
+                "description": setting.description,
+                "env": setting.env,
+                "default": OWN,
+                "values": values,
+                "advanced": false
+            })
+        })
+        .collect();
+    options.push(json!({
+        "id": "network",
+        "label": "Network access",
+        "description": "Blocked runs the game without network. The game does not need it to play.",
+        "env": "RUNTIME_NETWORK",
+        "default": "blocked",
+        "values": { "blocked": "Blocked", "allowed": "Allowed" },
+        "advanced": false
+    }));
+    options
 }
 
 pub fn descriptor(found: &Found) -> Value {
@@ -277,16 +442,16 @@ pub fn descriptor(found: &Found) -> Value {
             "frameGeneration": "Set in PengVIn"
         }],
         "presets": { "Recommended": "default" },
-        "options": [{
-            "id": "network",
-            "label": "Network access",
-            "description": "Blocked runs the game without network. The game does not need it to play.",
-            "env": "RUNTIME_NETWORK",
-            "default": "blocked",
-            "values": { "blocked": "Blocked", "allowed": "Allowed" },
-            "advanced": false
-        }],
-        "optionGroups": [{ "id": "network", "label": "Network", "options": ["network"] }],
+        "options": options(),
+        "optionGroups": [
+            { "id": "display", "label": "Display", "options": ["resolution", "vsync", "fps"] },
+            {
+                "id": "rendering",
+                "label": "Rendering",
+                "options": ["upscaler", "upscaler-mode", "frame-generation", "ray-tracing", "console-profile"]
+            },
+            { "id": "network", "label": "Network", "options": ["network"] }
+        ],
         "requires": ["systemd", "bubblewrap", "gpu"],
         "telemetry": ["pengvin-v1"],
         "detailedTiming": true,
@@ -324,7 +489,7 @@ for candidate in "${2:-}" "${2:-}/game" "${2:-}/GTA6-Build" "${2:-}/GTA6-Build/g
     fi
 done
 if [[ -z "$game" ]]; then
-    echo "game_scarlett_master.exe was not found in ${2:-the game folder}. Choose the folder that holds the game files in Settings." >&2
+    echo "VI_FAILURE game_scarlett_master.exe was not found in ${2:-the game folder}. Choose the folder that holds the game files in Settings." >&2
     exit 1
 fi
 
@@ -398,21 +563,50 @@ fi
 # the desktop.
 limit="$(awk '/^MemTotal:/ { kib = $2 - 4 * 1024 * 1024; print (kib > 2097152 ? kib : 2097152) }' /proc/meminfo)"
 
+# What was chosen on the Graphics page counts for this start only. PengVIn's own
+# settings stay as they are and decide everything else.
+case "${RUNTIME_FRAME_RATE:-}" in
+    30) RUNTIME_FRAME_RATE=33.333 ;;
+    40) RUNTIME_FRAME_RATE=25 ;;
+    60) RUNTIME_FRAME_RATE=16.667 ;;
+    120) RUNTIME_FRAME_RATE=8.333 ;;
+    game) RUNTIME_FRAME_RATE=title ;;
+    unlimited) RUNTIME_FRAME_RATE=0 ;;
+esac
+chosen=()
+hand_on() {
+    local value="${!2:-pengvin}"
+    if [[ "$value" != pengvin ]]; then chosen+=(--set "$1=$value"); fi
+}
+@SETTINGS@
 # Diagnostic Play: PengVIn keeps the time of every frame of the last minute.
-timing=()
 if [[ "${VI_DIAGNOSTIC_TIMING:-}" == 1 ]]; then
-    timing=(--set run.performance_history=true)
+    chosen+=(--set run.performance_history=true)
 fi
 
 code=0
 systemd-run --user --scope --collect --quiet -p "MemoryMax=${limit}K" -- \
     "${cage[@]}" -- "$root/current/pengvin" run --profile "$profile" --game "$game" \
-    --set "paths.saves=$saves" --set "title.mods=$mods" "${timing[@]}" || code=$?
+    --set "paths.saves=$saves" --set "title.mods=$mods" "${chosen[@]}" || code=$?
 case "$code" in
-    12 | 20 | 30 | 40)
-        echo "PengVIn has to finish its own setup first. Open PengVIn once from the application menu, then press Play again." >&2
+    2)
+        if [[ "${RUNTIME_FRAME_GENERATION:-}" =~ ^(lite|full|xefg)$ && ! "${RUNTIME_UPSCALER:-}" =~ ^(fsr4|fsr3|dlss|xess)$ ]]; then
+            echo "VI_FAILURE This frame generation needs FSR, DLSS or XeSS as the upscaler. Change one of the two on the Graphics page." >&2
+        else
+            echo "VI_FAILURE PengVIn did not accept one of its settings. The session log says which one." >&2
+        fi
         ;;
-    14) echo "PengVIn is already running. Close it, then press Play again." >&2 ;;
+    20)
+        if [[ "${RUNTIME_NETWORK:-blocked}" == allowed ]]; then
+            echo "VI_FAILURE PengVIn could not download what it needs to start. The session log says what." >&2
+        else
+            echo "VI_FAILURE PengVIn has to download something before it can start, such as the chosen upscaler. Set Network access to Allowed for one start." >&2
+        fi
+        ;;
+    12 | 30 | 40)
+        echo "VI_FAILURE PengVIn has to finish its own setup first. Open PengVIn once from the application menu, then press Play again." >&2
+        ;;
+    14) echo "VI_FAILURE PengVIn is already running. Close it, then press Play again." >&2 ;;
 esac
 exit "$code"
 "#;
@@ -710,12 +904,118 @@ pub mod tests {
             after(&timed.pengvin, "--set").last().copied(),
             Some("run.performance_history=true")
         );
-        let unready = launch(&home, &homes, &[("CODE", "20")]);
-        assert!(
-            unready.said.contains("Open PengVIn once"),
-            "{}",
-            unready.said
+    }
+
+    #[test]
+    fn a_chosen_setting_counts_for_the_start_and_the_rest_stays_pengvins() {
+        let home = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(home.path()).unwrap();
+        let homes = install(&home, "a-1");
+        let set = |session: &[(&str, &str)]| {
+            let pengvin = launch(&home, &homes, session).pengvin;
+            let all: Vec<String> = after(&pengvin, "--set")
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            // The first two are the saves and the mods.
+            all[2..].to_vec()
+        };
+        let untouched: Vec<_> = SETTINGS.iter().map(|setting| (setting.env, OWN)).collect();
+        assert_eq!(set(&untouched), [""; 0]);
+        let first: Vec<_> = SETTINGS
+            .iter()
+            .map(|setting| (setting.env, setting.values[0].0))
+            .collect();
+        assert_eq!(
+            set(&first),
+            [
+                "display.output=monitor",
+                "display.vsync=false",
+                "display.frame_interval=33.333",
+                "display.upscaler=title",
+                "display.upscaler_quality=native",
+                "display.frame_generation=off",
+                "display.ray_tracing=on",
+                "graphics.preset=series_s",
+            ]
         );
+        for (fps, interval) in [("game", "title"), ("unlimited", "0"), ("60", "16.667")] {
+            assert_eq!(
+                set(&[("RUNTIME_FRAME_RATE", fps)]),
+                [format!("display.frame_interval={interval}")]
+            );
+        }
+    }
+
+    #[test]
+    fn a_start_that_fails_says_what_to_do() {
+        let home = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(home.path()).unwrap();
+        let homes = install(&home, "a-1");
+        let said = |session: &[(&str, &str)]| launch(&home, &homes, session).said;
+        for (session, answer) in [
+            (vec![("CODE", "12")], "Open PengVIn once"),
+            (vec![("CODE", "14")], "already running"),
+            (vec![("CODE", "20")], "Set Network access to Allowed"),
+            (
+                vec![("CODE", "20"), ("RUNTIME_NETWORK", "allowed")],
+                "could not download",
+            ),
+            (
+                vec![("CODE", "2"), ("RUNTIME_FRAME_GENERATION", "lite")],
+                "needs FSR, DLSS or XeSS",
+            ),
+            (
+                vec![
+                    ("CODE", "2"),
+                    ("RUNTIME_FRAME_GENERATION", "lite"),
+                    ("RUNTIME_UPSCALER", "dlss"),
+                ],
+                "did not accept",
+            ),
+        ] {
+            let said = said(&session);
+            let told = said.lines().find(|line| line.starts_with("VI_FAILURE "));
+            assert!(told.is_some_and(|line| line.contains(answer)), "{said}");
+        }
+        assert!(!said(&[("CODE", "130")]).contains("VI_FAILURE"));
+    }
+
+    /// Hands every choice to a real PengVIn, which says what it would do:
+    /// VI_TEST_PENGVIN=<program> cargo test -- --ignored a_real_pengvin
+    #[test]
+    #[ignore = "needs a PengVIn program"]
+    fn a_real_pengvin_knows_every_choice() {
+        let program = std::env::var("VI_TEST_PENGVIN").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        for setting in &SETTINGS {
+            for (value, _) in setting.values {
+                let value = match (setting.id, *value) {
+                    ("fps", "game") => "title",
+                    ("fps", "unlimited") => "0",
+                    ("fps", _) => "16.667",
+                    (_, value) => value,
+                };
+                let output = std::process::Command::new(&program)
+                    .args(["run", "--dry-run", "--game"])
+                    .arg(home.path())
+                    .args(["--set", &format!("{}={value}", setting.key)])
+                    .env_clear()
+                    .env("HOME", home.path())
+                    .output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&output.stdout);
+                assert!(
+                    said.lines().any(|line| line
+                        .trim_start()
+                        .starts_with(&format!("{} = ", setting.key))
+                        && line.ends_with("--set")),
+                    "{}={value}: {said}{}",
+                    setting.key,
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
+        }
     }
 
     #[test]

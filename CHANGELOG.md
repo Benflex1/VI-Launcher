@@ -67,6 +67,17 @@ Semantic Versioning once it reaches a public release.
   session ended with PengVIn's own reason. **Diagnostic Play** adds the 1% lows
   and hitches of the last minute. Before, only memory was shown, and a first
   start that compiled shaders for minutes looked like a running game.
+- **Quick settings on Play** (X02): preset, upscaler, frame generation and network
+  access, without a trip to the Graphics page. They are the same settings. A
+  change says from which preset it is and what is different, and both pages have
+  **Undo** and **Reset**. Every preset says who it is for and what it gives up.
+- **PengVIn's settings in the launcher:** output resolution, vertical sync, frame
+  rate limit, upscaler and its mode, frame generation, ray tracing and console
+  profile. **Set in PengVIn** leaves each to PengVIn; another choice counts for
+  the games started here, and PengVIn's own settings are not changed.
+- When PengVIn does not start, Play says why in one sentence, for example that it
+  has to download the chosen upscaler first. Any wrapper can do the same with a
+  `VI_FAILURE` line.
 - A runtime descriptor can name PengVIn's output format (`"telemetry":
   ["pengvin-v1"]`), and any wrapper can offer **Diagnostic Play** with
   `detailedTiming`.
@@ -91,6 +102,10 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- Settings that are exactly those of a preset are shown as that preset. *Custom*
+  is listed only while it applies.
+- Play waits for a graphics change that is still being saved, and does not start
+  the game when the change was refused.
 - Going back to Play takes 0.08 instead of 0.33 seconds, and a runtime's
   executable is no longer read completely every time Play looks at it.
 - **VIctory Bogdy comes from its new home,** `git.victorybogdy.com`. The project

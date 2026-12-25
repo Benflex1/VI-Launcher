@@ -42,7 +42,7 @@ skipped (with the reason) for each line.
 | 1 | Start with no launcher data | One screen; the game is found, and a runtime beside it or the one for this computer is offered; nothing is executed before you trust it. Count the decisions until the game runs: three at most |
 | 2 | Play, then Stop | The session starts with telemetry; Stop ends only the launcher's own processes |
 | 3 | Runtimes: install a runtime (LarpCity, for example), then Play it | A warning asks you to make sure it is safe; the download shows progress and the runtime is selected; Play starts it without asking again |
-| 4 | Graphics: change the preset | The change is saved at once and used by the next Play |
+| 4 | Play: change a quick setting, then Undo; Graphics: change the preset | The change is named and saved at once, Undo takes it back, and the next Play uses the new preset |
 | 5 | Mods: install a mod archive, allowing its code | It appears enabled in the Default profile |
 | 6 | Play with Mods on | The mod loads; vanilla saves are untouched. With Mods off, Play starts without it |
 | 7 | Saves: restore the backup taken before the modded session | The modded saves are restored, and a "Before restore" backup appears |

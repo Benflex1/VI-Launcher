@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type LatestSaves, type Missing, type PlayState, type Preflight, type Status } from '@/lib/api'
+import { api, type LatestSaves, type Missing, type PlayState, type Preflight, type Settings, type Status } from '@/lib/api'
 import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
 import { MODDED_UNAVAILABLE, PlayPage, RECOVERED } from './play'
 import { makeLatestSaves, makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
@@ -15,6 +15,9 @@ function playPage(overrides: {
   onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
   onStop?: () => void
   onPlayWithMods?: (enabled: boolean) => void
+  settings?: Settings
+  onSettings?: (settings: Settings) => void
+  onUndo?: () => void
   preflight?: Preflight
   saves?: LatestSaves
   onContinue?: (saves: LatestSaves) => void
@@ -24,7 +27,7 @@ function playPage(overrides: {
 } = {}) {
   const setup = overrides.setup ?? makeSetup()
   const selected = overrides.runtime ?? runtime
-  const settings = makeSettings()
+  const settings = overrides.settings ?? makeSettings()
   const status = makeStatus(overrides.status)
   return <PlayPage
     setup={setup}
@@ -40,7 +43,8 @@ function playPage(overrides: {
     pending={false}
     ending={false}
     onRuntime={vi.fn()}
-    onPreset={vi.fn()}
+    onSettings={overrides.onSettings ?? vi.fn()}
+    onUndo={overrides.onUndo}
     onPlay={overrides.onPlay ?? vi.fn()}
     onAcceptAndPlay={overrides.onAcceptAndPlay ?? vi.fn()}
     onDiagnosticPlay={overrides.onDiagnosticPlay ?? vi.fn()}
@@ -187,6 +191,45 @@ describe('Play page session states', () => {
   })
 })
 
+describe('Quick settings', () => {
+  const network = { id: 'network', label: 'Network access', description: 'Whether the game has network.', default: 'blocked', values: { allowed: 'Allowed', blocked: 'Blocked' }, advanced: false, requiresFrameGeneration: false }
+  const connected = { ...runtime, options: [...runtime.options, network] }
+  const quick = () => within(screen.getByRole('region', { name: 'Quick settings' }))
+
+  it('change the settings of the Graphics page without leaving Play', async () => {
+    const onSettings = vi.fn()
+    const open = vi.fn()
+    render(playPage({ runtime: connected, onSettings, open }))
+    await screen.findByText('Ready to play')
+    expect(quick().getByRole('status')).toHaveTextContent(/^For most graphics cards/)
+    await userEvent.selectOptions(quick().getByLabelText('Network access'), 'allowed')
+    expect(onSettings).toHaveBeenLastCalledWith({ preset: 'Custom', mode: '1440p', options: { display: 'borderless', network: 'allowed' } })
+    await userEvent.selectOptions(quick().getByLabelText('Graphics preset'), 'Performance')
+    expect(onSettings).toHaveBeenLastCalledWith({ preset: 'Performance', mode: '1080p', options: { display: 'borderless', network: 'blocked' } })
+    await userEvent.click(quick().getByRole('button', { name: 'All graphics settings' }))
+    expect(open).toHaveBeenCalledWith('Graphics')
+  })
+
+  it('mark a change and lead back', async () => {
+    const onSettings = vi.fn()
+    const onUndo = vi.fn()
+    const settings = { preset: 'Custom' as const, mode: '1440p', options: { display: 'borderless', network: 'allowed' } }
+    render(playPage({ runtime: connected, settings, onSettings, onUndo }))
+    await screen.findByText('Ready to play')
+    expect(quick().getByRole('status')).toHaveTextContent('Changed from Recommended Network access')
+    await userEvent.click(quick().getByRole('button', { name: 'Undo' }))
+    expect(onUndo).toHaveBeenCalledOnce()
+    await userEvent.click(quick().getByRole('button', { name: 'Reset to Recommended' }))
+    expect(onSettings).toHaveBeenCalledWith(expect.objectContaining({ preset: 'Recommended', options: { display: 'borderless', network: 'blocked' } }))
+  })
+
+  it('wait while a session runs', () => {
+    render(playPage({ runtime: connected, status: { active: makeSession({ outcome: 'Running' }) } }))
+    expect(quick().getByLabelText('Graphics preset')).toBeDisabled()
+    expect(quick().getByLabelText('Network access')).toBeDisabled()
+  })
+})
+
 describe('Graphics summary', () => {
   it('names the place once when the runtime has its own settings', () => {
     const there = 'Set in PengVIn'
@@ -194,7 +237,6 @@ describe('Graphics summary', () => {
     render(playPage({ runtime: own }))
     const summary = screen.getByLabelText('Current graphics mode')
     expect(within(summary).getAllByText(/PengVIn/)).toHaveLength(1)
-    expect(screen.getByText('Set by PengVIn')).toBeInTheDocument()
   })
 })
 

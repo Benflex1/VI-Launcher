@@ -169,6 +169,19 @@ impl NetworkAccess {
     }
 }
 
+/// Why a wrapper did not start its runtime, in one sentence for the user: a
+/// line `VI_FAILURE <sentence>`.
+fn told_failure(line: &str) -> Option<String> {
+    let told: String = line
+        .strip_prefix("VI_FAILURE ")?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(400)
+        .collect();
+    let told = told.trim();
+    (!told.is_empty()).then(|| told.to_owned())
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Summary {
@@ -338,6 +351,7 @@ struct Stream {
     generated_evidence: bool,
     progress: Option<Progress>,
     network: Option<NetworkAccess>,
+    failure: Option<String>,
     total_us: u64,
     total_frames: u64,
     total_generated: u64,
@@ -361,6 +375,9 @@ impl Stream {
         }
         if let Some(network) = NetworkAccess::parse(&line) {
             self.network = Some(network);
+        }
+        if let Some(failure) = told_failure(&line) {
+            self.failure = Some(failure);
         }
         let at_ms = || {
             self.time_origin
@@ -2027,8 +2044,9 @@ impl Active {
             self.summary.exit_code = status.code;
             if self.summary.outcome == "Failed" {
                 let reason = match told {
-                    Some(pengvin_log::Outcome::Failed(reason)) if !self.oom_seen => reason,
-                    _ => None,
+                    _ if self.oom_seen => None,
+                    Some(pengvin_log::Outcome::Failed(Some(reason))) => Some(reason),
+                    _ => self.stream.lock().unwrap().failure.clone(),
                 };
                 self.summary.explanation = Some(reason.unwrap_or_else(|| {
                     failure_reason(self.oom_seen, status.code, status.signal, &self.events())
@@ -3728,6 +3746,33 @@ mod tests {
         stream.push("VI_NETWORK open setup".into());
         stream.push("VI_NETWORK open no-namespace".into());
         assert_eq!(stream.network, Some(open("no-namespace")));
+    }
+
+    #[test]
+    fn a_wrapper_can_say_why_it_did_not_start_the_runtime() {
+        let root = tempfile::tempdir().unwrap();
+        let mut active = synthetic_session(root.path(), "exit 20");
+        active.summary.synthetic = false;
+        let said = "VI_FAILURE Close it first.\u{7}".into();
+        active.stream.lock().unwrap().push(said);
+        active.child().wait().unwrap();
+        while !active.poll().unwrap() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(active.summary.outcome, "Failed");
+        assert_eq!(
+            active.summary.explanation.as_deref(),
+            Some("Close it first.")
+        );
+        for line in ["VI_FAILURE ", "game: VI_FAILURE no", "VI_FAILURES no"] {
+            assert_eq!(told_failure(line), None, "{line}");
+        }
+        assert_eq!(
+            told_failure(&format!("VI_FAILURE {}", "a".repeat(5_000)))
+                .unwrap()
+                .len(),
+            400
+        );
     }
 
     #[test]

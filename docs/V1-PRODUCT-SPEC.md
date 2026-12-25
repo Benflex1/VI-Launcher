@@ -100,7 +100,7 @@ What is still asked on these journeys, and why (X09):
 | --- | --- | --- | --- |
 | First run | One screen: the game is found, a runtime beside it is imported, otherwise the one for this computer is offered with its warning, and then comes Play. | — | — |
 | Native runtimes | An existing PengVIn is found and used in one click, or built from its signed source; `.so` mods and state per mod profile. | Build tools are the user's job. | X10 |
-| Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry, session recovery. | No single state model with one main action; graphics need a page change. | X01, X02, X11 |
+| Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry, session recovery; one state with one main action; quick settings. | Shaders are not prepared before the first start. | X11 |
 | Runtimes | One-click install of LarpCity and VIctory Bogdy; VODKA ended on 24 December; source builds; import; relocate; delete. | The list is compiled in, so a project that ended stays offered. Newest release only: no version choice, rollback, pin or update notice. | F06, R05, R09, R01, R02 |
 | Mods | Library, profiles, consent, conflicts, load order, profile transfer; modded Play on `cnf-v124-amd@3`, LarpCity, VODKA and native runtimes that declare it. | No browser, no downloads, no automatic loaders, no update notice; consent per version. | B01–B09, R06, R07 |
 | Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive import and migration, disk usage; changing runtime offers the latest saves. | No names on backups. | D08 |

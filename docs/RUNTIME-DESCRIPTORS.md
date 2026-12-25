@@ -156,6 +156,17 @@ every other wrapper. A wrapper for PengVIn answers it with
 `--set run.performance_history=true`, and the launcher reads the capture PengVIn
 names at the end of the session.
 
+## Saying why a start failed
+
+A wrapper that cannot start its runtime prints one line and exits with an error:
+
+```bash
+echo "VI_FAILURE Another copy is already running. Close it first." >&2
+```
+
+Play shows the sentence (at most 400 characters) as the reason, with **Retry**.
+Without it, Play names the exit code and points to the session log.
+
 ## Where descriptors live
 
 - `~/.config/vi-launcher/runtimes/*.json` holds user-supplied descriptors.
@@ -250,6 +261,11 @@ stays as it is, and PengVIn's own launcher and updates keep working.
 
 - The wrapper passes the settings profile and the save folder to `pengvin run`,
   so the game always plays the saves the launcher backs up.
+- The Graphics page and Play's quick settings offer the PengVIn settings that
+  every version since 0.3.0 has. At **Set in PengVIn**, their default, nothing is
+  passed. Any other choice goes to `pengvin run` as `--set <key>=<value>`, which
+  counts for that start and wins over PengVIn's `config.toml`; the file is not
+  written.
 - Picking another profile in PengVIn changes the descriptor the next time the
   launcher starts, or with **Rescan**.
 - When PengVIn updates itself, the executable is another one and Play asks once

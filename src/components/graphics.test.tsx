@@ -28,6 +28,23 @@ describe('Graphics settings', () => {
     expect(screen.getByTestId('draft')).toHaveTextContent('"mode":"1080p"')
   })
 
+  it('says who every preset is for and what it gives up', () => {
+    render(<Harness />)
+    expect(screen.getByRole('button', { name: 'Recommended' })).toHaveAccessibleDescription(/^For most graphics cards/)
+    expect(screen.getByRole('button', { name: 'Performance' })).toHaveAccessibleDescription(/Gives up the 2560 × 1440 picture/)
+    expect(screen.queryByRole('button', { name: 'Custom' })).not.toBeInTheDocument()
+  })
+
+  it('names what was changed from which preset and resets it', async () => {
+    render(<Harness />)
+    expect(screen.queryByRole('button', { name: /Reset/ })).not.toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Display mode'), 'windowed')
+    expect(screen.getByText('Changed from Recommended').parentElement).toHaveTextContent('Changed from Recommended Display mode')
+    await userEvent.click(screen.getByRole('button', { name: 'Reset to Recommended' }))
+    expect(screen.getByTestId('draft')).toHaveTextContent('"preset":"Recommended"')
+    expect(screen.getByRole('button', { name: 'Recommended' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('has no Save button: every change is saved', () => {
     render(<Harness />)
     expect(screen.queryByRole('button', { name: /Save/ })).not.toBeInTheDocument()

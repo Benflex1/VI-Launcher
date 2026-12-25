@@ -25,7 +25,9 @@ npm run check        # includes the frontend tests
 | App shell, setup failure, onboarding, navigation, Play/Stop, dev-only UI | `src/app.test.tsx` |
 | First run: the search, the suggested runtime, choosing by hand, legacy import | `src/components/onboarding.test.tsx` |
 | Runtime import and selection, discovered forks, update workflow visibility | `src/components/library.test.tsx` |
-| Graphics draft changes, presets and save action | `src/components/graphics.test.tsx` |
+| What the graphics controls offer, what a change leads to, what presets say | `src/lib/graphics.test.ts` |
+| Graphics page: presets, changes, Reset | `src/components/graphics.test.tsx` |
+| Undo on both pages, Play waiting for a change | `src/app.test.tsx` |
 | Play/Diagnostic Play, Stop, unsupported runtimes and missing capabilities | `src/components/play.test.tsx` |
 | Delete/restore confirmation dialogs | `src/components/library.test.tsx` |
 | Header and Play hero layout at 740–1920 px, with the built CSS and fonts | `qa/layout-check.mjs` (`npm run test:layout`, CI) |

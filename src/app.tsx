@@ -1,7 +1,7 @@
 import { Activity, ArrowUpCircle, Boxes, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { pickPath } from '@/lib/picker'
-import { api, type Kind, type LatestSaves, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
+import { api, type Kind, type LatestSaves, type LauncherUpdate, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
@@ -11,7 +11,7 @@ import { DiagnosticsPage } from '@/components/diagnostics'
 import { SettingsPage, type SettingsTarget } from '@/components/settings'
 import { ModsPage } from '@/components/mods'
 import { OnboardingView } from '@/components/onboarding'
-import { duration, Empty, fixFor, Header, Notice, resolvePreset } from '@/components/shared'
+import { duration, Empty, fixFor, Header, Notice } from '@/components/shared'
 
 const pages = [
   { title: 'Play', icon: Gamepad2 },
@@ -33,11 +33,17 @@ const begun = (task: 'start' | 'setUp'): PlayState => ({ state: 'preparing', tas
 const under = (play: PlayState | null) => play !== null && ['preparing', 'running', 'stopping'].includes(play.state)
 const initialStatus: Status = { play: null, gamePid: null, active: null, history: [], logs: [], external: null, notice: null }
 
+/** What the graphics settings of a runtime were before a change. */
+type Step = { runtime: string; settings: Settings }
+
 export function App() {
   const [page, setPage] = useState<Page>('Play')
   const [setup, setSetup] = useState<Setup | null>(null)
   const [status, setStatus] = useState(initialStatus)
   const [draft, setDraft] = useState<Settings>()
+  const [steps, setSteps] = useState<Step[]>([])
+  /** The change of the graphics settings that is being saved. False: it was refused. */
+  const saving = useRef<Promise<boolean>>(undefined)
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState<{ text: string; error: boolean }>()
   const [loadError, setLoadError] = useState('')
@@ -183,15 +189,12 @@ export function App() {
     await api.select(id)
     await refreshSetup()
   })
-  const choosePreset = (preset: Preset) => void run(async () => {
-    if (!runtime || !settings) return
-    await api.settings(runtime.id, resolvePreset(runtime, settings, preset))
-    await refreshSetup()
-  }, 'Graphics preset saved')
   // Vanilla sends exactly `{ kind }`; only a modded choice adds `session`.
   const launch = (kind: Kind, session: SessionKind = 'vanilla', before?: () => Promise<void>) => void run(async () => {
     setStarting(true)
     try {
+      // The game starts with what is on the screen, or not at all.
+      if (await saving.current === false) return
       await before?.()
       await (session === 'modded' ? api.launch(kind, session) : api.launch(kind))
       await readStatus().catch(() => undefined)
@@ -261,16 +264,36 @@ export function App() {
     await refreshSetup().catch(error => setMessage({ text: String(error), error: true }))
     setSettingUp(null)
   }
-  // Graphics changes are shown at once and saved in the background; a
-  // refused change returns to the saved settings with the reason.
-  const saveGraphics = (next: Settings) => {
-    if (!runtime) return
+  // Graphics changes are shown at once and saved in the background, one after
+  // the other; a refused change returns to the saved settings with the reason.
+  const saveGraphics = (next: Settings, undoing?: Step) => {
+    if (!runtime || !draft) return
+    const step = { runtime: runtime.id, settings: draft }
+    setSteps(steps => undoing ? steps.filter(other => other !== undoing) : [...steps.slice(-49), step])
     setDraft(next)
-    void api.settings(runtime.id, next).then(refreshSetup).catch(error => {
-      setDraft(settings)
-      setMessage({ text: String(error), error: true })
-    })
+    const before = saving.current
+    const save = async () => {
+      await before
+      try {
+        await api.settings(runtime.id, next)
+        if (saving.current === saved) await refreshSetup()
+        return true
+      } catch (error) {
+        setSteps(steps => steps.filter(other => other !== step))
+        setMessage({ text: String(error), error: true })
+        if (saving.current === saved) {
+          setDraft(settings)
+          await refreshSetup().catch(() => undefined)
+        }
+        return false
+      }
+    }
+    const saved = save()
+    saving.current = saved
+    void saved.then(() => { if (saving.current === saved) saving.current = undefined })
   }
+  const lastStep = steps.filter(step => step.runtime === runtime?.id).at(-1)
+  const undo = lastStep && (() => saveGraphics(lastStep.settings, lastStep))
 
   const fix = message?.error ? fixFor(message.text) : undefined
   return <div className="shell" data-page={page.toLowerCase()} data-maximized={maximized || undefined}>
@@ -328,10 +351,10 @@ export function App() {
       {section(page) !== page && <button type="button" className="back-link" onClick={() => setPage('Settings')}><ChevronLeft size={15} /> Settings</button>}
       {!setup || (page === 'Play' && !play) ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
       {setup && <>
-        {page === 'Play' && play && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} play={play} preflight={preflight} saves={saves} pending={pending} ending={ending}
+        {page === 'Play' && play && <PlayPage setup={setup} runtime={runtime} settings={draft ?? settings} status={status} play={play} preflight={preflight} saves={saves} pending={pending} ending={ending}
           onContinue={continueWith} onCompareSaves={saves => { setComparing(saves); setPage('Saves') }}
           onDeclineSaves={saves => void run(async () => { await api.declineLatestSaves(saves.target, saves.saved); askAgain() })}
-          onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
+          onRuntime={chooseRuntime} onSettings={next => saveGraphics(next)} onUndo={undo} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
           onStop={() => void stop()} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')}
           onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}
@@ -346,7 +369,7 @@ export function App() {
             await api.setPlayWithMods(enabled)
             await refreshSetup()
           })} />}
-        {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={saveGraphics} pending={pending} />}
+        {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={next => saveGraphics(next)} undo={undo} pending={pending} />}
         {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)}
           select={id => void run(async () => { await api.select(id); await refreshSetup(); setPage('Play') })}
           refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
