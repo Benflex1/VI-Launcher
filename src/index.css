@@ -86,10 +86,9 @@ h3 { font-size: 15px; }
 .scene { position: absolute; inset: 0; z-index: -1; background-position: 72% 50%; background-size: cover; animation: arrive .45s ease-out; }
 .scene::after { content: ""; position: absolute; inset: 0; background: rgb(10 12 17 / .7); }
 /* Its pavilion stands beside the questions of the first run. */
-.scene[data-place="pier"] { background-position: 18% 50%; }
 [data-open] > .scene::after {
   background:
-    linear-gradient(90deg, rgb(10 12 17 / .86), rgb(10 12 17 / .55) 34%, transparent 68%),
+    linear-gradient(90deg, rgb(10 12 17 / .86), rgb(10 12 17 / .6) 38%, transparent 74%),
     linear-gradient(0deg, rgb(10 12 17 / .9), rgb(10 12 17 / .35) 34%, transparent 58%),
     linear-gradient(180deg, rgb(10 12 17 / .5), transparent 14%);
 }
@@ -334,7 +333,9 @@ summary::-webkit-details-marker { display: none; }
 .stage-main { display: grid; align-content: end; gap: 12px; min-width: 0; max-width: 660px; }
 .stage-main .notice, .stage-main .question { background: var(--glass); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .1); }
 .headline { font-size: clamp(38px, 5vw, 68px); font-weight: 700; line-height: 1.02; letter-spacing: -.035em; word-spacing: .06em; text-wrap: balance; }
-.about { margin-top: 12px; color: #dcdfe5; font-size: 16px; }
+/* Words that stand on the picture itself stay readable where it is bright. */
+.headline, .about, .under-way > :is(p, .progress) { text-shadow: 0 0 3px rgb(10 12 17 / .7), 0 0 14px rgb(10 12 17 / .8), 0 0 34px rgb(10 12 17 / .7); }
+.about { margin-top: 12px; color: #f1f2f5; font-size: 16px; }
 .about:empty { display: none; }
 .under-way { display: grid; gap: 10px; max-width: 520px; margin-top: 14px; }
 .under-way > p { color: #e6e8ec; }
