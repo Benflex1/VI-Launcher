@@ -84,6 +84,8 @@ items are recorded in the [changelog](../CHANGELOG.md).
   community, [which nobody signs or reviews](MOD-CATALOGUE.md#mods-for-native-linux-runtimes).
   Most of them are built on your computer, which needs compilers and Rust; a few
   also need headers of system libraries, and say so only when the build fails.
+  Options that such a mod reads from a file next to its library cannot be set,
+  [because that folder is read-only](MOD-CATALOGUE.md#settings-and-files-of-these-mods).
   Accepted limitations of modded sessions:
   - in the reviewed CNF sandbox mods cannot write in their folder, so they start
     with the settings they came with;

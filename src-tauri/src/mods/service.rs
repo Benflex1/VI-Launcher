@@ -30,7 +30,7 @@ use crate::cancel::CancelToken;
 use crate::contract::InstallationId;
 use crate::mod_contract::{
     InstallationChange, InstallationEvents, LaunchContribution, LoadedMods, ModContract, ModLaunch,
-    ModLayout, ModMechanism,
+    ModLayout, ModMechanism, StateKind,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -674,10 +674,19 @@ impl ModService {
                                                 })
                                         })
                                         .map(|r| r.digest.clone()),
-                                    settings: record
-                                        .filter(|_| contract.is_some_and(writes_beside_mods))
-                                        .map(|r| files::settings(&self.state_root(key, id), r))
-                                        .unwrap_or_default(),
+                                    settings: match (record, contract) {
+                                        (Some(record), Some(contract))
+                                            if writes_beside_mods(contract) =>
+                                        {
+                                            files::settings(&self.state_root(key, id), record)
+                                        }
+                                        (_, Some(contract)) => self
+                                            .own_folder(contract, key, id, &item.id)
+                                            .map(|_| format!("{}/", item.id))
+                                            .into_iter()
+                                            .collect(),
+                                        _ => vec![],
+                                    },
                                     previous: item
                                         .previous
                                         .as_ref()
@@ -886,7 +895,25 @@ impl ModService {
         state.join(installation).join(profile)
     }
 
-    /// One of a mod's settings files, for an editor.
+    /// The folder a native mod gets from its loader for what it writes and for
+    /// what the player gives it, such as music. It is there after the first
+    /// Play with the mod.
+    fn own_folder(
+        &self,
+        contract: &ModContract,
+        installation: &str,
+        profile: &str,
+        id: &str,
+    ) -> Option<PathBuf> {
+        let root = self.state_root(installation, profile).canonicalize().ok()?;
+        let mut bindings = contract.modded.state.bindings(&root).into_iter();
+        let own = bindings.find(|binding| binding.slot.kind == StateKind::ModData)?;
+        let folder = own.source.join("data").join(id);
+        // Mods write there, so nothing in the path may lead elsewhere.
+        (folder.canonicalize().ok()? == folder && folder.is_dir()).then_some(folder)
+    }
+
+    /// One of a mod's settings files, or its folder, for an editor.
     pub fn settings_file(
         &self,
         targets: &[Target],
@@ -896,13 +923,7 @@ impl ModService {
         path: &str,
     ) -> Result<PathBuf, String> {
         let target = Self::target(targets, installation)?;
-        if !target
-            .availability
-            .contract()
-            .is_some_and(writes_beside_mods)
-        {
-            return Err("This runtime does not let mods keep settings beside themselves.".into());
-        }
+        let contract = target.availability.contract();
         let document = self.profiles()?;
         let item = document
             .installations
@@ -910,6 +931,12 @@ impl ModService {
             .and_then(|entry| entry.profiles.get(profile))
             .and_then(|profile| profile.mods.iter().find(|item| item.id == id))
             .ok_or("That mod is not in this profile")?;
+        if !contract.is_some_and(writes_beside_mods) {
+            return contract
+                .filter(|_| path.strip_suffix('/') == Some(id))
+                .and_then(|contract| self.own_folder(contract, installation, profile, id))
+                .ok_or_else(|| "This mod has no folder of its own here.".into());
+        }
         files::open(
             &self.state_root(installation, profile),
             &self.library.record(&item.digest)?,

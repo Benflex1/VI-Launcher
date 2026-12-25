@@ -219,6 +219,20 @@ describe('A mod\'s page', () => {
       expect(accept).toHaveBeenCalledExactlyOnceWith({ ...built, missing })
     })
 
+    it('says where the settings and files of an installed mod are', async () => {
+      const mine = view([{ id: 'storm' }])
+      mine.installations[0].availability = { state: 'available', contract: { adapterId: 'pengvin', release: '0.3.1', asiHosts: [], requiresConsent: true, mechanism: 'runtime-declared', formats: ['so'], layout: 'packages' } }
+      mine.profiles!.profiles[0].mods[0].settings = ['storm/']
+      vi.mocked(modsApi.state).mockResolvedValue(mine)
+      const show = vi.spyOn(modsApi, 'openSettings').mockResolvedValue()
+      render(<Page />)
+      await userEvent.click(await screen.findByRole('button', { name: 'Browse' }))
+      await open('Storm Season')
+      expect(await screen.findByText(/in the game: Pause, Settings, PengVIn, Mods/)).toBeInTheDocument()
+      await userEvent.click(screen.getByRole('button', { name: 'its own folder' }))
+      expect(show).toHaveBeenCalledExactlyOnceWith(HERE, 'default', 'storm', 'storm/')
+    })
+
     it('waits for programs that only the user can install', async () => {
       vi.mocked(modsApi.offer).mockResolvedValueOnce({ ...built, missing: { ...missing, command: null, help: 'Install them with your package manager.' } })
       render(<Page />)

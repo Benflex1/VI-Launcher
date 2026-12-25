@@ -469,7 +469,8 @@ export function ModDetails({ id, card, installation, powers, presence, installed
           <dt>Version</dt><dd>{mod.version}{mod.released && `, ${day(mod.released)}`}</dd>
           <dt>Kind</dt><dd>{mod.categories.map(kindName).join(', ')}{mod.kind === 'framework' ? ', used by other mods' : ''}</dd>
           {mod.hotkeys.length > 0 && <><dt>Keys</dt><dd>{mod.hotkeys.join(', ')}</dd></>}
-          {settings && <><dt>Settings</dt><dd>{settings}</dd></>}
+          {installed && mod.list === 'native' && <><dt>Settings</dt><dd>If it has any, in the game: Pause, Settings, PengVIn, Mods</dd></>}
+          {settings && <><dt>{mod.list === 'native' ? 'Files' : 'Settings'}</dt><dd>{mod.list === 'native' && 'In '}{settings}</dd></>}
           {mod.requires.length > 0 && <><dt>Needs</dt><dd>{mod.requires.map(need => need.name).join(', ')}</dd></>}
           {mod.conflicts.length > 0 && <><dt>Not with</dt><dd>{mod.conflicts.join(', ')}</dd></>}
           {mod.downloads > 0 && <><dt>Downloads</dt><dd>{mod.downloads.toLocaleString()}</dd></>}

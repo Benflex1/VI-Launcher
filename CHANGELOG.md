@@ -22,7 +22,8 @@ Semantic Versioning once it reaches a public release.
   container that has neither your files nor, during the build, network, and turns
   it on. If compilers or Rust are missing, the page says so first and installs them
   with it. Nobody signs or reviews these mods. The browser says that, and links
-  exactly the code of each one, so that you can verify it.
+  exactly the code of each one, so that you can verify it. The Mods page opens the
+  folder a mod keeps its files in, for example for your own music.
 - **Update mods in one click** (B05). The Mods page says which of your mods from
   the list have a newer version and what is new in it. **Update all** makes the
   updates one after the other, and your settings stay. An update that brings

@@ -1279,6 +1279,53 @@ mod tests {
     }
 
     #[test]
+    fn a_native_mods_own_folder_can_be_opened_once_it_is_there() {
+        let mut world = World::new();
+        world.plugin("radio", "1.0.0");
+        world.plugin("pets", "1.0.0");
+        world.install("radio").unwrap();
+        world.install("pets").unwrap();
+        let native = crate::mods::plan::tests::native_capability();
+        let slot = native.modded.state.bindings(Path::new(""));
+        let slot = slot.iter().find(|one| one.slot.kind.name() == "mod-data");
+        let slot = slot.unwrap().source.clone();
+        world.target.availability = Availability::Available {
+            contract: native.into(),
+        };
+        let targets = std::slice::from_ref(&world.target);
+        let settings = || -> Vec<Vec<String>> {
+            let view = world.service.view(targets, Some(HERE));
+            let mods = view.profiles.unwrap().profiles.remove(0).mods;
+            mods.into_iter().map(|item| item.settings).collect()
+        };
+        let none: Vec<String> = vec![];
+        assert_eq!(settings(), [none.clone(), none.clone()]);
+
+        let state = world.data.path().join("mod-state").join(HERE);
+        let folders = state.join("default").join(slot).join("data");
+        fs::create_dir_all(folders.join("radio/music")).unwrap();
+        // A mod could leave this behind.
+        std::os::unix::fs::symlink("/etc", folders.join("pets")).unwrap();
+        assert_eq!(settings().concat(), ["radio/"]);
+        let open = |id: &str, path: &str| {
+            world
+                .service
+                .settings_file(targets, HERE, "default", id, path)
+        };
+        let folder = open("radio", "radio/").unwrap();
+        assert_eq!(folder, folders.canonicalize().unwrap().join("radio"));
+        for (id, path) in [
+            ("radio", "radio"),
+            ("radio", "radio/music/"),
+            ("radio", "pets/"),
+            ("pets", "pets/"),
+            ("else", "else/"),
+        ] {
+            assert!(open(id, path).is_err(), "{id} {path}");
+        }
+    }
+
+    #[test]
     fn a_mods_settings_can_be_opened_before_the_first_play() {
         let mut world = World::new();
         let files: &[(&str, &[u8])] = &[

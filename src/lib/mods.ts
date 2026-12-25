@@ -84,7 +84,10 @@ export type LibraryModView = { id: string; name: string; versions: VersionView[]
 export type ProfileModView = {
   id: string; digest: string; enabled: boolean; name: string; version: string | null
   consent: ConsentState | null; declaration: Declaration | null; plugins: string[]; missing: boolean; newer: string | null
-  /** Its settings files in the profile's mods folder; one that ends with `/` is a folder. */
+  /**
+   * Its settings files in the profile's mods folder; one that ends with `/` is a folder. For a
+   * native runtime, the folder its loader gave it for all it keeps.
+   */
   settings: string[]
   /** What an update from the list replaced; the user can go back to it once. */
   previous: { version: string | null } | null

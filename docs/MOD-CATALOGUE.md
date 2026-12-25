@@ -113,6 +113,16 @@ Without them the build ends and the page shows its last lines.
 An update is offered when the list has a newer version number. The source of a
 mod changes more often than that, for example with its description.
 
+### Settings and files of these mods
+
+The settings and keys of a mod are changed in the game, under *Pause, Settings,
+PengVIn, Mods*. What a mod keeps, and what it wants from you, such as your own music,
+is in a folder of its own. The Mods page links that folder after the first Play with
+the mod. It is what a mod's text calls `.pengvin/data/<mod>` in the mods folder, and
+every mod profile has its own. The folder with the mod itself is read-only, so
+options that a mod reads from a file next to its library, such as VISE's
+`vise-vfs.ini`, cannot be set.
+
 ## What Install does
 
 Pressing Install is the consent to run the mod's code, so the launcher works out

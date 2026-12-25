@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { useModInstalls } from './mod-browser'
 import { ModsPage } from './mods'
-import { modsApi, type Installed, type ModsView, type Offer, type OfferStep, type PreviewView, type ProfileView, type SetOffer, type VersionView } from '@/lib/mods'
+import { modsApi, type Availability, type Installed, type ModsView, type Offer, type OfferStep, type PreviewView, type ProfileView, type SetOffer, type VersionView } from '@/lib/mods'
 import { pickPath } from '@/lib/picker'
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
@@ -279,12 +279,25 @@ describe('A supported installation', () => {
     expect(screen.queryByText(/Organize only/)).not.toBeInTheDocument()
   })
 
+  const nativeMods: Availability = { state: 'available', contract: {
+    adapterId: 'cnf-stable-4', release: 'stable-4', asiHosts: [], requiresConsent: true, mechanism: 'runtime-declared',
+    formats: ['so'], layout: 'packages', modded: { state: { winePrefix: 'not-used' } },
+  } }
+
+  it('opens the folder a native mod keeps its files in', async () => {
+    const [overlay, hud] = profile().mods
+    const view = makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [profile({ mods: [{ ...overlay, settings: ['overlay/'] }, hud] })] } }, true)
+    view.installations[0].availability = nativeMods
+    renderPage(view)
+    const open = vi.spyOn(modsApi, 'openSettings').mockResolvedValue()
+    await userEvent.click(await screen.findByRole('button', { name: 'its own folder' }))
+    expect(open).toHaveBeenCalledExactlyOnceWith(INSTALLATION, 'default', 'overlay', 'overlay/')
+    expect(screen.getAllByText(/files in/)).toHaveLength(1)
+  })
+
   it('names no Wine prefix for a native Linux runtime that loads .so packages', async () => {
     const view = makeView({}, true)
-    view.installations[0].availability = { state: 'available', contract: {
-      adapterId: 'cnf-stable-4', release: 'stable-4', asiHosts: [], requiresConsent: true, mechanism: 'runtime-declared',
-      formats: ['so'], layout: 'packages', modded: { state: { winePrefix: 'not-used' } },
-    } }
+    view.installations[0].availability = nativeMods
     renderPage(view)
     const mods = await screen.findByRole('region', { name: 'Your mods' })
     expect(within(mods).getByText(/keeps its own saves and settings\./)).toBeInTheDocument()
