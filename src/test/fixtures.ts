@@ -1,4 +1,4 @@
-import type { Backup, LauncherRelease, LauncherUpdate, PlayState, Preflight, Profile, Runtime, Session, Settings, Setup, Status } from '@/lib/api'
+import type { Backup, LatestSaves, LauncherRelease, LauncherUpdate, PlayState, Preflight, Profile, Runtime, Session, Settings, Setup, Status } from '@/lib/api'
 
 export const runtime: Runtime = {
   id: 'cnf-v117-amd',
@@ -198,6 +198,10 @@ export function makeProfile(overrides: Partial<Profile> = {}): Profile {
     newestSave: 1_700_000_000,
     ...overrides,
   }
+}
+
+export function makeLatestSaves(overrides: Partial<LatestSaves> = {}): LatestSaves {
+  return { target: runtime.profile, source: 'pengvin', name: 'PengVIn', saved: 1_700_100_000, held: 1_700_000_000, review: false, ...overrides }
 }
 
 export function makeBackup(overrides: Partial<Backup> = {}): Backup {

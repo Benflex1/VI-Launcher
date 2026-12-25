@@ -25,7 +25,7 @@ pub(crate) fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView
                     || a.opt_in
                     || runtime_install::ours(&a.provenance)
                     || state.mock,
-                accepts_saves: a.receives_saves(),
+                accepts_saves: receiving_profile(&state, &a.profile).is_ok(),
                 modded: false,
                 available: path.is_some(),
                 newest_save: path
@@ -89,29 +89,119 @@ pub(crate) async fn create_backup(app: State<'_, App>, profile: String) -> Resul
         .map_err(err)?
 }
 
-/// The folder and save layout of a profile saves can be added to: a vanilla save
-/// profile with versioned saves. Modded saves are never a target.
-fn receiving_profile(state: &Engine, target: &str) -> Result<(PathBuf, adapters::SaveLayout)> {
-    let receiver = state
+/// A profile saves can be added to: a vanilla save profile with versioned saves.
+/// Modded saves are never a target.
+#[derive(Clone, Debug)]
+pub(crate) struct Receiver {
+    root: PathBuf,
+    relative: PathBuf,
+    pub(crate) layout: adapters::SaveLayout,
+}
+
+impl Receiver {
+    /// Its folder, which a runtime that never started may not have yet.
+    pub(crate) fn path(&self) -> PathBuf {
+        self.root.join(&self.relative)
+    }
+
+    /// Makes that folder if it is missing.
+    pub(crate) fn ready(&self) -> Result<PathBuf> {
+        storage::ensure_dir(&self.root, &self.relative).map_err(err)
+    }
+}
+
+pub(crate) fn receiving_profile(state: &Engine, target: &str) -> Result<Receiver> {
+    let owner = state
+        .profile_owner(target)
+        .ok()
+        .filter(|owner| owner.receives_saves())
+        .ok_or("Saves cannot be added to this profile")?;
+    let relative = PathBuf::from(&owner.save_path);
+    match storage::checked_dir(&owner.root, &relative) {
+        Ok(_) => {}
+        // A reviewed experimental build starts only with a save folder that was
+        // prepared for it, so the launcher does not make one.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound && !owner.opt_in => {}
+        Err(error) => return Err(err(error)),
+    }
+    Ok(Receiver {
+        root: owner.root.clone(),
+        relative,
+        layout: owner.save_layout.clone(),
+    })
+}
+
+/// The profile the selected runtime plays, and every other vanilla one.
+/// `None` when nothing can be added to it.
+pub(crate) fn followers(state: &Engine) -> Option<(String, Receiver, Vec<migration::Candidate>)> {
+    let target = &state.adapter(&state.prefs.selected).ok()?.profile;
+    let receiver = receiving_profile(state, target).ok()?;
+    let mut seen = BTreeSet::from([target.as_str()]);
+    let others = state
         .adapters
         .iter()
-        .find(|adapter| adapter.profile == target && adapter.receives_saves())
-        .ok_or("Saves cannot be added to this profile")?;
-    Ok((state.profile(target)?, receiver.save_layout.clone()))
+        .filter(|adapter| seen.insert(adapter.profile.as_str()))
+        .filter_map(|adapter| {
+            Some(migration::Candidate {
+                profile: adapter.profile.clone(),
+                name: adapter.name.clone(),
+                path: state.profile(&adapter.profile).ok()?,
+            })
+        })
+        .collect();
+    Some((target.clone(), receiver, others))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Offer {
+    target: String,
+    #[serde(flatten)]
+    latest: migration::Latest,
+}
+
+/// The saves the selected runtime could continue with: more recent progress in
+/// another runtime's profile, unless the user said no to it.
+#[tauri::command]
+pub(crate) async fn latest_saves(app: State<'_, App>) -> Result<Option<Offer>> {
+    let (target, receiver, others, declined) = {
+        let state = engine(app.inner())?;
+        if state.active.is_some() {
+            return Ok(None);
+        }
+        let Some((target, receiver, others)) = followers(&state) else {
+            return Ok(None);
+        };
+        let declined = state.prefs.declined_saves.get(&target).copied();
+        (target, receiver, others, declined)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let latest = migration::latest(&others, &receiver.path(), &receiver.layout).map_err(err)?;
+        Ok(latest
+            .filter(|latest| declined.is_none_or(|declined| latest.saved > declined))
+            .map(|latest| Offer { target, latest }))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// *Not now*: saves written up to `saved` are not offered to `target` again.
+#[tauri::command]
+pub(crate) fn decline_latest_saves(app: State<'_, App>, target: String, saved: u64) -> Result<()> {
+    let mut state = engine(&app)?;
+    state.profile_owner(&target)?;
+    let previous = state.prefs.clone();
+    state.prefs.declined_saves.insert(target, saved);
+    state.save_preferences(previous)
 }
 
 /// Resolves a migration's two profiles. The source may be any save profile,
 /// including the saves of a mod profile.
-fn migration_profiles(
-    state: &Engine,
-    source: &str,
-    target: &str,
-) -> Result<(PathBuf, PathBuf, adapters::SaveLayout)> {
+fn migration_profiles(state: &Engine, source: &str, target: &str) -> Result<(PathBuf, Receiver)> {
     if source == target {
         return Err("Choose a different profile to copy saves from".into());
     }
-    let (to, layout) = receiving_profile(state, target)?;
-    Ok((state.save_dir(source)?, to, layout))
+    Ok((state.save_dir(source)?, receiving_profile(state, target)?))
 }
 
 /// A folder or save file the user picked to import from.
@@ -131,11 +221,12 @@ pub(crate) async fn plan_save_import(
     anyway: Option<bool>,
 ) -> Result<migration::Plan> {
     let picked = picked_path(&path)?;
-    let (to, layout) = receiving_profile(&*engine(app.inner())?, &target)?;
+    let receiver = receiving_profile(&*engine(app.inner())?, &target)?;
     let anyway = anyway.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        let sources = migration::import_sources(&picked, &to, &layout).map_err(err)?;
-        migration::plan_sources(&sources, &to, &layout, anyway).map_err(err)
+        let (to, layout) = (receiver.path(), &receiver.layout);
+        let sources = migration::import_sources(&picked, &to, layout).map_err(err)?;
+        migration::plan_sources(&sources, &to, layout, anyway).map_err(err)
     })
     .await
     .map_err(err)?
@@ -154,18 +245,20 @@ pub(crate) async fn import_saves(
     }
     let picked = picked_path(&path)?;
     let anyway = anyway.unwrap_or(false);
-    let (data, to, layout, locks) = {
+    let (data, receiver, locks) = {
         let state = engine(app.inner())?;
         if state.active.is_some() {
             return Err("Stop the active session before changing saves".into());
         }
-        let (to, layout) = receiving_profile(&state, &target)?;
-        (state.data.clone(), to, layout, state.exclusive()?)
+        let receiver = receiving_profile(&state, &target)?;
+        (state.data.clone(), receiver, state.exclusive()?)
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _locks = locks;
-        let sources = migration::import_sources(&picked, &to, &layout).map_err(err)?;
-        migration::migrate_sources(&data, &sources, &to, &target, &layout, anyway).map_err(err)
+        let layout = &receiver.layout;
+        let sources = migration::import_sources(&picked, &receiver.path(), layout).map_err(err)?;
+        let to = receiver.ready()?;
+        migration::migrate_sources(&data, &sources, &to, &target, layout, anyway).map_err(err)
     })
     .await
     .map_err(err)?
@@ -178,10 +271,10 @@ pub(crate) async fn plan_save_migration(
     target: String,
     anyway: Option<bool>,
 ) -> Result<migration::Plan> {
-    let (from, to, layout) = migration_profiles(&*engine(app.inner())?, &source, &target)?;
+    let (from, receiver) = migration_profiles(&*engine(app.inner())?, &source, &target)?;
     let anyway = anyway.unwrap_or(false);
     tauri::async_runtime::spawn_blocking(move || {
-        migration::plan(&from, &to, &layout, anyway).map_err(err)
+        migration::plan(&from, &receiver.path(), &receiver.layout, anyway).map_err(err)
     })
     .await
     .map_err(err)?
@@ -199,17 +292,18 @@ pub(crate) async fn migrate_saves(
         return Err("Confirm the target profile before migrating".into());
     }
     let anyway = anyway.unwrap_or(false);
-    let (data, from, to, layout, locks) = {
+    let (data, from, receiver, locks) = {
         let state = engine(app.inner())?;
         if state.active.is_some() {
             return Err("Stop the active session before changing saves".into());
         }
-        let (from, to, layout) = migration_profiles(&state, &source, &target)?;
-        (state.data.clone(), from, to, layout, state.exclusive()?)
+        let (from, receiver) = migration_profiles(&state, &source, &target)?;
+        (state.data.clone(), from, receiver, state.exclusive()?)
     };
     tauri::async_runtime::spawn_blocking(move || {
         let _locks = locks;
-        migration::migrate(&data, &from, &to, &target, &layout, anyway).map_err(err)
+        let to = receiver.ready()?;
+        migration::migrate(&data, &from, &to, &target, &receiver.layout, anyway).map_err(err)
     })
     .await
     .map_err(err)?

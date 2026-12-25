@@ -1,8 +1,8 @@
 import { Activity, ArrowUpCircle, Boxes, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type Kind, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
+import { api, type Kind, type LatestSaves, type LauncherUpdate, type Preset, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
-import { PlayPage, usePreflight } from '@/components/play'
+import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
 import { SavesPage, UpdatesPage } from '@/components/library'
 import { RuntimesPage } from '@/components/runtimes'
@@ -45,6 +45,8 @@ export function App() {
   /** The runtime being set up from Play. */
   const [settingUp, setSettingUp] = useState<string | null>(null)
   const [ending, setEnding] = useState(false)
+  /** Saves to look at before they are added, on the Saves page. */
+  const [comparing, setComparing] = useState<LatestSaves | null>(null)
   const cancelled = useRef(false)
   const busy = useRef(false)
   const shown = useRef<Page>(page)
@@ -153,6 +155,7 @@ export function App() {
   const settings = runtime ? setup?.prefs.settings[runtime.id] : undefined
   useEffect(() => { setDraft(settings) }, [settings])
   const preflight = usePreflight(runtime?.id, page === 'Play' && !status.active)
+  const { saves, askAgain } = useLatestSaves(runtime, page === 'Play' && !status.active)
   const waiting = starting ? 'start' : settingUp !== null && settingUp === runtime?.id ? 'setUp' : null
   const play = waiting && !under(status.play) ? begun(waiting) : status.play
   // A runtime whose files changed while the launcher was open: the question
@@ -208,6 +211,16 @@ export function App() {
       await refreshSetup()
     })
   }
+  const continueWith = (saves: LatestSaves) => void run(async () => {
+    try {
+      const { copied } = await api.migrateSaves(saves.source, saves.target)
+      setMessage({ error: false, text: copied
+        ? `Saves from ${saves.name} added. ${runtime?.name} was backed up first.`
+        : `${runtime?.name} has the latest saves already.` })
+    } finally {
+      askAgain()
+    }
+  })
   /** Stop and Cancel. It has to work while a start is under way, so it does not wait its turn. */
   const stop = async () => {
     cancelled.current = true
@@ -301,7 +314,9 @@ export function App() {
       {section(page) !== page && <button type="button" className="back-link" onClick={() => setPage('Settings')}><ChevronLeft size={15} /> Settings</button>}
       {!setup || (page === 'Play' && !play) ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
       {setup && <>
-        {page === 'Play' && play && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} play={play} preflight={preflight} pending={pending} ending={ending}
+        {page === 'Play' && play && <PlayPage setup={setup} runtime={runtime} settings={settings} status={status} play={play} preflight={preflight} saves={saves} pending={pending} ending={ending}
+          onContinue={continueWith} onCompareSaves={saves => { setComparing(saves); setPage('Saves') }}
+          onDeclineSaves={saves => void run(async () => { await api.declineLatestSaves(saves.target, saves.saved); askAgain() })}
           onRuntime={chooseRuntime} onPreset={choosePreset} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
           onStop={() => void stop()} onPrepare={() => launch('PrepareShaders')}
           onDiagnostics={() => setPage('Diagnostics')}
@@ -334,7 +349,8 @@ export function App() {
         {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
         {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run}
           launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} />}
-        {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup} />}
+        {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup}
+          compare={comparing} onCompared={() => setComparing(null)} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
           devTools={setup.devTools}
           onImported={history => setStatus(current => ({ ...current, history }))}

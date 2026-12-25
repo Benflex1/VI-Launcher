@@ -290,18 +290,25 @@ still active. Report a reproducible orphan with the session log and the output o
 - Restore is refused while a session is active and rejects cross-profile or
   tampered backups. A backup without an integrity digest (from a much older
   launcher) cannot be verified and is refused instead of replacing live saves.
-- To try another runtime without starting over, use **Add latest saves** on
-  its profile. It is offered on every profile with versioned saves (all CNF
+- To try another runtime without starting over, choose it on Play. If your
+  latest saves are in another runtime, Play offers **Continue with your latest
+  saves**. Only story saves count for this, not the player profile and settings
+  that the game writes at every start. The offer does not appear after **Not
+  now** (until there are newer saves), while Play starts with mods, which has
+  its own saves, or for saves that were made with mods.
+- The same is always available on the Saves page: **Add latest saves** on the
+  runtime's profile. It is offered on every profile with versioned saves (all CNF
   profiles, imported runtimes and installed LarpCity, VODKA and VIctory
   Bogdy), not on VIctory hwrt. An install from an older launcher gets it at
   the next start, unless its executable or wrapper changed since you trusted
   it; choose Update on the Runtimes page then.
 - To bring in saves from elsewhere (another computer, an old install, a
   shared save), use **Import saves** on the profile and choose a folder or a
-  save file. If it says the profile has no save folder yet, play that runtime
-  once so the game creates it, then import again.
+  save file. A single save file needs a profile that already has saves, to
+  know the player folder it belongs in; if the launcher says so, play that
+  runtime once and import again.
 - If **Add latest saves** says it has nothing to add and lists the saves as
-  kept, the runtime already has newer saves, usually because you started a new
+  kept, the runtime has progress of its own, usually because you started a new
   game in it. Tick **Use these saves anyway** to load your saves there
   instead. The runtime's own progress stops loading; restore the backup taken
   first ("Before save migration") to get it back.

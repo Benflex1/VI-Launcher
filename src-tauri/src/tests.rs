@@ -3381,6 +3381,70 @@ fn with_pengvin(home: &Path) -> (Engine, pengvin::Homes, PathBuf) {
     (engine, homes, folder)
 }
 
+/// Someone played an installed Proton runtime and now has PengVIn, which was
+/// never started: its save folder is made when the saves are added, and what
+/// they play there comes back the same way.
+#[test]
+fn saves_follow_to_a_native_runtime_that_was_never_started_and_back() {
+    use commands::saves::{followers, receiving_profile};
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let homes = pengvin::tests::install(home, "a-1");
+    let (mut state, data, proton) = install_vodka(home);
+    let id = state.use_pengvin(&homes).unwrap();
+    let native = fs::canonicalize(home.join(".local/share/PengVIn"))
+        .unwrap()
+        .join("saves");
+    assert!(!native.exists());
+    let save = |folder: &Path, number: u64| {
+        let version = folder.join(format!(
+            "7952987A/saves/0009000000000001/user/SARC0015~1/v{number}"
+        ));
+        fs::create_dir_all(&version).unwrap();
+        fs::write(version.join("0"), number.to_string()).unwrap();
+        fs::write(version.join("manifest"), format!("manifest {number}")).unwrap();
+    };
+    let follow = |state: &Engine| {
+        let (target, receiver, others) = followers(state).unwrap();
+        let latest = migration::latest(&others, &receiver.path(), &receiver.layout).unwrap()?;
+        let source = state.profile(&latest.source).unwrap();
+        let to = receiver.ready().unwrap();
+        let outcome =
+            migration::migrate(&data, &source, &to, &target, &receiver.layout, false).unwrap();
+        assert!(outcome.backup.is_some());
+        Some((latest.source, latest.review, outcome.copied))
+    };
+
+    save(&proton.join("state/data"), 79);
+    state.select(id.clone()).unwrap();
+    assert!(state.profile(&id).is_err(), "it has no save folder yet");
+    assert_eq!(follow(&state), Some(("vodka".into(), false, 1)));
+    let version = "7952987A/saves/0009000000000001/user/SARC0015~1";
+    assert!(native.join(version).join("v79/0").is_file());
+    assert_eq!(follow(&state), None, "it holds them now");
+
+    save(&native, 101);
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    for file in ["0", "manifest"] {
+        fs::File::open(native.join(version).join("v101").join(file))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+    }
+    state.select("vodka".into()).unwrap();
+    assert_eq!(follow(&state), Some((id.clone(), false, 1)));
+    let held = proton.join("state/data").join(version);
+    assert!(held.join("v101/0").is_file() && held.join("v79/0").is_file());
+
+    // A link in the place of the save folder is neither followed nor replaced.
+    fs::remove_dir_all(&native).unwrap();
+    let elsewhere = home.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &native).unwrap();
+    assert!(receiving_profile(&state, &id).is_err());
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
 fn tree(folder: &Path) -> Vec<String> {
     let mut found = vec![];
     let mut pending = vec![folder.to_path_buf()];

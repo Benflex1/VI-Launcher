@@ -99,6 +99,10 @@ pub(crate) struct Preferences {
     /// means the default, which is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) play_with_mods: Option<bool>,
+    /// *Not now* on Play, per save profile: when the saves that were offered
+    /// to it had been written. Later ones are offered again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) declined_saves: BTreeMap<String, u64>,
     /// Unknown top-level fields written by a newer launcher are preserved.
     #[serde(flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
@@ -696,6 +700,8 @@ fn main() -> Result<()> {
             commands::saves::create_backup,
             commands::saves::plan_save_migration,
             commands::saves::migrate_saves,
+            commands::saves::latest_saves,
+            commands::saves::decline_latest_saves,
             commands::saves::plan_save_import,
             commands::saves::import_saves,
             commands::saves::inspect_backup,

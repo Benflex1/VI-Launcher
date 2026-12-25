@@ -1056,6 +1056,12 @@ nav button::after { left: var(--nav-pad); right: var(--nav-pad); }
 .install-warning strong { display: block; margin-bottom: 4px; color: white; font-size: 14px; font-weight: 650; }
 .install-warning a { color: white; }
 .install-warning .actions { margin-top: 12px; }
+.saves-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 14px 18px; font-size: 13px; line-height: 1.5; border: 1px solid var(--line); border-left: 3px solid var(--teal); border-radius: var(--r-sm); background: var(--glass); backdrop-filter: var(--glass-blur); }
+.saves-offer > svg { flex-shrink: 0; color: var(--teal); }
+.saves-offer > div:not(.actions) { flex: 1 1 320px; min-width: 0; }
+.saves-offer strong { display: block; color: white; font-size: 14px; font-weight: 650; overflow-wrap: anywhere; }
+.saves-offer p { color: var(--soft-text); overflow-wrap: anywhere; }
+.confirm-dialog .check + .notice { margin: 10px 0 16px; }
 .source-warning { display: flex; align-items: flex-start; gap: 8px; margin-top: 8px; color: #ffe6b8; font-size: 12.5px; line-height: 1.5; }
 .source-warning > svg { flex-shrink: 0; margin-top: 3px; color: var(--gold); }
 .import-advanced { margin-top: 4px; }

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { App } from './app'
 import { api } from './lib/api'
 import { modsApi } from './lib/mods'
-import { alternateRuntime, makeLauncherUpdate, makePreflight, makeSession, makeSetup, makeStatus, newerRelease, runtime } from './test/fixtures'
+import { alternateRuntime, makeLatestSaves, makeLauncherUpdate, makePreflight, makeProfile, makeSession, makeSetup, makeStatus, newerRelease, runtime } from './test/fixtures'
 
 function prepare() {
   vi.spyOn(api, 'status').mockResolvedValue(makeStatus())
@@ -207,6 +207,71 @@ describe('Application shell', () => {
     await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Play' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Open Settings' }))
     expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
+  })
+
+  describe('saves of another runtime', () => {
+    /** Two runtimes; the first one holds the latest saves until they are added to the other. */
+    function twoRuntimes() {
+      prepare()
+      let selected = runtime.id
+      const latest = makeLatestSaves({ target: alternateRuntime.profile, source: runtime.profile, name: runtime.name, held: null })
+      let offered: typeof latest | null = latest
+      vi.spyOn(api, 'setup').mockImplementation(async () => makeSetup({ runtimes: [runtime, alternateRuntime], prefs: { selected, settings: { [selected]: makeSetup().prefs.settings[runtime.id] } } }))
+      vi.spyOn(api, 'select').mockImplementation(async id => { selected = id })
+      vi.spyOn(api, 'latestSaves').mockImplementation(async () => selected === alternateRuntime.id ? offered : null)
+      return { latest, settle: () => { offered = null }, review: () => { offered = { ...latest, review: true, held: 1 } } }
+    }
+    const choose = async () => {
+      render(<App />)
+      await screen.findByText('Ready to play')
+      expect(screen.queryByRole('region', { name: 'Your latest saves' })).toBeNull()
+      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Runtime' }), alternateRuntime.id)
+      return within(await screen.findByRole('region', { name: 'Your latest saves' }))
+    }
+
+    it('continues with them after choosing another runtime, in one click', async () => {
+      const { settle } = twoRuntimes()
+      const migrate = vi.spyOn(api, 'migrateSaves').mockImplementation(async () => { settle(); return { plan: { items: [], additions: 2, overridable: 0 }, backup: null, copied: 2 } })
+      const offer = await choose()
+      await userEvent.click(offer.getByRole('button', { name: 'Continue with your latest saves' }))
+      expect(migrate).toHaveBeenCalledExactlyOnceWith(runtime.profile, alternateRuntime.profile)
+      expect(await screen.findByText(`Saves from ${runtime.name} added. ${alternateRuntime.name} was backed up first.`)).toBeInTheDocument()
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Your latest saves' })).toBeNull())
+    })
+
+    it('says why they could not be added and keeps the offer', async () => {
+      twoRuntimes()
+      vi.spyOn(api, 'migrateSaves').mockRejectedValue('Another session is running')
+      const offer = await choose()
+      await userEvent.click(offer.getByRole('button', { name: 'Continue with your latest saves' }))
+      expect(await screen.findByText('Another session is running')).toBeInTheDocument()
+      expect(await screen.findByRole('region', { name: 'Your latest saves' })).toBeInTheDocument()
+    })
+
+    it('remembers Not now for these saves', async () => {
+      const { latest, settle } = twoRuntimes()
+      const decline = vi.spyOn(api, 'declineLatestSaves').mockImplementation(async () => { settle() })
+      const offer = await choose()
+      await userEvent.click(offer.getByRole('button', { name: 'Not now' }))
+      expect(decline).toHaveBeenCalledExactlyOnceWith(alternateRuntime.profile, latest.saved)
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Your latest saves' })).toBeNull())
+    })
+
+    it('opens the comparison when the runtime has progress of its own', async () => {
+      const { review } = twoRuntimes()
+      review()
+      vi.spyOn(api, 'saves').mockResolvedValue([[
+        makeProfile({ id: runtime.profile, runtime: [runtime.name] }),
+        makeProfile({ id: 'other', runtime: ['Newer, but not offered'], newestSave: 1_900_000_000 }),
+        makeProfile({ id: alternateRuntime.profile, runtime: [alternateRuntime.name], acceptsSaves: true }),
+      ], []])
+      const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0, overridable: 1 })
+      const offer = await choose()
+      await userEvent.click(offer.getByRole('button', { name: 'Compare saves' }))
+      expect(await screen.findByText(`Add latest saves to ${alternateRuntime.profile}?`)).toBeInTheDocument()
+      await waitFor(() => expect(plan).toHaveBeenCalledWith(runtime.profile, alternateRuntime.profile, false))
+      expect(await screen.findByRole('checkbox', { name: 'Use these saves anyway' })).toBeInTheDocument()
+    })
   })
 
   it('plays with enabled mods and sends exactly { kind } once they are switched off', async () => {

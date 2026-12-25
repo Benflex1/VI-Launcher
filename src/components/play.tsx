@@ -1,6 +1,6 @@
-import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleX, Clock3, Cpu, FolderOpen, Gamepad2, HardDrive, Play, RefreshCw, RotateCw, ShieldCheck, Square, TriangleAlert, Wrench, X } from 'lucide-react'
+import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleX, Clock3, Cpu, FolderOpen, Gamepad2, GitMerge, HardDrive, History, Play, RefreshCw, RotateCw, ShieldCheck, Square, TriangleAlert, Wrench, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, type PlayState, type Preflight, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
+import { api, type LatestSaves, type PlayState, type Preflight, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
 import { Button } from './ui/button'
 import { InstallState, NeedsNote } from './needs'
 import { availablePresets, duration, Empty, fixFor, formatBytes, formatDate, metric, Notice, Select, SessionLogDialog } from './shared'
@@ -18,6 +18,11 @@ interface Props {
   pending: boolean
   /** The last pre-launch checks, once there are any. */
   preflight: Preflight | null
+  /** More recent saves of another runtime, if there are any. */
+  saves: LatestSaves | null
+  onContinue: (saves: LatestSaves) => void
+  onCompareSaves: (saves: LatestSaves) => void
+  onDeclineSaves: (saves: LatestSaves) => void
   /** Stop or Cancel was pressed and is on its way. */
   ending: boolean
   onRuntime: (id: string) => void
@@ -61,7 +66,7 @@ const labels: Record<PlayState['state'], string> = {
   setupMissing: 'Needs attention', failed: 'Needs attention', blocked: 'Needs attention',
 }
 
-export function PlayPage({ setup, runtime, settings, status, play, preflight, pending, ending, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods, onSetUp, onCheckAgain, open }: Props) {
+export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods, onSetUp, onCheckAgain, open }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const required = new Set(runtime?.requires ?? [])
@@ -91,7 +96,8 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, pe
   const under = play.state === 'running' || play.state === 'stopping' || (play.state === 'preparing' && play.task !== 'setUp')
   const locked = pending || under
   // Which session Play starts is not known before the mods are.
-  const undecided = pending || (setup.playWithMods && mods.supported && !mods.known)
+  const undecidedMods = setup.playWithMods && mods.supported && !mods.known
+  const undecided = pending || undecidedMods
   const canPlay = play.state === 'ready' || play.state === 'failed'
   // Backend errors name the page where they are fixed.
   const failedFix = play.state === 'failed' ? fixFor(play.reason) : undefined
@@ -99,6 +105,10 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, pe
   // cannot be prepared, the launch fails with the reason instead of starting
   // without them.
   const session: SessionKind = setup.playWithMods && mods.supported && mods.enabled > 0 ? 'modded' : 'vanilla'
+  // A modded Play has its own saves. While something is under way, or before
+  // there is a runtime to play, the saves can wait.
+  const offered = !undecidedMods && session === 'vanilla'
+    && (canPlay || play.state === 'setupMissing' || (play.state === 'blocked' && play.fix === 'accept'))
 
   return <>
     <h1 className="sr-only">Play</h1>
@@ -146,6 +156,19 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, pe
         : <>{runtime.name} changed since you trusted it. Make sure it is safe: Accept &amp; Play trusts its files as
           they are now (executable SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) and remembers it.</>}
     </Notice>}
+    {runtime && saves && offered && <section className="saves-offer" aria-label="Your latest saves">
+      <History size={20} aria-hidden />
+      <div><strong>Your latest saves are in {saves.name}</strong>
+        <p>Saved {formatDate(saves.saved)}. {saves.held === null ? `${runtime.name} has no progress yet.`
+          : saves.review ? `${runtime.name} went on from another point, last saved ${formatDate(saves.held)}.`
+            : `${runtime.name} was last saved ${formatDate(saves.held)}.`}</p></div>
+      <div className="actions">
+        <Button variant="ghost" disabled={pending} onClick={() => onDeclineSaves(saves)}>Not now</Button>
+        {saves.review
+          ? <Button variant="outline" disabled={pending} onClick={() => onCompareSaves(saves)}><GitMerge /> Compare saves</Button>
+          : <Button variant="outline" disabled={pending} onClick={() => onContinue(saves)}><GitMerge /> Continue with your latest saves</Button>}
+      </div>
+    </section>}
     {fallbackNotice(setup, runtime?.id) && <Notice>{fallbackNotice(setup, runtime?.id)}</Notice>}
     {active?.recovered && <Notice>{RECOVERED}</Notice>}
     {active?.explanation && <Notice error>{active.explanation}</Notice>}
@@ -285,6 +308,22 @@ export function usePreflight(runtime: string | undefined, wanted: boolean) {
     return () => { canceled = true; clearTimeout(timer) }
   }, [runtime, wanted])
   return preflight?.runtime === runtime ? preflight : null
+}
+
+/** Asks for more recent saves whenever Play opens, the runtime changes or a
+ * session ended. An answer counts only for the runtime it was given for. */
+export function useLatestSaves(runtime: Runtime | undefined, wanted: boolean) {
+  const [saves, setSaves] = useState<LatestSaves | null>(null)
+  const [turn, setTurn] = useState(0)
+  const [id, root] = [runtime?.id, runtime?.root]
+  useEffect(() => {
+    if (!id || !wanted) return
+    let canceled = false
+    // Without an answer there is nothing to offer, and Play works as before.
+    api.latestSaves().catch(() => null).then(next => { if (!canceled) setSaves(next) })
+    return () => { canceled = true }
+  }, [id, root, wanted, turn])
+  return { saves: saves?.target === runtime?.profile ? saves : null, askAgain: () => { setSaves(null); setTurn(turn => turn + 1) } }
 }
 
 /** Shown only when a pre-launch check needs attention, and only those checks. */

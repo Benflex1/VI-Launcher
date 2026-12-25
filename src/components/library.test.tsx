@@ -85,6 +85,16 @@ describe('Adding saves', () => {
     await waitFor(() => expect(migrate).toHaveBeenCalledWith('cnf', 'vodka', false))
   })
 
+  it('adds saves to a runtime that was never started', async () => {
+    const fresh = makeProfile({ id: 'pengvin', runtime: ['PengVIn'], acceptsSaves: true, available: false, inventory: null, newestSave: null })
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), fresh], []])
+    const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 3, overridable: 0 })
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    await userEvent.click(await screen.findByRole('button', { name: /Add latest saves/ }))
+    await waitFor(() => expect(plan).toHaveBeenCalledWith('cnf', 'pengvin', false))
+    expect(screen.getByRole('button', { name: /Import saves/, hidden: true })).toBeEnabled()
+  })
+
   it('adds saves the target holds in a newer state only when asked, with a warning', async () => {
     const installed = makeProfile({ id: 'bogdy', runtime: ['VIctory Bogdy'], isolated: true, acceptsSaves: true, newestSave: 1 })
     vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile(), installed], []])
