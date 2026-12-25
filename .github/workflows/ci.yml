@@ -23,6 +23,14 @@ jobs:
         with:
           fetch-depth: 0
       - run: scripts/check-commit-messages.sh
+      - name: Runtime list revision
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          if [ -n "$BASE" ]; then base="origin/$BASE"
+          elif [ "$GITHUB_REF" = refs/heads/master ]; then base="HEAD^"
+          else base=origin/master; fi
+          node scripts/check-runtime-list.mjs "$base"
 
   frontend:
     name: Frontend build and tests

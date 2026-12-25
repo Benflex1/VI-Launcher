@@ -343,7 +343,13 @@ export type CatalogRuntime = {
   present?: boolean
   /** It can be built from source instead of downloaded. */
   buildable: boolean
-  /** Why it can no longer be installed, updated or built: its project ended. */
+  /** Its build also downloads DLSS and FSR from their publishers. */
+  buildFetches?: boolean
+  /** The project page the installed copy came from, when the list now names another. */
+  movedFrom?: string | null
+  /** What this computer lacks to run it, for example "a processor with AVX2". */
+  unmet?: string[]
+  /** Why it can no longer be installed, updated or built: its project ended or left the list. */
   retired?: string | null
 }
 export type InstallProgress = { id: string; phase: string; received: number; total: number }
@@ -391,11 +397,17 @@ export const api = {
   /** Opens an https link in the desktop browser. */
   openWebLink: (url: string) => invoke<void>('open_web_link', { url }),
   runtimeCatalog: () => invoke<CatalogRuntime[]>('runtime_catalog'),
+  /** Fetches the runtime list, at most hourly. True when it changed. */
+  refreshRuntimeCatalog: () => invoke<boolean>('refresh_runtime_catalog'),
   installProgress: () => invoke<InstallProgress | null>('runtime_install_progress'),
-  /** Installs or updates a catalogue runtime to its project's newest release. */
-  installRuntime: (id: string) => invoke<InstallOutcome>('install_runtime', { id }),
+  /** Installs or updates a listed runtime to its project's newest release.
+   * `project` is the page the user was shown; `trusted` says that they just
+   * confirmed the safety warning for it. */
+  installRuntime: (id: string, project: string, trusted: boolean) =>
+    invoke<InstallOutcome>('install_runtime', { id, project, trusted }),
   deleteRuntime: (id: string, name: string) => invoke<void>('delete_runtime', { id, confirmation: name }),
-  buildRuntime: (id: string) => invoke<InstallOutcome>('build_runtime', { id }),
+  buildRuntime: (id: string, project: string, trusted: boolean) =>
+    invoke<InstallOutcome>('build_runtime', { id, project, trusted }),
   cancelRuntimeInstall: () => invoke<void>('cancel_runtime_install'),
   removeBuildFiles: (id: string) => invoke<number>('remove_build_files', { id }),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),

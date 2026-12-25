@@ -8,7 +8,10 @@ import { makeSetup, runtime } from '@/test/fixtures'
 const run = async (action: () => Promise<void>) => { await action() }
 
 describe('First-time setup', () => {
-  beforeEach(() => { vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([]) })
+  beforeEach(() => {
+    vi.spyOn(api, 'runtimeCatalog').mockResolvedValue([])
+    vi.spyOn(api, 'refreshRuntimeCatalog').mockResolvedValue(false)
+  })
 
   it('finds the game and its runtime from one folder and continues to Play', async () => {
     let setup = makeSetup({ needsSetup: true, runtimes: [], prefs: { selected: '', settings: {} } })

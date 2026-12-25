@@ -127,7 +127,8 @@ include:
   `launchRoot` instead of relying on it.
 - **Size.** At most 2 MiB.
 - **`nativeInstall`** is ignored with a note: a descriptor cannot make the
-  launcher install anything. Only the compiled-in catalogue below can.
+  launcher install anything. Only an entry of the
+  [runtime list](RUNTIME-LIST.md) can.
 
 ## Where descriptors live
 

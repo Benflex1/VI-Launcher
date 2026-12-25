@@ -42,7 +42,7 @@
 - **Isolation per runtime.** Multiple installations can coexist with separate graphics settings and save profiles.
 - **Supervised sessions.** Live FPS, frame time, memory and GPU telemetry; graceful Stop; an optional memory watchdog; optional screen-awake and performance-profile holds.
 - **Save safety.** A backup is taken before play, restore is atomic and keeps a pre-restore copy, and saves can be migrated additively into an isolated profile.
-- **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. The only network request the launcher makes by itself is the optional, off-by-default launcher update check, which reads the public release list of this repository and sends no identifiers.
+- **Privacy by default.** No telemetry. Diagnostic reports are generated only on request and redact local paths, usernames, hostnames and sensitive configuration. By itself the launcher only reads public files of this repository: the list of installable runtimes, at most once an hour when you open a page that shows it, and, if you turn it on, the release list for the launcher update check. Neither request sends an identifier or anything about you or your computer.
 - **Mods without the bookkeeping.** Install a mod archive in one step; Play prepares it, keeps modded saves apart from vanilla saves and never falls back to vanilla silently. Mods load on runtimes with a verified mod contract and on trusted runtimes that load mods themselves, such as LarpCity.
 
 ## Features
@@ -126,6 +126,7 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 - [Release security and artifact authenticity](docs/RELEASE-SECURITY.md)
 - [Persistent data and migration contract](docs/DATA-MIGRATION.md)
 - [Runtime integration checklist](docs/RUNTIME-INTEGRATION.md)
+- [Runtime list](docs/RUNTIME-LIST.md)
 - [Asset provenance](docs/ASSETS.md)
 - [Third-party notices](THIRD-PARTY-NOTICES.md)
 

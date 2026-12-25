@@ -14,6 +14,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
   - VODKA is no longer offered: GitHub blocked its repository on 22 December
     2026 and its developer ended the project two days later. An installed copy
     keeps working without updates and can be deleted on the Runtimes page;
+  - which projects are offered comes from the
+    [runtime list](RUNTIME-LIST.md) of this repository, which is not signed
+    yet. Without network the launcher uses the last list it knows;
   - nobody reviews these projects. LarpCity comes from its own
     forge (`git.larpcity.xyz`) and VIctory Bogdy from GTAHub. Neither
     records digests: each package is checked against the `SHA256SUMS.txt`
@@ -71,7 +74,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
 - A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows
   program is refused at import.
 - No shader compilation UI.
-- No launcher self-update and no remote catalogue: the installable runtimes are compiled in, so a project that moves or disappears needs a launcher update. The launcher shows update *notifications* for itself only: it never downloads, installs or runs a launcher update.
+- No launcher self-update. The launcher shows update *notifications* for itself only: it never downloads, installs or runs a launcher update.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope.
 - Runtime and game stability is outside the launcher's control. A launcher
   crash report does not imply the runtime is supported.

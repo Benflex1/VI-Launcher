@@ -4,7 +4,8 @@
 //! come from their publishers, checked against digests written here.
 
 use crate::cancel::{CANCELLED, CancelToken};
-use crate::runtime_install::{self, Entry, Source};
+use crate::runtime_install;
+use crate::runtime_list::{Entry, Source};
 use crate::tools::Tools;
 use std::fs::{self, File};
 use std::io::Read;
@@ -197,7 +198,7 @@ pub fn source_ref(
     notes: &str,
 ) -> Result<(String, Option<String>), String> {
     let recipe = entry
-        .build
+        .build()
         .ok_or_else(|| format!("{} cannot be built from source", entry.name))?;
     if !recipe.branch {
         return Ok((format!("refs/tags/{tag}"), None));
@@ -475,7 +476,7 @@ pub fn build(
         let line = line.trim();
         if line.starts_with("Compiling ") {
             compiled += 1;
-            runtime_install::report(entry.id, &format!("Building · {line}"), compiled, 0);
+            runtime_install::report(&entry.id, &format!("Building · {line}"), compiled, 0);
         }
     })?;
     if status.success() {
@@ -691,8 +692,8 @@ pub fn assemble(
     src: &Path,
     pins: &Path,
 ) -> Result<runtime_install::Staged, String> {
-    runtime_install::report(entry.id, "Assembling", 0, 0);
-    let dir = runtime_install::staging(data, entry.id)?;
+    runtime_install::report(&entry.id, "Assembling", 0, 0);
+    let dir = runtime_install::staging(data, &entry.id)?;
     let app = dir.path().join("app");
     fs::create_dir(&app).map_err(|error| error.to_string())?;
     let explain = |from: &str, error: Copy| match error {
@@ -729,9 +730,9 @@ pub fn build_and_stage(
     installed: Option<&runtime_install::Installed>,
     cancel: &CancelToken,
 ) -> Result<(runtime_install::Release, Option<runtime_install::Staged>), String> {
-    runtime_install::report(entry.id, "Getting the source", 0, 0);
+    runtime_install::report(&entry.id, "Getting the source", 0, 0);
     let recipe = entry
-        .build
+        .build()
         .ok_or_else(|| format!("{} cannot be built from source", entry.name))?;
     let notes = if recipe.branch {
         release_notes(tools, entry, &release.tag)?
@@ -766,10 +767,10 @@ fn build_and_stage_from(
     fetch: impl Fn(&Pin, &Path) -> Result<(), String>,
 ) -> Result<(runtime_install::Release, Option<runtime_install::Staged>), String> {
     let recipe = entry
-        .build
+        .build()
         .ok_or_else(|| format!("{} cannot be built from source", entry.name))?;
     let (git_ref, expect) = source_ref(entry, &release.tag, notes)?;
-    let root = runtime_install::root(data, entry.id);
+    let root = runtime_install::root(data, &entry.id);
     crate::storage::private_dir(&root).map_err(|error| error.to_string())?;
     let build_dir = root.join("build");
     let src = build_dir.join("src");
@@ -786,13 +787,13 @@ fn build_and_stage_from(
     {
         return Ok((release, None));
     }
-    runtime_install::report(entry.id, "Checking build tools", 0, 0);
+    runtime_install::report(&entry.id, "Checking build tools", 0, 0);
     check_tools(tools, &src)?;
     clear_outputs(recipe, &src)?;
-    runtime_install::report(entry.id, "Building", 0, 0);
+    runtime_install::report(&entry.id, "Building", 0, 0);
     build(tools, entry, &src, &build_dir.join("build.log"), cancel)?;
     if !recipe.pins.is_empty() {
-        runtime_install::report(entry.id, "Fetching DLSS and FSR", 0, 0);
+        runtime_install::report(&entry.id, "Fetching DLSS and FSR", 0, 0);
     }
     let pins = build_dir.join("pins");
     fetch_pins(recipe.pins, &pins, cancel, fetch)?;
@@ -858,12 +859,12 @@ mod tests {
 
     #[test]
     fn vodka_builds_its_tag_and_larpcity_the_linux_branch_its_notes_name() {
-        let vodka = runtime_install::entry("vodka").unwrap();
+        let vodka = crate::runtime_list::entry("vodka").unwrap();
         assert_eq!(
             source_ref(vodka, "v0.7.6", "").unwrap(),
             ("refs/tags/v0.7.6".into(), None)
         );
-        let larpcity = runtime_install::entry("larpcity").unwrap();
+        let larpcity = crate::runtime_list::entry("larpcity").unwrap();
         let notes = "Built from `release/v1.3.1` @ `01a5913403c7`, `release/amd-v1.3.1` @ `87f901788e88` and `release/linux-v1.3.1` @ `616b4395f154` (each = its `rc.4`).";
         assert_eq!(
             source_ref(larpcity, "v1.3.1", notes).unwrap(),
@@ -886,7 +887,7 @@ mod tests {
         assert!(source_ref(larpcity, "v1.3.1", "`release/linux-v1.3.1` @ `zz`").is_err());
         assert!(
             source_ref(
-                runtime_install::entry("victory-bogdy").unwrap(),
+                crate::runtime_list::entry("victory-bogdy").unwrap(),
                 "v2.4.0",
                 ""
             )
@@ -997,7 +998,7 @@ mod tests {
     #[test]
     fn a_failing_or_cancelled_build_reports_and_stops_its_children() {
         let root = tempfile::tempdir().unwrap();
-        let vodka = runtime_install::entry("vodka").unwrap();
+        let vodka = crate::runtime_list::entry("vodka").unwrap();
         let log = root.path().join("build/build.log");
         let src = checked_out(
             root.path(),
@@ -1103,7 +1104,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
-        let larpcity = runtime_install::entry("larpcity").unwrap();
+        let larpcity = crate::runtime_list::entry("larpcity").unwrap();
         let (src, pins) = larpcity_build(root.path());
         let staged = assemble(&data, larpcity, &LARPCITY, &src, &pins).unwrap();
         let release = built_release();
@@ -1140,7 +1141,7 @@ mod tests {
 
     #[test]
     fn a_missing_output_a_link_or_a_wrong_pin_installs_nothing() {
-        let larpcity = runtime_install::entry("larpcity").unwrap();
+        let larpcity = crate::runtime_list::entry("larpcity").unwrap();
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
         let (src, pins) = larpcity_build(root.path());
@@ -1353,7 +1354,7 @@ mod tests {
     fn a_release_is_built_staged_and_not_rebuilt_for_the_same_commit() {
         let root = tempfile::tempdir().unwrap();
         let data = root.path().join("data");
-        let vodka = runtime_install::entry("vodka").unwrap();
+        let vodka = crate::runtime_list::entry("vodka").unwrap();
         let repo = vodka_upstream(root.path());
         let mut release = built_release();
         release.tag = "v2".into();

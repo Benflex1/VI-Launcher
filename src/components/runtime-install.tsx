@@ -6,10 +6,13 @@ import { BusyButton, formatBytes, Notice, WebLink } from './shared'
 
 /**
  * One-click installs of community runtimes. Each install takes the project's
- * newest release; the user confirms that they trust the project first.
- * LarpCity can also be built from source on this computer, so nothing comes
- * from the release package. Delete removes an install and everything in its
- * folder; it is all that is left for a runtime whose project ended.
+ * newest release; the user confirms that they trust the project first, and
+ * again when the project of an installed runtime moved. Some can also be built
+ * from source on this computer, so nothing comes from the release package.
+ * Delete removes an install and everything in its folder; it is all that is
+ * left for a runtime whose project ended.
+ *
+ * The known list is shown at once and refreshed in the background.
  */
 export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   disabled: boolean
@@ -26,7 +29,10 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
 
   const load = () => api.runtimeCatalog().then(setCatalog).catch(error => setMessage({ text: String(error), error: true }))
-  useEffect(() => { void load() }, [])
+  useEffect(() => {
+    void load()
+    api.refreshRuntimeCatalog().then(changed => { if (changed) void load() }).catch(() => undefined)
+  }, [])
   useEffect(() => {
     if (!installing) return
     const timer = window.setInterval(() => {
@@ -35,8 +41,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     return () => window.clearInterval(timer)
   }, [installing])
 
-  // An install that was built is built again on Update.
-  const install = async (runtime: CatalogRuntime, build = Boolean(runtime.installed?.built)) => {
+  const install = async (runtime: CatalogRuntime, build: boolean, trusted: boolean) => {
     setConfirming(null)
     setBuilding(null)
     setMessage(null)
@@ -44,7 +49,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     setInstalling(runtime.id)
     setBuildRunning(build)
     try {
-      const outcome = await (build ? api.buildRuntime(runtime.id) : api.installRuntime(runtime.id))
+      const outcome = await (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted)
       await onInstalled(outcome, !runtime.installed)
       setMessage({
         error: false,
@@ -62,12 +67,12 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     }
   }
 
-  // A first build runs the project's code, so it asks for trust like a
-  // first install does.
-  const startBuild = (runtime: CatalogRuntime) => {
+  // Trust is given once for each project: before the first install or build,
+  // and again when the project of an installed runtime moved.
+  const start = (runtime: CatalogRuntime, build: boolean) => {
     setBuilding(null)
-    if (runtime.installed) void install(runtime, true)
-    else setConfirming({ runtime, build: true })
+    if (runtime.installed && !runtime.movedFrom) void install(runtime, build, false)
+    else setConfirming({ runtime, build })
   }
 
   const removeBuildFiles = async (runtime: CatalogRuntime) => {
@@ -102,7 +107,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
       One click downloads the newest release of a community runtime, checks it against the SHA-256 the
-      project publishes with it, and sets it up. LarpCity can instead be built from its source on this computer. VI Launcher does not review these projects.
+      project publishes with it, and sets it up. Some can instead be built from their source on this computer. VI Launcher does not review these projects.
     </p>
     {message && <Notice error={message.error}>{message.text}</Notice>}
     {!catalog && !message && <p className="panel-note">Reading the runtime list…</p>}
@@ -118,6 +123,9 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
           {!runtime.retired && runtime.installed?.extrasWarning && <p className="source-warning" role="note" aria-label={`Missing files of ${runtime.name}`}>
             <TriangleAlert size={14} aria-hidden /> {runtime.installed.extrasWarning}
           </p>}
+          {!runtime.retired && Boolean(runtime.unmet?.length) && <p className="source-warning" role="note" aria-label={`Requirements of ${runtime.name}`}>
+            <TriangleAlert size={14} aria-hidden /> It needs {runtime.unmet?.join(' and ')}, which this computer does not have.
+          </p>}
           {!runtime.retired && <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
             {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
           </WebLink>}
@@ -127,7 +135,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
         <span className="actions">
           {!runtime.retired && <BusyButton size="sm" variant={runtime.installed ? 'outline' : 'default'} busy={installing === runtime.id}
             disabled={busy || asking} aria-label={`${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
-            onClick={() => runtime.installed ? void install(runtime) : setConfirming({ runtime, build: false })}>
+            onClick={() => start(runtime, Boolean(runtime.installed?.built))}>
             {runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
           </BusyButton>}
           {runtime.buildable && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
@@ -154,17 +162,18 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
           this computer. Nothing is taken from the release package. The build needs Rust (rustup), clang, lld, llvm,
           cargo-xwin and directx-shader-compiler; cargo-xwin accepts Microsoft's SDK license and downloads it. It takes a
           while and uses several GB.
-          {building.id === 'larpcity' && ' NVIDIA DLSS and AMD FSR are downloaded from NVIDIA and AMD and checked against pinned SHA-256 digests.'}
+          {building.buildFetches && ' NVIDIA DLSS and AMD FSR are downloaded from NVIDIA and AMD and checked against pinned SHA-256 digests.'}
         </p>
         <div className="actions">
-          <Button size="sm" onClick={() => startBuild(building)}>Build {building.name}</Button>
+          <Button size="sm" onClick={() => start(building, true)}>Build {building.name}</Button>
           <Button size="sm" variant="ghost" onClick={() => setBuilding(null)}>Cancel</Button>
         </div>
       </div>
     </div>}
     {confirming && <TrustWarning name={confirming.runtime.name} url={confirming.runtime.url}
+      movedFrom={confirming.runtime.installed && confirming.runtime.movedFrom}
       confirm={confirming.build ? 'I trust it, build' : 'I trust it, install'}
-      onConfirm={() => void install(confirming.runtime, confirming.build)} onCancel={() => setConfirming(null)} />}
+      onConfirm={() => void install(confirming.runtime, confirming.build, true)} onCancel={() => setConfirming(null)} />}
     {deleting && <div className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
       <Trash2 size={20} aria-hidden />
       <div>
@@ -186,13 +195,16 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
  * The one confirmation before a runtime first runs: nobody reviewed it, it
  * runs with the user's permissions, and the user must make sure it is safe.
  */
-export function TrustWarning({ name, url, confirm, onConfirm, onCancel }: {
-  name: string; url?: string; confirm: string; onConfirm: () => void; onCancel: () => void
+export function TrustWarning({ name, url, movedFrom, confirm, onConfirm, onCancel }: {
+  name: string; url?: string; movedFrom?: string | null; confirm: string; onConfirm: () => void; onCancel: () => void
 }) {
   return <div className="install-warning" role="alertdialog" aria-label={`Trust ${name}?`}>
     <ShieldAlert size={20} aria-hidden />
     <div>
       <strong>Make sure {name} is safe before you use it</strong>
+      {movedFrom && <p>
+        Your copy came from {movedFrom.replace('https://', '')}. Updates now come from another project.
+      </p>}
       <p>
         Nobody reviewed this runtime for you. It runs with your user's permissions and can read and change your files.
         {url ? <> Look at <WebLink href={url}>{url.replace('https://', '')}</WebLink> and continue</> : ' Continue'} only

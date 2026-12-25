@@ -30,6 +30,15 @@ describe('Tauri IPC contract', () => {
     expect(invoke).toHaveBeenLastCalledWith('launch', { kind: 'Play', session: 'modded' })
   })
 
+  it('names the project the user saw when installing or building', async () => {
+    await api.installRuntime('larpcity', 'https://git.larpcity.xyz/larpcity/larp', false)
+    await api.buildRuntime('larpcity', 'https://git.larpcity.xyz/larpcity/larp', true)
+    await api.refreshRuntimeCatalog()
+    expect(invoke).toHaveBeenNthCalledWith(1, 'install_runtime', { id: 'larpcity', project: 'https://git.larpcity.xyz/larpcity/larp', trusted: false })
+    expect(invoke).toHaveBeenNthCalledWith(2, 'build_runtime', { id: 'larpcity', project: 'https://git.larpcity.xyz/larpcity/larp', trusted: true })
+    expect(invoke).toHaveBeenNthCalledWith(3, 'refresh_runtime_catalog')
+  })
+
   it('passes graphics settings and destructive confirmations', async () => {
     const settings = { preset: 'Custom' as const, mode: '1080p', options: { display: 'windowed' } }
     await api.settings('cnf-v117-amd', settings)
