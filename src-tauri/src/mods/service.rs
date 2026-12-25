@@ -628,15 +628,16 @@ impl ModService {
                                         .map_or_else(|| item.id.clone(), |r| r.name.clone()),
                                     version: record.and_then(|r| r.version.clone()),
                                     consent: record.map(|r| entry.consent.state(r)),
-                                    declaration: record.map(|r| {
-                                        match (&r.manifest, target.family, &target.release) {
-                                            (Some(m), Some(family), Some(release)) => {
-                                                m.declares(family, release)
-                                            }
-                                            (Some(_), _, _) => Declaration::OtherRuntimes,
-                                            (None, _, _) => Declaration::Silent,
-                                        }
-                                    }),
+                                    // The list only offers what fits.
+                                    declaration: record.filter(|r| r.source.asset.is_none()).map(
+                                        |r| {
+                                            Declaration::of(
+                                                r.manifest.as_ref(),
+                                                target.family,
+                                                target.release.as_deref(),
+                                            )
+                                        },
+                                    ),
                                     plugins: record.map(plugins).unwrap_or_default(),
                                     missing: record.is_none(),
                                     newer: newest

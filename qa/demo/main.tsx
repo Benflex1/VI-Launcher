@@ -36,6 +36,11 @@ const hand = {
   open: (page: string) => hand.press(page, 'nav button'),
   press: async (name: string, among = 'main :is(button, summary, label), .toast button') =>
     (await within(`"${name}"`, () => [...document.querySelectorAll<HTMLElement>(among)].find(element => shown(element) && named(element).startsWith(name)))).click(),
+  type: async (name: string, text: string) => {
+    const field = await within(`"${name}"`, () => document.querySelector<HTMLInputElement>(`main input[aria-label="${name}"]`))
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  },
   see: (text: string) => within(`"${text}"`, () => document.body.innerText.includes(text)),
 }
 

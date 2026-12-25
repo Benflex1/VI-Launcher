@@ -1,6 +1,6 @@
 # VI Launcher screenshots
 
-`play.webp`, `runtimes.webp` and `mods.webp` show the interface as it is now and
+`play.webp`, `runtimes.webp`, `mods.webp` and `mod.webp` show the interface as it is now and
 are used in the README. They come from the layout check, with example data:
 
 ```bash

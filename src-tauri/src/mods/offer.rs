@@ -658,6 +658,12 @@ mod tests {
             .record(&world.profile().mods[1].digest)
             .unwrap();
         assert_eq!(record.source.name, "kerosene.zip");
+        let targets = std::slice::from_ref(&world.target);
+        let shown = world.service.view(targets, Some(HERE)).profiles.unwrap();
+        assert_eq!(
+            shown.profiles[0].mods[1].declaration, None,
+            "the list only offers what fits"
+        );
         assert_eq!(record.source.asset, offer.steps[1].asset);
         assert_eq!(
             world.offer("kerosene").unwrap_err(),

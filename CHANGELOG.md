@@ -8,6 +8,14 @@ Semantic Versioning once it reaches a public release.
 
 ### Added
 
+- **Browse mods** (B01 to B04). The Mods page has a browser with search, kinds,
+  sorting and pictures, filled from aVIary's signed list and narrowed to what
+  works with your runtime. **Install** downloads a mod with everything it needs,
+  checks every file, allows it to run and turns it on, in one click. Its page
+  says beforehand what is downloaded, from whom, what is turned off and which
+  keys are shared. An install goes on while you use other pages and can be
+  cancelled. When you remove a mod, the launcher offers to remove what only that
+  mod needed.
 - **A new look** (X03). Every runtime has its own place on the coast: its picture
   fills the window on Play and marks the runtime on every other page. The pages
   are now on the left, Play has one large button with the runtime, mods and
@@ -27,10 +35,16 @@ Semantic Versioning once it reaches a public release.
 - A mod whose ZIP was made by a Windows program that writes `\` between folders
   can be added. It was refused because of unsafe characters.
 - Two mods that bring exactly the same file no longer count as a conflict.
+- Before a mod may run its code, the launcher says what it can do on your runtime.
+  It used to name a sandbox everywhere, but LarpCity and other runtimes that load
+  mods themselves have none: there a mod runs with your user's permissions.
+- Mods that say nothing about your runtime no longer stand under *Needs attention*;
+  the line under their name says so. On a runtime the launcher does not know, that
+  line said they were made for other runtimes.
 
 ### Internal
 
-- The layout check opens the real pages with example data in 35 states and five
+- The layout check opens the real pages with example data in 44 states and five
   window widths, and measures contrast on the pixels behind each text (X03).
   Tailwind, five more packages and two fonts are gone.
 

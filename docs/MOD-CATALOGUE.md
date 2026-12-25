@@ -1,8 +1,9 @@
 # The mod catalogue
 
 The list behind the mod browser and what installing from it does (B01 to B04 in
-the [roadmap](../ROADMAP.md)). The back end is finished for mods that live in the
-mods folder; the page is built with the visual system (X03).
+the [roadmap](../ROADMAP.md)), for mods that live in the mods folder. The browser
+is on the Mods page under **Browse**, and is what that page opens with until a
+mod is installed.
 
 ## Where it comes from
 
@@ -99,6 +100,15 @@ take at most about 200 MB.
 
 Everything is kept in `mod-catalogue/` in the data folder and can be deleted at
 any time.
+
+A mod without a picture of its own shows a still life of its kind, drawn for the
+launcher (`public/kinds`), which nobody can take for a picture of the mod.
+
+## Removing
+
+**Remove** on the Mods page takes a mod out of the profile. When it had brought
+others along that nothing in the profile needs any more, the page offers to
+remove them too. Mods from your own disk are never part of that offer.
 
 ## Checking it against the real list
 

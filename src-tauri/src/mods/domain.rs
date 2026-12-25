@@ -310,6 +310,22 @@ pub enum Declaration {
     OtherRuntimes,
 }
 
+impl Declaration {
+    /// What a package says about a runtime, whose family and release may be
+    /// unknown.
+    pub fn of(
+        manifest: Option<&ModManifest>,
+        family: Option<ManifestFamily>,
+        release: Option<&str>,
+    ) -> Self {
+        match (manifest, family.zip(release)) {
+            (Some(manifest), Some((family, release))) => manifest.declares(family, release),
+            (Some(manifest), None) if !manifest.runtimes.is_empty() => Self::OtherRuntimes,
+            _ => Self::Silent,
+        }
+    }
+}
+
 /// Parses and validates `vi-mod.json` bytes.
 pub fn parse_manifest(bytes: &[u8]) -> Result<ModManifest, Vec<String>> {
     if bytes.len() as u64 > MAX_MANIFEST_BYTES {
@@ -1109,6 +1125,17 @@ pub(crate) mod tests {
         assert_eq!(
             manifest.declares(ManifestFamily::Cnf, "1.2.4-amd"),
             Declaration::Silent
+        );
+        // Nor for a runtime of a family nobody knows.
+        assert_eq!(
+            Declaration::of(Some(&manifest), None, None),
+            Declaration::Silent
+        );
+        assert_eq!(Declaration::of(None, None, None), Declaration::Silent);
+        let elsewhere = parse_manifest(&fixture("manifest-valid.json")).unwrap();
+        assert_eq!(
+            Declaration::of(Some(&elsewhere), None, None),
+            Declaration::OtherRuntimes
         );
     }
 

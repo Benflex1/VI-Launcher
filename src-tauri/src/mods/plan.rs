@@ -277,11 +277,11 @@ pub fn analyse(
             }
         }
         if let Some(capability) = capability {
-            let declaration = match (item.manifest, ManifestFamily::of(capability.family)) {
-                (Some(manifest), Some(family)) => manifest.declares(family, &capability.release),
-                (Some(_), None) => Declaration::OtherRuntimes,
-                (None, _) => Declaration::Silent,
-            };
+            let declaration = Declaration::of(
+                item.manifest,
+                ManifestFamily::of(capability.family),
+                Some(&capability.release),
+            );
             if declaration != Declaration::ThisRelease {
                 issues.push(Issue::UnknownCompatibility {
                     id: item.id.into(),
