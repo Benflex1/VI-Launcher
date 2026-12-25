@@ -1,6 +1,6 @@
 # VI Launcher — Roadmap to v1.0
 
-Updated 25 December 2026. Baseline: `v0.9.5`, published 25 December 2026.
+Updated 25 December 2026. Baseline: `v0.10.0`, released 25 December 2026.
 The product direction is in [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md);
 what other launchers do, and how they are built, is in
 [docs/LAUNCHER-RESEARCH.md](docs/LAUNCHER-RESEARCH.md).
@@ -87,10 +87,15 @@ press Play. Find a mod, press Install.
     `.so` mods from a descriptor, and session recovery (X08).
   - `v0.9.5` ([notes](docs/RELEASE-NOTES-v0.9.5.md)): VODKA, whose project
     ended, is no longer offered; an installed copy keeps working (F06).
+  - `v0.9.6` ([notes](docs/RELEASE-NOTES-v0.9.6.md)): LarpCity starts again
+    with a mod that has a folder of its own.
+- **v0.10.0** (25 December 2026, [notes](docs/RELEASE-NOTES-v0.10.0.md)): the
+  milestone below, with native play, a setup that does the work, and one-click
+  updates of the launcher.
 
 ## 0.9.x — Fixes
 
-Patch releases on top of `v0.9.5` while 0.10 is built.
+What the 0.9 patch releases left open.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
@@ -100,6 +105,9 @@ Patch releases on top of `v0.9.5` while 0.10 is built.
 
 Goal: on a fresh Linux install, choosing the game folder and pressing one
 button is enough to play, natively where the graphics card allows it.
+
+**Released** as `v0.10.0` on 25 December 2026. The two sessions of the gate, played
+by a person, are still open.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
@@ -114,7 +122,7 @@ button is enough to play, natively where the graphics card allows it.
 | N04 | P0 | **Done.** Saves follow the user. Switching between a Proton and a native runtime offers *Continue with your latest saves* in one click, in both directions, with the existing backup and add-only rules. |
 | X02 | P0 | **Done.** Quick settings on Play: preset, upscaler, frame generation and network access. They are the Graphics page's settings, not a copy; a changed-from-preset mark, Undo and Reset. Each preset says in plain words who it is for and what it gives up. PengVIn's own settings appear there and on the Graphics page. |
 | N05 | P1 | **Done.** Native sessions are not second class: FPS, frame times and how the run ended, taken from what the runtime records. |
-| X12 | P0 | The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The address of the runtime list (R05) keeps answering launchers released before the rename. The maintainer settled on the name on 25 December 2026. |
+| D01 | P0 | **Done.** The launcher updates itself in one click, as AppImage and as Arch package, and one command installs or updates it from a terminal. Moved here from 0.12, so that 0.10 is the last version anybody has to fetch by hand. The release's checksum list is signed with a key that is not on GitHub, and nothing without that signature is installed. The new AppImage has to start once before it takes the old one's place, and the old one is kept. A setting installs new versions by itself; it is off by default. |
 | X11 | P1 | **Done.** Shaders are prepared before the first play and after an update, with progress on Play, where the runtime has a command for it: VIctory Bogdy, and PengVIn, which does it in its own start. LarpCity has none. |
 
 Gate: on a machine or container that never had the launcher, on Arch and on
@@ -131,6 +139,7 @@ the browser is built with it once.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
+| X12 | P0 | The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The address of the runtime list (R05) keeps answering launchers released before the rename. The maintainer settled on the name on 25 December 2026. |
 | X03 | P0 | **Done.** Visual system: shared tokens (colour, type, spacing, radius, motion) and components for buttons, lists, dialogs, notices, progress, and empty, loading and error states, applied to all seven pages, the first run and every dialog. Of two directions the maintainer chose the one with lists and details, and asked for a more polished finish: every runtime has its own picture. |
 | B01 | P0 | **Back end done** for aVIary's registry ([how it works](docs/MOD-CATALOGUE.md)); the page is next. Native mods: [all of PengVIn's list, with a note to check them](docs/V1-PRODUCT-SPEC.md#10-decisions). **Browse** on the Mods page: search, categories, sorting, pictures, and a page per mod with its description, licence, source and version. It opens from a local copy at once and refreshes in the background. Two catalogues: aVIary's signed registry for mods on Proton runtimes and PengVIn's catalogue for native mods. aVIary's is checked against its publisher's signature before it is used; nobody signs PengVIn's, and the launcher says so. Pictures are fetched, size-limited and stored by the back end; the window itself still loads nothing from the internet. |
 | B02 | P0 | **Back end done** ([how it works](docs/MOD-CATALOGUE.md#what-install-does)); the button comes with the page. **Install** in one click: downloaded, checked against the SHA-256 in the catalogue, unpacked safely, put where the catalogue says and enabled. The mod's page says that a mod runs code and who publishes it, so pressing Install is the consent; no second dialog. A file without a digest, or on a host the launcher does not know, is not installed from the browser. |
@@ -166,9 +175,8 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | --- | --- | --- |
 | R01 | P0 | Versions for installed runtimes: install a chosen release, keep the previous version, switch back to it, and pin a version so Update stops asking. Saves and the Wine prefix are kept across a switch. If the first start after an update fails, Play offers the previous version. |
 | R02 | P0 | One place for updates: launcher, runtimes and mods in one list with release notes and **Update all**. First run asks once whether to check automatically. |
-| D01 | P0 | Launcher self-update for the AppImage, behind an **Update automatically** setting that is off by default. It uses Tauri's updater, which takes the AppImage as it is and refuses an update without a valid signature; the public key is compiled in and the release workflow signs. The previous AppImage is kept to go back. A failed check, a folder the launcher cannot write to, or a running session changes nothing. Package-manager installs do not show the setting. |
 | D07 | P0 | Speed targets, measured by a script kept in the repository and checked on every release (see the [product spec](docs/V1-PRODUCT-SPEC.md#7-speed)). The script and the `v0.9.4` baseline are done; what misses a target is fixed with the item that touches it. No polling while minimised; unchanged files are not hashed again; mods are prepared before Play is pressed. |
-| D02 | P0 | Install, upgrade and uninstall that keep user data, for the AppImage on all five distribution families and the Arch package on Arch. |
+| D02 | P0 | Install, upgrade and uninstall that keep user data, for the AppImage on all five distribution families and the Arch package on Arch. `install.sh` does all three; what is open is the check on every family. |
 | D10 | P1 | DEB and RPM packages from the release workflow, and an AUR package. |
 | D09 | P1 | Start a runtime from the desktop menu or from Steam. It uses the same launch checks as Play and is removed cleanly. |
 | D11 | P1 | Controller navigation and a layout for handheld screens. |
@@ -179,8 +187,7 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | X07 | P1 | User-facing strings kept in one place, so the community can translate the launcher. The leading launchers ship 12 to 16 languages. |
 | R08 | P2 | A reviewed runtime installed in a folder its wrapper cannot start shows this on its card, not only when Play is refused. |
 
-Gate: a self-update and a rollback with the release workflow's own artifacts, a
-tampered download that is refused, and no update with the setting off; package
+Gate: a runtime update and its rollback, and no update with the setting off; package
 tests on the five distribution families; the speed targets met.
 
 ## 1.0 — Stable Linux release
