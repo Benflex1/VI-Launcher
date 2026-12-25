@@ -148,6 +148,11 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- **Playing with mods on LarpCity works more than once.** A mod with a folder of
+  its own could be played one time. After that, Play with mods ended before the
+  game started, with "Permission denied" in the session log, until all mods were
+  switched off. Installed copies are repaired when the launcher starts; nothing
+  has to be installed again.
 - Play says that the game is missing before the start for PengVIn and the
   runtimes you installed, too. They used to start and fail.
 - Choosing the `GTA6-Build` folder itself in Settings works for every runtime.
