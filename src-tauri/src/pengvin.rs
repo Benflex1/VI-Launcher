@@ -276,6 +276,8 @@ pub fn descriptor(found: &Found) -> Value {
         }],
         "optionGroups": [{ "id": "network", "label": "Network", "options": ["network"] }],
         "requires": ["systemd", "bubblewrap", "gpu"],
+        "telemetry": ["pengvin-v1"],
+        "detailedTiming": true,
         "mods": { "formats": ["so"], "stateDir": ".pengvin" },
         "marker": null,
         "rayTracing": null,
@@ -384,10 +386,16 @@ fi
 # the desktop.
 limit="$(awk '/^MemTotal:/ { kib = $2 - 4 * 1024 * 1024; print (kib > 2097152 ? kib : 2097152) }' /proc/meminfo)"
 
+# Diagnostic Play: PengVIn keeps the time of every frame of the last minute.
+timing=()
+if [[ "${VI_DIAGNOSTIC_TIMING:-}" == 1 ]]; then
+    timing=(--set run.performance_history=true)
+fi
+
 code=0
 systemd-run --user --scope --collect --quiet -p "MemoryMax=${limit}K" -- \
     "${cage[@]}" -- "$root/current/pengvin" run --profile "$profile" --game "$game" \
-    --set "paths.saves=$saves" --set "title.mods=$mods" || code=$?
+    --set "paths.saves=$saves" --set "title.mods=$mods" "${timing[@]}" || code=$?
 case "$code" in
     12 | 20 | 30 | 40)
         echo "PengVIn has to finish its own setup first. Open PengVIn once from the application menu, then press Play again." >&2
@@ -685,6 +693,11 @@ pub mod tests {
         let open = launch(&home, &homes, &[("RUNTIME_NETWORK", "allowed")]);
         assert!(!open.cage.iter().any(|arg| arg == "--unshare-net"));
         assert!(open.said.contains("VI_NETWORK allowed"), "{}", open.said);
+        let timed = launch(&home, &homes, &[("VI_DIAGNOSTIC_TIMING", "1")]);
+        assert_eq!(
+            after(&timed.pengvin, "--set").last().copied(),
+            Some("run.performance_history=true")
+        );
         let unready = launch(&home, &homes, &[("CODE", "20")]);
         assert!(
             unready.said.contains("Open PengVIn once"),

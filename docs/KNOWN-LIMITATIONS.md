@@ -176,9 +176,13 @@ items are recorded in the [changelog](../CHANGELOG.md).
 - **beta:** a wrapper that exits before its systemd scope becomes discoverable
   can leave that scope running after an immediate Stop. This needs a real-runtime
   acceptance run and a wrapper that changes process group or session.
-- **beta:** native Linux runtimes (`platform: native-linux`) get no in-game
-  telemetry: PengVIn's event log has no per-frame data the launcher could parse,
-  so the Performance panel shows scope memory and GPU memory only.
+- **beta:** PengVIn reports its FPS every 500 frames, so the first number
+  appears after about ten seconds of play and updates every five to twenty
+  seconds. The 1% lows and hitches need **Diagnostic Play** and cover the last
+  minute of the session.
+- **beta:** a native Linux runtime you imported yourself shows no FPS unless its
+  descriptor names a [`telemetry` format](RUNTIME-DESCRIPTORS.md#numbers) and
+  its wrapper passes the runtime's output through. Memory is always shown.
 - **beta:** setup refreshes hash a native runtime's game binary each time;
   for a 690 MB binary that is about half a second.
 - **beta:** PengVIn cannot write its `.last-load` record at the top of the
