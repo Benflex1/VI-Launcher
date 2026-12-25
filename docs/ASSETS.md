@@ -11,6 +11,7 @@ recorded here with its author, source and license before it is merged.
 | `src-tauri/icons/icon.png` | Application icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `packaging/linux/vi-launcher.svg` | Desktop icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `docs/screenshots/**` | Documentation | Screenshots of this application | Project documentation | OK (contains only the launcher UI) |
+| `docs/design/x03/pictures/**` | Documentation | Drawings of two visual directions and screenshots of this application, made with the project's own artwork and fonts; mod names and texts from aVIary's list (MIT) | Project documentation | OK |
 | `docs/assets/social-preview.png` | Repository social preview | Benflex; AI-generated promotional banner for this project, incorporating the VI Launcher logo and application UI | MPL-2.0 | Owner-approved; AI-generated for this project |
 | `docs/assets/portwatch-banner.png` | PortWatch promotional banner | Benflex; AI-generated approved social preview extended to 1280×720 with an 80px top safe area | MPL-2.0 | Owner-approved derivative |
 | `docs/assets/portwatch-play-16x9.png` | PortWatch screenshot | VI Launcher Play screenshot, 16:9 framing with blurred side fill | Project documentation | OK |

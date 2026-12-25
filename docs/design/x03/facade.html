@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Direction B: Façade</title>
+<link rel="stylesheet" href="../../../node_modules/@fontsource-variable/archivo/wdth.css">
+<style>
+:root{--ink:#100e25;--wall:#1a1838;--raised:#2a2752;--line:#38346a;--text:#f7f3ff;--muted:#b9b1dc;--coral:#ff8f7f;--on-coral:#2a0a1a;--aqua:#5fdccb;--sun:#ffbe6b;
+ --bands:linear-gradient(180deg,#7b208f 0 25%,#c9349b 0 50%,#f87572 0 75%,#ffb458 0)}
+*{box-sizing:border-box;margin:0}
+body{height:100vh;display:grid;grid-template-columns:204px minmax(0,1fr);overflow:hidden;background:var(--ink);color:var(--text);font:400 14.5px/1.45 "Archivo Variable",sans-serif;font-stretch:102%;-webkit-font-smoothing:antialiased}
+button{font:inherit;font-stretch:inherit;color:inherit;border:0;background:none;text-align:left}
+h1,h2,h3{font-weight:720;font-stretch:114%;letter-spacing:-.012em;line-height:1.1}
+p{color:var(--muted)}
+.rail{display:flex;flex-direction:column;gap:2px;padding:18px 12px;border-right:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:10px;padding:0 10px 20px;font-weight:650;font-stretch:110%}
+.mark{font:900 27px/1 "Archivo Variable";letter-spacing:-.04em;background:linear-gradient(180deg,#355fcf,#9e57cf 30%,#dd51ce 50%,#ff8871 72%,#ffae47);-webkit-background-clip:text;color:transparent}
+.rail button{position:relative;display:flex;align-items:center;gap:12px;height:42px;padding:0 12px;border-radius:6px;color:var(--muted);font-weight:560}
+.rail .on{background:var(--raised);color:var(--text)}.rail .on::before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:4px;background:var(--bands)}
+.rail footer{margin-top:auto;padding:0 12px;display:flex;align-items:center;gap:10px;color:var(--aqua);font-size:13.5px}
+main{position:relative;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr)}
+.bar{display:flex;align-items:center;gap:14px;height:66px;padding:0 22px 0 32px}.bar h1{font-size:27px;margin-right:auto}.win{display:flex;gap:18px;align-items:center;margin-left:12px;color:var(--muted)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 15px;border-radius:6px;background:var(--raised);font-weight:620;white-space:nowrap}
+.btn.main{background:var(--coral);color:var(--on-coral)}.btn.quiet{background:none;color:var(--muted);padding:0 6px}
+.icon{flex:none}.line{display:flex;align-items:center;gap:8px}.good{color:var(--aqua)}.warn{color:var(--sun)}
+progress{appearance:none;display:block;width:100%;height:8px;border:0}progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--coral)}
+/* Play */
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 44%;min-height:0;grid-row:1/-1;grid-area:1/1/-1/-1}
+.left{padding:92px 40px 34px 40px;display:flex;flex-direction:column;min-height:0}
+.left h1{font-size:clamp(40px,4.6vw,64px);font-weight:800;font-stretch:125%;letter-spacing:-.025em;line-height:1}
+.go{display:flex;align-items:center;gap:14px;height:72px;margin:26px 0 22px;padding:0 24px;background:var(--coral);color:var(--on-coral);border-radius:6px;font-size:23px;font-weight:780;font-stretch:118%}
+.go small{margin-left:auto;font-size:14.5px;font-weight:560;font-stretch:102%}.go.stop{background:var(--raised);color:var(--text)}
+.ledger button{display:grid;grid-template-columns:170px 1fr 16px;align-items:center;width:100%;height:50px;border-bottom:1px solid var(--line)}.ledger span{color:var(--muted)}.ledger b{font-weight:600}.ledger .icon{color:var(--muted)}
+.offer{margin-top:auto;padding-top:14px;display:grid;grid-template-columns:22px 1fr;gap:2px 12px}.offer .line{grid-column:2;margin-top:10px}
+.window{position:relative;display:flex;flex-direction:column;padding-top:66px;min-height:0}
+.view{flex:1;min-height:0;background:url(../../../public/vice-sunset.webp) 86% 50%/cover;clip-path:polygon(0 96px,48px 96px,48px 64px,96px 64px,96px 32px,144px 32px,144px 0,100% 0,100% 100%,0 100%)}
+.bands{height:28px;background:var(--bands)}
+.nums{display:flex;gap:34px;padding:16px 26px 20px;background:var(--wall)}.nums span{display:block;color:var(--muted);font-size:13px}.nums b{font-size:19px;font-weight:680;font-variant-numeric:tabular-nums}
+.over{position:absolute;top:0;right:0;z-index:2}.over .win{height:66px;margin-right:22px}
+/* List and detail */
+.split{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0;border-top:1px solid var(--line)}.split.rts{grid-template-columns:400px minmax(0,1fr)}
+.list{overflow:hidden;padding:8px 12px}.split.rts .list{border-right:1px solid var(--line)}
+.item{display:grid;width:100%;grid-template-columns:1fr auto;gap:3px 14px;align-items:center;padding:13px 20px;border-bottom:1px solid var(--line)}
+.item.on{background:var(--raised);border-radius:6px;border-color:transparent}
+.item h3{font-size:16px}.item p{font-size:13.5px}.item progress{grid-column:1/-1;margin-top:6px}
+.item.m{grid-template-columns:104px 1fr auto;gap:0 16px;padding:9px 14px 9px 9px;height:81px}.item.m p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.35;margin-top:3px}
+.thumb{width:104px;height:62px;background-repeat:no-repeat}
+.detail{background:var(--wall);padding:30px 34px;overflow:hidden;display:flex;flex-direction:column;gap:16px}
+.detail h2{font-size:30px;font-weight:780;font-stretch:120%}.detail h2 small{font-size:.55em;font-weight:500;color:var(--muted);margin-left:10px;font-stretch:102%}
+dl{display:grid;grid-template-columns:auto 1fr;font-size:14px}dt,dd{margin:0;padding:9px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}dt{color:var(--muted);padding-right:24px}
+.filters{display:flex;align-items:center;gap:20px;padding:0 32px 14px}.filters button{color:var(--muted);font-weight:570}.filters .on{color:var(--text);box-shadow:0 6px 0 -3px var(--coral)}
+.search{display:flex;align-items:center;gap:10px;width:280px;height:38px;padding:0 12px;background:var(--wall);border:1px solid var(--line);border-radius:6px;color:var(--muted)}
+.big{width:100%;height:190px}
+@media(max-width:1000px){body{grid-template-columns:60px minmax(0,1fr)}.rail{padding:16px 8px}.rail button{font-size:0;padding:0 13px}.brand{padding:0 6px 18px}.brand span,.rail footer span{display:none}.rail footer{padding:0 13px}.stage{grid-template-columns:minmax(0,1fr) 32%}.left{padding:34px 24px 20px}.go{height:58px;margin:16px 0 12px}.go small,.nums div:nth-child(1){display:none}.ledger button{height:36px;grid-template-columns:130px 1fr 16px}.view{clip-path:polygon(0 72px,24px 72px,24px 48px,48px 48px,48px 24px,72px 24px,72px 0,100% 0,100% 100%,0 100%)}.nums{gap:20px;padding:12px 16px}.nums b{font-size:15px;white-space:nowrap}.split,.split.rts{grid-template-columns:minmax(0,1fr)}.detail{display:none}.filters{padding:0 20px 12px;gap:14px;font-size:13.5px}.bar{padding:0 16px 0 20px}.search{width:200px}}
+</style><body><script src="content.js"></script><script>
+const win = `<div class="win">${icon('min')}${icon('max',13)}${icon('x')}</div>`
+const rail = `<aside class="rail"><div class="brand"><b class="mark">VI</b><span>Launcher</span></div>${pages.map(p=>`<button class="${p===current?'on':''}">${icon(p,17)}${p}</button>`).join('')}<footer>${icon('shield',17)}<span>System ready</span></footer></aside>`
+const state = m => ({
+  none:`<button class="btn">${icon('download',15)}Install</button>`,
+  installed:`<span class="good line">${icon('check',15)}Installed</span>`,
+  update:`<button class="btn main">Update</button>`,
+  blocked:`<span class="warn line">${icon('warn',15)}${m.why}</span>`,
+  installing:`<span style="width:110px"><progress max="100" value="${m.share}"></progress></span>`,
+})[m.state]
+const views = {
+  play: ready => `<div class="stage"><section class="left"><h1>${ready?'Ready to play':'Preparing shaders'}</h1>
+   ${ready?`<button class="go">${icon('play',20,'style="fill:currentColor"')}Play<small>LarpCity 1.9.0 with 4 mods, 3840 × 2160</small></button>`
+   :`<button class="go stop" style="margin-bottom:16px">${icon('x',20)}Cancel<small>${preparing.share} %, ${preparing.text}</small></button><progress max="100" value="${preparing.share}"></progress><p style="margin:12px 0 14px">${preparing.note}</p>`}
+   <div class="ledger">${choices.map(([k,v])=>`<button><span>${k}</span><b>${v}</b>${icon('down',15)}</button>`).join('')}</div>
+   <div class="offer">${icon('saves',19)}<b style="font-weight:640">${offer.title}</b><p style="grid-column:2;font-size:13.5px">${offer.text}</p><div class="line"><button class="btn">Continue with them</button><button class="btn quiet">Not now</button></div></div></section>
+   <section class="window"><div class="view"></div><div class="bands"></div><div class="nums">${last.map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join('')}</div></section></div><div class="over">${win}</div>`,
+  runtimes: () => { const [a,b,c,d]=runtimes; return `<header class="bar"><h1>Runtimes</h1><button class="btn">${icon('folder')}Use one from a folder</button>${win}</header>
+   <div class="split rts"><div class="list">
+   <button class="item on"><h3>${a.name}</h3><span class="good line">${icon('check',15)}In use</span><p>${a.version}, update available</p></button>
+   <button class="item"><h3>${b.name}</h3><span class="warn line">${icon('warn',15)}Changed</span><p>${b.version}</p></button>
+   <button class="item"><h3>${c.name}</h3><p>${c.share} %</p><p>${c.progress}</p><progress max="100" value="${c.share}"></progress></button>
+   <button class="item"><h3>${d.name}</h3><p class="line">${icon('ban',15)}No longer available</p></button></div>
+   <section class="detail"><h2>${a.name}<small>${a.version}</small></h2><p style="font-size:16px;color:var(--text)">${a.text}</p><p class="line good">${icon('check')}In use and ready. Mods work with it.</p>
+   <div class="line" style="margin:6px 0"><button class="btn main">${icon('update')}Update to ${a.update}</button><button class="btn">Graphics</button><button class="btn">Saves</button><button class="btn">Open folder</button></div>
+   <dl><dt>From</dt><dd>git.larpcity.xyz/larpcity/larp</dd><dt>Checked</dt><dd>You trusted this build on 20 Dec 2026</dd><dt>Saves</dt><dd>Its own folder, 14 saves</dd><dt>Shaders</dt><dd>Ready, 1.8 GB</dd><dt>Release notes</dt><dd>What is new in ${a.update}</dd></dl></section></div>` },
+  mods: () => `<header class="bar"><h1>Mods</h1><label class="search">${icon('search')}Search 268 mods</label><button class="btn main">${icon('update')}Update 2 mods</button>${win}</header>
+   <div style="display:grid;grid-template-rows:auto minmax(0,1fr);min-height:0"><div class="filters">${categories.map((c,i)=>`<button class="${i?'':'on'}">${c}</button>`).join('')}<button style="margin-left:auto">Installed, 4</button></div>
+   <div class="split"><div class="list">${mods.map((m,i)=>`<div class="item m ${i?'':'on'}"><div class="thumb" style="${art(m.art)}"></div><div><h3>${m.name}</h3><p>${m.text}</p></div>${state(m)}</div>`).join('')}</div>
+   <section class="detail" style="padding:0 0 20px;gap:14px"><div class="big" style="${art(['vice-sunset','96% 40%',190])}"></div><div style="padding:0 26px;display:grid;gap:14px"><h2 style="font-size:26px">CineCam</h2><p style="color:var(--text)">${mods[0].text}</p><div><p style="margin-bottom:7px">Downloading, 6.9 of 17.2 MB</p><progress max="100" value="40"></progress></div><button class="btn">Cancel</button><p style="font-size:13.5px">${consent}</p><dl>${details.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div></section></div></div>`,
+}
+document.body.innerHTML = rail + `<main>${page==='preparing'?views.play(false):views[page](true)}</main>`
+</script>

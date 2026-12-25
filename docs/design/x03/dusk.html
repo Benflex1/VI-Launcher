@@ -1,0 +1,96 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Direction A: Dusk</title>
+<link rel="stylesheet" href="../../../node_modules/@fontsource-variable/inter/index.css">
+<link rel="stylesheet" href="../../../node_modules/@fontsource-variable/archivo/wdth.css">
+<link rel="stylesheet" href="../../../node_modules/@fontsource/yellowtail/index.css">
+<style>
+:root{--night:#170a26;--plum:#24123a;--raised:#34204e;--line:#4a3166;--text:#fff6fa;--muted:#c8b4d6;--coral:#ff8a80;--on-coral:#2b0a1c;--aqua:#5fdccb;--sun:#ffbe6b;--red:#ff8093;
+ --cta:linear-gradient(100deg,#c9349b,#f36a78 45%,#ff9b55 80%,#ffb458);--mark:linear-gradient(180deg,#355fcf,#9e57cf 30%,#dd51ce 50%,#ff8871 72%,#ffae47)}
+*{box-sizing:border-box;margin:0}
+body{height:100vh;display:grid;grid-template-rows:60px minmax(0,1fr);overflow:hidden;background:var(--night);color:var(--text);font:14px/1.45 "Inter Variable",sans-serif;-webkit-font-smoothing:antialiased}
+button,.select{font:inherit;color:inherit;border:0;background:none}
+h1,.wide{font-family:"Archivo Variable";font-stretch:125%;font-weight:900;text-transform:uppercase;letter-spacing:-.015em;line-height:.95}
+p{color:var(--muted)}
+.top{display:flex;align-items:stretch;padding:0 20px 0 24px;background:var(--night);border-bottom:1px solid var(--line);z-index:2}
+.brand{display:flex;align-items:center;gap:10px;margin-right:22px;font-weight:650}
+.brand b{font:900 28px/1 "Archivo Variable";letter-spacing:-.04em;background:var(--mark);-webkit-background-clip:text;color:transparent}
+nav{display:flex;flex:1}
+nav button{display:flex;align-items:center;gap:8px;padding:0 13px;color:var(--muted);font-weight:560;border-bottom:3px solid transparent;border-top:3px solid transparent}
+nav .on{color:var(--text);border-bottom-color:var(--coral)}
+.end{display:flex;align-items:center;gap:16px;color:var(--muted)}.end .ok{color:var(--aqua);display:flex}
+main{position:relative;overflow:hidden}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:38px;padding:0 16px;border-radius:10px;font-weight:620;background:var(--raised);white-space:nowrap}
+.btn.main{background:var(--coral);color:var(--on-coral)}.btn.quiet{background:none;color:var(--muted);padding:0 8px}
+.btn.off{color:var(--muted);background:none;padding:0}
+.page{max-width:1240px;margin:0 auto;padding:30px 40px;display:grid;gap:18px}
+.head{display:flex;align-items:center;gap:14px}.head h1{font-size:36px;margin-right:auto}
+.card{background:var(--plum);border:1px solid var(--line);border-radius:16px}
+.good{color:var(--aqua)}.warn{color:var(--sun)}
+.icon{flex:none}.line{display:flex;align-items:center;gap:8px}
+progress{appearance:none;display:block;width:100%;height:6px;border:0}progress::-webkit-progress-bar{background:var(--line);border-radius:6px}progress::-webkit-progress-value{background:var(--coral);border-radius:6px}
+/* Play */
+.art{position:absolute;inset:0;background:linear-gradient(90deg,#170a26f2 0,#170a26b0 32%,#170a2600 66%),linear-gradient(0deg,#170a26 14%,#170a26c0 34%,#170a2600 62%),url(../../../public/vice-sunset.webp) 70% 40%/cover}
+.play{position:relative;height:100%;padding:0 56px 32px;display:flex;flex-direction:column;justify-content:flex-end;gap:14px}
+.script{font:400 46px/1 Yellowtail;color:var(--coral);transform:rotate(-5deg);transform-origin:left;margin-bottom:-16px}
+.play h1{font-size:clamp(46px,6.6vw,92px)}
+.sub{font-size:16px;color:#f3e3ef}
+.act{display:flex;align-items:center;gap:18px;margin:8px 0 14px}
+.go{display:inline-flex;align-items:center;gap:12px;height:62px;padding:0 44px;border-radius:99px;background:var(--cta);color:var(--on-coral);font-size:20px;letter-spacing:.02em}
+.go.stop{background:var(--raised);color:var(--text);font-size:16px;padding:0 32px}
+.dock{display:grid;grid-template-columns:1.25fr repeat(5,1fr)}
+.dock button{padding:13px 16px;text-align:left;border-left:1px solid var(--line);min-width:0}.dock button:first-child{border:0}
+.dock span{display:block;color:var(--muted);font-size:12.5px}.dock b{display:flex;align-items:center;justify-content:space-between;gap:6px;font-weight:620;margin-top:2px;white-space:nowrap}
+.under{display:grid;grid-template-columns:1.6fr 1fr;gap:14px}.under>*{padding:14px 18px;display:flex;align-items:center;gap:16px}
+.under .t{flex:1;min-width:0}.under p{font-size:13px}
+.nums{justify-content:space-between}.nums span{display:block;color:var(--muted);font-size:12.5px}.nums b{font-size:17px;font-weight:650;font-variant-numeric:tabular-nums}
+/* Runtimes */
+.used{position:relative;padding:26px 28px;display:grid;gap:12px;overflow:hidden}
+.used::after{content:"";position:absolute;inset:0 0 0 58%;background:linear-gradient(90deg,var(--plum),#24123a00 60%),url(../../../public/vice-sunset.webp) 80% 45%/cover}
+.used>*{position:relative;z-index:1;max-width:60%}
+h2{font-size:19px;font-weight:680;letter-spacing:-.01em}.used h2{font-size:26px}h2 small{font-size:.68em;font-weight:500;color:var(--muted);margin-left:8px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.rt{padding:20px 22px;display:flex;flex-direction:column;gap:10px}.rt .act2{margin-top:auto;padding-top:6px;display:flex;gap:10px;align-items:center}
+.row{display:flex;align-items:center;gap:16px;padding:16px 22px}.row div{flex:1}
+/* Mods */
+.seg{display:flex;background:var(--plum);border-radius:12px;padding:4px}.seg button{height:32px;padding:0 16px;border-radius:9px;color:var(--muted);font-weight:600}.seg .on{background:var(--raised);color:var(--text)}
+.tools{display:flex;gap:10px;align-items:center}.search{flex:1;display:flex;align-items:center;gap:10px;height:42px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--plum);color:var(--muted)}
+.cats{display:flex;gap:18px}.cats button{color:var(--muted);font-weight:560;padding:4px 0;border-bottom:2px solid transparent}.cats .on{color:var(--text);border-color:var(--coral)}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.mod{overflow:hidden;display:flex;flex-direction:column}.pic{aspect-ratio:16/9;background-repeat:no-repeat}.mod .in{padding:12px 14px 14px;display:flex;flex-direction:column;gap:4px;flex:1}
+.mod h3{font-size:15.5px;font-weight:660}.mod p{font-size:13px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:2.8em}
+.mod .foot{margin-top:auto;padding-top:8px;height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}.mod .btn{height:32px;padding:0 13px}
+.shot{border-radius:16px;aspect-ratio:21/9;max-height:360px;width:100%}
+.modpage{display:grid;grid-template-columns:1fr 340px;gap:28px}.modpage dl{padding:18px 20px;display:grid;grid-template-columns:auto 1fr;gap:9px 18px;font-size:13.5px;align-content:start}dt{color:var(--muted)}dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:1000px){nav button{font-size:0;padding:0 14px}.play{padding:0 28px 22px}.dock{grid-template-columns:repeat(3,1fr)}.dock button:nth-child(4){border-left:0}.dock button:nth-child(n+4){border-top:1px solid var(--line)}.under{grid-template-columns:1fr}.under .nums{display:none}.page{padding:22px 28px}.grid,.two{grid-template-columns:1fr 1fr}.used>*{max-width:75%}.tools .btn{display:none}}
+@media(max-width:1000px){.brand span{display:none}.script{font-size:36px}}
+</style><body><script src="content.js"></script><script>
+const head = `<header class="top"><div class="brand"><b>VI</b><span>Launcher</span></div><nav>${pages.map(p=>`<button class="${p===current?'on':''}">${icon(p,17)}${p}</button>`).join('')}</nav><div class="end"><span class="ok">${icon('shield',18)}</span>${icon('min')}${icon('max',13)}${icon('x')}</div></header>`
+const value = r => ({used:'',changed:`<button class="btn">Use this runtime</button>`}[r.state] ?? '')
+const button = m => ({
+  none:`<span></span><button class="btn">${icon('download',15)}Install</button>`,
+  installed:`<span class="good line">${icon('check',15)}Installed</span>`,
+  update:`<span class="good line">${icon('check',15)}Installed</span><button class="btn main">Update</button>`,
+  blocked:`<span class="warn line">${icon('warn',15)}${m.why}</span>`,
+  installing:`<span style="flex:1"><progress max="100" value="${m.share}"></progress></span><button class="btn quiet">Cancel</button>`,
+})[m.state]
+const views = {
+  play: ready => `<div class="art"></div><div class="play"><div class="script">Vice City</div><h1>${ready?'Ready to play':'Preparing shaders'}</h1>
+   ${ready?`<p class="sub">LarpCity 1.9.0 with 4 mods, 3840 × 2160</p><div class="act"><button class="go wide">${icon('play',18,'style="fill:currentColor"')}Play</button></div>`
+   :`<p class="sub">${preparing.share} %, ${preparing.text}</p><progress max="100" value="${preparing.share}" style="max-width:420px"></progress><p>${preparing.note}</p><div class="act"><button class="go stop">${icon('x',17)}Cancel</button></div>`}
+   <div class="card dock">${choices.map(([k,v])=>`<button><span>${k}</span><b>${v}${icon('down',14)}</b></button>`).join('')}</div>
+   <div class="under"><div class="card">${icon('saves',20)}<div class="t"><b>${offer.title}</b><p>${offer.text}</p></div><button class="btn quiet">Not now</button><button class="btn">Continue with them</button></div>
+   <div class="card nums">${last.map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join('')}</div></div></div>`,
+  runtimes: () => { const [a,b,c,d]=runtimes; return `<div class="page"><div class="head"><h1>Runtimes</h1><button class="btn">${icon('folder')}Use one from a folder</button></div>
+   <section class="card used"><h2>${a.name}<small>${a.version}</small></h2><p>${a.text}<br>${a.from}</p><p class="line good">${icon('check')}In use and ready. Mods work with it.</p>
+   <div class="line" style="margin-top:6px"><button class="btn main">${icon('update')}Update to ${a.update}</button><button class="btn">Graphics</button><button class="btn">Saves</button><button class="btn">${icon('more')}</button></div></section>
+   <div class="two"><section class="card rt"><h2>${b.name}<small>${b.version}</small></h2><p>${b.text}</p><p class="line warn">${icon('warn',16,'style="flex:none"')}${b.warn}</p><div class="act2"><button class="btn">Use this runtime</button><button class="btn">${icon('more')}</button></div></section>
+   <section class="card rt"><h2>${c.name}<small>${c.version}</small></h2><p>${c.text}</p><p>${c.progress}</p><progress max="100" value="${c.share}"></progress><div class="act2"><button class="btn">Cancel</button></div></section></div>
+   <section class="card row"><div><h2>${d.name}</h2><p>${d.text}</p></div><span class="line" style="color:var(--muted)">${icon('ban')}No longer available</span></section></div>` },
+  mods: () => `<div class="page"><div class="head"><h1>Mods</h1><div class="seg"><button class="on">Browse</button><button>Installed, 4</button></div></div>
+   <div class="tools"><label class="search">${icon('search')}Search 268 mods for LarpCity</label><button class="btn">Most downloaded${icon('down',14)}</button><button class="btn main">${icon('update')}Update 2 mods</button></div>
+   <div class="cats">${categories.map((c,i)=>`<button class="${i?'':'on'}">${c}</button>`).join('')}</div>
+   <div class="grid">${mods.map(m=>`<article class="card mod"><div class="pic" style="${art(m.art)}"></div><div class="in"><h3>${m.name}</h3><p>${m.text}</p><div class="foot">${button(m)}</div></div></article>`).join('')}</div></div>`,
+  mod: () => `<div class="page"><button class="btn quiet" style="justify-self:start;padding:0;height:24px">${icon('back')}All mods</button><div class="shot" style="${art(['vice-sunset','96% 40%',150])}"></div>
+   <div class="modpage"><div style="display:grid;gap:14px;align-content:start"><h1 style="font-size:36px">CineCam</h1><p style="font-size:16px;color:var(--text);max-width:62ch">${mods[0].text}</p><div class="line" style="gap:14px"><button class="btn main" style="height:46px;padding:0 26px">${icon('download')}Install</button></div><p style="max-width:62ch">${consent}</p></div>
+   <dl class="card">${details.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></div></div>`,
+}
+document.body.innerHTML = head + `<main>${page==='preparing'?views.play(false):views[page](true)}</main>`
+</script>
