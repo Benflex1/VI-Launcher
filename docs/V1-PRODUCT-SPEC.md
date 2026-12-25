@@ -106,7 +106,7 @@ What is still asked on these journeys, and why (X09):
 | Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive import and migration, disk usage; changing runtime offers the latest saves. | No names on backups. | D08 |
 | Diagnostics | Live graphs, timelines, FPS, 1 % and 0.1 % lows, percentiles, session comparison, redacted report. | The results are not shown after play. | X06 |
 | Look and feel | Consistent identity, but each page builds its own states. | One visual system, accessibility and scaling checks. | X03, X04 |
-| Updates | The launcher reports a newer release; it never installs one. | Optional AppImage self-update; one place for all updates. | D01, R02 |
+| Updates | The launcher updates itself in one click; runtimes update on their page. | One place for all updates. | R02 |
 | Platform | AppImage and Arch package, tested on Arch. | Tests on five distribution families; DEB, RPM and AUR; Steam and controller; community testing. | D02, D09–D11, E02 |
 
 ## 5. Core journeys
@@ -262,10 +262,11 @@ Settled on 25 December 2026:
 
 Proposed in this revision, and settled when it is merged:
 
-- **Self-update is authenticated by Tauri's updater** (D01), whose signature
+- **Self-update is authenticated by a signature** (D01), whose signature
   check cannot be turned off. The public key is compiled into the launcher; the
-  private key is a repository secret. A lost or leaked key needs a release that
-  ships a new one.
+  private key stays with the owner and signs on their computer, so that access
+  to the repository is not enough to ship an update. A lost or leaked key needs
+  a release that ships a new one.
 
 Still open:
 
