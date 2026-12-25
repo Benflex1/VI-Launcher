@@ -63,6 +63,18 @@ Semantic Versioning once it reaches a public release.
 - `qa/speed.py` measures start, page changes, Play and idle use of any launcher
   build against the 1.0 speed targets (D07).
 
+## [0.9.6] - 2026-12-25
+
+See the [release notes](docs/RELEASE-NOTES-v0.9.6.md).
+
+### Fixed
+
+- **Playing with mods on LarpCity works more than once.** A mod with a folder of
+  its own could be played one time. After that, Play with mods ended before the
+  game started, with "Permission denied" in the session log, until all mods were
+  switched off. Installed copies are repaired when the launcher starts; nothing
+  has to be installed again.
+
 ## [0.9.5] - 2026-12-25
 
 Tagged at `eb642b4`; the published artifacts are the attested bytes of
