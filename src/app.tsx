@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
 import { SavesPage } from '@/components/saves'
-import { UpdatesPage } from '@/components/launcher-updates'
+import { UpdatesPage, useLauncherInstaller } from '@/components/launcher-updates'
 import { useModInstalls } from '@/components/mod-browser'
 import { useRuntimeInstalls } from '@/components/runtime-install'
 import { RuntimesPage } from '@/components/runtimes'
@@ -53,6 +53,8 @@ export function App() {
   const [message, setMessage] = useState<{ text: string; error: boolean }>()
   const [loadError, setLoadError] = useState('')
   const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdate | null>(null)
+  const installer = useLauncherInstaller(setLauncherUpdate)
+  const { installQuietly } = installer
   const [starting, setStarting] = useState(false)
   /** The runtime being set up from Play. */
   const [settingUp, setSettingUp] = useState<string | null>(null)
@@ -105,10 +107,12 @@ export function App() {
       setLauncherUpdate(view)
       if (!view.autoCheck) return
       const checked = await api.checkLauncherUpdate(true)
-      if (!canceled) setLauncherUpdate(checked)
+      if (canceled) return
+      setLauncherUpdate(checked)
+      if (checked.available && !checked.hidden && checked.autoInstall && checked.install.kind === 'appImage') await installQuietly()
     }).catch(() => undefined)
     return () => { canceled = true }
-  }, [])
+  }, [installQuietly])
   useEffect(() => {
     let canceled = false
     let timer: ReturnType<typeof setTimeout>
@@ -341,10 +345,10 @@ export function App() {
           aria-label={`Session active: ${status.active.runtime}, ${status.active.outcome}. Open ${page === 'Play' ? 'Diagnostics' : 'Play'}`}>
           <Activity size={17} /><span>Playing, {duration(status.active.seconds)}</span>
         </button>}
-        {launcherUpdate?.available && !launcherUpdate.hidden && <button type="button" onClick={() => show('Updates')}
-          title={`VI Launcher ${launcherUpdate.available.version} is available`}
-          aria-label={`VI Launcher ${launcherUpdate.available.version} is available. Open Updates`}>
-          <ArrowUpCircle size={17} /><span>Update available</span>
+        {launcherUpdate?.available && !launcherUpdate.hidden && !welcome && <button type="button" onClick={() => show('Updates')}
+          title={`VI Launcher ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}`}
+          aria-label={`VI Launcher ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}. Open Updates`}>
+          <ArrowUpCircle size={17} /><span>{launcherUpdate.install.ready ? 'Restart to update' : 'Update available'}</span>
         </button>}
         {setup && !welcome && <button type="button" className={ready ? 'good' : 'warn'} title={system} onClick={() => { setAtSystem(true); setPage('Settings') }}>
           {ready ? <ShieldCheck size={17} /> : <ShieldAlert size={17} />}<span>{system}</span>
@@ -383,7 +387,7 @@ export function App() {
               }, 'Runtime imported and selected')}
               open={show} />}
             {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} installs={modInstalls} run={run} say={text => setMessage({ text, error: true })} />}
-            {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run} back={() => show('Settings')} update={launcherUpdate} onUpdate={setLauncherUpdate} />}
+            {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run} back={() => show('Settings')} update={launcherUpdate} onUpdate={setLauncherUpdate} installer={installer} />}
             {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup}
               compare={comparing} onCompared={() => setComparing(null)} />}
             {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
