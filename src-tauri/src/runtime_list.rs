@@ -5,12 +5,10 @@
 //! embedded in the build; a newer one is fetched when the list is shown.
 //!
 //! An entry can only choose among things this launcher already implements: a
-//! [`Source`], which fixes how a project is read and how a download is
-//! checked, and a [`Kind`], which fixes how the package is built and started.
-//! The one address it can bring is the host name of the project's own forge,
-//! which the user sees and has to trust before anything is installed. It
-//! carries no script, command or digest, and nothing in it turns a check or
-//! the safety warning off. Every text that reaches a file name, an address or the
+//! [`Source`] and one of its hosts, which fix how a download is checked, and a
+//! [`Kind`], which fixes how the package is built and started. It carries no
+//! address, script, command or digest, and nothing in it turns a check or the
+//! safety warning off. Every text that reaches a file name, an address or the
 //! generated launch script is restricted to harmless characters.
 //!
 //! The format is described in `docs/RUNTIME-LIST.md`.
@@ -40,13 +38,16 @@ const MAX_ENTRIES: usize = 100;
 /// The list is fetched at most this often, whatever the outcome was.
 const INTERVAL: Duration = Duration::from_secs(3600);
 
+/// The forges an entry may name. The list cannot bring another one.
+const FORGES: [&str; 2] = ["git.larpcity.xyz", "git.victorybogdy.com"];
+
 /// Where a project publishes its releases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     /// GitHub, which records a SHA-256 for every release file.
     GitHub,
-    /// A Gitea or Forgejo forge, named by the entry's `host`. These record no
+    /// One of [`FORGES`], named by the entry's `host`. These record no
     /// SHA-256: the release must carry the project's own `SHA256SUMS.txt`
     /// naming the package.
     Gitea,
@@ -369,7 +370,7 @@ impl Entry {
             return wrong("source");
         }
         if match &self.host {
-            Some(host) => self.source != Source::Gitea || !public_host(host),
+            Some(host) => self.source != Source::Gitea || !FORGES.contains(&host.as_str()),
             None => self.source == Source::Gitea,
         } {
             return wrong("host");
@@ -415,26 +416,6 @@ pub fn recorded<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Ent
         .filter(|entry| entry.check().is_ok() && entry.kind != Kind::Pengvin))
 }
 
-/// A plain host name such as `git.example.org`: lower-case, without a port, and
-/// neither an address in numbers nor a name of the local network.
-fn public_host(host: &str) -> bool {
-    let labels: Vec<&str> = host.split('.').collect();
-    let label = |label: &&str| {
-        (1..=63).contains(&label.len())
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    };
-    let last = labels.last().copied().unwrap_or_default();
-    host.len() <= 253
-        && labels.len() >= 2
-        && labels.iter().all(label)
-        && last.starts_with(|first: char| first.is_ascii_lowercase())
-        && !["localhost", "local", "internal", "lan", "home"].contains(&last)
-}
-
 /// A tag, repository or file name that can be placed in a URL path and a file
 /// name.
 pub fn safe_name(name: &str) -> bool {
@@ -472,8 +453,8 @@ impl List {
     }
 }
 
-/// Reads and checks a list. An entry of a kind or source this launcher does
-/// not know is left out, so the list can name runtimes only newer launchers
+/// Reads and checks a list. An entry of a kind, source or host this launcher
+/// does not know is left out, so the list can name runtimes only newer launchers
 /// can install. Any other mistake refuses the whole list.
 pub fn parse(bytes: &[u8]) -> Result<List, String> {
     if bytes.len() > MAX_BYTES {
@@ -509,6 +490,9 @@ fn from_value(value: &Value) -> Result<List, String> {
         if unknown("kind", |kind| serde_json::from_value::<Kind>(kind).is_ok())
             || unknown("source", |source| {
                 serde_json::from_value::<Source>(source).is_ok()
+            })
+            || unknown("host", |host| {
+                host.as_str().is_some_and(|host| FORGES.contains(&host))
             })
         {
             continue;
@@ -673,42 +657,28 @@ mod tests {
         assert_eq!(&list, built_in());
     }
 
-    /// A project can move to another forge without a new launcher. The host
-    /// stays a plain public name; the page built from it is what users trust.
+    /// A new forge is a new server to contact, so it needs a new launcher:
+    /// the list only chooses among [`FORGES`].
     #[test]
-    fn a_forge_is_named_by_a_plain_host_name() {
-        let moved = changed(|entry| entry["host"] = "forge.new-home.example".into()).unwrap();
+    fn a_list_cannot_bring_a_new_forge() {
+        let moved = changed(|entry| entry["host"] = FORGES[1].into()).unwrap();
         let larp = moved.entry("larpcity").unwrap();
-        assert_eq!(larp.web(), "https://forge.new-home.example/larpcity/larp");
+        assert_eq!(larp.web(), "https://git.victorybogdy.com/larpcity/larp");
         assert_eq!(
             larp.api(),
-            "https://forge.new-home.example/api/v1/repos/larpcity/larp"
+            "https://git.victorybogdy.com/api/v1/repos/larpcity/larp"
         );
-        assert_eq!(larp.host_name(), "forge.new-home.example");
+        assert_eq!(larp.host_name(), "git.victorybogdy.com");
         for host in [
             "",
-            "forge",
-            "localhost",
-            "git.localhost",
-            "nas.local",
-            "router.lan",
-            "127.0.0.1",
-            "0x7f.1",
-            "[::1]",
-            "git.example.org:8443",
-            "git.example.org/x",
-            "user@git.example.org",
-            "Git.Example.org",
-            "git..example.org",
-            "git.example.org.",
-            "-git.example.org",
-            "git.exämple.org",
-            "git.example.org\n",
+            "evil.example",
+            "git.larpcity.xyz.evil.example",
+            "git.larpcity.xyz/x",
+            "git.larpcity.xyz:8443",
+            "user@git.larpcity.xyz",
         ] {
-            assert!(
-                changed(|entry| entry["host"] = host.into()).is_err(),
-                "{host:?}"
-            );
+            let list = changed(|entry| entry["host"] = host.into()).unwrap();
+            assert!(list.entry("larpcity").is_none(), "{host:?}");
         }
         // Gitea needs a host, and only Gitea has one.
         assert!(changed(|entry| drop(entry.as_object_mut().unwrap().remove("host"))).is_err());
