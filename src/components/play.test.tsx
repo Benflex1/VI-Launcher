@@ -1,10 +1,10 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type Missing, type PlayState, type Preflight, type Status } from '@/lib/api'
+import { api, type LatestSaves, type Missing, type PlayState, type Preflight, type Status } from '@/lib/api'
 import { modsApi, type ModsView, type ProfileView } from '@/lib/mods'
 import { MODDED_UNAVAILABLE, PlayPage, RECOVERED } from './play'
-import { makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
+import { makeLatestSaves, makePreflight, makeSession, makeSettings, makeSetup, makeStatus, runtime } from '@/test/fixtures'
 
 function playPage(overrides: {
   setup?: ReturnType<typeof makeSetup>
@@ -16,6 +16,9 @@ function playPage(overrides: {
   onStop?: () => void
   onPlayWithMods?: (enabled: boolean) => void
   preflight?: Preflight
+  saves?: LatestSaves
+  onContinue?: (saves: LatestSaves) => void
+  onCompareSaves?: (saves: LatestSaves) => void
   onSetUp?: (command: string | null) => void
   open?: (page: string) => void
 } = {}) {
@@ -30,6 +33,10 @@ function playPage(overrides: {
     status={status}
     play={status.play ?? { state: 'ready' }}
     preflight={overrides.preflight ?? makePreflight()}
+    saves={overrides.saves ?? null}
+    onContinue={overrides.onContinue ?? vi.fn()}
+    onCompareSaves={overrides.onCompareSaves ?? vi.fn()}
+    onDeclineSaves={vi.fn()}
     pending={false}
     ending={false}
     onRuntime={vi.fn()}
@@ -47,6 +54,34 @@ function playPage(overrides: {
     open={overrides.open ?? vi.fn()}
   />
 }
+
+describe('Saves of another runtime', () => {
+  it('offers to continue with them in one click, beside Play', async () => {
+    const onContinue = vi.fn()
+    const saves = makeLatestSaves({ held: null })
+    render(playPage({ saves, onContinue }))
+    const offer = await screen.findByRole('region', { name: 'Your latest saves' })
+    expect(offer).toHaveTextContent('Your latest saves are in PengVIn')
+    expect(offer).toHaveTextContent(`${runtime.name} has no progress yet`)
+    await userEvent.click(within(offer).getByRole('button', { name: 'Continue with your latest saves' }))
+    expect(onContinue).toHaveBeenCalledWith(saves)
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
+  })
+
+  it('looks first when the runtime has progress of its own', async () => {
+    const onCompareSaves = vi.fn()
+    const saves = makeLatestSaves({ review: true })
+    render(playPage({ saves, onCompareSaves }))
+    expect(screen.queryByRole('button', { name: /Continue with/ })).toBeNull()
+    await userEvent.click(await screen.findByRole('button', { name: 'Compare saves' }))
+    expect(onCompareSaves).toHaveBeenCalledWith(saves)
+  })
+
+  it('waits while a session runs', () => {
+    render(playPage({ saves: makeLatestSaves(), status: { active: makeSession() } }))
+    expect(screen.queryByRole('region', { name: 'Your latest saves' })).toBeNull()
+  })
+})
 
 describe('Play page session states', () => {
   it('starts Play and Diagnostic Play from an idle state', async () => {
@@ -236,6 +271,16 @@ describe('Play page session type', () => {
     expect(onDiagnosticPlay).toHaveBeenLastCalledWith('modded')
     await userEvent.selectOptions(mods(), 'off')
     expect(onPlayWithMods).toHaveBeenCalledWith(false)
+  })
+
+  it('offers no saves of another runtime to a modded Play, which has its own', async () => {
+    vi.spyOn(modsApi, 'state').mockResolvedValue(view(2))
+    const saves = makeLatestSaves()
+    const page = render(playPage({ setup: setup(), runtime: available, saves }))
+    expect(await screen.findByText('Night · its own saves')).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Your latest saves' })).toBeNull()
+    page.rerender(playPage({ setup: { ...setup(), playWithMods: false }, runtime: available, saves }))
+    expect(screen.getByRole('region', { name: 'Your latest saves' })).toBeInTheDocument()
   })
 
   it('waits for the mods before it offers Play, so none start without them', async () => {

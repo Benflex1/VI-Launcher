@@ -46,6 +46,14 @@ Semantic Versioning once it reaches a public release.
   works the whole time. After a crash or a failed start it gives the reason,
   the log and **Retry**. A set-up keeps showing how far it is when you leave the
   page and come back.
+- **Your saves come along** (N04). When you choose a runtime and your latest
+  saves are in another one, Play offers **Continue with your latest saves**: one
+  click, from Proton to native and back. The runtime's own saves are backed up
+  first and none is replaced. If it has progress of its own in the same place,
+  the button is **Compare saves** and shows both before anything is added. **Not
+  now** is remembered until there are newer saves.
+- **Add latest saves** and **Import saves** also work for a runtime that was
+  never started, such as a PengVIn that was just installed.
 - **Choose the Proton in Settings** (Advanced), for every installed runtime that
   uses one. **Automatic** leaves it to the runtime, as before.
 - Downloads can be cancelled, and one that stopped goes on where it was.

@@ -276,6 +276,17 @@ export type Backup = {
 export type MigrationItem = { container: string; action: 'Add' | 'Identical' | 'Skip'; fromVersion: number; toVersion: number | null; writeVersion: number | null; overridable: boolean; bytes: number; reason: string }
 export type MigrationPlan = { items: MigrationItem[]; additions: number; overridable: number }
 export type MigrationOutcome = { plan: MigrationPlan; backup: Backup | null; copied: number }
+/** More recent progress in another runtime's profile, which the selected runtime (`target`) could continue with. */
+export type LatestSaves = {
+  target: string; source: string
+  /** The runtime that has them. */
+  name: string
+  saved: number
+  /** When the game last saved in the target, if it ever did. */
+  held: number | null
+  /** The target has progress of its own that these saves would keep from loading. */
+  review: boolean
+}
 export type BackupFile = { name: string; bytes: number }
 export type PreflightCheck = { id: 'controller' | 'memory' | 'vram' | 'cache'; label: string; state: 'Ok' | 'Warn' | 'Fail'; detail: string }
 export type CacheDetails = { bytes: number; files: number; updated: number | null }
@@ -475,6 +486,8 @@ export const api = {
   saves: () => invoke<[Profile[], Backup[]]>('saves'),
   planMigration: (source: string, target: string, anyway = false) => invoke<MigrationPlan>('plan_save_migration', { source, target, anyway }),
   migrateSaves: (source: string, target: string, anyway = false) => invoke<MigrationOutcome>('migrate_saves', { source, target, confirmation: target, anyway }),
+  latestSaves: () => invoke<LatestSaves | null>('latest_saves'),
+  declineLatestSaves: (target: string, saved: number) => invoke<void>('decline_latest_saves', { target, saved }),
   /** `path` is a folder or a save file the user picked; nothing is read before the plan. */
   planImport: (path: string, target: string, anyway = false) => invoke<MigrationPlan>('plan_save_import', { path, target, anyway }),
   importSaves: (path: string, target: string, anyway = false) => invoke<MigrationOutcome>('import_saves', { path, target, confirmation: target, anyway }),

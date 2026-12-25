@@ -86,11 +86,11 @@ packages are missing.
 | Area | Today | Gap to 1.0 | Roadmap |
 | --- | --- | --- | --- |
 | First run | One screen: choose the game folder; a runtime beside it is found, imported and selected with the hardware recommendation. | Missing Proton, `umu-run` or packages are the user's job. | X09, X10 |
-| Native runtimes | An existing PengVIn is found and used in one click, or built from its signed source; `.so` mods and state per mod profile. | Build tools are the user's job, no in-game numbers, saves moved by hand. | N04, N05, X10 |
+| Native runtimes | An existing PengVIn is found and used in one click, or built from its signed source; `.so` mods and state per mod profile. | Build tools are the user's job, no in-game numbers. | N05, X10 |
 | Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry, session recovery. | No single state model with one main action; graphics need a page change. | X01, X02, X11 |
 | Runtimes | One-click install of LarpCity and VIctory Bogdy; VODKA ended on 24 December; source builds; import; relocate; delete. | The list is compiled in, so a project that ended stays offered. Newest release only: no version choice, rollback, pin or update notice. | F06, R05, R09, R01, R02 |
 | Mods | Library, profiles, consent, conflicts, load order, profile transfer; modded Play on `cnf-v124-amd@3`, LarpCity, VODKA and native runtimes that declare it. | No browser, no downloads, no automatic loaders, no update notice; consent per version. | B01–B09, R06, R07 |
-| Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive import and migration, disk usage. | Changing runtime does not bring the saves along. No names on backups. | N04, D08 |
+| Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive import and migration, disk usage; changing runtime offers the latest saves. | No names on backups. | D08 |
 | Diagnostics | Live graphs, timelines, FPS, 1 % and 0.1 % lows, percentiles, session comparison, redacted report. | The results are not shown after play. | X06 |
 | Look and feel | Consistent identity, but each page builds its own states. | One visual system, accessibility and scaling checks. | X03, X04 |
 | Updates | The launcher reports a newer release; it never installs one. | Optional AppImage self-update; one place for all updates. | D01, R02 |
@@ -125,7 +125,8 @@ is starting, and a second Play cannot start a second session.
 
 **Changing runtime.** Choosing another runtime offers *Continue with your
 latest saves*, from Proton to native and back. The target is backed up first
-and nothing in it is replaced.
+and nothing in it is replaced. If the target has progress of its own that would
+stop loading, the button shows both sides first.
 
 **Finding a mod.** Mods opens on what is installed, with **Browse** beside it.
 The list shows what works on the selected runtime. A mod's page has its

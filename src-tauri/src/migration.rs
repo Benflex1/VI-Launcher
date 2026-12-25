@@ -314,8 +314,14 @@ fn check_layout(layout: &SaveLayout) -> io::Result<()> {
 /// container the target holds in a newer or conflicting state is added above it.
 pub fn plan(source: &Path, target: &Path, layout: &SaveLayout, anyway: bool) -> io::Result<Plan> {
     check_layout(layout)?;
-    if fs::canonicalize(source)? == fs::canonicalize(target)? {
-        return Err(io::Error::other("Source and target are the same profile"));
+    let source_dir = fs::canonicalize(source)?;
+    match fs::canonicalize(target) {
+        Ok(target) if target == source_dir => {
+            return Err(io::Error::other("Source and target are the same profile"));
+        }
+        // A runtime that never started may have no save folder yet.
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
     }
     plan_sources(&profile_sources(source, layout)?, target, layout, anyway)
 }
@@ -631,21 +637,6 @@ fn copy_version(source: &Path, staging: &Path) -> io::Result<()> {
     File::open(staging)?.sync_all()
 }
 
-/// Creates missing directories one level at a time so a symlink can never redirect them.
-fn ensure_container(root: &Path, relative: &Path) -> io::Result<PathBuf> {
-    let mut cursor = root.to_path_buf();
-    for component in relative.components() {
-        cursor.push(component);
-        match fs::symlink_metadata(&cursor) {
-            Ok(metadata) if metadata.is_dir() => {}
-            Ok(_) => return Err(io::Error::other("Unsafe save directory")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&cursor)?,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(cursor)
-}
-
 /// Commits a staging directory without ever replacing an existing directory.
 /// A plain `rename` replaces an empty directory, which would let a concurrent
 /// writer lose the version it created.
@@ -730,7 +721,7 @@ pub fn migrate_sources(
             .ok_or_else(|| io::Error::other("The source save changed during migration"))?;
         // A runtime that was never played has no save namespace yet: create
         // it from the profile root, one checked level at a time.
-        let container = ensure_container(
+        let container = storage::ensure_dir(
             target,
             &Path::new(layout.namespace()).join(&source.relative),
         )?;
@@ -768,6 +759,97 @@ pub fn migrate_sources(
         backup: Some(backup),
         copied,
     })
+}
+
+/// Containers the game writes at every start. A runtime that was only tried has
+/// them too, so they say nothing about how far someone has played.
+const NOT_PROGRESS: [&str; 2] = ["Player", "SettingsProfileSettings"];
+
+fn progress(container: &Path) -> bool {
+    file_name(container)
+        .and_then(|name| name.split('~').next())
+        .is_some_and(|slot| !NOT_PROGRESS.contains(&slot))
+}
+
+/// The container the game last saved progress in, and when.
+fn last_progress(profile: &Path, layout: &SaveLayout) -> io::Result<Option<(PathBuf, i64)>> {
+    let saves = saves_root(profile, layout);
+    let mut last: Option<(PathBuf, i64)> = None;
+    for relative in containers(&saves, MAX_DEPTH)? {
+        if progress(&relative)
+            && let Some(version) = versions(&saves.join(&relative))?.0
+            && last
+                .as_ref()
+                .is_none_or(|(_, saved)| version.newest > *saved)
+        {
+            last = Some((relative, version.newest));
+        }
+    }
+    Ok(last)
+}
+
+/// A save profile another one could continue from.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub profile: String,
+    /// The runtime that plays it.
+    pub name: String,
+    pub path: PathBuf,
+}
+
+/// The most recent progress, held by another profile than the one it is
+/// offered to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Latest {
+    pub source: String,
+    pub name: String,
+    /// When the game last saved there.
+    pub saved: u64,
+    /// When it last saved in the profile the offer is for, if it ever did.
+    pub held: Option<u64>,
+    /// That profile went on from another point in the same place. Taking the
+    /// saves over would keep its own from loading, so the user looks first.
+    pub review: bool,
+}
+
+/// Finds the profile with the most recent progress, when it is more recent
+/// than the progress in `target` and [`migrate`] can bring it there. Reads only.
+pub fn latest(
+    candidates: &[Candidate],
+    target: &Path,
+    layout: &SaveLayout,
+) -> io::Result<Option<Latest>> {
+    check_layout(layout)?;
+    let held = last_progress(target, layout)?.map(|(_, saved)| saved);
+    // One unreadable profile does not hide the others.
+    let newest = candidates
+        .iter()
+        .filter_map(|candidate| {
+            let (container, saved) = last_progress(&candidate.path, layout).ok()??;
+            Some((candidate, container, saved))
+        })
+        .max_by_key(|(_, _, saved)| *saved)
+        .filter(|(_, _, saved)| held.is_none_or(|held| *saved > held));
+    let Some((candidate, container, saved)) = newest else {
+        return Ok(None);
+    };
+    let source = SourceSave {
+        origin: Origin::Container(saves_root(&candidate.path, layout).join(&container)),
+        relative: container,
+    };
+    let plan = plan_sources(&[source], target, layout, false)?;
+    if plan.additions + plan.overridable == 0 {
+        return Ok(None);
+    }
+    let seconds = |time: i64| time.max(0) as u64;
+    Ok(Some(Latest {
+        source: candidate.profile.clone(),
+        name: candidate.name.clone(),
+        saved: seconds(saved),
+        held: held.map(seconds),
+        review: plan.additions == 0,
+    }))
 }
 
 /// Newest modification time of any save file, used to suggest the latest profile.
@@ -1177,6 +1259,112 @@ mod tests {
             live_before
         );
         assert!(live_target.is_dir());
+    }
+
+    const PROFILE: &str = "7952987A/saves/0009000000000001/user/Player~333dc56ddffd8ea0";
+
+    /// Writes a version as the game did at `time`.
+    fn saved_at(profile: &Path, container: &str, number: u64, time: i64) {
+        write_version(profile, container, number, format!("{number}").as_bytes());
+        age_files(&profile.join(container).join(format!("v{number}")), time);
+    }
+
+    fn offer(target: &Path, others: &[(&str, &Path)]) -> Option<Latest> {
+        let candidates = others
+            .iter()
+            .map(|(id, path)| Candidate {
+                profile: (*id).into(),
+                name: id.to_uppercase(),
+                path: path.to_path_buf(),
+            })
+            .collect::<Vec<_>>();
+        latest(&candidates, target, &layout()).unwrap()
+    }
+
+    #[test]
+    fn saves_follow_from_one_runtime_to_the_other_and_back() {
+        let (root, proton, _, app) = fixture();
+        let native = root.path().join("native/saves");
+        saved_at(&proton, CONTAINER, 79, 1_000);
+        saved_at(&proton, PROFILE, 26, 900);
+
+        // The native runtime was never started and has no save folder.
+        assert_eq!(
+            offer(&native, &[("proton", &proton)]),
+            Some(Latest {
+                source: "proton".into(),
+                name: "PROTON".into(),
+                saved: 1_000,
+                held: None,
+                review: false,
+            })
+        );
+        assert_eq!(offer(&proton, &[("native", &native)]), None);
+        assert!(!native.exists(), "looking makes nothing");
+        fs::create_dir_all(&native).unwrap();
+        let moved = migrate(&app, &proton, &native, "native", &layout(), false).unwrap();
+        assert_eq!(moved.copied, 2);
+        // Both hold the same save now, so neither side offers anything.
+        assert_eq!(offer(&native, &[("proton", &proton)]), None);
+        assert_eq!(offer(&proton, &[("native", &native)]), None);
+
+        // An evening in the native runtime, then back.
+        let later = i64::from(u32::MAX);
+        saved_at(&native, CONTAINER, 101, later);
+        let back = offer(&proton, &[("native", &native)]).unwrap();
+        assert_eq!((back.held, back.review), (Some(1_000), false));
+        migrate(&app, &native, &proton, "proton", &layout(), false).unwrap();
+        assert_eq!(
+            fs::read(proton.join(CONTAINER).join("v101/0")).unwrap(),
+            b"101"
+        );
+        assert!(proton.join(CONTAINER).join("v79/0").is_file());
+    }
+
+    #[test]
+    fn a_runtime_that_was_only_tried_has_no_progress() {
+        let (_root, source, target, _app) = fixture();
+        saved_at(&source, CONTAINER, 79, 1_000);
+        saved_at(&source, PROFILE, 26, 1_000);
+        saved_at(&target, PROFILE, 1, 2_000);
+        let found = offer(&target, &[("cnf", &source)]).unwrap();
+        assert_eq!((found.held, found.review), (None, false));
+        // Its start is no reason to offer it to the other one either.
+        assert_eq!(offer(&source, &[("tried", &target)]), None);
+    }
+
+    #[test]
+    fn progress_of_its_own_is_looked_at_first_and_only_the_latest_counts() {
+        let (root, source, target, _app) = fixture();
+        saved_at(&source, CONTAINER, 85, 3_000);
+        saved_at(&target, CONTAINER, 101, 2_000);
+        assert!(offer(&target, &[("cnf", &source)]).unwrap().review);
+
+        // A third runtime was played even later, from where the target is.
+        let third = root.path().join("third");
+        saved_at(&third, CONTAINER, 110, 4_000);
+        let found = offer(&target, &[("cnf", &source), ("third", &third)]).unwrap();
+        assert_eq!((found.source.as_str(), found.review), ("third", false));
+
+        // The target was played last.
+        saved_at(&target, CONTAINER, 102, 5_000);
+        assert_eq!(offer(&target, &[("cnf", &source), ("third", &third)]), None);
+    }
+
+    #[test]
+    fn nothing_is_offered_that_would_not_arrive() {
+        let (_root, source, target, _app) = fixture();
+        // The target holds the same bytes, only written earlier.
+        saved_at(&source, CONTAINER, 4, 2_000);
+        saved_at(&target, CONTAINER, 4, 1_000);
+        fs::write(target.join(CONTAINER).join("v4/manifest"), "manifest 4").unwrap();
+        age_files(&target.join(CONTAINER).join("v4"), 1_000);
+        assert_eq!(offer(&target, &[("cnf", &source)]), None);
+        // A half-written version is all there is.
+        fs::remove_dir_all(target.join(CONTAINER)).unwrap();
+        fs::create_dir_all(target.join(CONTAINER).join("v9.new")).unwrap();
+        assert_eq!(offer(&target, &[("cnf", &source)]), None);
+        assert_eq!(offer(&target, &[]), None);
     }
 
     #[test]

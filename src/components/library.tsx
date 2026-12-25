@@ -1,6 +1,6 @@
 import { Archive, Box, Check, ChevronDown, CircleAlert, Download, FileInput, GitCommitHorizontal, GitMerge, FolderOpen, HardDrive, RefreshCw, RotateCcw, ShieldCheck, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { api, type LauncherUpdate, type Backup, type BackupFile, type DiskUsage, type InstallOutcome, type MigrationPlan, type Profile, type Runtime, type Setup } from '@/lib/api'
+import { api, type LauncherUpdate, type Backup, type BackupFile, type DiskUsage, type InstallOutcome, type LatestSaves, type MigrationPlan, type Profile, type Runtime, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { LauncherUpdates } from './launcher-updates'
@@ -83,8 +83,11 @@ type SaveAction =
   | { kind: 'restore' | 'delete'; backup: Backup }
   | { kind: 'migrate' | 'import'; target: string }
 
-export function SavesPage({ setup, pending, running, run, onSetup }: {
+export function SavesPage({ setup, pending, running, run, onSetup, compare = null, onCompared }: {
   setup: Setup; pending: boolean; running: boolean; run: Run; onSetup: () => Promise<void>
+  /** Opens *Add latest saves* with these two profiles, once. */
+  compare?: LatestSaves | null
+  onCompared?: () => void
 }) {
   const [profiles, setProfiles] = useState<Profile[]>([])
   const [backups, setBackups] = useState<Backup[]>([])
@@ -126,6 +129,13 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
     preview.then(next => { if (!canceled) setPlan(next) }, error => { if (!canceled) setProblem(String(error)) })
     return () => { canceled = true }
   }, [adding?.kind, adding?.target, source, picked, anyway])
+  useEffect(() => {
+    if (!compare || !ready) return
+    setSource(compare.source)
+    setProblem('')
+    setAction({ kind: 'migrate', target: compare.target })
+    onCompared?.()
+  }, [compare, ready, onCompared])
   const startMigration = (target: string) => {
     // Suggest the newest saves made without mods; modded profiles can be chosen.
     const latest = profiles.filter(profile => profile.available && !profile.modded && profile.id !== target)
@@ -166,8 +176,8 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
           <p>{profile.inventory ? `${profile.inventory.files} ${profile.inventory.files === 1 ? 'file' : 'files'} · ${formatBytes(profile.inventory.bytes)}` : profile.available ? 'Inventory unavailable' : 'Profile has not been initialized'}</p>
         </div>
         <div className="actions">
-          {profile.acceptsSaves && profile.available && profiles.length > 1 && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
-          {profile.acceptsSaves && profile.available && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startImport(profile.id)}><FileInput /> Import saves</Button>}
+          {profile.acceptsSaves && profiles.length > 1 && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
+          {profile.acceptsSaves && <Button size="sm" variant="outline" disabled={pending || running} onClick={() => startImport(profile.id)}><FileInput /> Import saves</Button>}
           <Button size="sm" variant="outline" disabled={pending || running || !profile.available} onClick={() => void run(async () => {
             await api.backup(profile.id)
             await refresh()
@@ -258,7 +268,7 @@ export function SavesPage({ setup, pending, running, run, onSetup }: {
           <label className="check"><input type="checkbox" checked={anyway} disabled={pending || running} onChange={event => setAnyway(event.target.checked)} /> Use these saves anyway</label>
           {anyway
             ? <Notice error>The game will load the copied saves instead of {adding.target}'s own, so progress made in {adding.target} stops loading and the game may delete it later. VI Launcher backs up {adding.target} first: restore that backup on this page to get it back.</Notice>
-            : <Notice>{adding.target} already has newer saves, probably from a new game. They were kept.</Notice>}
+            : <Notice>{adding.target} went on from another point, or a new game was started there. Its own saves are kept unless you choose otherwise.</Notice>}
         </>}
         <div className="actions">
           <Button variant="outline" onClick={close} autoFocus>Cancel</Button>

@@ -1030,7 +1030,7 @@ impl Engine {
     /// can share a profile name. Save operations must target the installation
     /// that is actually selected, not the first one discovery happened to
     /// return.
-    fn profile_owner(&self, id: &str) -> Result<&Runtime> {
+    pub(crate) fn profile_owner(&self, id: &str) -> Result<&Runtime> {
         self.adapters
             .iter()
             .find(|adapter| adapter.id == self.prefs.selected && adapter.profile == id)

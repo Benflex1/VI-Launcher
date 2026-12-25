@@ -163,6 +163,18 @@ and carries the cancel token that `Active::spawn` checks until the wrapper runs.
 A session counts as *preparing* until its game shows itself: by its process, its
 frame rate, or after a minute without either.
 
+## Saves that follow the user
+
+`migration::latest` answers which vanilla profile holds the most recent
+progress and whether an additive copy brings it into the selected runtime's
+profile. `Player` and `SettingsProfileSettings` do not count: the game writes
+them at every start, so a runtime that was only tried would otherwise look like
+the latest. Play asks when it opens, after a runtime change and after a session.
+The click is the ordinary `migrate_saves`, which plans again, backs up first and
+only adds. When the container with the latest save has a higher version in the
+target, the answer says `review` and Play opens the comparison on the Saves page
+instead.
+
 ## Source layout
 
 `main.rs` holds the shared types, startup and command registration;

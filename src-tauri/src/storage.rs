@@ -198,6 +198,28 @@ pub fn checked_dir(root: &Path, relative: &Path) -> io::Result<PathBuf> {
     Ok(cursor)
 }
 
+/// [`checked_dir`], making what is missing below `root` one level at a time, so
+/// a link can never redirect it.
+pub fn ensure_dir(root: &Path, relative: &Path) -> io::Result<PathBuf> {
+    let mut cursor = root.to_path_buf();
+    if !fs::symlink_metadata(&cursor)?.is_dir() {
+        return Err(io::Error::other("Unsafe directory root"));
+    }
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err(io::Error::other("Invalid relative directory"));
+        };
+        cursor.push(name);
+        match fs::symlink_metadata(&cursor) {
+            Ok(metadata) if metadata.is_dir() => {}
+            Ok(_) => return Err(io::Error::other("Unsafe save directory")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => fs::create_dir(&cursor)?,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(cursor)
+}
+
 #[derive(Default, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Inventory {
