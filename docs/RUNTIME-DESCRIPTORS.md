@@ -240,6 +240,26 @@ stays as it is, and PengVIn's own launcher and updates keep working.
   where Stop and the memory warning do not reach the game.
 - A `pengvin.json` you wrote yourself is never replaced.
 
+**Install** builds PengVIn when it is not there yet, and **Update** builds its
+newest release. Neither needs a Radicle client, identity or node:
+
+1. The launcher downloads the source over HTTPS and checks the maintainer's
+   signature ([how](RUNTIME-LIST.md#radicle)).
+2. It names missing tools (a C compiler, `glslangValidator`, rustup) and missing
+   disk space before it builds. A missing Rust version comes from rustup.
+3. It runs PengVIn's own `scripts/install-release.sh` in
+   `~/.local/share/PengVIn/staging`, under PengVIn's `update.lock`. PengVIn puts
+   the program, its menu entries and the previous version where its own
+   installer does.
+4. A version that does not start is taken back, and the previous one stays.
+
+PengVIn 0.3.2 took 4.5 minutes with 8 jobs on a processor with 16 threads, and
+5.5 GB. The output is in `pengvin-build.log` in the launcher's data folder. A
+version from PengVIn's unstable channel, or your own build, is not replaced;
+update it in PengVIn. **Remove build files** empties `staging`, and the next
+update builds from scratch. **Delete** removes the program, the build files and
+the menu entries; saves, settings, mods and photos stay.
+
 ## Installed runtimes
 
 The Runtimes page installs the newest release of LarpCity from its own forge

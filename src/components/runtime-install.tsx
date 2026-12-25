@@ -87,6 +87,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     } finally {
       setInstalling(null)
       void look()
+      void load()
     }
   }
 
@@ -130,7 +131,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     <div className="section-title"><h2><Download size={18} /> Install a runtime</h2></div>
     <p className="panel-note flow">
       One click downloads the newest release of a community runtime, checks it against the SHA-256 the
-      project publishes with it, and sets it up. Some can instead be built from their source on this computer. VI Launcher does not review these projects.
+      project publishes with it, and sets it up. PengVIn is built from its signed source on this computer, and others can be. VI Launcher does not review these projects.
     </p>
     {message && <Notice error={message.error}>{message.text}</Notice>}
     {!catalog && !message && <p className="panel-note">Reading the runtime list…</p>}
@@ -171,7 +172,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
           <span className="actions">
             {!runtime.retired && <BusyButton size="sm" variant={runtime.installed || ended ? 'outline' : 'default'} busy={installing === runtime.id}
               disabled={busy || asking} aria-label={ended ? `Try ${runtime.name} again` : `${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
-              onClick={() => start(runtime, Boolean(runtime.installed?.built))}>
+              onClick={() => start(runtime, Boolean(runtime.cost ?? runtime.installed?.built))}>
               {ended ? <><RefreshCw /> Try again</> : runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
             </BusyButton>}
             {!ended && runtime.buildable && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
@@ -211,15 +212,17 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     </div>}
     {confirming && <TrustWarning name={confirming.runtime.name} url={confirming.runtime.url}
       movedFrom={confirming.runtime.installed && confirming.runtime.movedFrom}
-      confirm={confirming.build ? 'I trust it, build' : 'I trust it, install'}
+      cost={confirming.runtime.cost}
+      confirm={confirming.build && !confirming.runtime.cost ? 'I trust it, build' : 'I trust it, install'}
       onConfirm={() => void install(confirming.runtime, confirming.build, true)} onCancel={() => setConfirming(null)} />}
     {deleting && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
       <Trash2 size={20} aria-hidden />
       <div>
-        <strong>Delete {deleting.name} and everything in its folder?</strong>
+        <strong>Delete {deleting.name}{deleting.cost ? '' : ' and everything in its folder'}?</strong>
         <p>
-          This removes the runtime with its saves, settings, Proton prefix and caches. It cannot be undone.
-          Backups of its saves stay on the Saves page until you delete them there.
+          {deleting.cost
+            ? 'This removes the program, its build files and its menu entries. Its saves, settings and mods stay.'
+            : 'This removes the runtime with its saves, settings, Proton prefix and caches. It cannot be undone. Backups of its saves stay on the Saves page until you delete them there.'}
         </p>
         <div className="actions">
           <Button size="sm" variant="danger" onClick={() => void remove(deleting)}>Delete {deleting.name}</Button>
@@ -239,8 +242,8 @@ function bringIntoView(question: HTMLElement | null) {
   question?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
 }
 
-export function TrustWarning({ name, url, movedFrom, confirm, onConfirm, onCancel }: {
-  name: string; url?: string; movedFrom?: string | null; confirm: string; onConfirm: () => void; onCancel: () => void
+export function TrustWarning({ name, url, movedFrom, cost, confirm, onConfirm, onCancel }: {
+  name: string; url?: string; movedFrom?: string | null; cost?: string | null; confirm: string; onConfirm: () => void; onCancel: () => void
 }) {
   return <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Trust ${name}?`}>
     <ShieldAlert size={20} aria-hidden />
@@ -254,6 +257,7 @@ export function TrustWarning({ name, url, movedFrom, confirm, onConfirm, onCance
         {url ? <> Look at <WebLink href={url}>{url.replace('https://', '')}</WebLink> and continue</> : ' Continue'} only
         if you trust where it comes from. Play will not ask again.
       </p>
+      {cost && <p>{cost} You can go on using this computer, or cancel, at any time.</p>}
       <div className="actions">
         <Button size="sm" onClick={onConfirm}>{confirm}</Button>
         <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
@@ -263,11 +267,15 @@ export function TrustWarning({ name, url, movedFrom, confirm, onConfirm, onCance
 }
 
 function InstallState({ progress, onCancel }: { progress: InstallProgress | null; onCancel?: () => void }) {
-  const downloading = progress?.phase === 'Downloading' && progress.total > 0
+  const measured = progress !== null && progress.total > 0
+  const amount = !measured ? '…'
+    : progress.phase === 'Downloading' ? ` · ${formatBytes(progress.received)} of ${formatBytes(progress.total)}`
+      : progress.phase === 'Building' ? ` · part ${progress.received} of ${progress.total}`
+        : ` · ${Math.floor(100 * progress.received / progress.total)}%`
   return <div className="install-progress">
-    <span>{progress?.phase ?? 'Starting'}{downloading ? ` · ${formatBytes(progress.received)} of ${formatBytes(progress.total)}` : '…'}
+    <span>{progress?.phase ?? 'Starting'}{amount}
       {onCancel && <Button size="sm" variant="ghost" aria-label="Cancel the build" onClick={onCancel}>Cancel</Button>}</span>
     <progress className="task-progress" aria-label="Install progress"
-      max={downloading ? progress.total : undefined} value={downloading ? progress.received : undefined} />
+      max={measured ? progress.total : undefined} value={measured ? progress.received : undefined} />
   </div>
 }

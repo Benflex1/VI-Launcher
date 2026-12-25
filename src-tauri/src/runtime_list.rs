@@ -50,6 +50,10 @@ pub enum Source {
     /// LarpCity's own forge (Gitea), checked the same way as GTAHub. Its
     /// GitHub repository is blocked (HTTP 451) since 2026-12-15.
     LarpCity,
+    /// Radicle, where a project's ID says who may sign its source. The
+    /// launcher fetches and checks that source itself (`radicle.rs`), so an
+    /// entry names no package.
+    Radicle,
 }
 
 impl Source {
@@ -58,6 +62,7 @@ impl Source {
             Self::GitHub => "https://github.com",
             Self::Gtahub => "https://git.gtahub.st",
             Self::LarpCity => "https://git.larpcity.xyz",
+            Self::Radicle => "https://radicle.network/nodes/iris.radicle.network",
         }
     }
 
@@ -74,6 +79,7 @@ impl Source {
             Self::GitHub => "GitHub",
             Self::Gtahub => "GTAHub",
             Self::LarpCity => "git.larpcity.xyz",
+            Self::Radicle => "Radicle",
         }
     }
 }
@@ -89,6 +95,9 @@ pub enum Kind {
     Vodka,
     /// VIctory Bogdy's Windows package with its own `linux/play.sh`.
     VictoryBogdy,
+    /// PengVIn, a Linux program that is built on this computer and installed
+    /// where its own installer puts it (`pengvin_build.rs`).
+    Pengvin,
 }
 
 /// Which file of a release is the package.
@@ -107,6 +116,19 @@ pub enum Asset {
         #[serde(default, skip_serializing_if = "is_false")]
         split: bool,
     },
+}
+
+/// No package, for a project that publishes source only. No file matches it.
+impl Default for Asset {
+    fn default() -> Self {
+        Self::Exact {
+            name: String::new(),
+        }
+    }
+}
+
+fn is_none(asset: &Asset) -> bool {
+    *asset == Asset::default()
 }
 
 fn is_false(value: &bool) -> bool {
@@ -220,14 +242,14 @@ pub struct Entry {
     pub id: String,
     pub name: String,
     pub source: Source,
-    /// `owner/name` on the source.
+    /// `owner/name` on the source, or the project's ID on Radicle.
     pub repo: String,
     pub kind: Kind,
     /// `None` takes the newest non-prerelease release; a tag names a rolling
     /// release that is replaced in place upstream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
-    #[serde(rename = "package")]
+    #[serde(rename = "package", default, skip_serializing_if = "is_none")]
     pub asset: Asset,
     /// It can be built from its source, for the kinds that have a recipe.
     #[serde(default, skip_serializing_if = "is_false")]
@@ -246,7 +268,10 @@ pub struct Entry {
 impl Entry {
     /// The project's page, which also tells one project from another.
     pub fn web(&self) -> String {
-        format!("{}/{}", self.source.web(), self.repo)
+        match self.source {
+            Source::Radicle => format!("{}/rad:{}", self.source.web(), self.repo),
+            _ => format!("{}/{}", self.source.web(), self.repo),
+        }
     }
 
     /// How to build it from source, when it can be.
@@ -255,7 +280,7 @@ impl Entry {
             _ if !self.buildable => None,
             Kind::Vodka => Some(&runtime_build::VODKA),
             Kind::LarpLinux => Some(&runtime_build::LARPCITY),
-            Kind::VictoryBogdy => None,
+            Kind::VictoryBogdy | Kind::Pengvin => None,
         }
     }
 
@@ -264,7 +289,7 @@ impl Entry {
     pub fn extras(&self) -> &'static [Pin] {
         match self.kind {
             Kind::Vodka => runtime_build::VODKA_FSR,
-            Kind::LarpLinux | Kind::VictoryBogdy => &[],
+            Kind::LarpLinux | Kind::VictoryBogdy | Kind::Pengvin => &[],
         }
     }
 
@@ -285,14 +310,21 @@ impl Entry {
         {
             return wrong("name");
         }
+        if (self.source == Source::Radicle) != (self.kind == Kind::Pengvin) {
+            return wrong("source");
+        }
         let repo: Vec<&str> = self.repo.split('/').collect();
-        if repo.len() != 2 || !repo.iter().all(|part| safe_name(part)) {
+        if !match self.source {
+            Source::Radicle => crate::radicle::is_project(&self.repo),
+            _ => repo.len() == 2 && repo.iter().all(|part| safe_name(part)),
+        } {
             return wrong("project");
         }
         if self.tag.as_deref().is_some_and(|tag| !safe_name(tag)) {
             return wrong("tag");
         }
         let package = match &self.asset {
+            none if self.source == Source::Radicle => is_none(none),
             Asset::Exact { name } => safe_name(name),
             Asset::Pattern { prefix, suffix, .. } => safe_name(prefix) && safe_name(suffix),
         };
@@ -319,7 +351,7 @@ pub fn recorded<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<Ent
     let value = Value::deserialize(value)?;
     Ok(serde_json::from_value::<Entry>(value)
         .ok()
-        .filter(|entry| entry.check().is_ok()))
+        .filter(|entry| entry.check().is_ok() && entry.kind != Kind::Pengvin))
 }
 
 /// A tag, repository or file name that can be placed in a URL path and a file
@@ -547,6 +579,7 @@ mod tests {
                 "https://github.com/skuza-oss/vodka",
                 "https://git.larpcity.xyz/larpcity/larp",
                 "https://git.gtahub.st/ByBogdy/victory-bogdy",
+                "https://radicle.network/nodes/iris.radicle.network/rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b",
             ]
         );
         // An address, script or digest in an entry has no effect.
@@ -570,11 +603,36 @@ mod tests {
 
     #[test]
     fn an_entry_only_a_newer_launcher_knows_is_left_out() {
-        for (key, value) in [("kind", "pengvin"), ("source", "radicle")] {
+        for (key, value) in [("kind", "future"), ("source", "elsewhere")] {
             let list = changed(|entry| entry[key] = value.into()).unwrap();
             let ids: Vec<&str> = list.entries.iter().map(|entry| entry.id.as_str()).collect();
-            assert_eq!(ids, ["vodka", "victory-bogdy"], "{key}");
+            assert_eq!(ids, ["vodka", "victory-bogdy", "pengvin"], "{key}");
         }
+    }
+
+    /// PengVIn is source only: its entry has a Radicle ID and no package.
+    #[test]
+    fn only_a_radicle_project_comes_without_a_package() {
+        let with = |key: &str, value: Value| {
+            let mut list = file();
+            list["runtimes"][3][key] = value;
+            parse(&bytes(&list))
+        };
+        assert_eq!(entry("pengvin").unwrap().asset, Asset::default());
+        assert!(!entry("pengvin").unwrap().asset.matches("pengvin.zip"));
+        for (key, value) in [
+            ("repo", json!("pengvin/pengvin")),
+            ("repo", json!("z2K8ftic")),
+            ("package", json!({ "name": "pengvin.zip" })),
+            ("source", json!("github")),
+            ("kind", json!("vodka")),
+        ] {
+            assert!(with(key, value.clone()).is_err(), "{key}: {value}");
+        }
+        let without = changed(|entry| {
+            entry.as_object_mut().unwrap().remove("package");
+        });
+        assert!(without.is_err());
     }
 
     #[test]

@@ -565,7 +565,10 @@ impl Engine {
         let descriptor = self.config.join("runtimes").join(format!("{id}.json"));
         let ours = storage::json::<serde_json::Value>(&descriptor)
             .ok()
-            .and_then(|value| value["provenance"].as_str().map(runtime_install::ours))
+            .and_then(|value| {
+                let provenance = value["provenance"].as_str()?;
+                Some(runtime_install::ours(provenance) || pengvin::ours(provenance))
+            })
             .unwrap_or(false);
         runtime_install::remove(&self.data, id)?;
         if ours {
@@ -678,6 +681,53 @@ impl Engine {
             engine.trust_runtime(&id)?;
             Ok(id)
         })
+    }
+
+    /// The runtime that uses PengVIn's own installation, if any. Usually the one
+    /// [`Self::use_pengvin`] made.
+    pub(crate) fn runtime_of_pengvin(&self, homes: &pengvin::Homes) -> Option<String> {
+        let folder = storage::canonical_or_given(&homes.folder());
+        self.adapters
+            .iter()
+            .find(|runtime| storage::canonical_or_given(&runtime.root) == folder)
+            .map(|runtime| runtime.id.clone())
+    }
+
+    /// Whether a PengVIn could be used once it is installed, asked before it is
+    /// built.
+    pub(crate) fn ready_for_pengvin(&self, homes: &pengvin::Homes) -> Result<()> {
+        if let Some(problem) = pengvin::problem(homes) {
+            return Err(problem);
+        }
+        let descriptor = self.config.join("runtimes/pengvin.json");
+        let theirs = descriptor.exists()
+            && !descriptor_provenance(&descriptor).is_some_and(|text| pengvin::ours(&text));
+        if theirs && self.runtime_of_pengvin(homes).is_none() {
+            return Err(format!(
+                "{} is a runtime you added yourself under the same ID. Rename its ID first.",
+                descriptor.display()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Uses the PengVIn just installed or updated, and trusts it as it is now:
+    /// the user asked for it.
+    pub(crate) fn pengvin_installed(&mut self, homes: &pengvin::Homes) -> Result<String> {
+        self.refresh_pengvin(homes)?;
+        match self.runtime_of_pengvin(homes) {
+            Some(id) => self.trust_runtime(&id).map(|()| id),
+            None => self.use_pengvin(homes),
+        }
+    }
+
+    /// Deletes PengVIn's program with its menu entries, and the launcher's
+    /// descriptor. Saves, settings, mods and photos stay.
+    pub(crate) fn delete_pengvin(&mut self, homes: &pengvin::Homes) -> Result<()> {
+        // First, because it refuses during a session. When the program cannot
+        // be deleted after that, it is offered again as one that is there.
+        self.delete_runtime(pengvin::ID)?;
+        pengvin_build::remove(homes)
     }
 
     /// Follows a changed PengVIn: another profile picked in its launcher, or a

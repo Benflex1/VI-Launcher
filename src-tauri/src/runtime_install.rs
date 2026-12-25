@@ -167,6 +167,9 @@ pub struct CatalogView {
     /// Its build also fetches files from their publishers, checked against
     /// digests in the launcher.
     pub build_fetches: bool,
+    /// Installing it means building it, which takes this long and this much
+    /// space. It keeps its saves outside the launcher's folders.
+    pub cost: Option<String>,
     /// Something of an install is left to delete, even without a complete
     /// install record.
     pub present: bool,
@@ -232,6 +235,12 @@ pub fn project(data: &Path, id: &str) -> Option<String> {
 /// confirmed the safety warning for it. A copy that already came from the
 /// project needs no second confirmation.
 pub fn consent(data: &Path, entry: &Entry, seen: &str, trusted: bool) -> Result<(), String> {
+    let known = project(data, &entry.id) == Some(entry.web());
+    consent_to(entry, seen, trusted || known)
+}
+
+/// [`consent`] when the caller knows whether the project is trusted.
+pub fn consent_to(entry: &Entry, seen: &str, trusted: bool) -> Result<(), String> {
     let page = entry.web();
     if seen != page {
         return Err(format!(
@@ -239,7 +248,7 @@ pub fn consent(data: &Path, entry: &Entry, seen: &str, trusted: bool) -> Result<
             entry.name
         ));
     }
-    if !trusted && project(data, &entry.id).as_deref() != Some(page.as_str()) {
+    if !trusted {
         return Err(format!(
             "Confirm that you trust {page} first. Nothing was installed."
         ));
@@ -250,17 +259,31 @@ pub fn consent(data: &Path, entry: &Entry, seen: &str, trusted: bool) -> Result<
 /// The runtimes to show: those on offer, and every installed copy, whether
 /// the list still offers it or not.
 pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogView> {
+    catalog_with(data, list, gpu, None)
+}
+
+/// [`catalog`] with the PengVIn the launcher uses, which is not in an install
+/// folder of the launcher.
+pub fn catalog_with(
+    data: &Path,
+    list: &List,
+    gpu: Option<GpuVendor>,
+    pengvin: Option<Installed>,
+) -> Vec<CatalogView> {
     let view = |entry: &Entry| {
         let url = entry.web();
+        let own = entry.kind == Kind::Pengvin;
+        let pengvin = pengvin.clone().filter(|_| own);
         CatalogView {
             id: entry.id.clone(),
             name: entry.name.clone(),
             summary: entry.summary.clone(),
             note: entry.note.clone(),
-            installed: installed(data, &entry.id),
+            present: pengvin.is_some() || fs::symlink_metadata(root(data, &entry.id)).is_ok(),
+            installed: pengvin.or_else(|| installed(data, &entry.id)),
+            cost: own.then(crate::pengvin_build::cost),
             buildable: entry.build().is_some() && entry.retired.is_none(),
             build_fetches: entry.build().is_some_and(|recipe| !recipe.pins.is_empty()),
-            present: fs::symlink_metadata(root(data, &entry.id)).is_ok(),
             retired: entry.retired.clone(),
             unavailable: runtime_source::reason(data, entry),
             moved_from: project(data, &entry.id).filter(|project| *project != url),
@@ -274,7 +297,11 @@ pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogV
         .map(view)
         .filter(|view| view.retired.is_none() || view.present)
         .collect();
-    for id in unlisted(data, list) {
+    let mut unlisted = unlisted(data, list);
+    if pengvin.is_some() && list.entry(crate::pengvin::ID).is_none() {
+        unlisted.push(crate::pengvin::ID.into());
+    }
+    for id in unlisted {
         let entry = installed_entry(data, &id);
         views.push(CatalogView {
             name: entry
@@ -283,9 +310,11 @@ pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogV
             url: project(data, &id).unwrap_or_default(),
             summary: String::new(),
             note: None,
-            installed: installed(data, &id),
+            installed: installed(data, &id)
+                .or_else(|| pengvin.clone().filter(|_| id == crate::pengvin::ID)),
             buildable: false,
             build_fetches: false,
+            cost: None,
             present: true,
             retired: Some(UNLISTED.into()),
             unavailable: None,
@@ -779,7 +808,14 @@ pub(crate) fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, Ref
                 })?;
             Ok(release)
         }
+        Source::Radicle => Err(no_package(entry).into()),
     }
+}
+
+/// PengVIn is built from its source and never comes through here
+/// (`pengvin_build.rs`).
+fn no_package(entry: &Entry) -> String {
+    format!("{} publishes no package to download.", entry.name)
 }
 
 fn network_error(stderr: &str, entry: &Entry) -> String {
@@ -907,12 +943,13 @@ pub fn tag_commit(tools: &Tools, entry: &Entry, tag: &str) -> Result<String, Str
             ),
             "Accept: application/json",
         ),
+        Source::Radicle => return Err(no_package(entry)),
     };
     let body: Value = serde_json::from_slice(&fetch_text(tools, entry, &url, accept)?)
         .map_err(|error| format!("The tag answer is not JSON: {error}"))?;
     let sha = match entry.source {
         Source::GitHub => &body["sha"],
-        Source::Gtahub | Source::LarpCity => &body["commit"]["sha"],
+        _ => &body["commit"]["sha"],
     };
     sha.as_str()
         .filter(|sha| sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
@@ -1066,7 +1103,7 @@ fn stage(
             entry.name,
             match entry.source {
                 Source::GitHub => "GitHub records for it",
-                Source::Gtahub | Source::LarpCity => "the project publishes for it",
+                _ => "the project publishes for it",
             }
         ));
     }
@@ -1119,6 +1156,7 @@ fn binary(entry: &Entry) -> String {
         Kind::LarpLinux => "bin/larp.exe".into(),
         Kind::Vodka => "vodka.exe".into(),
         Kind::VictoryBogdy => "victory-amd.exe".into(),
+        Kind::Pengvin => "pengvin".into(),
     }
 }
 
@@ -1126,6 +1164,7 @@ fn linux_script(entry: &Entry) -> Option<&'static str> {
     match entry.kind {
         Kind::LarpLinux | Kind::Vodka => Some("linux/run.sh"),
         Kind::VictoryBogdy => Some("linux/play.sh"),
+        Kind::Pengvin => None,
     }
 }
 
@@ -1308,7 +1347,7 @@ impl GameSettings {
                 ultra_quality: true,
             }),
             // LarpCity and VIctory Bogdy have their own options.
-            Kind::LarpLinux | Kind::VictoryBogdy => None,
+            Kind::LarpLinux | Kind::VictoryBogdy | Kind::Pengvin => None,
         }
     }
 
@@ -2070,6 +2109,8 @@ fn wrapper_script(entry: &Entry, release: &Release) -> String {
         Kind::LarpLinux => LARP_LINUX,
         Kind::Vodka => VODKA,
         Kind::VictoryBogdy => BOGDY,
+        // Its wrapper is in `pengvin.rs`; no record of an install names it.
+        Kind::Pengvin => "",
     };
     let settings = if GameSettings::of(entry.kind).is_some() {
         GAME_SETTINGS
@@ -2256,7 +2297,9 @@ mod tests {
 
     #[test]
     fn every_installed_runtime_offers_network_access_blocked_by_default() {
-        for entry in &built_in().entries {
+        // PengVIn's descriptor is written in `pengvin.rs`.
+        let packaged = |entry: &&Entry| entry.kind != Kind::Pengvin;
+        for entry in built_in().entries.iter().filter(packaged) {
             let release = sample("x.zip", b"x");
             let options = descriptor(entry, &release)["options"].clone();
             let network = options
@@ -2742,9 +2785,40 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let view = shown(data.path());
         let ids: Vec<_> = view.iter().map(|item| item.id.as_str()).collect();
-        assert_eq!(ids, ["larpcity", "victory-bogdy"]);
+        assert_eq!(ids, ["larpcity", "victory-bogdy", "pengvin"]);
         let bogdy = view.iter().find(|item| item.id == "victory-bogdy").unwrap();
         assert_eq!(bogdy.url, "https://git.gtahub.st/ByBogdy/victory-bogdy");
+    }
+
+    /// PengVIn is in its own folder, so what is installed comes from there.
+    #[test]
+    fn pengvin_is_listed_with_its_cost_and_its_own_version() {
+        let data = tempfile::tempdir().unwrap();
+        let row = |list: &List, installed: Option<Installed>| {
+            catalog_with(data.path(), list, None, installed)
+                .into_iter()
+                .find(|view| view.id == "pengvin")
+        };
+        let new = row(built_in(), None).unwrap();
+        assert!(new.cost.unwrap().contains("minutes") && !new.present && !new.buildable);
+        let had = Installed {
+            tag: "0.3.2".into(),
+            ..Installed::default()
+        };
+        let view = row(built_in(), Some(had.clone())).unwrap();
+        assert_eq!(view.installed, Some(had.clone()));
+        assert!(view.present && shown(data.path()).iter().all(|view| !view.present));
+        // A copy the list does not name any more can still be deleted.
+        let empty = List {
+            revision: 9,
+            entries: vec![],
+        };
+        assert!(row(&empty, None).is_none());
+        let view = row(&empty, Some(had)).unwrap();
+        assert!(view.present && view.retired.is_some());
+        let entry = built_in().entry("pengvin").unwrap();
+        assert!(consent(data.path(), entry, &entry.web(), false).is_err());
+        assert!(fetch_release(&Tools::default(), entry).is_err());
     }
 
     /// Installs the newest release of each runtime on offer into
@@ -2758,7 +2832,7 @@ mod tests {
         for entry in built_in()
             .entries
             .iter()
-            .filter(|entry| entry.retired.is_none())
+            .filter(|entry| entry.retired.is_none() && entry.kind != Kind::Pengvin)
         {
             if only.as_ref().is_some_and(|id| *id != entry.id) {
                 continue;

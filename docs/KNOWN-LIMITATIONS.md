@@ -8,8 +8,8 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 ## Product scope
 
-- **Runtime installs: two projects, newest release only.** The Runtimes
-  page installs the newest release of LarpCity or VIctory Bogdy in one
+- **Runtime installs: three projects, newest release only.** The Runtimes
+  page installs the newest release of LarpCity, VIctory Bogdy or PengVIn in one
   click, or imports a runtime folder you already have. Accepted limitations:
   - VODKA is no longer offered: GitHub blocked its repository on 22 December
     2026 and its developer ended the project two days later. An installed copy
@@ -179,6 +179,13 @@ items are recorded in the [changelog](../CHANGELOG.md).
   used, because save backups never leave the runtime's folder. Neither can one
   that runs in a Distrobox, as PengVIn's installer sets it up on SteamOS and
   similar systems. The Runtimes page says so in both cases.
+- **beta:** PengVIn is built on your computer, because the project publishes no
+  ready-made builds. That needs a C compiler, `glslangValidator` and rustup,
+  which the launcher names but does not install yet (X10), about 6 GB, and
+  minutes to an hour. Systems that take no additional packages, such as
+  SteamOS, are not supported yet. Only its stable channel is installed. A
+  server could hold back a newer release from a first install without the
+  launcher noticing.
 - **beta:** PengVIn started from VI Launcher does not reach the desktop's
   session bus, so what it does over that bus does not work there. Its graphics
   settings are changed in PengVIn, not on the Graphics page (N03).
