@@ -30,6 +30,10 @@ Semantic Versioning once it reaches a public release.
   far the build is, and can cancel it. The result is the same as from PengVIn's
   own installer, and PengVIn keeps its previous version. **Update** works the
   same way; **Delete** leaves saves, settings and mods.
+- **The launcher says which runtime to take.** The Runtimes page and the
+  first-run setup mark one as **Recommended for this computer**, with the reason,
+  from the graphics card, its driver and the processor (N03). A native runtime
+  comes first where it is known to work.
 - A runtime descriptor can carry its launch script (`wrapperScript`), for a
   runtime whose folder must stay as it is.
 - A runtime's card says when it needs a processor feature or graphics card this

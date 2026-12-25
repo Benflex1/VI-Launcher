@@ -39,6 +39,22 @@ impl GpuVendor {
     }
 }
 
+/// What decides which runtimes a graphics card can run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Card {
+    pub vendor: GpuVendor,
+    /// The version of an AMD card's graphics core, as amdgpu reports it: 10.3
+    /// is RDNA 2, 11 RDNA 3 and 12 RDNA 4. Unknown for cards before RDNA, with
+    /// another driver and with a kernel before 5.18.
+    pub core: Option<(u64, u64)>,
+}
+
+impl From<GpuVendor> for Card {
+    fn from(vendor: GpuVendor) -> Self {
+        Self { vendor, core: None }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpuDevice {
@@ -56,6 +72,14 @@ pub struct GpuDevice {
 impl GpuDevice {
     fn read(&self, name: &str) -> Option<u64> {
         read_number(&self.device_path.as_ref()?.join(name))
+    }
+
+    pub fn card(&self) -> Card {
+        let part = |name| self.read(&format!("ip_discovery/die/0/GC/0/{name}"));
+        Card {
+            vendor: self.vendor,
+            core: part("major").zip(part("minor")),
+        }
     }
 
     pub fn vram_total(&self) -> Option<u64> {

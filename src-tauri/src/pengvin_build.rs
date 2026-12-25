@@ -114,6 +114,13 @@ fn lock(homes: &Homes) -> Result<storage::Lock, String> {
     })
 }
 
+/// Whether the system takes no additional packages, such as SteamOS or Bazzite.
+pub fn fixed_system() -> bool {
+    Path::new("/run/ostree-booted").exists()
+        || fs::read_to_string("/etc/os-release")
+            .is_ok_and(|text| text.lines().any(|line| line == "ID=steamos"))
+}
+
 /// The packages that bring the missing tools, for the distributions PengVIn's
 /// installer knows.
 fn how_to_install(missing: &[&str], os_release: &str) -> String {
@@ -285,10 +292,8 @@ impl Build<'_> {
             .collect();
         if !missing.is_empty() {
             let os_release = fs::read_to_string("/etc/os-release").unwrap_or_default();
-            let fixed = Path::new("/run/ostree-booted").exists()
-                || os_release.lines().any(|line| line == "ID=steamos");
             let what = missing.join(", ");
-            return Err(if fixed {
+            return Err(if fixed_system() {
                 format!(
                     "Building PengVIn needs {what}. This system does not take additional packages, so VI Launcher cannot build PengVIn on it yet."
                 )

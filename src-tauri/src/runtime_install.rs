@@ -23,7 +23,7 @@
 
 use crate::archive::{self, Format, Policy};
 use crate::cancel::CancelToken;
-use crate::gpu::GpuVendor;
+use crate::gpu::Card;
 use crate::runtime_list::{self, Entry, Kind, List, Source, safe_name};
 use crate::runtime_source;
 use crate::staging::StagingArea;
@@ -183,6 +183,8 @@ pub struct CatalogView {
     pub moved_from: Option<String>,
     /// What this computer lacks to run it, as far as the launcher can tell.
     pub unmet: Vec<String>,
+    /// Why this is the one to take on this computer, for one runtime at most.
+    pub recommended: Option<String>,
 }
 
 pub fn root(data: &Path, id: &str) -> PathBuf {
@@ -258,8 +260,8 @@ pub fn consent_to(entry: &Entry, seen: &str, trusted: bool) -> Result<(), String
 
 /// The runtimes to show: those on offer, and every installed copy, whether
 /// the list still offers it or not.
-pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogView> {
-    catalog_with(data, list, gpu, None)
+pub fn catalog(data: &Path, list: &List, card: Option<Card>) -> Vec<CatalogView> {
+    catalog_with(data, list, card, None)
 }
 
 /// [`catalog`] with the PengVIn the launcher uses, which is not in an install
@@ -267,7 +269,7 @@ pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogV
 pub fn catalog_with(
     data: &Path,
     list: &List,
-    gpu: Option<GpuVendor>,
+    card: Option<Card>,
     pengvin: Option<Installed>,
 ) -> Vec<CatalogView> {
     let view = |entry: &Entry| {
@@ -287,7 +289,8 @@ pub fn catalog_with(
             retired: entry.retired.clone(),
             unavailable: runtime_source::reason(data, entry),
             moved_from: project(data, &entry.id).filter(|project| *project != url),
-            unmet: entry.needs.unmet(gpu, runtime_list::cpu_has),
+            unmet: entry.needs.unmet(card, runtime_list::cpu_has),
+            recommended: None,
             url,
         }
     };
@@ -320,10 +323,29 @@ pub fn catalog_with(
             unavailable: None,
             moved_from: None,
             unmet: vec![],
+            recommended: None,
             id,
         });
     }
     views
+}
+
+/// Marks the runtime to take on this computer and puts it first. One whose host
+/// does not offer it is left out, and so is `except`.
+pub fn recommend(views: &mut [CatalogView], list: &List, card: Option<Card>, except: &[&str]) {
+    let offered = |entry: &&Entry| {
+        views.iter().any(|view| {
+            view.id == entry.id && view.unavailable.is_none() && !except.contains(&&*view.id)
+        })
+    };
+    let entries = list.entries.iter().filter(offered);
+    let Some((entry, why)) = runtime_list::recommended(entries, card, runtime_list::cpu_has) else {
+        return;
+    };
+    if let Some(at) = views.iter().position(|view| view.id == entry.id) {
+        views[at].recommended = Some(why);
+        views[..=at].rotate_right(1);
+    }
 }
 
 const UNLISTED: &str = "It is no longer in the runtime list, so there are no more updates here. An installed copy keeps working.";
@@ -2821,6 +2843,43 @@ mod tests {
         assert!(fetch_release(&Tools::default(), entry).is_err());
     }
 
+    #[test]
+    fn the_runtime_for_this_computer_comes_first() {
+        let data = tempfile::tempdir().unwrap();
+        let list = List {
+            revision: 9,
+            entries: built_in()
+                .entries
+                .iter()
+                .cloned()
+                .map(|entry| Entry {
+                    // Whatever processor runs the test.
+                    needs: runtime_list::Needs {
+                        cpu: vec![],
+                        ..entry.needs
+                    },
+                    ..entry
+                })
+                .collect(),
+        };
+        let radeon = Card {
+            vendor: crate::gpu::GpuVendor::Amd,
+            core: Some((11, 0)),
+        };
+        let ids = |card: Option<Card>, except: &[&str]| {
+            let mut views = catalog(data.path(), &list, card);
+            recommend(&mut views, &list, card, except);
+            assert!(views[0].recommended.is_some());
+            assert!(views[1..].iter().all(|view| view.recommended.is_none()));
+            views.into_iter().map(|view| view.id).collect::<Vec<_>>()
+        };
+        let native = ["pengvin", "larpcity", "victory-bogdy"];
+        let others = ["larpcity", "victory-bogdy", "pengvin"];
+        assert_eq!(ids(Some(radeon), &[]), native);
+        assert_eq!(ids(Some(radeon), &["pengvin"]), others);
+        assert_eq!(ids(None, &[]), others);
+    }
+
     /// Installs the newest release of each runtime on offer into
     /// `VI_TEST_INSTALL_DIR`, an empty disposable folder. Runs nothing.
     #[test]
@@ -3006,8 +3065,13 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let list = list_with(|entries| entries[1].needs.gpu = vec!["amd".into()]);
         let unmet = |gpu| catalog(data.path(), &list, gpu)[0].unmet.clone();
-        assert_eq!(unmet(Some(GpuVendor::Nvidia)), ["an AMD graphics card"]);
-        assert!(unmet(Some(GpuVendor::Amd)).is_empty() && unmet(None).is_empty());
+        assert_eq!(
+            unmet(Some(crate::gpu::GpuVendor::Nvidia.into())),
+            ["an AMD graphics card"]
+        );
+        assert!(
+            unmet(Some(crate::gpu::GpuVendor::Amd.into())).is_empty() && unmet(None).is_empty()
+        );
     }
 
     /// The parts are joined in order before the digest is checked, and the

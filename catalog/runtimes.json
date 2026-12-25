@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 2,
+  "revision": 3,
   "runtimes": [
     {
       "id": "vodka",
@@ -42,7 +42,7 @@
       "repo": "z2K8fticzSEZb5PF9YDFk2GHY3V3b",
       "kind": "pengvin",
       "summary": "Native Linux runtime, no Proton needed. Made for AMD Radeon RX 6000 and newer.",
-      "needs": { "cpu": ["avx2"], "gpu": ["amd"] }
+      "needs": { "cpu": ["avx2"], "gpu": ["amd-rdna2"] }
     }
   ]
 }
