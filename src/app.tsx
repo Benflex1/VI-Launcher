@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
 import { SavesPage, UpdatesPage } from '@/components/library'
+import { useLauncherInstaller } from '@/components/launcher-updates'
 import { RuntimesPage } from '@/components/runtimes'
 import { DiagnosticsPage } from '@/components/diagnostics'
 import { SettingsPage, type SettingsTarget } from '@/components/settings'
@@ -48,6 +49,8 @@ export function App() {
   const [message, setMessage] = useState<{ text: string; error: boolean }>()
   const [loadError, setLoadError] = useState('')
   const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdate | null>(null)
+  const installer = useLauncherInstaller(setLauncherUpdate)
+  const { installQuietly } = installer
   const [starting, setStarting] = useState(false)
   /** The runtime being set up from Play. */
   const [settingUp, setSettingUp] = useState<string | null>(null)
@@ -97,10 +100,12 @@ export function App() {
       setLauncherUpdate(view)
       if (!view.autoCheck) return
       const checked = await api.checkLauncherUpdate(true)
-      if (!canceled) setLauncherUpdate(checked)
+      if (canceled) return
+      setLauncherUpdate(checked)
+      if (checked.available && !checked.hidden && checked.autoInstall && checked.install.kind === 'appImage') await installQuietly()
     }).catch(() => undefined)
     return () => { canceled = true }
-  }, [])
+  }, [installQuietly])
   useEffect(() => {
     let canceled = false
     let timer: ReturnType<typeof setTimeout>
@@ -324,10 +329,10 @@ export function App() {
           title={status.active.runtime}>
           <i /><b>Live</b><span>{duration(status.active.seconds)}</span>
         </button>}
-        {launcherUpdate?.available && !launcherUpdate.hidden && <button type="button" className="update-chip" onClick={() => setPage('Updates')}
-          aria-label={`VI Launcher ${launcherUpdate.available.version} is available. Open Updates`}
-          title={`VI Launcher ${launcherUpdate.available.version} is available`}>
-          <ArrowUpCircle size={15} /><b>Update</b><span>{launcherUpdate.available.version}</span>
+        {launcherUpdate?.available && !launcherUpdate.hidden && !setup?.needsSetup && <button type="button" className="update-chip" onClick={() => setPage('Updates')}
+          aria-label={`VI Launcher ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}. Open Updates`}
+          title={`VI Launcher ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}`}>
+          <ArrowUpCircle size={15} /><b>{launcherUpdate.install.ready ? 'Restart' : 'Update'}</b><span>{launcherUpdate.available.version}</span>
         </button>}
         <div className="host-chip" title={setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}>
           <ShieldCheck size={15} /><div><strong>{setup?.mock ? 'Development mode' : 'Linux desktop'}</strong>
@@ -386,7 +391,7 @@ export function App() {
           open={setPage} />}
         {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
         {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run}
-          launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} />}
+          launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} installer={installer} />}
         {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup}
           compare={comparing} onCompared={() => setComparing(null)} />}
         {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}

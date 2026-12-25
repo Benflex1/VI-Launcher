@@ -116,6 +116,7 @@ button is enough to play, natively where the graphics card allows it.
 | N04 | P0 | **Done.** Saves follow the user. Switching between a Proton and a native runtime offers *Continue with your latest saves* in one click, in both directions, with the existing backup and add-only rules. |
 | X02 | P0 | **Done.** Quick settings on Play: preset, upscaler, frame generation and network access. They are the Graphics page's settings, not a copy; a changed-from-preset mark, Undo and Reset. Each preset says in plain words who it is for and what it gives up. PengVIn's own settings appear there and on the Graphics page. |
 | N05 | P1 | **Done.** Native sessions are not second class: FPS, frame times and how the run ended, taken from what the runtime records. |
+| D01 | P0 | **Done.** The launcher updates itself in one click, as AppImage and as Arch package, and one command installs or updates it from a terminal. Moved here from 0.12, so that 0.10 is the last version anybody has to fetch by hand. The release's checksum list is signed with a key that is not on GitHub, and nothing without that signature is installed. The new AppImage has to start once before it takes the old one's place, and the old one is kept. A setting installs new versions by itself; it is off by default. |
 | X12 | P0 | The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The address of the runtime list (R05) keeps answering launchers released before the rename. The name is checked for trademarks first. |
 | X11 | P1 | **Done.** Shaders are prepared before the first play and after an update, with progress on Play, where the runtime has a command for it: VIctory Bogdy, and PengVIn, which does it in its own start. LarpCity has none. |
 
@@ -168,9 +169,8 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | --- | --- | --- |
 | R01 | P0 | Versions for installed runtimes: install a chosen release, keep the previous version, switch back to it, and pin a version so Update stops asking. Saves and the Wine prefix are kept across a switch. If the first start after an update fails, Play offers the previous version. |
 | R02 | P0 | One place for updates: launcher, runtimes and mods in one list with release notes and **Update all**. First run asks once whether to check automatically. |
-| D01 | P0 | Launcher self-update for the AppImage, behind an **Update automatically** setting that is off by default. It uses Tauri's updater, which takes the AppImage as it is and refuses an update without a valid signature; the public key is compiled in and the release workflow signs. The previous AppImage is kept to go back. A failed check, a folder the launcher cannot write to, or a running session changes nothing. Package-manager installs do not show the setting. |
 | D07 | P0 | Speed targets, measured by a script kept in the repository and checked on every release (see the [product spec](docs/V1-PRODUCT-SPEC.md#7-speed)). The script and the `v0.9.4` baseline are done; what misses a target is fixed with the item that touches it. No polling while minimised; unchanged files are not hashed again; mods are prepared before Play is pressed. |
-| D02 | P0 | Install, upgrade and uninstall that keep user data, for the AppImage on all five distribution families and the Arch package on Arch. |
+| D02 | P0 | Install, upgrade and uninstall that keep user data, for the AppImage on all five distribution families and the Arch package on Arch. `install.sh` does all three; what is open is the check on every family. |
 | D10 | P1 | DEB and RPM packages from the release workflow, and an AUR package. |
 | D09 | P1 | Start a runtime from the desktop menu or from Steam. It uses the same launch checks as Play and is removed cleanly. |
 | D11 | P1 | Controller navigation and a layout for handheld screens. |
@@ -181,8 +181,7 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | X07 | P1 | User-facing strings kept in one place, so the community can translate the launcher. The leading launchers ship 12 to 16 languages. |
 | R08 | P2 | A reviewed runtime installed in a folder its wrapper cannot start shows this on its card, not only when Play is refused. |
 
-Gate: a self-update and a rollback with the release workflow's own artifacts, a
-tampered download that is refused, and no update with the setting off; package
+Gate: a runtime update and its rollback, and no update with the setting off; package
 tests on the five distribution families; the speed targets met.
 
 ## 1.0 — Stable Linux release

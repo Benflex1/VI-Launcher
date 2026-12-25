@@ -181,7 +181,7 @@ export function OnboardingView({ setup, refresh, update, onUpdate, onClose }: Pr
         {update && <label className="check">
           <input type="checkbox" checked={update.autoCheck} onChange={event => {
             const autoCheck = event.target.checked
-            void api.launcherUpdateSettings(autoCheck, update.channel).then(onUpdate).catch(e => setError(String(e)))
+            void api.launcherUpdateSettings(autoCheck, update.autoInstall, update.channel).then(onUpdate).catch(e => setError(String(e)))
           }} />
           <span>Tell me about new versions of VI Launcher
             <small>It asks GitHub once a day while it is open and sends nothing about you.</small></span>

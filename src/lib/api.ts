@@ -346,6 +346,8 @@ export type LauncherUpdate = {
   installedPrerelease: boolean
   channel: UpdateChannel
   autoCheck: boolean
+  /** A new version is installed after the daily check; only an AppImage can. */
+  autoInstall: boolean
   endpoint: string
   lastChecked: number | null
   status: 'never' | 'upToDate' | 'available'
@@ -354,6 +356,15 @@ export type LauncherUpdate = {
   hidden: 'dismissed' | 'snoozed' | null
   snoozedUntil: number | null
   error: string | null
+  install: {
+    kind: 'appImage' | 'pacman' | 'other'
+    /** Installs the newest release from a terminal. */
+    command: string
+    /** The version that is installed and waits for a restart. */
+    ready: string | null
+    /** The AppImage the last update replaced. */
+    previous: string | null
+  }
 }
 
 export type DirectoryCheck = {
@@ -439,8 +450,10 @@ export const api = {
     invoke<DirectoryCheck>('validate_directory', { path, kind }),
   launcherUpdate: () => invoke<LauncherUpdate>('launcher_update_view'),
   checkLauncherUpdate: (automatic: boolean) => invoke<LauncherUpdate>('launcher_update_check', { automatic }),
-  launcherUpdateSettings: (autoCheck: boolean, channel: UpdateChannel | null) =>
-    invoke<LauncherUpdate>('launcher_update_settings', { autoCheck, channel }),
+  launcherUpdateSettings: (autoCheck: boolean, autoInstall: boolean, channel: UpdateChannel | null) =>
+    invoke<LauncherUpdate>('launcher_update_settings', { autoCheck, autoInstall, channel }),
+  installLauncherUpdate: (automatic: boolean) => invoke<LauncherUpdate>('install_launcher_update', { automatic }),
+  restartLauncher: () => invoke<void>('restart_launcher'),
   dismissLauncherUpdate: (version: string, remindLater: boolean) =>
     invoke<LauncherUpdate>('launcher_update_dismiss', { version, remindLater }),
   openReleaseLink: (url: string) => invoke<void>('open_release_link', { url }),
