@@ -12,10 +12,6 @@ items are recorded in the [changelog](../CHANGELOG.md).
   page installs the newest release of VODKA, LarpCity or VIctory Bogdy in one
   click, or imports a runtime folder you already have. Accepted
   limitations:
-  - VODKA cannot be installed, updated or built from source at the moment:
-    GitHub has blocked its repository since 22 December 2026. The launcher
-    still offers it and then says that GitHub blocks the project. An installed
-    copy keeps working;
   - nobody reviews these projects. A GitHub download must match the SHA-256
     that GitHub records for the release file. LarpCity comes from its own
     forge (`git.larpcity.xyz`) and VIctory Bogdy from GTAHub. Neither

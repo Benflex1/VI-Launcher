@@ -88,7 +88,7 @@ packages are missing.
 | First run | One screen: choose the game folder; a runtime beside it is found, imported and selected with the hardware recommendation. | Missing Proton, `umu-run` or packages are the user's job. | X09, X10 |
 | Native runtimes | Start from a hand-written descriptor, with `.so` mods and state per mod profile. | No install, no detection of an existing PengVIn, no in-game numbers, saves moved by hand. | N01–N05 |
 | Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry, session recovery. | No single state model with one main action; graphics need a page change. | X01, X02, X11 |
-| Runtimes | One-click install of LarpCity and VIctory Bogdy; VODKA's repository is blocked since 22 December; source builds; import; relocate; delete. | The list is compiled in, so a blocked project stays offered. Newest release only: no version choice, rollback, pin or update notice. | F06, R05, R09, R01, R02 |
+| Runtimes | One-click install of LarpCity and VIctory Bogdy; VODKA ended on 24 December; source builds; import; relocate; delete. | The list is compiled in, so a project that ended stays offered. Newest release only: no version choice, rollback, pin or update notice. | F06, R05, R09, R01, R02 |
 | Mods | Library, profiles, consent, conflicts, load order, profile transfer; modded Play on `cnf-v124-amd@3`, LarpCity, VODKA and native runtimes that declare it. | No browser, no downloads, no automatic loaders, no update notice; consent per version. | B01–B09, R06, R07 |
 | Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive import and migration, disk usage. | Changing runtime does not bring the saves along. No names on backups. | N04, D08 |
 | Diagnostics | Live graphs, timelines, FPS, 1 % and 0.1 % lows, percentiles, session comparison, redacted report. | The results are not shown after play. | X06 |
@@ -129,8 +129,8 @@ and nothing in it is replaced.
 
 **Finding a mod.** Mods opens on what is installed, with **Browse** beside it.
 The list shows what works on the selected runtime. A mod's page has its
-pictures, description, publisher, licence, the testers' verdict, what else it
-needs and one button. After Install the button says *Installed · on*, and Play
+pictures, description, publisher and licence, what else it needs, and one
+button. After Install the button says *Installed · on*, and Play
 loads the mod.
 
 **Updating.** One list holds updates for the launcher, runtimes and mods, with
@@ -221,9 +221,7 @@ Settled on 25 December 2026:
 - Native Linux builds are part of 1.0.
 - A mod browser is part of 1.0.
 - The launcher does the work instead of handing it to the user.
-
-Proposed in this revision, and settled when it is merged:
-
+- The mod browser shows no community ratings.
 - **Mod consent moves to the Install button** (B02, B05). Today it is given
   separately for each exact version on each installation. From the browser,
   Install is the consent, and it stays valid for updates from the same
@@ -232,6 +230,9 @@ Proposed in this revision, and settled when it is merged:
   through an update without a new question. The catalogue's review, one-step
   rollback and the update lock soften that; they do not remove it. Archives
   from disk keep today's rule.
+
+Proposed in this revision, and settled when it is merged:
+
 - **Self-update is authenticated by Tauri's updater** (D01), whose signature
   check cannot be turned off. The public key is compiled into the launcher; the
   private key is a repository secret. A lost or leaked key needs a release that

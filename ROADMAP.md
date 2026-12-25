@@ -30,8 +30,9 @@ press Play. Find a mod, press Install.
 
 - Native runtimes and a mod browser are part of 1.0 and gate it. The online
   mod catalogue used to be *After 1.0*.
-- The runtime list (R05) moves from 0.11 to 0.10: the VODKA repository has been
-  blocked since 22 December, and users see a compiled-in entry that cannot work.
+- The runtime list (R05) moves from 0.11 to 0.10: VODKA's repository was blocked
+  on 22 December and its developer ended the project on 24 December, yet
+  `v0.9.4` still offers it, because the list is compiled in.
 - A question budget (X09) and speed targets (D07) are now requirements.
 - DEB and RPM packages, *Add to Steam* and controller navigation move from
   *After 1.0* into 0.12 as P1.
@@ -91,8 +92,8 @@ Patch releases on top of `v0.9.4` while 0.10 is built.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| F06 | P0 | VODKA is shown as **No longer available** instead of offering an install, update or source build that fails. Installed copies keep playing. |
-| F03 | P1 | A real source build of LarpCity, run end to end and played once. Until now only stand-in projects were built. VODKA is dropped from this item while its repository is blocked. |
+| F06 | P0 | VODKA, which its developer ended on 24 December 2026, is not offered any more. Whoever has it installed sees **No longer available**, keeps playing, and can delete it. |
+| F03 | P1 | A real source build of LarpCity, run end to end and played once. Until now only stand-in projects were built. VODKA is dropped from this item, because the project has ended. |
 
 ## 0.10 — Native, and nothing to set up
 
@@ -102,7 +103,7 @@ button is enough to play, natively where the graphics card allows it.
 | ID | Priority | Deliverable |
 | --- | --- | --- |
 | R05 | P0 | **Built first.** The runtime list comes from this repository, so adding, moving or removing a runtime needs no launcher release. An entry is data: it can only use a source kind, digest or signature check and download host the launcher already implements, so a list change cannot add download or build code or a new server. No entry can turn off a check or the safety warning. It also carries the hardware each runtime needs (N03). The launcher fetches it from one HTTPS address compiled into the build, keeps the last valid copy for offline use and falls back to the compiled-in list. A list that fails the schema, or has a newer major schema version, is ignored. |
-| R09 | P0 | A source that answers *blocked* or *gone* marks its entry **No longer available**, with the reason. An installed copy keeps working and is never removed. The launcher does not look for a mirror. |
+| R09 | P0 | A source that answers *blocked* or *gone* marks its entry **No longer available**, with the reason. An installed copy keeps working and is never removed. The launcher does not look for a mirror. When a project announces a new home itself, the maintainer checks it and changes the list. |
 | N01 | P0 | Use an existing PengVIn: an installation made by PengVIn's own installer is found and offered in one click, with its saves, without a hand-written `vi-runtime.json`. Its files are not changed. |
 | N02 | P0 | Install PengVIn from the Runtimes page without a Radicle client, identity or node. The launcher downloads the release source over HTTPS from the project's Radicle seed, checks that the maintainer signed it, and builds it with progress, a time estimate and Cancel. It says beforehand how much disk space and time that takes. The previous version is kept. If the project publishes signed ready-made builds, those are used instead. |
 | N03 | P0 | The launcher picks the runtime. It recommends one for the graphics card, driver and processor, native first, and says why in one sentence. Every other runtime stays one click away. |
@@ -131,7 +132,7 @@ the browser is built with it once.
 | X03 | P0 | Visual system: shared tokens (colour, type, spacing, radius, motion) and components for cards, buttons, dialogs, badges, notices, progress, and empty, loading and error states, applied to all seven pages. Two directions are compared on Play, Runtimes and Mods before one is chosen. Keep the launcher's identity. |
 | B01 | P0 | **Browse** on the Mods page: search, categories, sorting, pictures, and a page per mod with its description, licence, source and version. It opens from a local copy at once and refreshes in the background. Two catalogues: aVIary's signed registry for mods on Proton runtimes and PengVIn's catalogue for native mods. Each is checked against its publisher's signature before it is used. Pictures are fetched, size-limited and stored by the back end; the window itself still loads nothing from the internet. |
 | B02 | P0 | **Install** in one click: downloaded, checked against the SHA-256 in the catalogue, unpacked safely, put where the catalogue says and enabled. The mod's page says that a mod runs code and who publishes it, so pressing Install is the consent; no second dialog. A file without a digest, or on a host the launcher does not know, is not installed from the browser. |
-| B03 | P0 | Only what works is offered. The list is filtered to the selected runtime: `.so` mods on native runtimes, `.asi`, `.dll` and script mods on runtimes that load them. Before installing, the launcher checks for file clashes, declared conflicts, shared hotkeys and a missing loader, and solves what it can. PortWatch's tester answers are shown as *Works*, *Reported broken* or *Not tested*, with the number of answers. Separate launchers, multiplayer clients and tools are not listed. |
+| B03 | P0 | Only what works is offered. The list is filtered to the selected runtime: `.so` mods on native runtimes, `.asi`, `.dll` and script mods on runtimes that load them. Before installing, the launcher checks for file clashes, declared conflicts, shared hotkeys and a missing loader, and solves what it can. Separate launchers, multiplayer clients and tools are not listed. |
 | B04 | P0 | Dependencies and loaders (VISE and ViceHook are needed by most listed mods) are installed with the mod that needs them, and offered for removal when nothing uses them. |
 | B05 | P0 | Updates: a count on the Mods page, **Update** per mod and **Update all**, the release notes, one step back to the previous version, and a lock to stay on a version. Edited settings files are kept. Consent carries over while the publisher and repository stay the same, and is asked again when they change. Absorbs R03. |
 | B06 | P1 | Take a mod set to another runtime: mods that exist there are installed for it, and the rest are listed with the reason. |
@@ -146,8 +147,7 @@ Local archives and folders keep working, for mods that are in no catalogue.
 Install rules from a catalogue are data under the same limits as the runtime
 list (R05): they can place files inside the launcher's own mod folder, never
 elsewhere. aVIary's registry is MIT-licensed; its maintainer is told before B01
-ships. PortWatch publishes no terms for its feed, so it is asked first, and
-without an answer the browser ships without verdicts.
+ships.
 
 Gate: an end-to-end session on a native and on a Proton runtime: install a mod
 with a dependency, play, update it, go back, remove it, play vanilla; each step

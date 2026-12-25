@@ -56,9 +56,10 @@ advice for Linux, is gone. ViceLauncher is the one to beat.
 6. **AppImage first.** It is the most downloaded Linux file of both rivals that
    publish several (ViceLauncher 2.6.3: 872 AppImage, 96 RPM, 84 DEB;
    VILauncher 2.5.5: 340, 252, 153). Self-update matters there most.
-7. **Upstreams disappear.** The VODKA repository has answered HTTP 451
-   (blocked) since 22 December 2026. A compiled-in runtime list turns that into
-   a broken button until the next release.
+7. **Upstreams disappear.** VODKA's repository was blocked (HTTP 451) on
+   22 December 2026, and two days later its developer ended the project. A
+   compiled-in runtime list turns that into a broken button until the next
+   release.
 8. **The stack is right.** Leila, VILauncher, aVIary and Palm use Tauri and
    Rust as we do. Nothing here is a reason to rewrite.
 
@@ -70,8 +71,9 @@ advice for Linux, is gone. ViceLauncher is the one to beat.
 | **PengVIn catalogue** (`catalog.json` on the project's `mods` branch) | 36 native `.so` mods in the 19 December copy | Made for the native runtime; declares dependencies; pinned SHA-256 for ready-made files | Only 3 of 36 were ready-made; the rest are built on the user's computer and need Rust |
 | **PortWatch** (`/data/mods.json`) | 378 mods, 319 with a release | The only source with "did it work?" answers per runtime (251 mods have at least one) | No file names, digests or install rules; no published terms or API promise |
 
-So: aVIary's registry for Proton runtimes, PengVIn's catalogue for native ones,
-and PortWatch only for its verdicts.
+So: aVIary's registry for Proton runtimes and PengVIn's catalogue for native
+ones. PortWatch is not used: its ratings are not needed, and its feed has no
+terms.
 
 ## Beyond this family
 
