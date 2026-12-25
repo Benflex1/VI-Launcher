@@ -118,11 +118,42 @@ A launcher from before this change cannot read mod profiles with an updated mod
 or one that stays on its version. It says so and plays without mods; nothing is
 lost, and the newer launcher reads them again.
 
+## Lists to share
+
+**Share these mods** writes the mods that are on as one line of text:
+
+```text
+vi-mods/1 storm-season@1.6#0a1b2c3d4e5f6071 my-overlay#8899aabbccddeeff
+```
+
+Each word is a mod's ID, its version if it has one (anything but letters, digits
+and `._+-` is written as `%` and two hex digits), and the first 16 digits of a
+SHA-256: of the published file for a mod from the list, of the content for one
+from the user's disk. There is no address, no path and nothing about the user in
+it. **Add a list…** reads such a line, also out of quotes or broken into several
+lines, and **Use them on another runtime** does the same with the user's own
+mods.
+
+The line only says what to look for. Files come from the signed list or from the
+user's own library, and the usual rules decide what fits (`src-tauri/src/mods/sets.rs`):
+
+- A mod that is on already stays as it is, whatever its version.
+- A mod from the list is installed in its **newest** version, with what it
+  needs. The page says when the line was made with another one.
+- A mod from the user's disk is added when this version is in their library. It
+  stays off until they allow its code for that runtime.
+- The rest is named with the reason and left out.
+
+All of it is one offer: the page shows what is downloaded, what comes along and
+what goes off, and *Install* does exactly that or nothing. A mod that turns out
+to bring a file another one has with other contents is added but stays off, and
+the others are on.
+
 ## What is contacted, and when
 
 | When | Where |
 | --- | --- |
-| The browser is opened, or the Mods page with mods from the list, at most once an hour | `raw.githubusercontent.com`: first the 88-byte signature, and the list (3 MB, less when compressed) only when the signature changed. `api.github.com` when the first serves a list and a signature that do not belong together, which happens for some minutes after a publication. |
+| The browser is opened, a shared list is added, or the Mods page is opened with mods from the list, at most once an hour | `raw.githubusercontent.com`: first the 88-byte signature, and the list (3 MB, less when compressed) only when the signature changed. `api.github.com` when the first serves a list and a signature that do not belong together, which happens for some minutes after a publication. |
 | A mod is installed or updated | `github.com` and the server it sends release files from, for the files in the offer |
 | A picture is shown for the first time, and again after 30 days | `raw.githubusercontent.com`, only for addresses in the signed list |
 

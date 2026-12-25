@@ -23,6 +23,12 @@ Semantic Versioning once it reaches a public release.
   so; you look at it first. When a new version does not go with your other mods,
   the old one stays. On a mod's page you can go back to the version before, or
   keep the mod on its version.
+- **Share your mods, or take them to another runtime** (B06, B09). *Share these
+  mods* on the Mods page gives you one line of text for a chat. *Add a list…*
+  reads such a line, says for every mod whether it is installed, there already
+  or not to be had, and installs them all in one click. *Use them on another
+  runtime* does the same with your own mods. It replaces *Transfer*, which
+  copied a mod profile and left you to find out what works there.
 - **After a crash with mods, Play says what changed** (B07). It names the mods
   that are new or updated since the last session that went well. One click turns
   the new ones off, takes the updated ones back to the version before and starts

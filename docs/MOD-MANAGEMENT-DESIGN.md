@@ -343,14 +343,13 @@ existing page anatomy (`Header`, `panel` sections, `setting-row`, `Notice`,
    `vi-mod.json`) and the *Allow its code to run* checkbox.
 3. Mod profiles: which profile Play uses, rename, delete and create.
 4. Your mods: the active profile's mods with update, code consent, enable
-   and remove, and whether they are ready for Play.
+   and remove, and whether they are ready for Play. Below them, sharing them as
+   a line of text, using them on another runtime and adding somebody's line
+   ([MOD-CATALOGUE.md](MOD-CATALOGUE.md#lists-to-share)).
 5. Needs attention, shown only when the plan has issues, with an explicit
    winner per collision.
-6. Advanced (collapsed): installation picker, transfer of the profile to
-   another installation (a new profile there with the same mods, enabled
-   state and conflict choices; consent is not copied, so code mods ask
-   again), add from the library, the effective
-   load order, the prepared copy, library verification, the library with its
+6. Advanced (collapsed): installation picker, add from the library, the
+   effective load order, the prepared copy, library verification, the library with its
    versions and uninstall, and profiles of missing installations (kept
    unchanged, moved here only on request with mods disabled and consent
    cleared, or deleted after confirmation).

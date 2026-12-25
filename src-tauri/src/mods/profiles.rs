@@ -363,53 +363,6 @@ impl ModProfiles {
         Ok(())
     }
 
-    /// Copies a profile's mods, with their enabled state, versions and
-    /// conflict choices, to another installation as a new profile. Only the
-    /// mod list moves: consent stays with the installation it was given for,
-    /// so code mods ask again before they load there, and the profile's saves
-    /// and prepared copy stay behind. Returns the new profile's id.
-    pub fn transfer_profile(
-        &mut self,
-        from: &str,
-        profile: &str,
-        to: &str,
-        now: u64,
-    ) -> Result<String, String> {
-        if from == to {
-            return Err("Choose another installation to transfer the profile to".into());
-        }
-        let source = self
-            .installations
-            .get(from)
-            .and_then(|entry| entry.profiles.get(profile))
-            .ok_or("That mod profile does not exist")?
-            .clone();
-        let entry = self.entry(to)?;
-        if entry.profiles.len() >= MAX_PROFILES {
-            return Err(format!(
-                "The other installation already has {MAX_PROFILES} profiles"
-            ));
-        }
-        let id = (1..=MAX_PROFILES + 1)
-            .map(|n| match n {
-                1 => profile.to_owned(),
-                n => format!("{profile}-{n}"),
-            })
-            .find(|id| domain::valid_id(id) && !entry.profiles.contains_key(id))
-            .ok_or("No free profile id is left on the other installation")?;
-        entry.profiles.insert(
-            id.clone(),
-            Profile {
-                name: source.name,
-                mods: source.mods,
-                resolutions: source.resolutions,
-                created: now,
-                updated: now,
-            },
-        );
-        Ok(id)
-    }
-
     /// Chooses the profile modded Play uses; `None` returns to Default.
     pub fn select(&mut self, installation: &str, profile: Option<&str>) -> Result<(), String> {
         let entry = self.entry(installation)?;

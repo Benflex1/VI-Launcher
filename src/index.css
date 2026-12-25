@@ -208,6 +208,8 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .text-input { background: var(--ink); border: 1px solid var(--edge); }
 .select-wrap select { background: var(--raised); border: 0; box-shadow: inset 0 1px rgb(255 255 255 / .06); transition: background-color var(--quick); }
 .select-wrap select:hover:enabled { background: var(--lit); }
+textarea.text-input { width: 100%; height: auto; padding: 10px 12px; line-height: 1.5; overflow-wrap: anywhere; resize: vertical; }
+.field { display: grid; gap: 8px; }
 .text-input::placeholder { color: var(--muted); opacity: 1; }
 .select-wrap { position: relative; display: inline-block; max-width: 100%; }
 .select-wrap select { width: 100%; padding-right: 34px; appearance: none; font-weight: 560; text-overflow: ellipsis; }
@@ -294,7 +296,7 @@ progress::-webkit-progress-value { background: var(--lamp); border-radius: 3px; 
 .more > :last-child:not(summary) { margin-bottom: 18px; }
 /* A card in a card keeps only its lines. */
 .more :is(.rows, .facts, .files, .more), .dialog :is(.rows, .files), .question :is(.rows, .files, .more) { background: none; border-radius: 0; }
-.more :is(.row, .facts, .files li, .more, .more > summary), .dialog :is(.row, .files li), .question :is(.row, .files li, .more, .more > summary) { margin-inline: 0; padding-inline: 0; }
+.more :is(.row, .facts, .files li, .more), .more .more > summary, .dialog :is(.row, .files li), .question :is(.row, .files li, .more, .more > summary) { margin-inline: 0; padding-inline: 0; }
 .more > summary + .rows { margin-top: 0; border-top: 1px solid var(--line); }
 .more > .rows:last-child { margin-bottom: 4px; }
 summary::-webkit-details-marker { display: none; }

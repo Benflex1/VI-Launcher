@@ -134,7 +134,6 @@ export type Edit =
   | { action: 'setEnabled'; profile: string; modId: string; enabled: boolean }
   | { action: 'removeMod'; profile: string; modId: string }
   | { action: 'resolve'; profile: string; path: string; winner: string | null }
-  | { action: 'transferProfile'; profile: string; to: string }
 
 /** A mod in the signed list. `version` is the newest one the launcher can install. */
 export type CatalogueCard = {
@@ -176,6 +175,14 @@ export type Offer = {
   turnsOff: { id: string; name: string }[]
   sharedHotkeys: { key: string; with: string }[]
 }
+/** A mod of a shared list and what becomes of it. `version` is the one in the list. */
+export type SetMod = { id: string; name: string; version: string | null } & (
+  | { fate: 'on'; has: string | null }
+  | { fate: 'install'; gets: string }
+  | { fate: 'own' }
+  | { fate: 'missing'; reason: string })
+/** `offer` is null when there is nothing to install. */
+export type SetOffer = { mods: SetMod[]; profile: string; offer: Offer | null }
 /** A newer version of a mod that Play loads. */
 export type Update = {
   offer: Offer
@@ -209,6 +216,11 @@ export const modsApi = {
    * profile. Its code is allowed only when `allowCode` was ticked in the preview. */
   install: (request: InstallRequest) => invoke<Installed>('mods_import', { request }),
   removeVersion: (digest: string) => invoke<void>('mods_remove_version', { digest }),
+  /** The mods that are on, as one line of text. */
+  share: (installation: string) => invoke<string>('mods_share', { installation }),
+  /** What adding such a line does. */
+  set: (installation: string, text: string) => invoke<SetOffer>('mods_set', { installation, text }),
+  acceptSet: (installation: string, text: string, { identity }: Offer) => invoke<Installed>('mods_accept_set', { installation, text, identity }),
   /** Takes the changes back that Play named after a failed session. */
   takeBack: () => invoke<void>('mods_take_back'),
   verifyLibrary: () => invoke<IntegrityProblem[]>('mods_verify_library'),

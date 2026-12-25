@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { useModInstalls } from './mod-browser'
 import { ModsPage } from './mods'
-import { modsApi, type Installed, type ModsView, type PreviewView, type ProfileView, type VersionView } from '@/lib/mods'
+import { modsApi, type Installed, type ModsView, type Offer, type OfferStep, type PreviewView, type ProfileView, type SetOffer, type VersionView } from '@/lib/mods'
 import { pickPath } from '@/lib/picker'
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
@@ -262,20 +262,12 @@ describe('A supported installation', () => {
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'night' })
   })
 
-  it('keeps profiles outside Advanced and transfers one to another runtime', async () => {
-    const other = { ...makeView().installations[0], installationId: 'larpcity.00000000000000c0', runtimeId: 'larpcity', name: 'LarpCity', version: '0.3', active: false, supported: true, profiles: 0 }
-    renderPage(makeView({ installations: [makeView({}, true).installations[0], other], profiles: { installationId: INSTALLATION, supported: true, selected: 'default', profiles: [profile()] } }, true))
+  it('keeps profiles outside Advanced', async () => {
+    renderPage(makeView({}, true))
     const panel = await screen.findByRole('region', { name: 'Mod profiles' })
     expect(panel.closest('details')).toBeNull()
     expect(within(panel).getByLabelText('Mod profile')).toBeInTheDocument()
     expect(within(panel).getByLabelText('New profile name')).toBeInTheDocument()
-    const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
-    const target = screen.getByLabelText('Transfer to')
-    expect(target.closest('details')).not.toBeNull()
-    expect(within(target).getAllByRole('option').map(option => option.textContent)).toEqual(['LarpCity 0.3'])
-    expect(screen.getByText(/Copies only its mods/)).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /Transfer/ }))
-    expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'transferProfile', profile: 'default', to: 'larpcity.00000000000000c0' })
   })
 
   it('says when a runtime loads mods itself with its own modded state', async () => {
@@ -297,12 +289,6 @@ describe('A supported installation', () => {
     const mods = await screen.findByRole('region', { name: 'Your mods' })
     expect(within(mods).getByText(/keeps its own saves and settings\./)).toBeInTheDocument()
     expect(within(mods).queryByText(/Wine prefix/)).not.toBeInTheDocument()
-  })
-
-  it('offers no transfer when only one runtime is installed', async () => {
-    renderPage(makeView({}, true))
-    await screen.findByRole('region', { name: 'Mod profiles' })
-    expect(screen.queryByLabelText('Transfer to')).not.toBeInTheDocument()
   })
 
   it('opens the settings files of a mod', async () => {
@@ -392,5 +378,90 @@ describe('Library and installation changes', () => {
     expect(await screen.findByText(/Mod profiles cannot be read: mod-profiles.json is invalid/)).toBeInTheDocument()
     expect(screen.getByText('Overlay')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Your mods' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Mod sets', () => {
+  const LINE = 'vi-mods/1 storm-season@1.5#aaaaaaaaaaaaaaaa overlay@1.0#bbbbbbbbbbbbbbbb'
+  const other = { ...makeView({}, true).installations[0], installationId: 'larpcity.00000000000000c0', runtimeId: 'larpcity', name: 'LarpCity', version: '1.3', active: false }
+  const step = (id: string, name: string, more: Partial<OfferStep> = {}): OfferStep => ({ id, name, author: 'marlow', homepage: `https://github.com/marlow/${id}`, license: 'MIT', version: '1.6', download: 1024 * 1024, replaces: null, digest: null, asset: 'a', ...more })
+  const offer = (more: Partial<Offer> = {}): Offer => ({ installation: INSTALLATION, id: 'neon', name: '2 mods', identity: 'exactly-this', steps: [step('hook', 'Hookline'), step('storm-season', 'Storm Season')], download: 2 * 1024 * 1024, turnsOff: [{ id: 'hud', name: 'HUD' }], sharedHotkeys: [], ...more })
+  const set = (more: Partial<SetOffer> = {}): SetOffer => ({ profile: 'Default', offer: offer(), mods: [
+    { id: 'storm-season', name: 'Storm Season', version: '1.5', fate: 'install', gets: '1.6' },
+    { id: 'overlay', name: 'Overlay', version: '1.0', fate: 'own' },
+    { id: 'cats', name: 'Cats', version: '2', fate: 'on', has: '2' },
+    { id: 'gone', name: 'gone', version: '1', fate: 'missing', reason: 'It is not in the list of mods.' },
+  ], ...more })
+
+  it('shares the mods that are on as one line', async () => {
+    renderPage(makeView({}, true))
+    vi.spyOn(modsApi, 'share').mockResolvedValue(LINE)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    await userEvent.click(await screen.findByRole('button', { name: 'Share these mods' }))
+    const panel = await screen.findByRole('region', { name: 'Share your mods' })
+    expect(within(panel).getByLabelText('Your list of mods')).toHaveValue(LINE)
+    expect(within(panel).getByText('Overlay is from your own files, so others need the file from you.')).toBeInTheDocument()
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    await userEvent.click(within(panel).getByRole('button', { name: 'Copy' }))
+    expect(writeText).toHaveBeenCalledWith(LINE)
+    expect(await within(panel).findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    // There is no other runtime to take them to.
+    expect(screen.queryByRole('button', { name: /another runtime/ })).not.toBeInTheDocument()
+  })
+
+  it('says what becomes of every mod of a list and installs exactly that', async () => {
+    renderPage(makeView({}, true))
+    const read = vi.spyOn(modsApi, 'set').mockResolvedValue(set())
+    const accept = vi.spyOn(modsApi, 'acceptSet').mockResolvedValue(installed({ name: '2 mods' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a list…' }))
+    const panel = screen.getByRole('region', { name: 'Add a list of mods' })
+    expect(within(panel).queryByRole('button', { name: /Install/ })).not.toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('textbox'))
+    await userEvent.paste(` ${LINE}\n`)
+    const mods = await within(panel).findByRole('group', { name: 'Mods in this list' })
+    expect(read).toHaveBeenLastCalledWith(INSTALLATION, LINE)
+    expect(mods).toHaveTextContent('Version 1.6 by marlow, 1.0 MiB, the list was made with 1.5')
+    expect(mods).toHaveTextContent('It stays off until you allow its code there')
+    expect(mods).toHaveTextContent('You have version 2')
+    expect(mods).toHaveTextContent('It is not in the list of mods.')
+    const effects = within(panel).getByRole('list', { name: 'What this does' })
+    expect(effects).toHaveTextContent('Downloads 2.0 MiB in all')
+    expect(effects).toHaveTextContent('Also installs Hookline 1.6 by marlow')
+    expect(effects).toHaveTextContent('Turns off HUD')
+    expect(within(panel).getByText(/only if you trust their authors/)).toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Install 2 mods' }))
+    expect(accept).toHaveBeenCalledWith(INSTALLATION, LINE, expect.objectContaining({ identity: 'exactly-this' }))
+    await waitFor(() => expect(screen.getByTestId('said')).toHaveTextContent('Installed 2 mods for CNF v1.2.4.'))
+    expect(screen.queryByRole('region', { name: 'Add a list of mods' })).not.toBeInTheDocument()
+  })
+
+  it('says why a line cannot be used', async () => {
+    renderPage(makeView({}, true))
+    vi.spyOn(modsApi, 'set').mockRejectedValue('This is not a list of mods. It starts with vi-mods/1.')
+    await userEvent.click(await screen.findByRole('button', { name: 'Add a list…' }))
+    const panel = screen.getByRole('region', { name: 'Add a list of mods' })
+    await userEvent.click(within(panel).getByRole('textbox'))
+    await userEvent.paste('hello')
+    expect(await within(panel).findByText(/This is not a list of mods/)).toBeInTheDocument()
+    await userEvent.click(within(panel).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('region', { name: 'Add a list of mods' })).not.toBeInTheDocument()
+  })
+
+  it('takes the mods to another runtime', async () => {
+    const third = { ...other, installationId: 'bogdy.00000000000000d0', name: 'VIctory Bogdy' }
+    const cannot = { ...other, installationId: 'none.00000000000000e0', name: 'No loader', supported: false }
+    renderPage(makeView({ installations: [makeView({}, true).installations[0], other, third, cannot] }, true))
+    vi.spyOn(modsApi, 'share').mockResolvedValue(LINE)
+    const read = vi.spyOn(modsApi, 'set').mockResolvedValue(set({ offer: null, mods: [{ id: 'cats', name: 'Cats', version: '2', fate: 'on', has: '2' }] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Use them on another runtime' }))
+    const panel = await screen.findByRole('region', { name: 'Use these mods on another runtime' })
+    expect(within(panel).queryByRole('textbox')).not.toBeInTheDocument()
+    expect(await within(panel).findByText('There is nothing to install for LarpCity.')).toBeInTheDocument()
+    expect(read).toHaveBeenLastCalledWith(other.installationId, LINE)
+    const runtimes = within(panel).getByLabelText('Runtime for these mods')
+    expect(within(runtimes).getAllByRole('option').map(option => option.textContent)).toEqual(['LarpCity 1.3', 'VIctory Bogdy 1.3'])
+    await userEvent.selectOptions(runtimes, third.installationId)
+    expect(await within(panel).findByText('There is nothing to install for VIctory Bogdy.')).toBeInTheDocument()
+    expect(read).toHaveBeenLastCalledWith(third.installationId, LINE)
   })
 })

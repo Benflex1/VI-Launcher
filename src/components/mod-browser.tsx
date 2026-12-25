@@ -2,7 +2,7 @@ import { ArrowUpCircle, Download, LoaderCircle, Search, Undo2 } from 'lucide-rea
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import {
-  address, issueText, kindName, kindsOf, lines, listing, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type Installed, type Offer, type OfferStep, type Presence,
+  address, issueText, kindName, kindsOf, lines, listing, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type InstallationView, type Installed, type Offer, type OfferStep, type Presence,
   type ProfileModView, type Update, type VersionNotes,
 } from '@/lib/mods'
 import { Button } from './ui/button'
@@ -39,24 +39,37 @@ export function useModInstalls({ say, onInstalled }: {
   const cancelled = useRef(false)
   const stays = (result: Installed, offer: Offer) =>
     `${result.name} stays on ${change(offer).had}, because ${change(offer).version} does not go with your other mods. ${reasons(result, offer)}`
+  const one = async (what: Installing, install: () => Promise<void>) => {
+    setInstalling(what)
+    try {
+      await install()
+    } catch (error) {
+      say(String(error), true)
+    } finally {
+      setInstalling(null)
+      setEnded(count => count + 1)
+    }
+  }
   return {
     installing, progress, ended,
-    install: async (offer: Offer) => {
+    install: (offer: Offer) => {
       const { version, had } = change(offer)
-      setInstalling({ id: offer.id, name: offer.name, update: had ? [1, 1] : undefined })
-      try {
+      return one({ id: offer.id, name: offer.name, update: had ? [1, 1] : undefined }, async () => {
         const result = await modsApi.acceptOffer(offer)
         const withMods = await onInstalled()
         if (result.kept) say(stays(result, offer), true)
         else if (result.enabled) say(`${result.name} is ${had ? `updated to ${version}` : 'installed'}. ${withMods ? 'The next Play loads it.' : 'Play starts without mods; switch them on there to use it.'}`)
         else say(`${result.name} is installed but stays off. ${reasons(result, offer)}`, true)
-      } catch (error) {
-        say(String(error), true)
-      } finally {
-        setInstalling(null)
-        setEnded(count => count + 1)
-      }
+      })
     },
+    /** A shared list: `offer` is what it was said to do for `target`. */
+    installSet: (target: InstallationView, text: string, offer: Offer) => one({ id: offer.id, name: offer.name }, async () => {
+      const result = await modsApi.acceptSet(target.installationId, text, offer)
+      await onInstalled()
+      const where = `for ${target.name}`
+      if (result.enabled) say(`Installed ${result.name} ${where}.`)
+      else say(`Installed ${result.name} ${where}, but not all of them are on. ${reasons(result, offer)}`, true)
+    }),
     /** One after the other. One that fails does not keep the others from theirs. */
     updateAll: async (updates: Update[]) => {
       const done: string[] = []
@@ -339,6 +352,19 @@ const stepText = ({ name, version, author, download, replaces }: OfferStep) => {
   return download ? `Also installs ${what} by ${author}, ${formatBytes(download)}` : `Also turns on ${what}`
 }
 
+/** What an install does. `along`: the steps nobody asked for by name. */
+export function OfferEffects({ offer: { steps, download, turnsOff, sharedHotkeys }, along }: { offer: Offer; along: OfferStep[] }) {
+  return <ul className="what" aria-label="What this does">
+    {download > 0 && <li>Downloads {formatBytes(download)}{steps.filter(step => step.download).length > 1 ? ' in all' : ''}</li>}
+    {steps.map(step => step.replaces && !along.includes(step) && <li key={step.id}>{stepText(step)}</li>)}
+    {steps.map(({ id, name, homepage, replaces }) => replaces?.movedFrom &&
+      <li key={id} className="warn">{name} now comes from {address(homepage)}, no longer from {address(replaces.movedFrom)}</li>)}
+    {along.map(step => <li key={step.id}>{stepText(step)}</li>)}
+    {turnsOff.map(other => <li key={other.id} className="warn">Turns off {other.name}, which does not work with {steps.length - along.length === 1 ? 'it' : 'them'}</li>)}
+    {sharedHotkeys.map(({ key, with: other }) => <li key={`${key}/${other}`} className="warn">{key} is used by {other} too</li>)}
+  </ul>
+}
+
 /** Everything about a mod, and what installing it does before it is done. */
 export function ModDetails({ id, card, installation, powers, presence, installed, installs, locked, back, manage, goBack, hold, settings, say }: {
   id: string
@@ -411,15 +437,7 @@ export function ModDetails({ id, card, installation, powers, presence, installed
             {locked ? <p>{locked}</p> : installing ? <p>{installing.name} is being installed.</p> : null}
             {refused && <Notice>{refused}</Notice>}
             {offer && <>
-              <ul className="what" aria-label="What this does">
-                {offer.download > 0 && <li>Downloads {formatBytes(offer.download)}{along.some(step => step.download) ? ' in all' : ''}</li>}
-                {main?.replaces && <li>{stepText(main)}</li>}
-                {offer.steps.map(({ id, name, homepage, replaces }) => replaces?.movedFrom &&
-                  <li key={id} className="warn">{name} now comes from {address(homepage)}, no longer from {address(replaces.movedFrom)}</li>)}
-                {along.map(step => <li key={step.id}>{stepText(step)}</li>)}
-                {offer.turnsOff.map(other => <li key={other.id} className="warn">Turns off {other.name}, which does not work with it</li>)}
-                {offer.sharedHotkeys.map(({ key, with: other }) => <li key={`${key}/${other}`} className="warn">{key} is used by {other} too</li>)}
-              </ul>
+              <OfferEffects offer={offer} along={along} />
               <p>A mod is a program of its own. On this runtime it {powers}. aVIary's curators review the list; VI Launcher does not check the code. Install it only if you trust {mod.author}.</p>
             </>}
           </>}

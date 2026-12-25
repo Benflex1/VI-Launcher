@@ -261,7 +261,9 @@ class Session:
         read, write = os.pipe()
         self.server = subprocess.Popen(
             ["Xvfb", "-displayfd", str(write), "-screen", "0", f"{SCREEN[0]}x{SCREEN[1]}x24",
-             "-fbdir", str(frame), "-nolisten", "tcp"],
+             "-fbdir", str(frame), "-nolisten", "tcp",
+             # Its monitor is 1280x1024 whatever the screen, and the window would shrink to that.
+             "-extension", "RANDR"],
             pass_fds=[write], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         os.close(write)

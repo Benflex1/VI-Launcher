@@ -333,11 +333,6 @@ pub enum Edit {
         path: String,
         winner: Option<String>,
     },
-    /// Copies the profile's mods to another installation as a new profile.
-    TransferProfile {
-        profile: String,
-        to: String,
-    },
 }
 
 /// What the Mods page installs: a previewed package and, when a runtime is
@@ -881,10 +876,6 @@ impl ModService {
                 path,
                 winner,
             } => document.resolve(installation, &profile, &path, winner.as_deref(), now)?,
-            Edit::TransferProfile { profile, to } => {
-                Self::target(targets, &to)?;
-                document.transfer_profile(installation, &profile, &to, now)?;
-            }
         }
         self.save(&document)
     }
@@ -1130,6 +1121,37 @@ impl ModService {
         }
         enable(0)?;
         Ok(problems)
+    }
+
+    /// Turns a mod on, unless that would add something that blocks Play.
+    pub(super) fn turn_on(
+        &self,
+        document: &mut ModProfiles,
+        target: &Target,
+        profile: &str,
+        id: &str,
+        now: u64,
+    ) -> Result<(), String> {
+        let key = target.installation.as_str();
+        let library = self.library.records();
+        let blocking = |document: &ModProfiles| {
+            let plan = document.analyse(key, profile, &library, target.availability.contract())?;
+            let issues = plan.issues.into_iter();
+            Ok::<Vec<_>, String>(
+                issues
+                    .filter(|issue| issue.severity() == Severity::Blocking)
+                    .collect(),
+            )
+        };
+        let before = blocking(document)?;
+        document.set_enabled(key, profile, id, true, now)?;
+        if blocking(document)?
+            .iter()
+            .any(|issue| !before.contains(issue))
+        {
+            document.set_enabled(key, profile, id, false, now)?;
+        }
+        Ok(())
     }
 
     /// Makes the active profile's deployment match its current plan, right

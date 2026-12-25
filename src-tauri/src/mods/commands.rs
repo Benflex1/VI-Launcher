@@ -13,6 +13,7 @@ use super::service::{
     ConsentRequest, Edit, InstallRequest, Installed, IntegrityProblem, ModService, ModsView,
     PreviewView, Target,
 };
+use super::sets::{self, SetOffer};
 use crate::cancel::CancelToken;
 use crate::contract::RuntimeContract;
 use crate::tools::Tools;
@@ -281,7 +282,7 @@ fn browse(catalogue: Option<&Catalogue>, target: Option<&Target>) -> CatalogueVi
     // The catalogue holds Windows mods only.
     let native = availability
         .and_then(Availability::contract)
-        .is_some_and(|contract| contract.formats.iter().all(|format| format == "so"));
+        .is_some_and(|contract| offer::native(&contract.formats));
     let unavailable = if native {
         Some(NATIVE_LIST)
     } else {
@@ -377,6 +378,10 @@ impl ModPage {
     }
 }
 
+const NO_LIST: &str = "The list of mods has not been read yet.";
+/// The install that runs, for its progress.
+const SLOT: &str = "mods";
+
 /// The data folder and programs for work that needs no lease, or `None` in
 /// synthetic mode, which never uses the network.
 fn online(app: &App) -> Result<Option<(PathBuf, Tools)>> {
@@ -385,7 +390,7 @@ fn online(app: &App) -> Result<Option<(PathBuf, Tools)>> {
 }
 
 fn listed(data: &Path, id: &str) -> Result<(std::sync::Arc<Catalogue>, usize)> {
-    let catalogue = catalogue::current(data).ok_or("The list of mods has not been read yet.")?;
+    let catalogue = catalogue::current(data).ok_or(NO_LIST)?;
     let at = catalogue
         .entries
         .iter()
@@ -535,21 +540,79 @@ pub(crate) async fn mods_accept_offer(
     id: String,
     identity: String,
 ) -> Result<Installed> {
-    let (data, tools) = online(app.inner())?.ok_or("Not available in synthetic mode.")?;
-    let targets_now = {
+    install(app.inner(), identity, move |service, targets, catalogue| {
+        service.offer(targets, catalogue, &installation, &id)
+    })
+    .await
+}
+
+/// The mods that are on, as one line of text to share or to take to another
+/// runtime.
+#[tauri::command]
+pub(crate) async fn mods_share(app: State<'_, App>, installation: String) -> Result<String> {
+    let service = ModService::new(&engine(app.inner())?.data);
+    blocking(move || service.share(&installation)).await
+}
+
+/// What adding a line from `mods_share` to an installation does. Needs no
+/// network.
+#[tauri::command]
+pub(crate) async fn mods_set(
+    app: State<'_, App>,
+    installation: String,
+    text: String,
+) -> Result<SetOffer> {
+    let (data, targets) = {
         let state = engine(app.inner())?;
+        (state.data.clone(), targets(&state))
+    };
+    blocking(move || {
+        let set = sets::read(&text)?;
+        let catalogue = catalogue::current(&data).ok_or(NO_LIST)?;
+        ModService::new(&data).set_offer(&targets, &catalogue, &installation, &set)
+    })
+    .await
+}
+
+/// Installs a mod set, exactly as `mods_set` said.
+#[tauri::command]
+pub(crate) async fn mods_accept_set(
+    app: State<'_, App>,
+    installation: String,
+    text: String,
+    identity: String,
+) -> Result<Installed> {
+    let set = sets::read(&text)?;
+    install(app.inner(), identity, move |service, targets, catalogue| {
+        service
+            .set_offer(targets, catalogue, &installation, &set)?
+            .offer
+            .ok_or_else(|| offer::CHANGED.into())
+    })
+    .await
+}
+
+/// Downloads and installs what `work_out` offers, if it still has the identity
+/// the user agreed to.
+async fn install(
+    app: &App,
+    identity: String,
+    work_out: impl FnOnce(&ModService, &[Target], &Catalogue) -> Result<Offer> + Send + 'static,
+) -> Result<Installed> {
+    let (data, tools) = online(app)?.ok_or("Not available in synthetic mode.")?;
+    let targets_now = {
+        let state = engine(app)?;
         if state.active.is_some() {
             return Err(SESSION_RUNNING.into());
         }
         targets(&state)
     };
-    let slot = format!("mod:{id}");
-    let _slot = runtime_install::Slot::claim(&slot)?;
+    let _slot = runtime_install::Slot::claim(SLOT)?;
     let cancel = runtime_install::install_token();
     let (catalogue, download) = blocking(move || {
-        let (catalogue, _) = listed(&data, &id)?;
+        let catalogue = catalogue::current(&data).ok_or(NO_LIST)?;
         let service = ModService::new(&data);
-        let offer = service.offer(&targets_now, &catalogue, &installation, &id)?;
+        let offer = work_out(&service, &targets_now, &catalogue)?;
         if offer.identity != identity {
             return Err(offer::CHANGED.into());
         }
@@ -562,7 +625,7 @@ pub(crate) async fn mods_accept_offer(
                 asset.size,
                 file,
                 &cancel,
-                |received| runtime_install::report(&slot, &phase, done + received, total),
+                |received| runtime_install::report(SLOT, &phase, done + received, total),
                 |error| {
                     let reason = runtime_install::network_reason("GitHub", error);
                     format!(
@@ -576,7 +639,7 @@ pub(crate) async fn mods_accept_offer(
         Ok((catalogue, download))
     })
     .await?;
-    let (targets, service, lease) = mutation(app.inner())?;
+    let (targets, service, lease) = mutation(app)?;
     blocking(move || {
         let _lease = lease;
         service.accept(&targets, &catalogue, &download, crate::storage::now())

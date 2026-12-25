@@ -13,6 +13,9 @@
 //! install nothing. `offer` works out what installing one of them does and does
 //! it, with the package `package` makes from the downloaded file.
 //!
+//! `sets` is a list of mods as one line of text, to share or to take to another
+//! runtime.
+//!
 //! `files` is the folder of a mod profile that a session writes in, and
 //! `suspects` names the mods that may have made one fail.
 //!
@@ -34,4 +37,5 @@ pub mod pictures;
 pub mod plan;
 pub mod profiles;
 pub mod service;
+pub mod sets;
 pub mod suspects;

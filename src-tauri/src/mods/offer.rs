@@ -86,6 +86,20 @@ pub struct Offer {
     pub turns_off: Vec<Named>,
     /// Said, but no reason to stop.
     pub shared_hotkeys: Vec<SharedHotkey>,
+    /// The mods it was asked for: `id`, or all of a mod set.
+    #[serde(skip)]
+    pub ids: Vec<String>,
+    /// Mods of a set that come from the user's own library.
+    #[serde(skip)]
+    pub own: Vec<Own>,
+}
+
+/// A library version the user once added from their disk. It joins a profile
+/// without the permission to run its code.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Own {
+    pub id: String,
+    pub digest: String,
 }
 
 /// A newer version of a mod that is installed and on.
@@ -118,6 +132,23 @@ struct Fetched {
 pub const CHANGED: &str =
     "Your mods or the list changed in the meantime. Nothing was installed. Look at it again.";
 
+/// Whether a runtime loads only mods made for native Linux builds.
+pub fn native(formats: &[String]) -> bool {
+    formats.iter().all(|format| format == "so")
+}
+
+/// The format of the first plugin among `paths` that is none of `formats`.
+pub(super) fn foreign_format<'a>(
+    formats: &[String],
+    paths: impl IntoIterator<Item = &'a str>,
+) -> Option<String> {
+    paths
+        .into_iter()
+        .filter_map(|path| Some(path.rsplit_once('.')?.1.to_ascii_lowercase()))
+        .filter(|format| matches!(format.as_str(), "dll" | "asi" | "so"))
+        .find(|format| !formats.contains(format))
+}
+
 /// The mods to install for `entry` on `target`, what it needs first, or why it
 /// cannot be installed there. Without a target it only says whether there can
 /// be one.
@@ -149,17 +180,15 @@ pub fn fits<'a>(
             .contract()
             .ok_or("This runtime loads no mods.")?
             .formats;
-        let plugin = |from: &str| {
-            let (_, format) = from.rsplit_once('.')?;
-            let format = format.to_ascii_lowercase();
-            matches!(format.as_str(), "dll" | "asi" | "so").then_some(format)
-        };
-        let other = newest
-            .install
-            .iter()
-            .filter_map(|rule| plugin(&rule.from))
-            .find(|format| !formats.contains(format));
-        if let Some(format) = other {
+        // Everything in the list is made for the Windows game.
+        if native(formats) {
+            return Err(format!(
+                "{} is a Windows mod, which {} does not load.",
+                item.name, target.name
+            ));
+        }
+        let paths = newest.install.iter().map(|rule| rule.from.as_str());
+        if let Some(format) = foreign_format(formats, paths) {
             return Err(format!(
                 "{} is a .{format} mod, which {} does not load.",
                 item.name, target.name
@@ -213,7 +242,8 @@ impl ModService {
     ) -> Result<Offer, String> {
         let target = Self::target(targets, installation)?;
         let (document, records) = (self.profiles()?, self.library.records());
-        Self::work_out(target, catalogue, &document, &records, id)
+        let ids = [id.to_owned()];
+        Self::work_out(target, catalogue, &document, &records, &ids, &[])
     }
 
     /// The newer versions of the mods Play loads. A mod the user keeps on its
@@ -248,7 +278,8 @@ impl ModService {
             if newest.asset.sha256 == *asset || compare(&newest.version, has) == Ordering::Less {
                 return None;
             }
-            let offer = Self::work_out(target, catalogue, &document, &records, &item.id).ok()?;
+            let ids = [item.id.clone()];
+            let offer = Self::work_out(target, catalogue, &document, &records, &ids, &[]).ok()?;
             let known = |step: &Step| {
                 step.replaces
                     .as_ref()
@@ -274,30 +305,43 @@ impl ModService {
             .collect())
     }
 
-    fn work_out(
+    /// `ids` are mods from the list, `own` ones from the user's library.
+    pub(super) fn work_out(
         target: &Target,
         catalogue: &Catalogue,
         document: &ModProfiles,
         records: &[ModRecord],
-        id: &str,
+        ids: &[String],
+        own: &[Own],
     ) -> Result<Offer, String> {
         let installation = target.installation.as_str();
         if let Some(reason) = target.availability.reason() {
             return Err(reason.to_owned());
         }
-        let entry = catalogue
-            .entry(id)
-            .ok_or("This mod is no longer in the list.")?;
-        let all = fits(catalogue, entry, Some(target))?;
+        let mut all: Vec<&Entry> = vec![];
+        for id in ids {
+            let entry = catalogue
+                .entry(id)
+                .ok_or("This mod is no longer in the list.")?;
+            for item in fits(catalogue, entry, Some(target))? {
+                if all.iter().all(|other| other.id != item.id) {
+                    all.push(item);
+                }
+            }
+        }
         for (at, one) in all.iter().enumerate() {
             let clash = |other: &&&Entry| {
                 one.conflicts.contains(&other.id) || other.conflicts.contains(&one.id)
             };
             if let Some(other) = all[at + 1..].iter().find(clash) {
-                return Err(format!(
-                    "It needs {} and {}, which do not work together.",
-                    one.name, other.name
-                ));
+                return Err(if let [_] = ids {
+                    format!(
+                        "It needs {} and {}, which do not work together.",
+                        one.name, other.name
+                    )
+                } else {
+                    format!("{} does not work with {}.", other.name, one.name)
+                });
             }
         }
 
@@ -323,7 +367,7 @@ impl ModService {
             // What is needed stays when it is new enough. A version nobody
             // can name is the user's own and is left alone as well.
             let stays = |record: &ModRecord| {
-                if item.id == entry.id {
+                if ids.contains(&item.id) {
                     return record.source.asset.as_deref() == Some(asset);
                 }
                 all.iter()
@@ -370,11 +414,11 @@ impl ModService {
                 asset: known.is_none().then(|| asset.to_owned()),
             });
         }
-        if steps.is_empty() {
-            return Err(format!(
-                "{} {} is already installed.",
-                entry.name,
-                entry.newest().version
+        if steps.is_empty() && own.is_empty() {
+            let last = all.last().map(|entry| (&entry.name, entry.newest()));
+            return Err(last.map_or_else(
+                || "There is nothing to install.".into(),
+                |(name, newest)| format!("{name} {} is already installed.", newest.version),
             ));
         }
 
@@ -422,18 +466,26 @@ impl ModService {
         let mut identity = Sha256::new();
         identity.update(b"vi-launcher/mod-offer/v1\0");
         identity.update(
-            serde_json::to_vec(&(installation, &steps, &turns_off))
+            serde_json::to_vec(&(installation, &steps, &turns_off, own))
                 .map_err(|error| error.to_string())?,
         );
         Ok(Offer {
             installation: installation.to_owned(),
-            id: entry.id.clone(),
-            name: entry.name.clone(),
+            id: ids.last().cloned().unwrap_or_default(),
+            name: match (ids, own, all.last()) {
+                ([_], [], Some(entry)) => entry.name.clone(),
+                _ => match ids.len() + own.len() {
+                    1 => "1 mod".into(),
+                    mods => format!("{mods} mods"),
+                },
+            },
             identity: format!("{:x}", identity.finalize()),
             download: steps.iter().map(|step| step.download).sum(),
             steps,
             turns_off,
             shared_hotkeys,
+            ids: ids.to_vec(),
+            own: own.to_vec(),
         })
     }
 
@@ -495,11 +547,18 @@ impl ModService {
         now: u64,
     ) -> Result<Installed, String> {
         let installation = download.offer.installation.as_str();
-        let offer = self.offer(targets, catalogue, installation, &download.offer.id)?;
+        let target = Self::target(targets, installation)?;
+        let offer = Self::work_out(
+            target,
+            catalogue,
+            &self.profiles()?,
+            &self.library.records(),
+            &download.offer.ids,
+            &download.offer.own,
+        )?;
         if offer.identity != download.offer.identity {
             return Err(CHANGED.into());
         }
-        let target = Self::target(targets, installation)?;
         let mut records = vec![];
         for step in &offer.steps {
             records.push(match (&step.digest, &step.asset) {
@@ -532,7 +591,21 @@ impl ModService {
         for other in &offer.turns_off {
             document.set_enabled(installation, &profile, &other.id, false, now)?;
         }
-        let issues = self.enrol(&mut document, target, &profile, &records, true, now)?;
+        // Each mod with what it needs, so that one that does not go with the
+        // user's mods keeps only itself from being turned on.
+        let mut issues = vec![];
+        let mut left = records.clone();
+        for id in &offer.ids {
+            let needed = catalogue.with_needs(catalogue.entry(id).ok_or(CHANGED)?)?;
+            let group: Vec<ModRecord> = left
+                .extract_if(.., |record| needed.iter().any(|item| item.id == record.id))
+                .collect();
+            issues.extend(self.enrol(&mut document, target, &profile, &group, true, now)?);
+        }
+        for own in &offer.own {
+            let record = self.library.record(&own.digest)?;
+            self.enrol(&mut document, target, &profile, &[record], false, now)?;
+        }
         if !issues.is_empty() && was_on {
             let saved = self.profiles()?;
             let mut installed = Installed::of(&saved, installation, &profile, &offer.name, issues);
@@ -540,9 +613,10 @@ impl ModService {
             return Ok(installed);
         }
         if !issues.is_empty() {
-            // It did not get its turn, so the others keep theirs.
+            // It did not get its turn, so the others keep theirs, unless
+            // something else of a set took it.
             for other in &offer.turns_off {
-                document.set_enabled(installation, &profile, &other.id, true, now)?;
+                self.turn_on(&mut document, target, &profile, &other.id, now)?;
             }
         }
         self.save(&document)?;
@@ -883,6 +957,193 @@ mod tests {
         assert!(done.kept && !done.enabled && !done.issues.is_empty());
         assert_eq!(world.state(), ["radio 1.0.0", "pets 1.0.0"]);
         world.prepare().unwrap();
+    }
+
+    use crate::mods::sets::{self, Fate, SetOffer};
+
+    impl World {
+        /// What adding the mod set `line` does, on `target`.
+        fn set_on(&self, target: &Target, line: &str) -> SetOffer {
+            let set = sets::read(line).unwrap();
+            let list = catalogue(self.mods.clone());
+            let targets = [self.target.clone(), target.clone()];
+            self.service
+                .set_offer(&targets, &list, target.installation.as_str(), &set)
+                .unwrap()
+        }
+
+        fn share(&self) -> String {
+            self.service.share(HERE).unwrap()
+        }
+    }
+
+    fn fates(set: &SetOffer) -> Vec<String> {
+        let mods = set.mods.iter();
+        mods.map(|item| match &item.fate {
+            Fate::On { has } => format!("{} on {}", item.id, has.clone().unwrap_or_default()),
+            Fate::Install { gets } => format!("{} gets {gets}", item.id),
+            Fate::Own => format!("{} own", item.id),
+            Fate::Missing { reason } => format!("{}: {reason}", item.id),
+        })
+        .collect()
+    }
+
+    #[test]
+    fn a_shared_set_is_installed_at_once_and_says_what_it_cannot_have() {
+        let mut from = World::new();
+        assert!(
+            from.service.share(HERE).is_err(),
+            "there is nothing to share"
+        );
+        from.plugin("helper", "1.0.0");
+        for id in ["pets", "radio", "storm"] {
+            from.plugin(id, "1.0.0")["requires"] = needs("helper", "1.0");
+            from.install(id).unwrap();
+        }
+        from.import("mine", json!({ "version": "1.0.0" }));
+        from.edit(json!({ "action": "setEnabled", "profile": "default", "modId": "storm", "enabled": false })).unwrap();
+        let line = from.share();
+        assert!(!line.contains("storm"), "it is off: {line}");
+        assert!(!line.contains("home") && !line.contains('/') || line.matches('/').count() == 1);
+
+        // Somebody else has a newer list, one of the mods and another one.
+        let mut to = World::new();
+        to.plugin("helper", "1.0.0");
+        to.plugin("radio", "1.0.0")["requires"] = needs("helper", "1.0");
+        to.install("radio").unwrap();
+        to.plugin("cats", "1.0.0");
+        to.install("cats").unwrap();
+        let pets = to.plugin("pets", "1.2.0");
+        pets["requires"] = needs("helper", "1.0");
+        pets["conflicts"] = json!(["cats"]);
+        let set = to.set_on(&to.target, &line);
+        assert_eq!(
+            fates(&set),
+            [
+                "helper on 1.0.0",
+                "pets gets 1.2.0",
+                "radio on 1.0.0",
+                "mine: It is not in the list of mods. Ask whoever shared it for the file."
+            ]
+        );
+        assert_eq!(set.profile, "Default");
+        let offer = set.offer.unwrap();
+        assert_eq!(offer.name, "PETS");
+        assert_eq!(offer.turns_off[0].id, "cats");
+        assert!(to.accept(&to.download(offer).unwrap()).unwrap().enabled);
+        assert_eq!(
+            to.state(),
+            ["helper 1.0.0", "radio 1.0.0", "-cats 1.0.0", "pets 1.2.0"]
+        );
+        to.prepare().unwrap();
+        assert!(to.set_on(&to.target, &line).offer.is_none());
+
+        // Nothing there yet: everything comes, what is shared only once.
+        let mut empty = World::new();
+        (empty.mods, empty.files) = (from.mods.clone(), from.files.clone());
+        let offer = empty.set_on(&empty.target, &line).offer.unwrap();
+        assert_eq!(offer.name, "3 mods");
+        let download = empty.download(offer).unwrap();
+        assert_eq!(*empty.asked.borrow(), ["helper", "pets", "radio"]);
+        // The list changed: what the user agreed to is not what would come.
+        let before = empty.mods.clone();
+        empty.plugin("radio", "1.1.0")["requires"] = needs("helper", "1.0");
+        assert_eq!(empty.accept(&download).unwrap_err(), CHANGED);
+        empty.mods = before;
+        assert!(empty.accept(&download).unwrap().enabled);
+        assert_eq!(empty.state(), ["helper 1.0.0", "pets 1.0.0", "radio 1.0.0"]);
+        empty.prepare().unwrap();
+    }
+
+    #[test]
+    fn a_set_goes_to_another_runtime_without_a_download() {
+        let mut world = World::new();
+        world.plugin("pets", "1.0.0");
+        world.install("pets").unwrap();
+        world.import("mine", json!({ "version": "1.0.0" }));
+        let mut other = target();
+        other.installation = InstallationId::parse("larpcity.00000000000000b0").unwrap();
+        let set = world.set_on(&other, &world.share());
+        assert_eq!(fates(&set), ["pets gets 1.0.0", "mine own"]);
+        let offer = set.offer.unwrap();
+        assert_eq!((offer.name.as_str(), offer.download), ("2 mods", 0));
+        let download = world.download(offer).unwrap();
+        let targets = [world.target.clone(), other.clone()];
+        let list = catalogue(world.mods.clone());
+        let accept = || world.service.accept(&targets, &list, &download, 7);
+        assert!(accept().unwrap().enabled);
+        let profiles = world.service.profiles().unwrap();
+        let there = &profiles.installations[other.installation.as_str()];
+        let mods: Vec<_> = there.profiles["default"]
+            .mods
+            .iter()
+            .map(|item| (item.id.as_str(), item.enabled))
+            .collect();
+        // Nobody said yet that this one may run its code there.
+        assert_eq!(mods, [("pets", true), ("mine", false)]);
+        assert_eq!(world.state(), ["pets 1.0.0", "mine 1.0.0"]);
+
+        // Native mods are another kind of file.
+        let Availability::Available { contract } = &mut other.availability else {
+            unreachable!()
+        };
+        contract.formats = vec!["so".into()];
+        other.name = "PengVIn".into();
+        other.installation = InstallationId::parse("pengvin.00000000000000c0").unwrap();
+        let set = world.set_on(&other, &world.share());
+        assert_eq!(
+            fates(&set),
+            [
+                "pets: PETS is a Windows mod, which PengVIn does not load.",
+                "mine: It is a .dll mod, which PengVIn does not load."
+            ]
+        );
+        assert!(set.offer.is_none());
+    }
+
+    #[test]
+    fn a_mod_of_a_set_that_does_not_fit_leaves_the_others_on() {
+        let mut from = World::new();
+        for id in ["pets", "radio", "storm"] {
+            from.plugin(id, "1.0.0");
+            from.install(id).unwrap();
+        }
+        let line = from.share();
+        // Now radio does not work with pets any more, and storm brings a file
+        // that a mod already has with other contents.
+        let mut to = World::new();
+        let file = |id: &str, note: &str| {
+            let dll = format!("mods/{id}.dll");
+            [
+                (dll, x64_dll()),
+                ("mods/list.txt".into(), note.as_bytes().to_vec()),
+            ]
+        };
+        let publish = |to: &mut World, id: &str, note: &str| {
+            let files = file(id, note);
+            let files: Vec<_> = files.iter().map(|(p, b)| (p.as_str(), &b[..])).collect();
+            to.publish(id, "1.0.0", &files);
+        };
+        publish(&mut to, "cats", "a");
+        to.install("cats").unwrap();
+        publish(&mut to, "storm", "b");
+        to.plugin("pets", "1.0.0");
+        to.plugin("radio", "1.0.0")["conflicts"] = json!(["pets"]);
+        let set = to.set_on(&to.target, &line);
+        assert_eq!(
+            fates(&set),
+            [
+                "pets gets 1.0.0",
+                "radio: RADIO does not work with PETS.",
+                "storm gets 1.0.0"
+            ]
+        );
+        let done = to
+            .accept(&to.download(set.offer.unwrap()).unwrap())
+            .unwrap();
+        assert!(!done.enabled && done.issues.len() == 1, "{:?}", done.issues);
+        assert_eq!(to.state(), ["cats 1.0.0", "pets 1.0.0", "-storm 1.0.0"]);
+        to.prepare().unwrap();
     }
 
     /// What a modded Play gets to load and to write in.

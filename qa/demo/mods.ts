@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import type { CatalogueCard, CataloguePage, CatalogueView, Offer, Update } from '@/lib/mods'
+import type { CatalogueCard, CataloguePage, CatalogueView, Offer, SetOffer, Update } from '@/lib/mods'
 
 /** Mods that do not exist, with pictures made for this check. */
 const files = import.meta.glob<string>('./pictures/*.webp', { eager: true, query: '?url', import: 'default' })
@@ -58,7 +58,20 @@ export const updates: Update[] = [
   update('chaos-vi', '1.7', '- Forty new surprises.', { homepage: 'https://github.com/chaos-crew/chaos-vi', replaces: { version: '1.7', listed: true, movedFrom: 'https://github.com/marlow/chaos-vi' } }, false),
 ]
 
+/** A list from somebody else, with one mod of every kind. */
+const set: SetOffer = {
+  profile: 'Default', offer: { ...offer('storm-season'), name: '2 mods', turnsOff: [{ id: 'dial-in', name: 'Dial In' }] },
+  mods: [
+    { id: 'storm-season', name: 'Storm Season', version: '1.5', fate: 'install', gets: '1.6' },
+    { id: 'cinecam', name: 'CineCam', version: '2.4.0', fate: 'on', has: '2.4.0' },
+    { id: 'bank-heist', name: 'Bank Heist', version: '1.2', fate: 'own' },
+    { id: 'pier-lights', name: 'pier-lights', version: '0.3', fate: 'missing', reason: 'It is not in the list of mods. Ask whoever shared it for the file.' },
+  ],
+}
+
 export const modAnswers: Record<string, unknown> = {
+  mods_share: 'vi-mods/1 companion-pets@1.1.3#5f0c2ab9d41e7763 cinecam@2.4.0#91b7e0ccf2a84d15 bank-heist@1.2#0e44d6a1b83f92c7',
+  mods_set: set,
   mods_updates: [],
   mods_catalogue: list,
   mods_refresh_catalogue: false,
