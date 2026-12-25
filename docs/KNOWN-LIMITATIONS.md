@@ -94,7 +94,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
   it: VIctory Bogdy and PengVIn. LarpCity has none, so the game makes them. The
   preparation keeps the processor busy for minutes, and the driver's own cache can
   grow to 10 GB.
-- No launcher self-update. The launcher shows update *notifications* for itself only: it never downloads, installs or runs a launcher update.
+- The launcher updates itself only as the published AppImage or Arch package. A
+  copy you built shows a command instead. Going back to the version before needs
+  the kept AppImage by hand, and only works while its data format is the same.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope.
 - Runtime and game stability is outside the launcher's control. A launcher
   crash report does not imply the runtime is supported.

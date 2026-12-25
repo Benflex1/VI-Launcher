@@ -1,10 +1,9 @@
 //! Launcher update notifications.
 //!
-//! Strictly a notification: the launcher reads public release metadata of its
-//! own official repository, compares versions and tells the user. It never
-//! downloads, installs or runs anything, sends no identifiers or usage data,
+//! The launcher reads public release metadata of its own official repository,
+//! compares versions and tells the user. It sends no identifiers or usage data
 //! and only contacts the network when the user checks manually or has opted in
-//! to the daily automatic check.
+//! to the daily automatic check. Installing is `launcher_install.rs`.
 //!
 //! Every URL shown to the user is rebuilt here from validated tag and asset
 //! names. A URL taken from the API response is never trusted or opened.
@@ -288,6 +287,9 @@ pub fn newer_release(
 pub struct State {
     pub version: u32,
     pub auto_check: bool,
+    /// A new version is also installed after the daily check, where that needs
+    /// no password.
+    pub auto_install: bool,
     pub channel: Option<Channel>,
     pub last_checked: Option<u64>,
     pub last_failed: Option<u64>,
@@ -332,8 +334,14 @@ impl State {
 
     /// Applies the user's choices. A different channel invalidates the cached
     /// result, which belonged to the previous channel.
-    pub fn set_preferences(&mut self, auto_check: bool, channel: Option<Channel>) {
+    pub fn set_preferences(
+        &mut self,
+        auto_check: bool,
+        auto_install: bool,
+        channel: Option<Channel>,
+    ) {
         self.auto_check = auto_check;
+        self.auto_install = auto_check && auto_install;
         if self.channel != channel {
             self.channel = channel;
             self.latest = None;
@@ -366,6 +374,7 @@ pub struct View {
     pub installed_prerelease: bool,
     pub channel: Channel,
     pub auto_check: bool,
+    pub auto_install: bool,
     pub endpoint: String,
     pub last_checked: Option<u64>,
     pub status: Status,
@@ -406,6 +415,7 @@ pub fn view(state: &State, installed: &Version, installed_text: &str, now: u64) 
         installed_prerelease: installed.is_prerelease(),
         channel: state.channel(installed),
         auto_check: state.auto_check,
+        auto_install: state.auto_install,
         endpoint: endpoint(),
         last_checked: state.last_checked,
         status: match (&available, state.last_checked) {
@@ -909,7 +919,7 @@ mod tests {
     fn changing_the_channel_discards_the_result_of_the_old_one() {
         let installed = v("0.5.0");
         let mut state = State::default();
-        state.set_preferences(false, Some(Channel::Prerelease));
+        state.set_preferences(false, false, Some(Channel::Prerelease));
         apply_check(
             &mut state,
             &installed,
@@ -919,9 +929,9 @@ mod tests {
         .unwrap();
         assert!(state.latest.is_some());
         // Re-saving the same channel keeps the cache; switching clears it.
-        state.set_preferences(true, Some(Channel::Prerelease));
+        state.set_preferences(true, false, Some(Channel::Prerelease));
         assert!(state.latest.is_some() && state.auto_check);
-        state.set_preferences(true, Some(Channel::Stable));
+        state.set_preferences(true, false, Some(Channel::Stable));
         assert!(state.latest.is_none() && state.last_checked.is_none());
         assert_eq!(view(&state, &installed, "0.5.0", 11).status, Status::Never);
     }
@@ -1075,13 +1085,19 @@ mod tests {
     fn state_survives_a_restart_and_bad_files_restore_safe_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = State::default();
-        state.set_preferences(true, Some(Channel::Stable));
+        state.set_preferences(true, false, Some(Channel::Stable));
         state.dismiss("0.6.0", false, 1);
         state.save(dir.path()).unwrap();
         let loaded = State::load(dir.path());
         assert!(loaded.auto_check);
         assert_eq!(loaded.channel, Some(Channel::Stable));
         assert_eq!(loaded.dismissed.as_deref(), Some("0.6.0"));
+
+        // Installing by itself needs the daily check.
+        for (check, install, kept) in [(true, true, true), (false, true, false)] {
+            state.set_preferences(check, install, None);
+            assert_eq!(state.auto_install, kept);
+        }
 
         for text in ["{not json", r#"{"version":99,"autoCheck":true}"#, "[]", ""] {
             std::fs::write(dir.path().join(DOCUMENT), text).unwrap();
@@ -1182,7 +1198,7 @@ mod tests {
         }
         let mut state = State::default();
         // The installed alpha.2 is the newest release on the pre-release channel.
-        state.set_preferences(false, Some(Channel::Prerelease));
+        state.set_preferences(false, false, Some(Channel::Prerelease));
         apply_check(&mut state, &v("0.5.0-alpha.2"), 1, Ok(body.clone())).unwrap();
         println!(
             "newest on pre-release channel after alpha.2: {:?}",
@@ -1190,12 +1206,12 @@ mod tests {
         );
         // From alpha.1 the same data must announce a newer release.
         let mut older = State::default();
-        older.set_preferences(false, Some(Channel::Prerelease));
+        older.set_preferences(false, false, Some(Channel::Prerelease));
         apply_check(&mut older, &v("0.5.0-alpha.1"), 1, Ok(body.clone())).unwrap();
         assert!(older.latest.is_some(), "alpha.1 must see a newer release");
         // The stable channel has no final release yet.
         let mut stable = State::default();
-        stable.set_preferences(false, Some(Channel::Stable));
+        stable.set_preferences(false, false, Some(Channel::Stable));
         apply_check(&mut stable, &v("0.5.0-alpha.1"), 1, Ok(body)).unwrap();
         println!(
             "stable channel from alpha.1: {:?}",
