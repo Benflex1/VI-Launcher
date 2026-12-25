@@ -190,8 +190,8 @@ stay loaded. Memory moves with what else is running, 262 to 311 MiB for
 `v0.9.4` on the same day, so two builds are compared one right after the other.
 
 After `v0.9.5` the background picture stands still, which takes the idle figure
-to 2.5 % of one core. Going back to Play stays just above its target until X01,
-because the checks before launch arrive after the page.
+to 2.5 % of one core. Since X01 the last checks before launch stay for the next
+visit instead of arriving after the page, so going back to Play takes 0.08 s.
 
 How: an executable whose identity, size and change time are the same is not
 hashed again; mods are prepared when they change, not when Play is pressed;

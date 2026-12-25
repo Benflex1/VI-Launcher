@@ -1,6 +1,5 @@
 //! Checks shown on the Play page before a launch. They only read host state and never
-//! block a launch on their own, except for missing game files, which the session preflight
-//! rejects anyway.
+//! block a launch. What does is in [`crate::play_state`].
 
 use crate::adapters::Adapter;
 use serde::Serialize;
@@ -110,39 +109,14 @@ pub fn controllers(devices: &str) -> Vec<String> {
     found
 }
 
-pub fn game_files(adapter: &Adapter, game_directory: &Path, mock: bool) -> Check {
-    let (state, detail) = if mock {
-        (State::Ok, "Synthetic runtime".to_owned())
-    } else if adapter.required_files.is_empty() {
-        (State::Ok, "No required game files declared".to_owned())
-    } else {
-        let missing: Vec<_> = adapter
-            .required_files
-            .iter()
-            .filter(|file| !game_directory.join(file.as_str()).is_file())
-            .collect();
-        if missing.is_empty() {
-            (State::Ok, "Required game files are in place".to_owned())
-        } else {
-            (
-                State::Fail,
-                format!(
-                    "Missing from the game directory: {}",
-                    missing
-                        .iter()
-                        .map(|file| file.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
-        }
-    };
-    Check {
-        id: "game",
-        label: "Game files",
-        state,
-        detail,
-    }
+/// The files a runtime needs that are not in the game folder.
+pub fn lacking_game_files(adapter: &Adapter, game_directory: &Path) -> Vec<String> {
+    adapter
+        .required_files
+        .iter()
+        .filter(|file| !game_directory.join(file.as_str()).is_file())
+        .cloned()
+        .collect()
 }
 
 pub fn controller(devices: Option<&str>) -> Check {
@@ -334,20 +308,17 @@ B: KEY=1f0000 0 0 0 0
     }
 
     #[test]
-    fn game_files_fail_when_either_file_is_missing() {
+    fn game_files_are_missed_by_name() {
         let adapter = crate::adapters::roster(false).remove(0);
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("GTA6-Build")).unwrap();
         fs::write(dir.path().join("GTA6-Build/shaders.rpf"), b"x").unwrap();
-        let check = game_files(&adapter, dir.path(), false);
-        assert_eq!(check.state, State::Fail);
-        assert!(check.detail.contains("game_scarlett_master.exe"));
-        fs::write(dir.path().join("GTA6-Build/game_scarlett_master.exe"), b"x").unwrap();
-        assert_eq!(game_files(&adapter, dir.path(), false).state, State::Ok);
         assert_eq!(
-            game_files(&adapter, &dir.path().join("none"), true).state,
-            State::Ok
+            lacking_game_files(&adapter, dir.path()),
+            ["GTA6-Build/game_scarlett_master.exe"]
         );
+        fs::write(dir.path().join("GTA6-Build/game_scarlett_master.exe"), b"x").unwrap();
+        assert!(lacking_game_files(&adapter, dir.path()).is_empty());
     }
 
     #[test]

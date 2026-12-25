@@ -47,7 +47,7 @@ export function useInstallProgress(running: boolean) {
   return progress
 }
 
-export function InstallState({ progress, onCancel }: { progress: InstallProgress | null; onCancel?: () => void }) {
+export function InstallState({ progress, onCancel }: { progress: Omit<InstallProgress, 'id'> | null; onCancel?: () => void }) {
   const measured = progress !== null && progress.total > 0
   const amount = !measured ? '…'
     // Some downloads are only known in percent.

@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 pub const CONTRACT_VERSION: u32 = 1;
 /// Highest manifest schema the loader understands. v1 manifests remain valid.
@@ -536,6 +538,45 @@ pub fn hash_file(path: &Path) -> io::Result<String> {
     Ok(format!("{:x}", sha.finalize()))
 }
 
+/// What tells one content of a file from another without reading it.
+type Stamp = (u64, u64, u64, i64, i64, i64, i64);
+
+/// The digest of a file to show, read again only when the file changed. A
+/// runtime's executable has hundreds of megabytes, and Play looks at it every
+/// few seconds. What starts is always hashed again right before
+/// ([`crate::session::Active::spawn`]).
+fn shown_hash(path: &Path) -> io::Result<String> {
+    static KNOWN: Mutex<BTreeMap<PathBuf, (Stamp, String)>> = Mutex::new(BTreeMap::new());
+    let stamp = |meta: &fs::Metadata| {
+        (
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        )
+    };
+    let before = fs::symlink_metadata(path)?;
+    if let Ok(known) = KNOWN.lock()
+        && let Some((at, digest)) = known.get(path)
+        && *at == stamp(&before)
+    {
+        return Ok(digest.clone());
+    }
+    let digest = hash_file(path)?;
+    // Another write right after this one may not show in the times.
+    let settled = crate::storage::now() as i64 > before.ctime() + 2;
+    if settled
+        && fs::symlink_metadata(path).is_ok_and(|after| stamp(&after) == stamp(&before))
+        && let Ok(mut known) = KNOWN.lock()
+    {
+        known.insert(path.into(), (stamp(&before), digest.clone()));
+    }
+    Ok(digest)
+}
+
 pub fn reviewed_script(path: &Path, expected: &str) -> Result<Vec<u8>, String> {
     let mut script = Vec::new();
     crate::storage::regular_file(path)
@@ -1014,7 +1055,7 @@ impl Adapter {
     ) -> RuntimeView<'_> {
         let real = self.family != Family::Mock;
         let hash = real
-            .then(|| hash_file(&games.join(&self.binary)).ok())
+            .then(|| shown_hash(&games.join(&self.binary)).ok())
             .flatten();
         let cache = self.cache_status(games);
         let hash_mismatch = real && hash.as_deref() != Some(&self.binary_hash);
@@ -1189,6 +1230,19 @@ pub fn roster(mock: bool) -> Vec<Adapter> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_digest_to_show_follows_the_file() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("game.exe");
+        for content in ["one", "two"] {
+            // The same length, and possibly the same time.
+            std::fs::write(&file, content).unwrap();
+            assert_eq!(shown_hash(&file).unwrap(), hash_file(&file).unwrap());
+        }
+        std::fs::remove_file(&file).unwrap();
+        assert!(shown_hash(&file).is_err());
+    }
 
     #[test]
     fn every_reviewed_adapter_declares_only_a_verified_launch_root() {

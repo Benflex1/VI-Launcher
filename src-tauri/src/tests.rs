@@ -3536,3 +3536,132 @@ fn a_descriptor_the_user_wrote_for_pengvin_is_left_alone() {
     state.import_runtime(&folder, Some(&descriptor)).unwrap();
     assert!(state.found_pengvin(&homes).is_none());
 }
+
+/// Play shows one state for everything that can happen to an ordinary
+/// runtime, and the engine is where it comes from (X01).
+#[test]
+fn play_shows_one_state_from_the_first_look_to_the_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let external = home.join("external runtime");
+    write_import_fixture(&external, "imported-runtime", "Imported");
+    let go = external.join("go");
+    fs::write(
+        external.join("wrap.sh"),
+        "#!/bin/bash\n[[ -e \"$VI_INSTALLATION_ROOT/go\" ]] || exit 3\nexec sleep 30\n",
+    )
+    .unwrap();
+    fs::create_dir_all(home.join("Games")).unwrap();
+    let mut state = test_engine(home, home.join("data"), false).unwrap();
+    // Another launcher on this computer is no part of this test.
+    state.status.external = None;
+    let blocked_by = |state: &mut Engine| {
+        state.obstacle = None;
+        match state.play_state(None) {
+            PlayState::Blocked { fix, .. } => fix,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(blocked_by(&mut state), Some(Fix::Runtimes));
+
+    let id = state.import_runtime(&external, None).unwrap();
+    state.select(id.clone()).unwrap();
+    assert_eq!(blocked_by(&mut state), Some(Fix::Accept));
+    let runtime = state.adapter(&id).unwrap().clone();
+    let digest = adapters::hash_file(&runtime.path(&runtime.binary)).unwrap();
+    let wrapper = adapters::hash_file(&runtime.path(&runtime.wrapper)).ok();
+    state.registry.accept(&runtime, &digest, wrapper).unwrap();
+    // Game files live under the runtime's own layout in this fixture.
+    state.game_directory = runtime.root.clone();
+    state.obstacle = None;
+    assert_eq!(state.play_state(None), PlayState::Ready);
+
+    // Only its own set-up is on the way to playing it.
+    let installing = |id: &str| {
+        Some(Progress {
+            id: id.into(),
+            phase: "Downloading GE-Proton".into(),
+            received: 3,
+            total: 9,
+        })
+    };
+    assert_eq!(
+        state.play_state(installing("another")),
+        PlayState::Ready,
+        "another runtime can be played meanwhile"
+    );
+    assert!(matches!(
+        state.play_state(installing(&id)),
+        PlayState::Preparing {
+            task: play_state::Task::SetUp,
+            received: 3,
+            ..
+        }
+    ));
+
+    // Cancelled before the session exists: nothing ran and nothing failed.
+    let starting = Starting::default();
+    let start = starting.begin().unwrap();
+    assert!(starting.cancel());
+    state
+        .play(LaunchKind::Play, SessionKind::Vanilla, start)
+        .unwrap();
+    assert!(state.active.is_none() && state.status.history.is_empty());
+    assert_eq!(state.play_state(None), PlayState::Ready);
+
+    // A session that fails is the state until the next start.
+    let play = |state: &mut Engine| {
+        state
+            .play(LaunchKind::Play, SessionKind::Vanilla, Start::alone())
+            .unwrap();
+    };
+    let finish = |state: &mut Engine| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while state.active.is_some() && Instant::now() < deadline {
+            state.tick();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(state.active.is_none(), "the session did not finish");
+    };
+    play(&mut state);
+    finish(&mut state);
+    let failed = state.play_state(None);
+    let PlayState::Failed { session, .. } = &failed else {
+        panic!("{failed:?}");
+    };
+    assert_eq!(session.as_ref(), Some(&state.status.history[0].id));
+    // It says nothing about another runtime.
+    state.failure.as_mut().unwrap().runtime = "another".into();
+    assert_eq!(state.play_state(None), PlayState::Ready);
+
+    // The wrapper runs, but the game has not shown itself yet.
+    fs::write(&go, b"").unwrap();
+    play(&mut state);
+    state.tick();
+    assert!(matches!(
+        state.play_state(None),
+        PlayState::Preparing {
+            task: play_state::Task::Start,
+            ..
+        }
+    ));
+    assert!(
+        state
+            .play(LaunchKind::Play, SessionKind::Vanilla, Start::alone())
+            .is_err()
+    );
+    state.active.as_mut().unwrap().stop().unwrap();
+    assert_eq!(state.play_state(None), PlayState::Stopping);
+    finish(&mut state);
+    assert_eq!(state.play_state(None), PlayState::Ready);
+
+    // A start that is refused is a failure without a session.
+    fs::remove_file(external.join("game.exe")).unwrap();
+    assert!(
+        state
+            .play(LaunchKind::Play, SessionKind::Vanilla, Start::alone())
+            .is_err()
+    );
+    assert_eq!(blocked_by(&mut state), Some(Fix::Runtimes));
+    assert!(state.failure.as_ref().unwrap().session.is_none());
+}

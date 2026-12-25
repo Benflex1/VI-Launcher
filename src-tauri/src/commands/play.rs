@@ -119,18 +119,31 @@ pub(crate) async fn import_cnf_telemetry(app: State<'_, App>, id: String) -> Res
     .map_err(err)?
 }
 
+/// What the page shows. A start holds the launcher's state, so then only
+/// `play` is known and the page keeps the rest.
 #[tauri::command]
-pub(crate) fn session_status(
+pub(crate) async fn session_status(
     app: State<'_, App>,
+    starting: State<'_, Starting>,
     include_logs: Option<bool>,
 ) -> Result<serde_json::Value> {
-    let state = app.try_lock().map_err(|_| "Launcher work in progress")?;
-    let status = &state.status;
-    Ok(serde_json::json!({
-        "gamePid": status.game_pid, "active": status.active, "history": status.history,
-        "logs": if include_logs.unwrap_or(false) { status.logs.as_slice() } else { &[] },
-        "external": status.external, "notice": status.notice,
-    }))
+    if let Some(phase) = starting.phase() {
+        return Ok(serde_json::json!({ "play": PlayState::starting(phase) }));
+    }
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut state = app.try_lock().map_err(|_| "Launcher work in progress")?;
+        let play = state.play_state(runtime_install::progress());
+        let status = &state.status;
+        Ok(serde_json::json!({
+            "play": play,
+            "gamePid": status.game_pid, "active": status.active, "history": status.history,
+            "logs": if include_logs.unwrap_or(false) { status.logs.as_slice() } else { &[] },
+            "external": status.external, "notice": status.notice,
+        }))
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -141,25 +154,41 @@ pub(crate) fn save_settings(app: State<'_, App>, id: String, settings: Settings)
 #[tauri::command]
 pub(crate) async fn launch(
     app: State<'_, App>,
+    starting: State<'_, Starting>,
     kind: LaunchKind,
     session: Option<SessionKind>,
 ) -> Result<()> {
+    // Refuses a second one at once instead of waiting for the first.
+    let start = starting.begin()?;
     let app = app.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        engine(&app)?.launch_session(kind, session.unwrap_or_default())
+        engine(&app)?.play(kind, session.unwrap_or_default(), start)
     })
     .await
     .map_err(err)?
 }
 
+/// Ends what Play shows: a start under way, the session, or the set-up of the
+/// selected runtime.
 #[tauri::command]
-pub(crate) fn stop(app: State<'_, App>) -> Result<()> {
-    let mut state = engine(&app)?;
-    state
-        .active
-        .as_mut()
-        .ok_or("There is no session to stop")?
-        .stop()
+pub(crate) async fn stop(app: State<'_, App>, starting: State<'_, Starting>) -> Result<()> {
+    if starting.cancel() {
+        return Ok(());
+    }
+    let app = app.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut state = engine(&app)?;
+        if let Some(active) = state.active.as_mut() {
+            return active.stop();
+        }
+        if runtime_install::progress().is_some_and(|install| install.id == state.prefs.selected) {
+            runtime_install::cancel_install();
+            return Ok(());
+        }
+        Err("There is no session to stop".into())
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -179,15 +208,13 @@ pub(crate) struct Preflight {
     runtime: String,
     checks: Vec<preflight::Check>,
     cache: Option<preflight::CacheDetails>,
-    /// What the runtime needs to start and this computer lacks.
-    missing: Option<needs::Missing>,
 }
 
 const CACHE_DETAILS_TTL: Duration = Duration::from_secs(300);
 
 #[tauri::command]
 pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
-    let (adapter, game_directory, mock, memo, gpu, computer, kind) = {
+    let (adapter, mock, memo, gpu) = {
         let state = engine(app.inner())?;
         let adapter = state.adapter(&state.prefs.selected)?.clone();
         let memo = state
@@ -195,18 +222,10 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
             .get(&adapter.id)
             .filter(|(at, _)| at.elapsed() < CACHE_DETAILS_TTL)
             .map(|(_, details)| details.clone());
-        (
-            adapter,
-            state.game_directory.clone(),
-            state.mock,
-            memo,
-            state.gpu.clone(),
-            state.computer(),
-            state.kind_of(&state.prefs.selected),
-        )
+        (adapter, state.mock, memo, state.gpu.clone())
     };
     let id = adapter.id.clone();
-    let (checks, cache, fresh, missing) = tauri::async_runtime::spawn_blocking(move || {
+    let (checks, cache, fresh) = tauri::async_runtime::spawn_blocking(move || {
         let fresh = memo.is_none();
         let cache = memo.unwrap_or_else(|| {
             (!mock && !adapter.cache_root.is_empty())
@@ -217,15 +236,12 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
         let devices = fs::read_to_string("/proc/bus/input/devices").ok();
         let meminfo = fs::read_to_string("/proc/meminfo").ok();
         let checks = vec![
-            preflight::game_files(&adapter, &game_directory, mock),
             preflight::controller(devices.as_deref()),
             preflight::memory(meminfo.as_deref()),
             preflight::video_memory(gpu.as_ref()),
             preflight::shader_cache(&adapter, status, cache.as_ref()),
         ];
-        let missing =
-            kind.and_then(|(kind, root)| computer.missing(kind, needs::Step::Play(&root)));
-        (checks, cache, fresh, missing)
+        (checks, cache, fresh)
     })
     .await
     .map_err(err)?;
@@ -238,7 +254,6 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
         runtime: id,
         checks,
         cache,
-        missing,
     })
 }
 

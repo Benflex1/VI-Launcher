@@ -97,12 +97,11 @@ describe('Application shell', () => {
   it('launches and stops a supervised session', async () => {
     prepare()
     const setup = makeSetup()
-    const launch = vi.spyOn(api, 'launch').mockResolvedValue(undefined)
+    const status = vi.spyOn(api, 'status')
+    const launch = vi.spyOn(api, 'launch').mockImplementation(async () => {
+      status.mockResolvedValue(makeStatus({ active: makeSession({ outcome: 'Running' }), gamePid: 4321 }))
+    })
     const stop = vi.spyOn(api, 'stop').mockResolvedValue(undefined)
-    const active = makeSession({ outcome: 'Running' })
-    vi.spyOn(api, 'status')
-      .mockResolvedValueOnce(makeStatus())
-      .mockResolvedValue(makeStatus({ active, gamePid: 4321 }))
     vi.spyOn(api, 'setup').mockResolvedValue(setup)
     render(<App />)
 
@@ -114,8 +113,58 @@ describe('Application shell', () => {
     expect(stop).toHaveBeenCalledOnce()
   })
 
+  it('never shows a stale state between the click and the session, and Cancel works in between', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    let started = () => {}
+    const launch = vi.spyOn(api, 'launch').mockReturnValue(new Promise(resolve => { started = () => resolve() }))
+    const stop = vi.spyOn(api, 'stop').mockResolvedValue(undefined)
+    render(<App />)
+
+    await screen.findByText('Ready to play')
+    const main = within(screen.getByRole('main'))
+    // The back end has not noticed the click yet: it still says "ready".
+    await userEvent.click(main.getByRole('button', { name: 'Play' }))
+    expect(main.getByRole('heading', { name: 'Starting' })).toBeInTheDocument()
+    expect(main.queryByRole('button', { name: 'Play' })).not.toBeInTheDocument()
+    vi.mocked(api.status).mockResolvedValue({ play: { state: 'preparing', task: 'start', phase: 'Backing up your saves', received: 0, total: 0 } })
+    expect(await main.findByText(/Backing up your saves/)).toBeInTheDocument()
+
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 600)
+    await userEvent.click(main.getByRole('button', { name: 'Cancel' }))
+    expect(stop).toHaveBeenCalledOnce()
+    vi.mocked(api.status).mockResolvedValue(makeStatus())
+    started()
+    expect(await main.findByText('Ready to play')).toBeInTheDocument()
+    expect(launch).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps showing a set-up after another page was open', async () => {
+    prepare()
+    const missing = { downloads: [{ name: 'GE-Proton', size: 599_002_993 }], packages: [], command: null, help: null, optional: false }
+    vi.spyOn(api, 'status').mockResolvedValue(makeStatus({ play: { state: 'setupMissing', missing } }))
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    let failed = (_: string) => {}
+    const setUp = vi.spyOn(api, 'setUpRuntime').mockReturnValue(new Promise((_, reject) => { failed = reject }))
+    render(<App />)
+
+    const main = within(screen.getByRole('main'))
+    await userEvent.click(await main.findByRole('button', { name: 'Set up' }))
+    expect(setUp).toHaveBeenCalledWith(runtime.id, null)
+    expect(main.getByRole('heading', { name: 'Setting up' })).toBeInTheDocument()
+    const nav = within(screen.getByRole('navigation', { name: 'Launcher pages' }))
+    await userEvent.click(nav.getByRole('button', { name: 'Graphics' }))
+    await userEvent.click(nav.getByRole('button', { name: 'Play' }))
+    expect(main.getByRole('heading', { name: 'Setting up' })).toBeInTheDocument()
+    failed('The download stopped.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('The download stopped.')
+    expect(main.getByRole('button', { name: 'Set up' })).toBeEnabled()
+  })
+
   it('trusts a changed runtime\'s executable and wrapper with Accept & Play, then plays', async () => {
     prepare()
+    vi.spyOn(api, 'status').mockResolvedValue(makeStatus({ play: { state: 'blocked', reason: 'It changed.', fix: 'accept' } }))
     const changed = { ...runtime, trust: 'user' as const, hash: 'f'.repeat(64), hashMismatch: true, needsAcceptance: true, wrapperChanged: true, launchIssue: 'The executable hash differs from the reviewed build.' }
     vi.spyOn(api, 'setup').mockResolvedValue(makeSetup({ runtimes: [changed] }))
     const accept = vi.spyOn(api, 'accept').mockResolvedValue(undefined)
@@ -127,10 +176,14 @@ describe('Application shell', () => {
     expect(accept).toHaveBeenCalledWith(runtime.id, 'f'.repeat(64), true)
   })
 
-  it('offers to open the page that fixes a failed launch', async () => {
+  it('says once why a launch failed and opens the page that fixes it', async () => {
     prepare()
     vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
-    vi.spyOn(api, 'launch').mockRejectedValue('No mods are enabled. Enable one on the Mods page, or switch mods off on Play.')
+    const reason = 'No mods are enabled. Enable one on the Mods page, or switch mods off on Play.'
+    vi.spyOn(api, 'launch').mockImplementation(async () => {
+      vi.mocked(api.status).mockResolvedValue(makeStatus({ play: { state: 'failed', reason, session: null } }))
+      throw reason
+    })
     vi.spyOn(modsApi, 'state').mockResolvedValue({
       problem: null, installations: [], detached: [], installation: null, library: [], profiles: null,
     })
@@ -138,9 +191,22 @@ describe('Application shell', () => {
 
     await screen.findByText('Ready to play')
     await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Play' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Open Mods' }))
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(screen.getAllByText(/No mods are enabled/)).toHaveLength(1)
+    await userEvent.click(screen.getByRole('button', { name: 'Open Mods' }))
     expect(await screen.findByRole('heading', { name: 'Mods' })).toBeInTheDocument()
     expect(screen.queryByText(/No mods are enabled/)).not.toBeInTheDocument()
+  })
+
+  it('says why another action failed in a message that opens the page that fixes it', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    vi.spyOn(api, 'launch').mockRejectedValue('Another folder is needed. Choose it in Settings.')
+    render(<App />)
+    await screen.findByText('Ready to play')
+    await userEvent.click(within(screen.getByRole('main')).getByRole('button', { name: 'Play' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Open Settings' }))
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeInTheDocument()
   })
 
   it('plays with enabled mods and sends exactly { kind } once they are switched off', async () => {

@@ -1,4 +1,4 @@
-import type { Backup, LauncherRelease, LauncherUpdate, Preflight, Profile, Runtime, Session, Settings, Setup, Status } from '@/lib/api'
+import type { Backup, LauncherRelease, LauncherUpdate, PlayState, Preflight, Profile, Runtime, Session, Settings, Setup, Status } from '@/lib/api'
 
 export const runtime: Runtime = {
   id: 'cnf-v117-amd',
@@ -170,14 +170,15 @@ export function makeSession(overrides: Partial<Session> = {}): Session {
 }
 
 export function makeStatus(overrides: Partial<Status> = {}): Status {
-  return { gamePid: null, active: null, history: [], logs: [], external: null, notice: null, ...overrides }
+  const play: PlayState = overrides.active ? { state: overrides.active.outcome === 'Stopping' ? 'stopping' : 'running' } : { state: 'ready' }
+  return { play, gamePid: null, active: null, history: [], logs: [], external: null, notice: null, ...overrides }
 }
 
 export function makePreflight(overrides: Partial<Preflight> = {}): Preflight {
   return {
     runtime: runtime.id,
     checks: [
-      { id: 'game', label: 'Game files', state: 'Ok', detail: 'Required game files are in place' },
+      { id: 'controller', label: 'Controller', state: 'Ok', detail: 'Fixture controller' },
       { id: 'memory', label: 'System memory', state: 'Ok', detail: '12.0 GiB free' },
     ],
     cache: null,

@@ -10,7 +10,9 @@ pub(crate) fn rescan_runtimes(app: State<'_, App>) -> Result<()> {
     }
     state.refresh()?;
     let homes = pengvin::Homes::of_user(&state.home);
-    state.refresh_pengvin(&homes).map(|_| ())
+    state.refresh_pengvin(&homes)?;
+    state.detect_capabilities();
+    Ok(())
 }
 
 #[tauri::command]

@@ -3,6 +3,7 @@ use crate::{
     capabilities::HostCapabilities,
     execution::ExecutionMode,
     gpu::GpuDevice,
+    play_state::Start,
     storage, telemetry,
     tools::Tools,
 };
@@ -23,6 +24,10 @@ use std::time::{Duration, Instant};
 
 const MAX_LOGS: usize = 350;
 const MAX_LINE: u64 = 8192;
+/// How long a session may show no sign of its game before Play stops saying
+/// that it is starting, and the same while umu-launcher downloads.
+const START_LIMIT: Duration = Duration::from_secs(60);
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(900);
 
 #[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
 pub enum LaunchKind {
@@ -32,6 +37,16 @@ pub enum LaunchKind {
     Capture,
     Benchmark,
     PrepareShaders,
+}
+
+impl LaunchKind {
+    /// The user plays, with saves, the screen kept awake and so on.
+    pub fn gameplay(self) -> bool {
+        matches!(
+            self,
+            Self::Play | Self::DiagnosticPlay | Self::Record | Self::Capture
+        )
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -93,6 +108,10 @@ pub struct Progress {
 }
 
 impl Progress {
+    pub fn parts(&self) -> (&str, u64, u64) {
+        (&self.phase, self.completed.into(), self.total.into())
+    }
+
     fn parse(line: &str) -> Option<Self> {
         let fields = line.strip_prefix("VI_PROGRESS ")?;
         let mut fields = fields.splitn(3, ' ');
@@ -186,6 +205,16 @@ pub struct Summary {
     /// Unknown fields written by a newer launcher are preserved on rewrite.
     #[serde(flatten)]
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+impl Summary {
+    /// umu-launcher downloads its runtime before it starts the game, as the
+    /// generated wrapper of an installed runtime reports.
+    pub fn waits_for_umu(&self) -> bool {
+        self.network
+            .as_ref()
+            .is_some_and(|network| network.reason.as_deref() == Some("setup"))
+    }
 }
 
 /// Current session-history document schema. Schema 1 is the historical bare
@@ -1233,6 +1262,8 @@ pub struct LaunchContext<'a> {
     /// The Proton to use, when its own script should not choose.
     pub proton: Option<&'a Path>,
     /// A modded session that passed `ModLaunch::authorize`. `None` is vanilla.
+    /// Can be cancelled until the wrapper starts, and tells Play how far it is.
+    pub start: &'a Start,
     pub modded: Option<&'a crate::mod_contract::AuthorizedModLaunch>,
 }
 
@@ -1335,6 +1366,39 @@ fn adopted_group_alive(leader: u32, leader_start: u64) -> bool {
             && process_stat(pid)
                 .is_some_and(|(start, group)| group == leader as i32 && start >= leader_start)
     })
+}
+
+/// True while a process of ours called `name`, no older than the session's
+/// leader, runs. Tells only what to show: nothing is signaled.
+fn named_since(name: &str, leader: u32) -> bool {
+    let uid = unsafe { libc::geteuid() };
+    let Some((since, _)) = process_stat(leader) else {
+        return false;
+    };
+    let Ok(entries) = fs::read_dir("/proc") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let pid = entry
+            .file_name()
+            .to_str()
+            .and_then(|pid| pid.parse::<u32>().ok());
+        pid.is_some_and(|pid| {
+            fs::read_to_string(entry.path().join("comm")).is_ok_and(|comm| comm.trim() == name)
+                && entry.metadata().is_ok_and(|meta| meta.uid() == uid)
+                && process_stat(pid).is_some_and(|(start, _)| start >= since)
+        })
+    })
+}
+
+/// What the kernel calls a process started from `binary`, also under Wine.
+fn process_name(binary: &str) -> String {
+    let name = binary.rsplit('/').next().unwrap_or(binary);
+    let mut end = name.len().min(15);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name[..end].into()
 }
 
 /// A scope from a record is used only when it still looks like one the
@@ -1450,6 +1514,9 @@ pub struct Active {
     gpu: Option<GpuDevice>,
     /// Descriptor-provided game process name, when the runtime declares one.
     game_process: Option<String>,
+    /// What the game's process is probably called otherwise.
+    executable: String,
+    playing: bool,
     /// Descriptor-provided capture output directory.
     capture_output: Option<String>,
     _wrapper: Option<tempfile::NamedTempFile>,
@@ -1476,9 +1543,11 @@ impl Active {
             watchdog: watchdog_enabled,
             processes,
             proton,
+            start,
             modded,
         } = context;
         let mode = adapter.validate(settings)?;
+        start.phase("Checking the runtime")?;
         if modded.is_some() {
             if !matches!(kind, LaunchKind::Play | LaunchKind::DiagnosticPlay) {
                 return Err("Only Play and Diagnostic Play can start a modded session".into());
@@ -1538,12 +1607,7 @@ impl Active {
             // Required capabilities come from the runtime manifest and the
             // requested execution mode. Optional missing features never block.
             crate::execution::plan(execution, &adapter.requires, capabilities)?;
-            let missing: Vec<&str> = adapter
-                .required_files
-                .iter()
-                .map(String::as_str)
-                .filter(|file| !game_directory.join(file).is_file())
-                .collect();
+            let missing = crate::preflight::lacking_game_files(adapter, game_directory);
             if !missing.is_empty() {
                 return Err(format!(
                     "The game directory is incomplete. Missing: {}. Choose the folder that contains your game in Settings.",
@@ -1757,6 +1821,9 @@ impl Active {
             command
         };
         let mut pre_session_backup = false;
+        if kind.gameplay() {
+            start.phase("Backing up your saves")?;
+        }
         if let Some(modded) = modded {
             // Modded saves are backed up under their own profile; the vanilla
             // save profile is never part of a modded session.
@@ -1766,13 +1833,7 @@ impl Active {
             storage::ensure_session_backup(app, saves, &modded.backup_profile)
                 .map_err(|error| format!("Pre-session save backup failed: {error}"))?;
             pre_session_backup = true;
-        } else if matches!(
-            kind,
-            LaunchKind::Play
-                | LaunchKind::DiagnosticPlay
-                | LaunchKind::Record
-                | LaunchKind::Capture
-        ) {
+        } else if kind.gameplay() {
             let relative = Path::new(&adapter.save_path);
             match storage::checked_dir(runtime_root, relative) {
                 Ok(profile) => {
@@ -1784,6 +1845,7 @@ impl Active {
                 Err(error) => return Err(format!("Save profile could not be verified: {error}")),
             }
         }
+        start.phase("Starting the game")?;
         // The global lease stays held. The audited wrapper acquires its own legacy lock.
         locks.legacy.retain(|(owner, _)| *owner != adapter.family);
         command
@@ -1836,6 +1898,8 @@ impl Active {
             tools: tools.clone(),
             gpu: gpu.cloned(),
             game_process: adapter.game_process.clone(),
+            executable: process_name(&adapter.binary),
+            playing: false,
             capture_output: adapter.capture_output.clone(),
             _wrapper: wrapper,
             _locks: locks,
@@ -2104,6 +2168,23 @@ impl Active {
             })
     }
 
+    /// Whether the game itself runs and not only what starts it, as far as the
+    /// session shows. One that shows nothing counts as running after a while.
+    pub fn playing(&mut self) -> bool {
+        if !self.playing {
+            let limit = if self.summary.waits_for_umu() {
+                DOWNLOAD_LIMIT
+            } else {
+                START_LIMIT
+            };
+            self.playing = self.summary.metrics.real_fps.is_some()
+                || self.game_pid().is_some()
+                || self.game_process.is_none() && named_since(&self.executable, self.leader.id())
+                || self.started.elapsed() >= limit;
+        }
+        self.playing
+    }
+
     pub fn logs(&self) -> Vec<String> {
         self.stream.lock().unwrap().logs.iter().cloned().collect()
     }
@@ -2245,6 +2326,8 @@ impl Active {
             tools: tools.clone(),
             gpu: gpu.cloned(),
             game_process,
+            executable: String::new(),
+            playing: true,
             capture_output: None,
             _wrapper: None,
             _locks: RuntimeLease {
@@ -2379,6 +2462,7 @@ pub fn mock_worker(generated: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::play_state::{PlayState, Task};
 
     #[test]
     fn a_declared_launch_root_is_enforced_by_folder_not_by_wrapper_text() {
@@ -2940,6 +3024,87 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_session_is_playing_once_its_game_shows_itself() {
+        assert_eq!(process_name("app/bin/larp.exe"), "larp.exe");
+        assert_eq!(process_name("game_scarlett_master.exe"), "game_scarlett_m");
+        let root = tempfile::tempdir().unwrap();
+        let mut active = synthetic_session(root.path(), "sleep 1; exec sleep 30");
+        active.summary.synthetic = false;
+        active.executable = "vi-test-no-such".into();
+        assert!(!active.playing());
+        // It counts once it was seen, also when it cannot be seen any more.
+        active.executable = "sleep".into();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !active.playing() {
+            assert!(Instant::now() < deadline, "the game was not found");
+            thread::sleep(Duration::from_millis(20));
+        }
+        active.executable = "vi-test-no-such".into();
+        assert!(active.playing());
+        // A game that never shows itself, and one umu-launcher downloads for.
+        active.playing = false;
+        active.started = Instant::now().checked_sub(START_LIMIT).unwrap();
+        active.summary.network = NetworkAccess::parse("VI_NETWORK open setup");
+        assert!(!active.playing());
+        active.summary.network = None;
+        assert!(active.playing());
+        active.stop().unwrap();
+        finish(&mut active);
+    }
+
+    #[test]
+    fn a_session_shows_what_it_waits_for() {
+        let root = tempfile::tempdir().unwrap();
+        let mut active = synthetic_session(root.path(), "exit 0");
+        let mut shows = |kind, outcome: &str, line: &str, playing| {
+            active.summary.kind = kind;
+            active.summary.outcome = outcome.into();
+            active.summary.progress = Progress::parse(line);
+            active.summary.network = NetworkAccess::parse(line);
+            PlayState::of_session(&active.summary, playing)
+        };
+        let preparing = |task, phase: &str, received, total| PlayState::Preparing {
+            task,
+            phase: phase.into(),
+            received,
+            total,
+        };
+        for (kind, line, playing, state) in [
+            (
+                LaunchKind::Play,
+                "",
+                false,
+                preparing(Task::Start, "Starting the game", 0, 0),
+            ),
+            (
+                LaunchKind::Play,
+                "VI_NETWORK open setup",
+                false,
+                preparing(Task::Start, "Getting what umu-launcher needs", 0, 0),
+            ),
+            (
+                LaunchKind::Record,
+                "VI_PROGRESS 2 9 Unpacking",
+                false,
+                preparing(Task::Start, "Unpacking", 2, 9),
+            ),
+            (LaunchKind::DiagnosticPlay, "", true, PlayState::Running),
+            // The game has to wait for this one, whatever runs in it.
+            (
+                LaunchKind::PrepareShaders,
+                "VI_PROGRESS 2 9 Compiling",
+                true,
+                preparing(Task::Shaders, "Compiling", 2, 9),
+            ),
+            (LaunchKind::Benchmark, "", false, PlayState::Running),
+        ] {
+            assert_eq!(shows(kind, "Running", line, playing), state);
+            assert_eq!(shows(kind, "Stopping", line, playing), PlayState::Stopping);
+        }
+        finish(&mut active);
+    }
+
     fn synthetic_session(app: &Path, script: &str) -> Active {
         let adapter = crate::adapters::roster(true).remove(0);
         let mut command = Command::new("bash");
@@ -2994,6 +3159,8 @@ mod tests {
             tools: Tools::default(),
             gpu: None,
             game_process: None,
+            executable: String::new(),
+            playing: false,
             capture_output: None,
             _wrapper: None,
             _locks: idle_locks(app, true, &ProcessRules::default()).unwrap(),

@@ -250,7 +250,21 @@ export type Session = {
 export type NetworkAccess =
   | { state: 'blocked' | 'allowed'; reason?: null }
   | { state: 'open'; reason: 'setup' | 'no-bubblewrap' | 'no-namespace' }
-export type Status = { gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null }
+/** What Play shows and offers. The back end decides it. */
+export type PlayState =
+  | { state: 'ready' | 'running' | 'stopping' }
+  /** Cancel ends it. `total` is 0 while the end is not known. */
+  | { state: 'preparing'; task: 'start' | 'setUp' | 'shaders'; phase: string; received: number; total: number }
+  /** Nothing can start. `fix` is what to offer; without one it passes by itself. */
+  | { state: 'blocked'; reason: string; fix: 'accept' | 'gameFolder' | 'runtimes' | 'checkAgain' | null }
+  | { state: 'setupMissing'; missing: Missing }
+  /** The last start, or the last session if it has one. */
+  | { state: 'failed'; reason: string; session: string | null }
+export type Status = {
+  /** Null until it was read for the first time. */
+  play: PlayState | null
+  gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null
+}
 export type Inventory = { files: number; bytes: number }
 /** `modded`: the saves of one mod profile, kept apart from vanilla saves. */
 export type Profile = { id: string; runtime: string[]; isolated: boolean; acceptsSaves: boolean; modded: boolean; available: boolean; inventory: Inventory | null; newestSave: number | null }
@@ -263,13 +277,9 @@ export type MigrationItem = { container: string; action: 'Add' | 'Identical' | '
 export type MigrationPlan = { items: MigrationItem[]; additions: number; overridable: number }
 export type MigrationOutcome = { plan: MigrationPlan; backup: Backup | null; copied: number }
 export type BackupFile = { name: string; bytes: number }
-export type PreflightCheck = { id: 'game' | 'controller' | 'memory' | 'vram' | 'cache'; label: string; state: 'Ok' | 'Warn' | 'Fail'; detail: string }
+export type PreflightCheck = { id: 'controller' | 'memory' | 'vram' | 'cache'; label: string; state: 'Ok' | 'Warn' | 'Fail'; detail: string }
 export type CacheDetails = { bytes: number; files: number; updated: number | null }
-export type Preflight = {
-  runtime: string; checks: PreflightCheck[]; cache: CacheDetails | null
-  /** What the runtime needs to start and this computer lacks. */
-  missing?: Missing | null
-}
+export type Preflight = { runtime: string; checks: PreflightCheck[]; cache: CacheDetails | null }
 /** What a runtime needs besides its own package and this computer lacks. */
 export type Missing = {
   /** Fetched into the launcher's folder. A size of 0 is not known before. */
@@ -396,7 +406,8 @@ export type InstallOutcome = { id: string; tag: string; unchanged: boolean }
 export const api = {
   setup: () => invoke<Setup>('setup_data'),
   rescan: () => invoke<void>('rescan_runtimes'),
-  status: (includeLogs = false) => invoke<Status>('session_status', { includeLogs }),
+  /** During a start only `play` is known. */
+  status: (includeLogs = false) => invoke<Pick<Status, 'play'> & Partial<Status>>('session_status', { includeLogs }),
   sessionLog: (id: string) => invoke<string[]>('session_log', { id }),
   trace: (id: string) => invoke<SessionTrace | null>('session_trace', { id }),
   cnfSources: () => invoke<CnfSource[]>('cnf_telemetry_sources'),
