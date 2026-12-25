@@ -199,8 +199,13 @@ items are recorded in the [changelog](../CHANGELOG.md).
   server could hold back a newer release from a first install without the
   launcher noticing.
 - **beta:** PengVIn started from VI Launcher does not reach the desktop's
-  session bus, so what it does over that bus does not work there. Its graphics
-  settings are changed in PengVIn, not on the Graphics page (N03).
+  session bus, so what it does over that bus does not work there.
+- **beta:** a PengVIn setting chosen in VI Launcher cannot be changed in the
+  game's own menu while that game runs, and the launcher does not show what a
+  setting left at **Set in PengVIn** is. Only the settings that every PengVIn
+  since 0.3.0 has are offered. An upscaler PengVIn has not used before is
+  downloaded by PengVIn before the game starts, which needs **Network access**
+  for that start. Whether the graphics card can run it is not checked.
 
 ## Packaging
 

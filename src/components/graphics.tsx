@@ -1,62 +1,33 @@
-import { ChevronDown, Plus, RotateCcw, SlidersHorizontal, Star, Trash2 } from 'lucide-react'
-import { useState } from 'react'
-import type { Mode, Option, Runtime, Settings } from '@/lib/api'
+import { ChevronDown, Plus, RotateCcw, SlidersHorizontal, Star, Trash2, Undo2 } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import type { Runtime, Settings } from '@/lib/api'
+import { availablePresets, changedFrom, currentMode, list, modeControl, optionControl, presetNote, resolvePreset, size, type Control } from '@/lib/graphics'
 import { Button } from './ui/button'
-import { availablePresets, Empty, Header, resolvePreset, Row, Select } from './shared'
-
-const modeFields = [
-  ['output', 'Output resolution', 'Display output applied by the audited wrapper.'],
-  ['upscaler', 'Upscaler', 'Reconstruction technology used by this build.'],
-  ['quality', 'Quality mode', 'Sets the render scale in supported combinations.'],
-  ['frameGeneration', 'Frame generation', 'Inserts intermediate frames. Diagnostics reports these separately.'],
-] as const
-
-/** An option's values with its default first: for an installed runtime that
- * is the choice that leaves the setting to the game. */
-const byDefault = (option: Option) => Object.entries(option.values)
-  .sort(([a], [b]) => Number(b === option.default) - Number(a === option.default))
+import { Empty, Header, Row, Select } from './shared'
 
 /** Every change is saved right away by `change`. */
-export function GraphicsPage({ runtime, running, draft, change, pending }: {
+export function GraphicsPage({ runtime, running, draft, change, undo, pending }: {
   runtime?: Runtime
   running: boolean
   draft?: Settings
   change: (settings: Settings) => void
+  /** Takes the last change back, if there is one. */
+  undo?: () => void
   pending: boolean
 }) {
   if (!runtime || !draft) return <><Header title="Graphics" /><Empty title="No runtime selected" /></>
-  const mode = runtime.modes.find(candidate => candidate.id === draft.mode) ?? runtime.modes[0]
-  const renderOption = (option: Option) => {
-    return <Row key={option.id} title={option.label} description={option.description}>
-      {option.requiresFrameGeneration && mode.frameGeneration === 'Off'
-        ? <span className="row-value">Unavailable · frame generation off</span>
-        : <Select aria-label={option.label} value={draft.options[option.id] ?? option.default} disabled={pending}
-        onChange={event => change({ ...draft, preset: 'Custom', options: { ...draft.options, [option.id]: event.target.value } })}>
-        {byDefault(option).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
-      </Select>}
-    </Row>
-  }
-  const renderModeField = ([key, title, description]: typeof modeFields[number]) => {
-        const compatible = runtime.modes.filter(candidate =>
-          modeFields.every(([other]) => other === key || candidate[other] === mode[other]))
-        const choices = [...new Set(compatible.map(candidate => candidate[key]))]
-        const display = (value: string) => key === 'output' ? value.replace('x', ' × ') : value
-        // An installed runtime's single mode leaves these to the runtime; its
-        // own options, if any, are listed below instead.
-        if (choices.length === 1 && choices[0] === 'Runtime default') return null
-        return <Row key={key} title={title} description={description}>
-          {choices.length > 1 ? <Select aria-label={title} value={mode[key]} disabled={pending} onChange={event => {
-            const next = compatible.find(candidate => candidate[key] === event.target.value)
-            if (next) change({ ...draft, preset: 'Custom', mode: next.id })
-          }}>
-            {choices.map(value => <option key={value} value={value}>{display(value)}</option>)}
-          </Select> : <span className="row-value">{display(mode[key])}</span>}
-        </Row>
-  }
+  const mode = currentMode(runtime, draft)
+  const row = (control: Control | null) => control && <Row key={control.id} title={control.label} description={control.description}>
+    {control.unavailable ? <span className="row-value">{control.unavailable}</span>
+      : control.choices.length > 1 ? <ControlSelect control={control} disabled={pending} change={change} />
+        : <span className="row-value">{control.choices[0]?.label}</span>}
+  </Row>
+  const options = (chosen: typeof runtime.options) => chosen.map(option => row(optionControl(runtime, draft, option)))
   const grouped = (id: string) => new Set(runtime.optionGroups.find(group => group.id === id)?.options ?? [])
   const displayOptions = runtime.options.filter(option => grouped('display').has(option.id))
   const renderingOptions = runtime.options.filter(option => grouped('rendering').has(option.id))
-  const compatibilityOptions = runtime.options.filter(option => ![...displayOptions, ...renderingOptions].includes(option))
+  const networkOptions = runtime.options.filter(option => grouped('network').has(option.id))
+  const compatibilityOptions = runtime.options.filter(option => ![...displayOptions, ...renderingOptions, ...networkOptions].includes(option))
   const consoleProfile = runtime.options.find(option => option.id === 'console')
   const rayTracing = consoleProfile
     ? (draft.options.console ?? consoleProfile.default) === 'series-x'
@@ -66,43 +37,78 @@ export function GraphicsPage({ runtime, running, draft, change, pending }: {
   return <>
     <Header title="Graphics" description={`${runtime.name} · changes are saved automatically`} />
     <section className="panel padded">
-      <div className="section-title"><h2><SlidersHorizontal size={18} /> Graphics preset</h2>
-        <div className="actions">
-          {runtime.presets.Recommended && <Button variant="ghost" size="sm" disabled={pending || draft.preset === 'Recommended'}
-            onClick={() => change(resolvePreset(runtime, draft, 'Recommended'))}><RotateCcw /> Reset to recommended</Button>}
-        </div>
+      <div className="section-title"><h2><SlidersHorizontal size={18} /> Graphics preset</h2></div>
+      <div className="presets" role="group" aria-label="Graphics preset">
+        {availablePresets(runtime, draft.preset).map(preset => <button key={preset} type="button" disabled={pending}
+          aria-label={preset} aria-describedby={`preset-${preset}`} aria-pressed={draft.preset === preset}
+          onClick={() => { if (preset !== draft.preset) change(resolvePreset(runtime, draft, preset)) }}>
+          <strong>{preset === 'Recommended' && <Star size={14} />}{preset}</strong>
+          <span id={`preset-${preset}`}>{presetNote(runtime, preset)}</span>
+        </button>)}
       </div>
-      <div className="segmented" aria-label="Graphics preset">
-        {availablePresets(runtime).map(preset => <button key={preset} type="button" disabled={pending}
-          className={preset === 'Recommended' ? 'recommended-preset' : undefined} aria-pressed={draft.preset === preset}
-          onClick={() => change(resolvePreset(runtime, draft, preset))}>{preset === 'Recommended' && <Star size={14} />}{preset}</button>)}
-      </div>
-      <p className="panel-note">{running ? 'Changes apply when the game is started again.' : draft.preset === 'Recommended' ? (runtime.optIn ? 'Experimental configuration with detailed frame timing.' : 'The recommended configuration for this runtime. Changes apply on the next launch.') : 'Changes apply on the next launch. Available choices depend on the current combination.'}</p>
+      <PresetState runtime={runtime} settings={draft} disabled={pending} change={change} undo={undo}>
+        {running ? 'Changes apply when the game is started again.' : 'Changes apply on the next launch.'}
+        {runtime.optIn && draft.preset === 'Recommended' && ' This is an experimental configuration with detailed frame timing.'}
+      </PresetState>
     </section>
     <section className="panel setting-list" aria-label="Display">
       <h2 className="setting-heading">Display and timing</h2>
-      {renderModeField(modeFields[0])}
-      <Row title="Effective resolution" description="Output size and estimated internal render size for this preset.">
-        <span className="row-value">{mode.output.replace('x', ' × ')} output · {mode.internal} internal</span>
-      </Row>
-      {displayOptions.map(renderOption)}
+      {row(modeControl(runtime, draft, 'output'))}
+      {/\d/.test(mode.output) && <Row title="Effective resolution" description="Output size and estimated internal render size for this preset.">
+        <span className="row-value">{size(mode.output)} output · {mode.internal} internal</span>
+      </Row>}
+      {options(displayOptions)}
     </section>
     <section className="panel setting-list" aria-label="Rendering">
       <h2 className="setting-heading">Rendering and upscaling</h2>
-      {modeFields.filter(([key]) => key !== 'output').map(renderModeField)}
-      {renderingOptions.map(renderOption)}
+      {(['upscaler', 'quality', 'frameGeneration'] as const).map(field => row(modeControl(runtime, draft, field)))}
+      {options(renderingOptions)}
       {rayTracing && <Row title="Ray tracing" description={consoleProfile ? 'Follows the console profile and its in-game settings.' : 'Fixed by this build.'}>
         <span className="row-value">{rayTracing}</span>
       </Row>}
     </section>
+    {networkOptions.length > 0 && <section className="panel setting-list" aria-label="Network">
+      <h2 className="setting-heading">Network</h2>
+      {options(networkOptions)}
+    </section>}
     {compatibilityOptions.length > 0 && <details className="panel advanced">
       <summary>{runtime.optionGroups.find(group => group.id === 'compatibility')?.label ?? 'Memory and compatibility'} <ChevronDown size={16} /></summary>
       <div className="setting-list">{runtime.retainedMipsMib != null && <Row title="Retained mip budget" description="Fixed for the reviewed streaming candidate.">
         <span className="row-value">{runtime.retainedMipsMib.toLocaleString()} MiB</span>
-      </Row>}{compatibilityOptions.map(renderOption)}</div>
+      </Row>}{options(compatibilityOptions)}</div>
     </details>}
     <EnvironmentPanel env={draft.env ?? {}} pending={pending} change={env => change({ ...draft, env })} />
   </>
+}
+
+export function ControlSelect({ control, disabled, change }: {
+  control: Control; disabled?: boolean; change: (settings: Settings) => void
+}) {
+  return <Select aria-label={control.label} value={control.value}
+    disabled={disabled || control.choices.length < 2 || control.unavailable !== undefined}
+    onChange={event => {
+      const choice = control.choices.find(choice => choice.value === event.target.value)
+      if (choice) change(choice.settings)
+    }}>
+    {control.choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+  </Select>
+}
+
+/** Says what was changed from which preset, with the ways back. Otherwise it
+ * shows `children`. The Graphics page and Play share it. */
+export function PresetState({ runtime, settings, disabled, change, undo, children }: {
+  runtime: Runtime; settings: Settings; disabled?: boolean
+  change: (settings: Settings) => void; undo?: () => void; children: ReactNode
+}) {
+  const changed = changedFrom(runtime, settings)
+  return <div className="preset-state">
+    <p role="status">{changed ? <><b>Changed from {changed.preset}</b> {list(changed.changes)}</> : children}</p>
+    <div className="actions">
+      {undo && <Button variant="ghost" size="sm" disabled={disabled} onClick={undo}><Undo2 /> Undo</Button>}
+      {changed && <Button variant="ghost" size="sm" disabled={disabled}
+        onClick={() => change(resolvePreset(runtime, settings, changed.preset))}><RotateCcw /> Reset to {changed.preset}</Button>}
+    </div>
+  </div>
 }
 
 const envName = /^[A-Za-z_][A-Za-z0-9_]*$/

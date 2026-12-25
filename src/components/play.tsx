@@ -1,11 +1,12 @@
-import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleX, Clock3, Cpu, FolderOpen, Gamepad2, GitMerge, HardDrive, History, Play, RefreshCw, RotateCw, ShieldCheck, Square, TriangleAlert, Wrench, X } from 'lucide-react'
+import { Activity, ArrowUpRight, Blocks, Boxes, Check, ChevronRight, CircleX, Clock3, Cpu, FolderOpen, Gamepad2, GitMerge, HardDrive, History, Play, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Square, TriangleAlert, Wrench, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, type LatestSaves, type PlayState, type Preflight, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
+import { api, type LatestSaves, type PlayState, type Preflight, type Preset, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
+import { ControlSelect, PresetState } from './graphics'
 import { Button } from './ui/button'
 import { InstallState, NeedsNote } from './needs'
-import { availablePresets, duration, Empty, fixFor, formatBytes, formatDate, metric, Notice, Select, SessionLogDialog } from './shared'
-import type { Preset } from '@/lib/api'
+import { duration, Empty, fixFor, formatBytes, formatDate, metric, Notice, Select, SessionLogDialog } from './shared'
 import { fallbackNotice } from '@/lib/catalogue'
+import { availablePresets, currentMode, presetNote, quickControls, resolvePreset, size, summary } from '@/lib/graphics'
 import { modsApi, type ProfileView } from '@/lib/mods'
 
 interface Props {
@@ -26,7 +27,9 @@ interface Props {
   /** Stop or Cancel was pressed and is on its way. */
   ending: boolean
   onRuntime: (id: string) => void
-  onPreset: (preset: Preset) => void
+  onSettings: (settings: Settings) => void
+  /** Takes the last change of the settings back, if there is one. */
+  onUndo?: () => void
   onPlay: (session: SessionKind) => void
   onAcceptAndPlay: (session: SessionKind) => void
   onDiagnosticPlay: (session: SessionKind) => void
@@ -39,7 +42,7 @@ interface Props {
   onSetUp: (command: string | null) => void
   onCheckAgain: () => void
   onFindGame: () => void
-  open: (page: 'Runtimes' | 'Mods' | 'Saves' | 'Settings') => void
+  open: (page: 'Graphics' | 'Runtimes' | 'Mods' | 'Saves' | 'Settings') => void
 }
 
 export const RECOVERED = 'VI Launcher closed while this session was running and found it again when it started. Stop works as usual. Live numbers and the session log come back with your next session.'
@@ -67,30 +70,12 @@ const labels: Record<PlayState['state'], string> = {
   setupMissing: 'Needs attention', failed: 'Needs attention', blocked: 'Needs attention',
 }
 
-export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onPreset, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, open }: Props) {
+export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onSettings, onUndo, onPlay, onAcceptAndPlay, onDiagnosticPlay, onStop, onPrepare, onDiagnostics, onSessionOptions, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, open }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const required = new Set(runtime?.requires ?? [])
   const healthy = !setup.health.some(cap => !cap.available && required.has(cap.id))
-  const currentMode = runtime?.modes.find(mode => mode.id === settings?.mode)
-  const optionLabel = (id: string) => {
-    const option = runtime?.options.find(option => option.id === id)
-    return option?.values[settings?.options[id] ?? option.default]
-  }
-  // A runtime with its own settings names the place they are set, once.
-  const setElsewhere = currentMode !== undefined && currentMode.upscaler !== 'Off'
-    && currentMode.quality === currentMode.upscaler && currentMode.frameGeneration === currentMode.upscaler
-  const graphicsSummary = currentMode && [...new Set([
-    currentMode.output.replace('x', ' × '),
-    optionLabel('display'),
-    optionLabel('console'),
-    ...(setElsewhere ? [currentMode.upscaler] : [
-      currentMode.quality === 'Fixed' ? currentMode.upscaler : `${currentMode.upscaler} ${currentMode.quality}`,
-      currentMode.frameGeneration === 'Off' ? 'Frame generation off' : `${currentMode.frameGeneration} ${optionLabel('fg-generator') ?? 'frame generation'}`,
-    ]),
-  ].filter((part): part is string => Boolean(part)))]
-  const renderSize = !currentMode ? 'Preset applies on next launch'
-    : setElsewhere ? currentMode.internal : `${currentMode.internal} internal render`
+  const mode = runtime && settings && currentMode(runtime, settings)
   const [logOpen, setLogOpen] = useState(false)
   const mods = useMods(setup, runtime)
   // A set-up does not keep the user from choosing another runtime.
@@ -123,13 +108,13 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
         <h2>{headline(play, active)}</h2>
         <p className="hero-description">{active
           ? [active.runtime, play.state === 'running' && active.metrics.realFps !== null && `${metric(active.metrics.realFps)} FPS`, `${duration(active.seconds)} elapsed`].filter(Boolean).join(' · ')
-          : runtime ? `${runtime.revision} · ${currentMode?.output.replace('x', ' × ') ?? 'Default output'}` : 'Choose an audited Xbox Series runtime.'}</p>
+          : runtime ? `${runtime.revision} · ${mode ? size(mode.output) : 'Default output'}` : 'Choose an audited Xbox Series runtime.'}</p>
         {play.state === 'preparing' && <InstallState progress={play} />}
         {play.state === 'running' && active?.kind === 'Benchmark' &&
           <progress className="task-progress" aria-label="Task progress" max={active.progress?.total}
             value={active.progress?.completed} />}
-        {graphicsSummary && !under && play.state !== 'preparing' && <div className="mode-chips" aria-label="Current graphics mode">
-          {graphicsSummary.map(part => <span key={part}>{part}</span>)}
+        {runtime && settings && !under && play.state !== 'preparing' && <div className="mode-chips" aria-label="Current graphics mode">
+          {summary(runtime, settings).map(part => <span key={part}>{part}</span>)}
         </div>}
         <div className="actions hero-actions">
           <MainAction play={play} pending={play.state === 'setupMissing' ? pending : undecided} ending={ending} onStop={onStop} onCheckAgain={onCheckAgain} onFindGame={onFindGame} open={open} onSetUp={onSetUp}
@@ -184,17 +169,6 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
         </label>
         <p className="field-hint">{runtime.revision}</p>
       </div>
-      <div className="launch-field">
-        <label><span className="field-label"><Cpu size={15} /> Graphics preset</span>
-          <Select value={settings.preset} onChange={event => onPreset(event.target.value as Preset)} disabled={locked}>
-            {availablePresets(runtime).map(preset => <option key={preset}>{preset}</option>)}
-          </Select>
-        </label>
-        {runtime.presets.Recommended && settings.preset !== 'Recommended'
-          ? <button type="button" className="field-hint field-action" onClick={() => onPreset('Recommended')}
-            disabled={locked}>Use Recommended</button>
-          : <p className="field-hint">{renderSize}</p>}
-      </div>
       <ModsField mods={mods} on={setup.playWithMods} onChange={onPlayWithMods} disabled={locked} />
       <div className="launch-field launch-cache">
         <span className="field-label"><HardDrive size={15} /> Shader cache</span>
@@ -206,6 +180,8 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
             : runtime.cacheCompatibility}</p>}
       </div>
     </section> : <Empty title="No compatible runtime found">Install an audited CNF or VIctory-xmem build to enable Play.</Empty>}
+    {runtime && settings && <QuickSettings runtime={runtime} settings={settings} disabled={locked}
+      change={onSettings} undo={onUndo} more={() => open('Graphics')} />}
     {runtime && canPlay && preflight && <PreflightPanel preflight={preflight} />}
     <div className="play-bottom">
       <section className="panel last-session">
@@ -247,6 +223,33 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
       </section>
     </div>
   </>
+}
+
+/** The settings of the Graphics page that are changed most. */
+function QuickSettings({ runtime, settings, disabled, change, undo, more }: {
+  runtime: Runtime; settings: Settings; disabled: boolean
+  change: (settings: Settings) => void; undo?: () => void; more: () => void
+}) {
+  return <section className="panel padded" aria-label="Quick settings">
+    <div className="section-title"><h2><SlidersHorizontal size={18} /> Quick settings</h2>
+      <Button variant="ghost" size="sm" onClick={more}>All graphics settings <ArrowUpRight size={14} /></Button>
+    </div>
+    <div className="quick-fields">
+      <label><span className="field-label">Graphics preset</span>
+        <Select value={settings.preset} disabled={disabled}
+          onChange={event => change(resolvePreset(runtime, settings, event.target.value as Preset))}>
+          {availablePresets(runtime, settings.preset).map(preset => <option key={preset}>{preset}</option>)}
+        </Select>
+      </label>
+      {quickControls(runtime, settings).map(control => <label key={control.id} title={control.description}>
+        <span className="field-label">{control.label}</span>
+        <ControlSelect control={control} disabled={disabled} change={change} />
+      </label>)}
+    </div>
+    <PresetState runtime={runtime} settings={settings} disabled={disabled} change={change} undo={undo}>
+      {presetNote(runtime, settings.preset)}
+    </PresetState>
+  </section>
 }
 
 /** It appears under the pointer that just pressed Play, so the second half of

@@ -2,15 +2,10 @@ import { ChevronDown, CircleAlert, FolderOpen, LoaderCircle, X } from 'lucide-re
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Button } from './ui/button'
 import { cn } from '@/lib/utils'
-import { api, type Preset, type Settings, type Runtime, type Session } from '@/lib/api'
+import { api, type Session } from '@/lib/api'
 import { pickPath, type PickKind } from '@/lib/picker'
 
 export type Run = (action: () => Promise<void>, label?: string) => Promise<void>
-
-export function availablePresets(runtime: Runtime): Preset[] {
-  const named = ['Recommended', 'Quality', 'Balanced', 'Performance'] as const
-  return [...named.filter(preset => runtime.presets[preset] !== undefined), 'Custom']
-}
 
 export const formatBytes = (bytes: number | null | undefined) => {
   if (bytes == null) return '—'
@@ -29,19 +24,6 @@ export const duration = (seconds: number) => seconds >= 60
 
 export const metric = (value: number | null | undefined, unit = '') => value == null
   ? '—' : `${value.toFixed(1)}${unit && ` ${unit}`}`
-
-export function resolvePreset(runtime: Runtime, current: Settings, preset: Preset): Settings {
-  if (preset === 'Custom') return { ...current, preset }
-  const mode = runtime.presets[preset]
-  if (!mode) return current
-  return {
-    preset,
-    mode,
-    options: Object.fromEntries(runtime.options.map(option => [option.id, option.default])),
-    // Environment variables are the user's own and not part of a preset.
-    ...(current.env && { env: current.env }),
-  }
-}
 
 export function Header({ title, description, actions }: { title: string; description?: string; actions?: ReactNode }) {
   return <header className="page-header">
@@ -151,6 +133,7 @@ export function WebLink({ href, className, children, onError }: {
 }
 
 const fixes = [
+  [/on the Graphics page/, 'Graphics'],
   [/on the Mods page/, 'Mods'],
   [/on the Saves page/, 'Saves'],
   [/on the Runtimes page/, 'Runtimes'],

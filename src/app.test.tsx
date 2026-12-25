@@ -128,6 +128,56 @@ describe('Application shell', () => {
     }))
   })
 
+  it('takes graphics changes back one at a time, on Play as on Graphics', async () => {
+    prepare()
+    let saved = makeSetup()
+    vi.spyOn(api, 'setup').mockImplementation(async () => saved)
+    const save = vi.spyOn(api, 'settings').mockImplementation(async (id, settings) => {
+      saved = { ...saved, prefs: { ...saved.prefs, settings: { ...saved.prefs.settings, [id]: settings } } }
+    })
+    render(<App />)
+
+    await screen.findByText('Ready to play')
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
+    await userEvent.selectOptions(screen.getByLabelText('Graphics preset'), 'Performance')
+    await userEvent.click(screen.getByRole('button', { name: 'Graphics' }))
+    await userEvent.selectOptions(screen.getByLabelText('Display mode'), 'windowed')
+    expect(screen.getByRole('button', { name: /Reset to/ })).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.getByRole('button', { name: 'Performance' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.getByRole('button', { name: 'Recommended' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(4))
+    expect(save).toHaveBeenLastCalledWith(runtime.id, expect.objectContaining({ preset: 'Recommended' }))
+  })
+
+  it('starts the game with the change just made, and not at all if it was refused', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockImplementation(async () => makeSetup())
+    let answer = { yes: () => {}, no: (_: string) => {} }
+    vi.spyOn(api, 'settings').mockImplementation(() => new Promise((yes, no) => { answer = { yes: () => yes(undefined), no } }))
+    const launch = vi.spyOn(api, 'launch').mockResolvedValue(undefined)
+    render(<App />)
+
+    await screen.findByText('Ready to play')
+    const main = within(screen.getByRole('main'))
+    await userEvent.selectOptions(main.getByLabelText('Graphics preset'), 'Performance')
+    await userEvent.click(main.getByRole('button', { name: 'Play' }))
+    expect(launch).not.toHaveBeenCalled()
+    answer.no('Preferences are read-only')
+    expect(await screen.findByText('Preferences are read-only')).toBeInTheDocument()
+    await waitFor(() => expect(main.getByLabelText('Graphics preset')).toHaveValue('Recommended'))
+    expect(launch).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
+
+    await userEvent.selectOptions(main.getByLabelText('Graphics preset'), 'Performance')
+    await userEvent.click(await main.findByRole('button', { name: 'Play' }))
+    expect(launch).not.toHaveBeenCalled()
+    answer.yes()
+    await waitFor(() => expect(launch).toHaveBeenCalledWith('Play'))
+  })
+
   it('launches and stops a supervised session', async () => {
     prepare()
     const setup = makeSetup()
