@@ -9,7 +9,7 @@
 
   <p>
     <a href="https://github.com/Benflex1/VI-Launcher/releases/latest">
-      <img src="https://img.shields.io/badge/Download-v0.9.4-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.9.4" />
+      <img src="https://img.shields.io/badge/Download-v0.9.5-ff5f8f?style=for-the-badge&logo=github&logoColor=white" alt="Download VI Launcher v0.9.5" />
     </a>
   </p>
 
@@ -71,7 +71,7 @@ See the [installation guide](docs/INSTALL.md) for dependencies, first-run steps 
 
 | Platform | Status |
 | --- | --- |
-| **Linux x86_64** — Wayland or X11 | **Released** (v0.9.4) — AppImage, Arch package, source build |
+| **Linux x86_64** — Wayland or X11 | **Released** (v0.9.5) — AppImage, Arch package, source build |
 | **Windows, macOS, ARM** | **Not planned** |
 
 ## Runtime support
@@ -99,7 +99,7 @@ A checksum proves transport integrity, not that a runtime is safe. Installed and
 - Artifacts from v0.7.0 on are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
 - The launcher can tell you that a newer release exists (Settings → Updates) but never downloads or installs it. An optional, off-by-default self-update of the AppImage is planned for 0.12, and runtime version choice, pinning and rollback for 0.11; see the roadmap.
 
-See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.4.md) for this build.
+See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.9.5.md) for this build.
 
 ## Community and contributing
 
@@ -116,7 +116,7 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 
 - [Installation and first run](docs/INSTALL.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
-- [Release notes](docs/RELEASE-NOTES-v0.9.4.md)
+- [Release notes](docs/RELEASE-NOTES-v0.9.5.md)
 - [Testing guide](docs/TESTING-GUIDE.md)
 - [Compatibility matrix](docs/COMPATIBILITY-MATRIX.md)
 - [Known limitations](docs/KNOWN-LIMITATIONS.md)
