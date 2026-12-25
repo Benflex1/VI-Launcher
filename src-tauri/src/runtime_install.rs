@@ -25,6 +25,7 @@ use crate::archive::{self, Format, Policy};
 use crate::cancel::CancelToken;
 use crate::gpu::GpuVendor;
 use crate::runtime_list::{self, Entry, Kind, List, Source, safe_name};
+use crate::runtime_source;
 use crate::staging::StagingArea;
 use crate::storage;
 use crate::tools::Tools;
@@ -171,6 +172,9 @@ pub struct CatalogView {
     pub present: bool,
     /// Why it can no longer be installed, updated or built.
     pub retired: Option<String>,
+    /// Why its host does not offer the project any more. Trying again is
+    /// possible, unlike for a retired one.
+    pub unavailable: Option<String>,
     /// The project page the installed copy came from, when the list now names
     /// another one. Updating needs the user's trust in the new project.
     pub moved_from: Option<String>,
@@ -258,6 +262,7 @@ pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogV
             build_fetches: entry.build().is_some_and(|recipe| !recipe.pins.is_empty()),
             present: fs::symlink_metadata(root(data, &entry.id)).is_ok(),
             retired: entry.retired.clone(),
+            unavailable: runtime_source::reason(data, entry),
             moved_from: project(data, &entry.id).filter(|project| *project != url),
             unmet: entry.needs.unmet(gpu, runtime_list::cpu_has),
             url,
@@ -283,6 +288,7 @@ pub fn catalog(data: &Path, list: &List, gpu: Option<GpuVendor>) -> Vec<CatalogV
             build_fetches: false,
             present: true,
             retired: Some(UNLISTED.into()),
+            unavailable: None,
             moved_from: None,
             unmet: vec![],
             id,
@@ -686,13 +692,41 @@ pub(crate) fn curl(tools: &Tools, purpose: &str) -> Result<std::process::Command
     Ok(command)
 }
 
+/// Why a document could not be read, with the host's status when it answered.
+#[derive(Debug)]
+pub(crate) struct Refused {
+    pub status: Option<u16>,
+    pub message: String,
+}
+
+impl From<String> for Refused {
+    fn from(message: String) -> Self {
+        Self {
+            status: None,
+            message,
+        }
+    }
+}
+
+impl From<Refused> for String {
+    fn from(refused: Refused) -> Self {
+        refused.message
+    }
+}
+
+/// The status in the message of `curl --fail`.
+fn refused_status(stderr: &str) -> Option<u16> {
+    let (_, status) = stderr.split_once("returned error: ")?;
+    status.get(..3)?.parse().ok()
+}
+
 /// Reads a small document (an API answer or a checksum file).
 pub(crate) fn fetch_text(
     tools: &Tools,
     entry: &Entry,
     url: &str,
     accept: &str,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Refused> {
     let output = curl(tools, "Installing runtimes")?
         .args([
             "--max-time",
@@ -706,16 +740,17 @@ pub(crate) fn fetch_text(
         .output()
         .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
     if !output.status.success() {
-        return Err(network_error(
-            &String::from_utf8_lossy(&output.stderr),
-            entry,
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(Refused {
+            status: refused_status(&stderr),
+            message: network_error(&stderr, entry),
+        });
     }
     Ok(output.stdout)
 }
 
 /// Asks the project's host for the release an install of `entry` would take.
-pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
+pub(crate) fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, Refused> {
     match entry.source {
         Source::GitHub => {
             let body = fetch_text(
@@ -724,7 +759,7 @@ pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
                 &api_url(entry),
                 "Accept: application/vnd.github+json",
             )?;
-            parse_release(entry, &body)
+            Ok(parse_release(entry, &body)?)
         }
         Source::Gtahub | Source::LarpCity => {
             let body = fetch_text(tools, entry, &api_url(entry), "Accept: application/json")?;
@@ -749,11 +784,12 @@ pub fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, String> {
 
 fn network_error(stderr: &str, entry: &Entry) -> String {
     let host = entry.source.name();
-    let reason = if stderr.contains("403") || stderr.contains("429") {
+    let status = refused_status(stderr);
+    let reason = if matches!(status, Some(403 | 429)) {
         format!("{host} refused the request because of its rate limit. Try again in an hour.")
-    } else if stderr.contains("451") {
+    } else if status == Some(451) {
         format!("{host} blocks the project.")
-    } else if stderr.contains("404") {
+    } else if status == Some(404) {
         format!("{host} did not find the release.")
     } else if stderr.contains("resolve host") || stderr.contains("connect") {
         format!("{host} could not be reached. Check the network connection.")
@@ -2056,6 +2092,7 @@ mod tests {
     use super::*;
     use crate::archive::tests::zip_bytes;
     use crate::runtime_list::{built_in, entry};
+    use crate::tools::tests::program;
 
     fn release_json(tag: &str, assets: &[(&str, Option<&str>)]) -> Vec<u8> {
         let assets: Vec<Value> = assets
@@ -2137,7 +2174,6 @@ mod tests {
     /// before umu-launcher has downloaded its runtime.
     #[test]
     fn the_game_runs_without_network_unless_it_is_allowed() {
-        use std::os::unix::fs::PermissionsExt;
         let vodka = entry("vodka").unwrap();
         let release = sample("vodka-win64.zip", b"x");
         let run = |env: &[(&str, &str)], umu: bool, probe_fails: bool| {
@@ -2174,8 +2210,7 @@ mod tests {
                 ),
             ];
             for (name, script) in tools {
-                fs::write(bin.join(name), script).unwrap();
-                fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+                program(&bin.join(name), &script);
             }
             if umu {
                 let runtime = dir.path().join(".local/share/umu/steamrt4");
@@ -2484,7 +2519,6 @@ mod tests {
     /// choices reach it as LarpCity's variables, and unknown values do not.
     #[test]
     fn larpcity_graphics_options_become_its_variables() {
-        use std::os::unix::fs::PermissionsExt;
         let larpcity = entry("larpcity").unwrap();
         let release = sample("larp-v1.0.0-linux-linux-FULL.zip", b"zip");
         let options = descriptor(larpcity, &release)["options"].clone();
@@ -2548,8 +2582,7 @@ mod tests {
             fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
             let bin = dir.path().join("bin");
             fs::create_dir_all(&bin).unwrap();
-            fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
-            fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755)).unwrap();
+            program(&bin.join("umu-run"), "#!/usr/bin/env bash\n");
             let output = std::process::Command::new("bash")
                 .arg(root.join(WRAPPER))
                 .arg("play")
@@ -2964,7 +2997,6 @@ mod tests {
     /// and frame generation as switches. "Set in the game" sends nothing.
     #[test]
     fn bogdy_choices_become_its_start_values_and_play_sh_gets_the_install_folders() {
-        use std::os::unix::fs::PermissionsExt;
         let bogdy = entry("victory-bogdy").unwrap();
         let release = sample("victory-bogdy-v1.0.0-windows-x64-x86-64-v3.zip", b"zip");
         let options = descriptor(bogdy, &release)["options"].clone();
@@ -3045,8 +3077,7 @@ mod tests {
             fs::write(game_dir.join("game_scarlett_master.exe"), b"MZ").unwrap();
             let bin = dir.path().join("bin");
             fs::create_dir_all(&bin).unwrap();
-            fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
-            fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755)).unwrap();
+            program(&bin.join("umu-run"), "#!/usr/bin/env bash\n");
             let output = std::process::Command::new("bash")
                 .arg(root.join(WRAPPER))
                 .arg("play")
@@ -3081,7 +3112,6 @@ mod tests {
     /// and the upscaler mode reaches it as the number it parses.
     #[test]
     fn game_settings_become_the_runtime_variables_and_in_game_sets_nothing() {
-        use std::os::unix::fs::PermissionsExt;
         const VARS: [&str; 9] = [
             "LARP_RESOLUTION",
             "LARP_DISPLAY_MODE",
@@ -3174,13 +3204,10 @@ mod tests {
                 fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
                 let bin = dir.path().join("bin");
                 fs::create_dir_all(&bin).unwrap();
-                fs::write(
-                    bin.join("umu-run"),
-                    format!("#!/usr/bin/env bash\n{report}"),
-                )
-                .unwrap();
-                fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755))
-                    .unwrap();
+                program(
+                    &bin.join("umu-run"),
+                    &format!("#!/usr/bin/env bash\n{report}"),
+                );
                 let output = std::process::Command::new("bash")
                     .arg(root.join(WRAPPER))
                     .arg("play")
@@ -3227,7 +3254,6 @@ mod tests {
     /// prepared mods; vanilla Play turns the runtime's loader off.
     #[test]
     fn modded_play_uses_the_launcher_folders_and_vanilla_loads_no_mods() {
-        use std::os::unix::fs::PermissionsExt;
         let release = sample("v1.0.0.zip", b"zip");
         for id in ["larpcity", "vodka"] {
             let entry = entry(id).unwrap();
@@ -3252,9 +3278,7 @@ mod tests {
                 fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
                 let bin = dir.path().join("bin");
                 fs::create_dir_all(&bin).unwrap();
-                fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
-                fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755))
-                    .unwrap();
+                program(&bin.join("umu-run"), "#!/usr/bin/env bash\n");
                 let deploy = dir.path().join("deploy");
                 fs::create_dir_all(&deploy).unwrap();
                 fs::write(deploy.join("overlay.asi"), b"MZ").unwrap();
@@ -3262,6 +3286,7 @@ mod tests {
                 let folder = deploy.join("overlay");
                 fs::create_dir(&folder).unwrap();
                 fs::write(folder.join("hud.ini"), b"x=1").unwrap();
+                use std::os::unix::fs::PermissionsExt;
                 let mode = |path: &Path, mode| {
                     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
                 };
@@ -3418,11 +3443,8 @@ mod tests {
     /// Only `state/proton-path` names one.
     #[test]
     fn only_state_proton_path_chooses_proton() {
-        use std::os::unix::fs::PermissionsExt;
         let tool = |path: &Path, body: &str| {
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            program(path, &format!("#!/usr/bin/env bash\n{body}\n"));
         };
         for id in ["larpcity", "vodka"] {
             let entry = entry(id).unwrap();
@@ -3480,10 +3502,9 @@ mod tests {
     /// without its own.
     #[test]
     fn larpcity_setup_runs_winetricks_with_protons_wine() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
         let tool = |path: &Path, body: &str| {
-            fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            program(path, &format!("#!/usr/bin/env bash\n{body}\n"));
         };
         let larpcity = entry("larpcity").unwrap();
         let release = sample("larp-v1.0.0-linux-linux-FULL.zip", b"zip");

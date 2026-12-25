@@ -14,6 +14,11 @@ Semantic Versioning once it reaches a public release.
   release (R05). The last known list works without network. Entries are data:
   they cannot add a server, a script or an unchecked download. The request
   sends nothing about you.
+- **A project that was taken down is called that.** When its host has blocked it
+  or no longer has it, the card says **No longer available** with the reason, and
+  offers **Try again** (R09). Before, one message said so, or only that no
+  release was found, and the card went on offering it. Installed copies keep
+  working.
 - A runtime's card says when it needs a processor feature or graphics card this
   computer does not have.
 

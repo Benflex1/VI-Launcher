@@ -174,7 +174,8 @@ loses no user data.
 
 `runtime-list.json` (the last fetched [runtime list](RUNTIME-LIST.md) and when it
 was fetched) is disposable in the same way: without it, the list embedded in the
-build applies until the next one is fetched.
+build applies until the next one is fetched. So is `runtime-sources.json`, which
+remembers the projects their host has blocked or no longer has.
 
 ## Future extensibility
 
