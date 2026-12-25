@@ -1,8 +1,8 @@
 # Installation
 
-VI Launcher v0.9.5 is a Linux desktop application. The release artifacts are
+VI Launcher v0.9.6 is a Linux desktop application. The release artifacts are
 built from the tagged commit and published on the
-[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.9.5).
+[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.9.6).
 They never contain game runtimes, game files or shaders.
 
 Source: <https://github.com/Benflex1/VI-Launcher>.
@@ -10,11 +10,11 @@ Source: <https://github.com/Benflex1/VI-Launcher>.
 ## AppImage (recommended for testing)
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.5/vi-launcher-0.9.5-x86_64.AppImage
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.5/SHA256SUMS
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.6/vi-launcher-0.9.6-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.6/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x vi-launcher-0.9.5-x86_64.AppImage
-./vi-launcher-0.9.5-x86_64.AppImage
+chmod +x vi-launcher-0.9.6-x86_64.AppImage
+./vi-launcher-0.9.6-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
@@ -47,9 +47,9 @@ makepkg -si
 Or install the published package directly:
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.5/vi-launcher-0.9.5-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.9.6/vi-launcher-0.9.6-1-x86_64.pkg.tar.zst
 sha256sum -c SHA256SUMS --ignore-missing
-sudo pacman -U vi-launcher-0.9.5-1-x86_64.pkg.tar.zst
+sudo pacman -U vi-launcher-0.9.6-1-x86_64.pkg.tar.zst
 ```
 
 Install `libayatana-appindicator` too if you want the tray icon. Releases up to
