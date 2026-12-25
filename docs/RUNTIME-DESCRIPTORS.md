@@ -208,18 +208,19 @@ finds the scope either way, samples its memory, warns 3 GiB below its
 
 ## Installed runtimes
 
-The Runtimes page installs the newest release of VODKA from GitHub, of
-LarpCity from its own forge (`git.larpcity.xyz`) and of VIctory Bogdy from
-GTAHub (`git.gtahub.st`) into `~/.local/share/vi-launcher/runtimes/<id>`. A
-GitHub download must match the SHA-256 GitHub records for the file. The two
-Gitea forges record none, so the launcher
-reads the `SHA256SUMS.txt` the project publishes in the same release, joins
-the numbered parts (`.zip.001`, `.zip.002`, …) and checks the joined package
-against it. Only runtime releases (tags such as `v2.4.0`) are considered,
-never the project's own launcher releases or prereleases.
+The Runtimes page installs the newest release of LarpCity from its own forge
+(`git.larpcity.xyz`) and of VIctory Bogdy from GTAHub
+(`git.gtahub.st`) into `~/.local/share/vi-launcher/runtimes/<id>`. These Gitea
+forges record no SHA-256, so the launcher reads the `SHA256SUMS.txt` the project
+publishes in the same release, joins the numbered parts (`.zip.001`,
+`.zip.002`, …) and checks the joined package against it. Only runtime releases
+(tags such as `v2.4.0`) are considered, never the
+project's own launcher releases or prereleases.
 
 larp-amd, MiniXS and VIctory-xmem are no longer offered because their
-projects are no longer available from their publishers.
+projects are no longer available from their publishers. VODKA, which its
+developer ended on 24 December 2026, is listed only where it is installed, so
+it can be deleted.
 
 **Delete** on the Runtimes page removes `runtimes/<id>` (package, saves,
 settings, Proton prefix and caches), the descriptor an install wrote, the

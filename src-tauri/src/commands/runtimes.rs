@@ -173,7 +173,7 @@ pub(crate) async fn build_runtime(app: State<'_, App>, id: String) -> Result<Ins
 /// The download or build runs without holding the launcher state; only
 /// putting the package in place and importing it does.
 async fn install_or_build(app: &State<'_, App>, id: &str, build: bool) -> Result<InstallOutcome> {
-    let entry = runtime_install::entry(id)?;
+    let entry = runtime_install::offered(id)?;
     let (data, tools) = {
         let state = engine(app)?;
         if state.mock {

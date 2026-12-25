@@ -110,6 +110,25 @@ describe('Runtime installs', () => {
     expect(screen.queryByRole('note', { name: 'Missing files of LarpCity' })).not.toBeInTheDocument()
   })
 
+  it('keeps an installed runtime whose project ended, without install, update, build or its dead link', async () => {
+    const retired: CatalogRuntime = {
+      ...vodka, buildable: false, present: true, retired: 'Its developer ended the project on 24 December 2026. Your copy keeps working.',
+      installed: {
+        tag: 'v0.7.6', asset: 'source', sha256: '', installedAt: 1, built: { gitRef: 'v0.7.6', commit: 'a'.repeat(40) },
+        extrasWarning: 'AMD FSR could not be downloaded. Update tries again.',
+      },
+    }
+    render(runtimesPage({ catalog: [retired, larpcity] }))
+    expect(await screen.findByText('No longer available')).toBeInTheDocument()
+    expect(screen.getByText(/Your copy keeps working/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /(Install|Update|Build) VODKA/ })).toBeNull()
+    expect(screen.queryByText(/skuza-oss/)).toBeNull()
+    expect(screen.queryByText(/Update tries again/)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Remove build files of VODKA' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete VODKA' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
+  })
+
   it('updates an installed runtime without asking again', async () => {
     const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })

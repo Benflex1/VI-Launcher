@@ -162,6 +162,9 @@ pub struct Entry {
     /// Files its package lacks, fetched from their publishers and checked
     /// against pinned digests, for downloads and builds alike.
     pub extras: &'static [crate::runtime_build::Pin],
+    /// Why it can no longer be installed, for a project that ended. An
+    /// installed copy keeps working and stays listed until it is deleted.
+    retired: Option<&'static str>,
 }
 
 impl Entry {
@@ -184,6 +187,9 @@ pub const CATALOG: [Entry; 3] = [
         source: Source::GitHub,
         build: Some(&crate::runtime_build::VODKA),
         extras: crate::runtime_build::VODKA_FSR,
+        retired: Some(
+            "Its developer ended the project on 24 December 2026, so there are no more updates. An installed copy keeps working. Be careful with other downloads under this name.",
+        ),
     },
     Entry {
         id: "larpcity",
@@ -202,6 +208,7 @@ pub const CATALOG: [Entry; 3] = [
         source: Source::LarpCity,
         build: Some(&crate::runtime_build::LARPCITY),
         extras: &[],
+        retired: None,
     },
     Entry {
         id: "victory-bogdy",
@@ -220,6 +227,7 @@ pub const CATALOG: [Entry; 3] = [
         source: Source::Gtahub,
         build: None,
         extras: &[],
+        retired: None,
     },
 ];
 
@@ -244,6 +252,15 @@ pub fn entry(id: &str) -> Result<&'static Entry, String> {
         .iter()
         .find(|entry| entry.id == id)
         .ok_or_else(|| format!("{id} is not a runtime VI Launcher can install"))
+}
+
+/// The entry to install, update or build; a retired one is refused.
+pub fn offered(id: &str) -> Result<&'static Entry, String> {
+    let entry = entry(id)?;
+    match entry.retired {
+        Some(why) => Err(format!("{} is no longer available. {why}", entry.name)),
+        None => Ok(entry),
+    }
 }
 
 /// The release an install takes.
@@ -325,6 +342,8 @@ pub struct CatalogView {
     /// Something of an install is left to delete, even without a complete
     /// install record.
     pub present: bool,
+    /// Why it can no longer be installed, updated or built.
+    pub retired: Option<&'static str>,
 }
 
 pub fn root(data: &Path, id: &str) -> PathBuf {
@@ -351,6 +370,7 @@ pub fn remove(data: &Path, id: &str) -> Result<(), String> {
     }
 }
 
+/// The runtimes to list: those on offer, and retired ones that are installed.
 pub fn catalog(data: &Path) -> Vec<CatalogView> {
     CATALOG
         .iter()
@@ -361,9 +381,11 @@ pub fn catalog(data: &Path) -> Vec<CatalogView> {
             summary: entry.summary,
             note: entry.note,
             installed: installed(data, entry.id),
-            buildable: entry.build.is_some(),
+            buildable: entry.build.is_some() && entry.retired.is_none(),
             present: fs::symlink_metadata(root(data, entry.id)).is_ok(),
+            retired: entry.retired,
         })
+        .filter(|view| view.retired.is_none() || view.present)
         .collect()
 }
 
@@ -2748,9 +2770,58 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let view = catalog(data.path());
         let ids: Vec<_> = view.iter().map(|item| item.id).collect();
-        assert_eq!(ids, ["vodka", "larpcity", "victory-bogdy"]);
+        assert_eq!(ids, ["larpcity", "victory-bogdy"]);
         let bogdy = view.iter().find(|item| item.id == "victory-bogdy").unwrap();
         assert_eq!(bogdy.url, "https://git.gtahub.st/ByBogdy/victory-bogdy");
+    }
+
+    /// Installs the newest release of each runtime on offer into
+    /// `VI_TEST_INSTALL_DIR`, an empty disposable folder. Runs nothing.
+    #[test]
+    #[ignore = "downloads from the runtimes' forges; set VI_TEST_INSTALL_DIR"]
+    fn live_runtimes_on_offer_install() {
+        let data = PathBuf::from(std::env::var("VI_TEST_INSTALL_DIR").unwrap());
+        let only = std::env::var("VI_TEST_RUNTIME").ok();
+        let tools = Tools::default();
+        for entry in CATALOG.iter().filter(|entry| entry.retired.is_none()) {
+            if only.as_ref().is_some_and(|id| id != entry.id) {
+                continue;
+            }
+            let release = fetch_release(&tools, entry).unwrap();
+            let staged = download_and_stage(&tools, &data, entry, &release).unwrap();
+            let root = place(&data, entry, &release, staged).unwrap();
+            assert!(root.join("app").join(binary(entry)).is_file());
+            println!("{} {} at {}", entry.name, release.tag, root.display());
+        }
+    }
+
+    /// VODKA's developer ended the project. It is not offered, installed or
+    /// built any more; an installed copy, or what is left of one, stays listed
+    /// with the reason, so it can be deleted.
+    #[test]
+    fn a_retired_runtime_is_listed_only_where_it_is_installed() {
+        let data = tempfile::tempdir().unwrap();
+        let listed = || {
+            catalog(data.path())
+                .into_iter()
+                .find(|item| item.id == "vodka")
+        };
+        assert!(listed().is_none());
+        let error = offered("vodka").unwrap_err();
+        assert!(error.contains("no longer available"), "{error}");
+        assert!(offered("larpcity").is_ok() && offered("victory-bogdy").is_ok());
+        assert!(entry("vodka").is_ok(), "it can still be deleted");
+
+        fs::create_dir_all(root(data.path(), "vodka")).unwrap();
+        let left = listed().unwrap();
+        assert!(left.present && left.installed.is_none());
+        assert!(!left.buildable);
+        assert!(left.retired.unwrap().contains("developer ended"));
+        assert!(
+            catalog(data.path())
+                .iter()
+                .all(|item| item.id == "vodka" || item.retired.is_none())
+        );
     }
 
     /// The parts are joined in order before the digest is checked, and the
@@ -3435,14 +3506,14 @@ mod tests {
     }
 
     #[test]
-    fn only_vodka_and_larpcity_can_be_built_and_pins_are_well_formed() {
+    fn only_larpcity_can_be_built_and_pins_are_well_formed() {
         let data = tempfile::tempdir().unwrap();
         let buildable: Vec<_> = catalog(data.path())
             .into_iter()
             .filter(|item| item.buildable)
             .map(|item| item.id)
             .collect();
-        assert_eq!(buildable, ["vodka", "larpcity"]);
+        assert_eq!(buildable, ["larpcity"]);
         for pin in crate::runtime_build::LARPCITY.pins {
             let file = pin.path.rsplit('/').next().unwrap();
             assert!(pin.url.starts_with("https://raw.githubusercontent.com/"));

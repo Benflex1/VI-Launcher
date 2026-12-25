@@ -6,6 +6,13 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Changed
+
+- **VODKA is no longer offered.** GitHub blocked its repository on 22 December
+  2026 and its developer ended the project two days later, so installing,
+  updating and building it failed. If you have it installed, the Runtimes page
+  marks it **No longer available**; it keeps playing, and you can delete it.
+
 ## [0.9.4] - 2026-12-21
 
 Tagged at `efc9bc6`; the published artifacts are the attested bytes of

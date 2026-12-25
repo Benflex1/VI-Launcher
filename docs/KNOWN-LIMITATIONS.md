@@ -8,12 +8,13 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 ## Product scope
 
-- **Runtime installs: three projects, newest release only.** The Runtimes
-  page installs the newest release of VODKA, LarpCity or VIctory Bogdy in one
-  click, or imports a runtime folder you already have. Accepted
-  limitations:
-  - nobody reviews these projects. A GitHub download must match the SHA-256
-    that GitHub records for the release file. LarpCity comes from its own
+- **Runtime installs: two projects, newest release only.** The Runtimes
+  page installs the newest release of LarpCity or VIctory Bogdy in one
+  click, or imports a runtime folder you already have. Accepted limitations:
+  - VODKA is no longer offered: GitHub blocked its repository on 22 December
+    2026 and its developer ended the project two days later. An installed copy
+    keeps working without updates and can be deleted on the Runtimes page;
+  - nobody reviews these projects. LarpCity comes from its own
     forge (`git.larpcity.xyz`) and VIctory Bogdy from GTAHub. Neither
     records digests: each package is checked against the `SHA256SUMS.txt`
     the project publishes beside it, which proves the parts arrived intact
@@ -41,7 +42,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
     is updated. The install then stops with a message and changes nothing;
   - the Graphics page offers the game settings of LarpCity, VODKA and
     VIctory Bogdy.
-- **Build from source (VODKA and LarpCity).** Accepted limitations:
+- **Build from source (LarpCity).** Accepted limitations:
   - the launcher does not install the toolchain. The build needs Rust
     (rustup), clang, lld, llvm, cargo-xwin and directx-shader-compiler, and
     stops with the project's own `--check-deps` output when one is missing.
