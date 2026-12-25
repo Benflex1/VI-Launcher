@@ -2151,6 +2151,7 @@ mod tests {
     use super::*;
     use crate::archive::tests::zip_bytes;
     use crate::runtime_list::{built_in, entry};
+    use crate::tools::tests::program;
 
     fn release_json(tag: &str, assets: &[(&str, Option<&str>)]) -> Vec<u8> {
         let assets: Vec<Value> = assets
@@ -2232,7 +2233,6 @@ mod tests {
     /// before umu-launcher has downloaded its runtime.
     #[test]
     fn the_game_runs_without_network_unless_it_is_allowed() {
-        use std::os::unix::fs::PermissionsExt;
         let vodka = entry("vodka").unwrap();
         let release = sample("vodka-win64.zip", b"x");
         let run = |env: &[(&str, &str)], umu: bool, probe_fails: bool| {
@@ -2269,8 +2269,7 @@ mod tests {
                 ),
             ];
             for (name, script) in tools {
-                fs::write(bin.join(name), script).unwrap();
-                fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o755)).unwrap();
+                program(&bin.join(name), &script);
             }
             if umu {
                 let runtime = dir.path().join(".local/share/umu/steamrt4");
@@ -2581,7 +2580,6 @@ mod tests {
     /// choices reach it as LarpCity's variables, and unknown values do not.
     #[test]
     fn larpcity_graphics_options_become_its_variables() {
-        use std::os::unix::fs::PermissionsExt;
         let larpcity = entry("larpcity").unwrap();
         let release = sample("larp-v1.0.0-linux-linux-FULL.zip", b"zip");
         let options = descriptor(larpcity, &release)["options"].clone();
@@ -2645,8 +2643,7 @@ mod tests {
             fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
             let bin = dir.path().join("bin");
             fs::create_dir_all(&bin).unwrap();
-            fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
-            fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755)).unwrap();
+            program(&bin.join("umu-run"), "#!/usr/bin/env bash\n");
             let output = std::process::Command::new("bash")
                 .arg(root.join(WRAPPER))
                 .arg("play")
@@ -3134,7 +3131,6 @@ mod tests {
     /// and frame generation as switches. "Set in the game" sends nothing.
     #[test]
     fn bogdy_choices_become_its_start_values_and_play_sh_gets_the_install_folders() {
-        use std::os::unix::fs::PermissionsExt;
         let bogdy = entry("victory-bogdy").unwrap();
         let release = sample("victory-bogdy-v1.0.0-windows-x64-x86-64-v3.zip", b"zip");
         let options = descriptor(bogdy, &release)["options"].clone();
@@ -3215,8 +3211,7 @@ mod tests {
             fs::write(game_dir.join("game_scarlett_master.exe"), b"MZ").unwrap();
             let bin = dir.path().join("bin");
             fs::create_dir_all(&bin).unwrap();
-            fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
-            fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755)).unwrap();
+            program(&bin.join("umu-run"), "#!/usr/bin/env bash\n");
             let output = std::process::Command::new("bash")
                 .arg(root.join(WRAPPER))
                 .arg("play")
@@ -3251,7 +3246,6 @@ mod tests {
     /// and the upscaler mode reaches it as the number it parses.
     #[test]
     fn game_settings_become_the_runtime_variables_and_in_game_sets_nothing() {
-        use std::os::unix::fs::PermissionsExt;
         const VARS: [&str; 9] = [
             "LARP_RESOLUTION",
             "LARP_DISPLAY_MODE",
@@ -3344,13 +3338,10 @@ mod tests {
                 fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
                 let bin = dir.path().join("bin");
                 fs::create_dir_all(&bin).unwrap();
-                fs::write(
-                    bin.join("umu-run"),
-                    format!("#!/usr/bin/env bash\n{report}"),
-                )
-                .unwrap();
-                fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755))
-                    .unwrap();
+                program(
+                    &bin.join("umu-run"),
+                    &format!("#!/usr/bin/env bash\n{report}"),
+                );
                 let output = std::process::Command::new("bash")
                     .arg(root.join(WRAPPER))
                     .arg("play")
@@ -3397,7 +3388,6 @@ mod tests {
     /// prepared mods; vanilla Play turns the runtime's loader off.
     #[test]
     fn modded_play_uses_the_launcher_folders_and_vanilla_loads_no_mods() {
-        use std::os::unix::fs::PermissionsExt;
         let release = sample("v1.0.0.zip", b"zip");
         for id in ["larpcity", "vodka"] {
             let entry = entry(id).unwrap();
@@ -3422,9 +3412,7 @@ mod tests {
                 fs::write(game.join("game_scarlett_master.exe"), b"MZ").unwrap();
                 let bin = dir.path().join("bin");
                 fs::create_dir_all(&bin).unwrap();
-                fs::write(bin.join("umu-run"), "#!/usr/bin/env bash\n").unwrap();
-                fs::set_permissions(bin.join("umu-run"), fs::Permissions::from_mode(0o755))
-                    .unwrap();
+                program(&bin.join("umu-run"), "#!/usr/bin/env bash\n");
                 let deploy = dir.path().join("deploy");
                 fs::create_dir_all(&deploy).unwrap();
                 fs::write(deploy.join("overlay.asi"), b"MZ").unwrap();
@@ -3574,11 +3562,8 @@ mod tests {
     /// Only `state/proton-path` names one.
     #[test]
     fn only_state_proton_path_chooses_proton() {
-        use std::os::unix::fs::PermissionsExt;
         let tool = |path: &Path, body: &str| {
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            program(path, &format!("#!/usr/bin/env bash\n{body}\n"));
         };
         for id in ["larpcity", "vodka"] {
             let entry = entry(id).unwrap();
@@ -3636,10 +3621,9 @@ mod tests {
     /// without its own.
     #[test]
     fn larpcity_setup_runs_winetricks_with_protons_wine() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::symlink;
         let tool = |path: &Path, body: &str| {
-            fs::write(path, format!("#!/usr/bin/env bash\n{body}\n")).unwrap();
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+            program(path, &format!("#!/usr/bin/env bash\n{body}\n"));
         };
         let larpcity = entry("larpcity").unwrap();
         let release = sample("larp-v1.0.0-linux-linux-FULL.zip", b"zip");

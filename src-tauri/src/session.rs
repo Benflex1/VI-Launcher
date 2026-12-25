@@ -3120,19 +3120,16 @@ mod tests {
 
     #[test]
     fn scope_escalation_sends_sigkill_and_is_not_watchdog_gated() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("calls");
         let tool = dir.path().join("systemctl");
-        fs::write(
+        crate::tools::tests::program(
             &tool,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nexit 0\n",
                 log.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let tools = Tools::new([("systemctl".to_owned(), tool)].into());
         stop_scope(&tools, "run-fixture.scope", true).unwrap();
         stop_scope(&tools, "run-fixture.scope", false).unwrap();

@@ -402,13 +402,9 @@ pub mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use std::fs;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::symlink;
 
-    pub fn executable(path: &Path, text: &str) {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    pub use crate::tools::tests::program as executable;
 
     /// What PengVIn's installer leaves below `home`.
     pub fn install(home: &Path, build: &str) -> Homes {
