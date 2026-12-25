@@ -1,0 +1,1120 @@
+//! The list of mods the launcher can offer.
+//!
+//! It is aVIary's registry: reviewed by its curators, published daily and
+//! signed with an Ed25519 key. The signature decides, not the server: a list
+//! is used only when it is the publisher's, and that is checked again every
+//! time the stored copy is read. The date inside the signed list keeps a
+//! server from handing out an older one.
+//!
+//! An entry can only say which file of the mod's own GitHub project belongs in
+//! which place. Everything that asks for more, such as an installer or a
+//! program of its own, is left out here, so nothing further on can offer it.
+//! Nothing in this module downloads or installs a mod.
+//!
+//! Opening the list never waits for the network: [`current`] reads the stored
+//! copy, [`refresh`] fetches a newer one at most once an hour.
+
+use crate::launcher_update;
+use crate::tools::Tools;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use ed25519_dalek::{Signature, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
+
+/// Everything this module and `pictures` keep, in the data directory.
+/// Disposable: it is fetched again when it is missing.
+pub const FOLDER: &str = "mod-catalogue";
+const STORED: &str = "aviary.signed";
+/// The format this launcher reads.
+const SCHEMA: u64 = 1;
+const MAX_BYTES: usize = 24 * 1024 * 1024;
+const MAX_ENTRIES: usize = 10_000;
+/// The largest mod that is offered.
+const MAX_ASSET: u64 = 2 << 30;
+const MAX_PICTURES: usize = 8;
+/// The list is asked for at most this often, whatever the outcome was.
+const INTERVAL: Duration = Duration::from_secs(3600);
+
+/// A published list: whose signature counts and where it is read from.
+struct Publisher {
+    key: [u8; 32],
+    /// The list's addresses, in the order they are tried. Right after a
+    /// publication the first one can serve the new list with the old
+    /// signature for some minutes, while the second serves both new.
+    lists: &'static [Address],
+}
+
+struct Address {
+    list: &'static str,
+    signature: &'static str,
+}
+
+const AVIARY: Publisher = Publisher {
+    // KKw72u6HhVBbzhwQ3R2Joe+0QqtFpDpha4jct1qmIPM=
+    key: [
+        0x28, 0xac, 0x3b, 0xda, 0xee, 0x87, 0x85, 0x50, 0x5b, 0xce, 0x1c, 0x10, 0xdd, 0x1d, 0x89,
+        0xa1, 0xef, 0xb4, 0x42, 0xab, 0x45, 0xa4, 0x3a, 0x61, 0x6b, 0x88, 0xdc, 0xb7, 0x5a, 0xa6,
+        0x20, 0xf3,
+    ],
+    lists: &[
+        Address {
+            list: "https://raw.githubusercontent.com/CrumbleCode/aVIary-registry/published/index.json",
+            signature: "https://raw.githubusercontent.com/CrumbleCode/aVIary-registry/published/index.json.sig",
+        },
+        Address {
+            list: "https://api.github.com/repos/CrumbleCode/aVIary-registry/contents/index.json?ref=published",
+            signature: "https://api.github.com/repos/CrumbleCode/aVIary-registry/contents/index.json.sig?ref=published",
+        },
+    ],
+};
+
+/// What a mod is: something to play with, or a loader other mods need.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Mod,
+    Framework,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tried {
+    Works,
+    Untested,
+    Broken,
+}
+
+/// Another mod this one needs, with the oldest version that will do.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Requirement {
+    pub id: String,
+    #[serde(default)]
+    pub min: Option<String>,
+}
+
+/// The file of a version: always a release file or source archive of the mod's
+/// own GitHub project.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Asset {
+    pub url: String,
+    pub sha256: String,
+    pub size: u64,
+}
+
+/// Which files of the archive go where: `from` is a pattern, `to` a folder
+/// below `{exe}/` or `{mods}/`.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Rule {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub version: String,
+    /// `YYYY-MM-DD`, or empty.
+    pub released: String,
+    pub asset: Asset,
+    /// What is known about runtimes, by the registry's names for them.
+    pub tried: BTreeMap<String, Tried>,
+    pub install: Vec<Rule>,
+    /// Settings files the player may have changed.
+    pub keep: Vec<String>,
+    pub changelog: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    /// The project's page on GitHub, which is also who publishes it.
+    pub homepage: String,
+    pub license: String,
+    pub kind: Kind,
+    pub categories: Vec<String>,
+    pub summary: String,
+    pub description: String,
+    pub how_to_use: String,
+    /// Addresses of pictures, for `pictures` only.
+    pub pictures: Vec<String>,
+    pub hotkeys: Vec<String>,
+    pub requires: Vec<Requirement>,
+    pub conflicts: Vec<String>,
+    pub downloads: u64,
+    /// The versions that can be offered, newest first. Never empty.
+    pub versions: Vec<Version>,
+}
+
+impl Entry {
+    pub fn newest(&self) -> &Version {
+        &self.versions[0]
+    }
+}
+
+/// A list whose signature was checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Catalogue {
+    /// When the publisher made it, `YYYY-MM-DDTHH:MM:SSZ`.
+    pub generated: String,
+    pub entries: Vec<Entry>,
+}
+
+impl Catalogue {
+    pub fn entry(&self, id: &str) -> Option<&Entry> {
+        self.entries.iter().find(|entry| entry.id == id)
+    }
+}
+
+// ---------------------------------------------------------------- reading ---
+
+/// A text in several languages; the launcher shows the English one.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Text {
+    en: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Claims {
+    hotkeys: Vec<String>,
+}
+
+/// An entry as it is published.
+#[derive(Deserialize)]
+struct Published {
+    id: String,
+    name: String,
+    author: String,
+    homepage: String,
+    license: String,
+    #[serde(default)]
+    kind: Kind,
+    #[serde(default)]
+    category: Vec<String>,
+    summary: Text,
+    #[serde(default)]
+    description: Option<Text>,
+    #[serde(default)]
+    how_to_use: Option<Text>,
+    #[serde(default)]
+    images: Vec<String>,
+    #[serde(default)]
+    claims: Claims,
+    #[serde(default)]
+    requires: Vec<Requirement>,
+    #[serde(default)]
+    conflicts: Vec<String>,
+    #[serde(default)]
+    downloads: Option<u64>,
+    versions: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct PublishedVersion {
+    version: String,
+    #[serde(default)]
+    released: String,
+    asset: Asset,
+    #[serde(default)]
+    builds: BTreeMap<String, Tried>,
+    install: Vec<Rule>,
+    #[serde(default)]
+    keep_on_update: Vec<String>,
+    #[serde(default)]
+    changelog: Option<Text>,
+}
+
+/// What a version may say. Anything else it asks for, today an installer, a
+/// program to start, settings in another mod's file or further downloads, is
+/// something this launcher would silently not do.
+const VERSION_KEYS: [&str; 10] = [
+    "version",
+    "released",
+    "asset",
+    "builds",
+    "install",
+    "keep_on_update",
+    "changelog",
+    "reviewed",
+    "provides",
+    "available",
+];
+const RULE_KEYS: [&str; 2] = ["from", "to"];
+
+/// Whether `value` says nothing beyond `known`. An unknown key that is off or
+/// empty changes nothing.
+fn only(value: &Value, known: &[&str]) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.iter().all(|(key, value)| {
+            known.contains(&key.as_str())
+                || match value {
+                    Value::Null | Value::Bool(false) => true,
+                    Value::Array(items) => items.is_empty(),
+                    Value::Object(items) => items.is_empty(),
+                    _ => false,
+                }
+        })
+    })
+}
+
+fn is_id(text: &str) -> bool {
+    (3..=50).contains(&text.len())
+        && !text.starts_with('-')
+        && !text.ends_with('-')
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+/// One part of an address, without anything that has a meaning in one.
+fn is_segment(text: &str) -> bool {
+    !matches!(text, "" | "." | "..")
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-+~()!',@".contains(&byte))
+}
+
+/// An address below `https://<host>/`, split at the slashes. Percent signs
+/// only stand for a character that is harmless in a file name.
+fn below<'a>(url: &'a str, host: &str) -> Option<Vec<&'a str>> {
+    let path = url
+        .strip_prefix("https://")?
+        .strip_prefix(host)?
+        .strip_prefix('/')?;
+    let parts: Vec<&str> = path.split('/').collect();
+    let safe = |part: &&str| {
+        let mut rest = *part;
+        let mut plain = String::new();
+        while let Some((before, after)) = rest.split_once('%') {
+            let code = after
+                .get(..2)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+            // Letters beyond ASCII, and the space, brackets and so on.
+            if code.is_none_or(|code| code < 0x20 || b"./\\%?#:\x7f".contains(&code)) {
+                return false;
+            }
+            plain.push_str(before);
+            plain.push('_');
+            rest = &after[2..];
+        }
+        plain.push_str(rest);
+        is_segment(&plain)
+    };
+    (url.len() <= 500 && parts.iter().all(safe)).then_some(parts)
+}
+
+/// `owner/name` of a project's page on GitHub.
+fn project(homepage: &str) -> Option<String> {
+    match below(homepage, "github.com")?.as_slice() {
+        [owner, name] => Some(format!("{owner}/{name}").to_ascii_lowercase()),
+        _ => None,
+    }
+}
+
+/// Whether an address names a release file or source archive of `project`.
+fn belongs(url: &str, project: &str) -> bool {
+    below(url, "github.com").is_some_and(|parts| match parts.as_slice() {
+        [owner, name, "releases", "download", _, _] | [owner, name, "archive", ..] => {
+            format!("{owner}/{name}").eq_ignore_ascii_case(project)
+        }
+        _ => false,
+    })
+}
+
+/// A path without a way out of the folder it belongs to.
+fn is_inside(path: &str) -> bool {
+    path.len() <= 300
+        && !path.starts_with('/')
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && path.split('/').all(|part| !matches!(part, "." | ".."))
+}
+
+fn is_target(path: &str) -> bool {
+    ["{exe}/", "{mods}/"]
+        .iter()
+        .find_map(|start| path.strip_prefix(start))
+        .is_some_and(|rest| is_inside(rest) && !rest.contains(['{', '}', '*']))
+}
+
+fn is_date(text: &str) -> bool {
+    text.len() == 10
+        && text.bytes().enumerate().all(|(at, byte)| match at {
+            4 | 7 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+}
+
+/// The first `limit` characters.
+fn shortened(text: String, limit: usize) -> String {
+    match text.char_indices().nth(limit) {
+        Some((end, _)) => format!("{}…", &text[..end]),
+        None => text,
+    }
+}
+
+impl PublishedVersion {
+    /// `None` for a version that cannot be offered.
+    fn read(value: &Value, project: &str) -> Result<Option<Version>, String> {
+        let rules = value["install"].as_array().map(Vec::as_slice);
+        let offered = value["available"].as_bool() != Some(false)
+            && only(value, &VERSION_KEYS)
+            && rules.is_some_and(|rules| {
+                !rules.is_empty() && rules.iter().all(|rule| only(rule, &RULE_KEYS))
+            })
+            && value["asset"]["url"]
+                .as_str()
+                .is_some_and(|url| belongs(url, project));
+        if !offered {
+            return Ok(None);
+        }
+        let read = Self::deserialize(value).map_err(|error| error.to_string())?;
+        let digest = read.asset.sha256.len() == 64
+            && read
+                .asset
+                .sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+        if !digest || !(1..=MAX_ASSET).contains(&read.asset.size) {
+            return Err(format!("{} has no usable digest or size", read.version));
+        }
+        if read.version.is_empty() || !is_segment(&read.version) || read.version.len() > 60 {
+            return Err(format!("the version {:?} is not one", read.version));
+        }
+        if let Some(rule) = read
+            .install
+            .iter()
+            .find(|rule| rule.from.is_empty() || !is_inside(&rule.from) || !is_target(&rule.to))
+        {
+            return Err(format!(
+                "{:?} to {:?} leaves the mod folder",
+                rule.from, rule.to
+            ));
+        }
+        if !read.keep_on_update.iter().all(|path| is_target(path)) {
+            return Err("it keeps files outside the mod folder".into());
+        }
+        Ok(Some(Version {
+            version: read.version,
+            released: Some(read.released)
+                .filter(|day| is_date(day))
+                .unwrap_or_default(),
+            asset: read.asset,
+            tried: read.builds,
+            install: read.install,
+            keep: read.keep_on_update,
+            changelog: shortened(read.changelog.unwrap_or_default().en, 8000),
+        }))
+    }
+}
+
+/// Text in which numbers count as numbers, so `1.10` is after `1.9`.
+fn natural(text: &str) -> Vec<(bool, u128, &str)> {
+    let mut runs = vec![];
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let digit = first.is_ascii_digit();
+        let end = rest
+            .find(|next: char| next.is_ascii_digit() != digit)
+            .unwrap_or(rest.len());
+        let (run, after) = rest.split_at(end);
+        runs.push(match digit.then(|| run.parse()) {
+            Some(Ok(number)) => (true, number, ""),
+            _ => (false, 0, run),
+        });
+        rest = after;
+    }
+    runs
+}
+
+/// Sorts by version number, because the order in the list says nothing. One
+/// rule for all of a mod's versions: mixing them would not be an order.
+fn newest_first(versions: &mut [Version]) {
+    let number = |version: &Version| launcher_update::Version::parse(&version.version);
+    let numbered = versions.iter().all(|version| number(version).is_some());
+    versions.sort_by(|one, other| {
+        let order = if numbered {
+            number(other).cmp(&number(one))
+        } else {
+            let text = |version: &'_ Version| version.version.trim_start_matches('v').to_owned();
+            natural(&text(other)).cmp(&natural(&text(one)))
+        };
+        order.then_with(|| other.released.cmp(&one.released))
+    });
+}
+
+/// The entry, or `None` for one that has nothing to offer.
+fn read_entry(value: &Value) -> Result<Option<Entry>, String> {
+    let read = Published::deserialize(value).map_err(|error| error.to_string())?;
+    if !is_id(&read.id) {
+        return Err("it has no usable ID".into());
+    }
+    let named = |text: &str, limit: usize| {
+        !text.trim().is_empty()
+            && text.chars().count() <= limit
+            && !text.chars().any(char::is_control)
+    };
+    if !named(&read.name, 100) || !named(&read.author, 100) || !named(&read.license, 200) {
+        return Err("its name, author or licence is missing or too long".into());
+    }
+    let is_ids = |mut ids: std::slice::Iter<'_, String>| ids.all(|id| is_id(id));
+    if !read.requires.iter().all(|needed| is_id(&needed.id)) || !is_ids(read.conflicts.iter()) {
+        return Err("it needs or excludes something that is not a mod".into());
+    }
+    // The game plays without network, and stays that way.
+    if read
+        .category
+        .iter()
+        .any(|category| matches!(category.as_str(), "coop" | "multiplayer"))
+    {
+        return Ok(None);
+    }
+    let Some(project) = project(&read.homepage) else {
+        return Ok(None);
+    };
+    let mut versions = vec![];
+    for value in &read.versions {
+        versions.extend(PublishedVersion::read(value, &project)?);
+    }
+    if versions.is_empty() {
+        return Ok(None);
+    }
+    newest_first(&mut versions);
+    let mut pictures = read.images;
+    pictures.retain(|url| below(url, "raw.githubusercontent.com").is_some());
+    pictures.truncate(MAX_PICTURES);
+    Ok(Some(Entry {
+        id: read.id,
+        name: read.name,
+        author: read.author,
+        homepage: read.homepage,
+        license: read.license,
+        kind: read.kind,
+        categories: read.category,
+        summary: shortened(read.summary.en, 300),
+        description: shortened(read.description.unwrap_or_default().en, 4000),
+        how_to_use: shortened(read.how_to_use.unwrap_or_default().en, 4000),
+        pictures,
+        hotkeys: read.claims.hotkeys,
+        requires: read.requires,
+        conflicts: read.conflicts,
+        downloads: read.downloads.unwrap_or(0),
+        versions,
+    }))
+}
+
+/// Reads a list. An entry with a mistake is left out, so one bad entry does
+/// not take the others away; a list this launcher does not understand is
+/// refused.
+fn parse(bytes: &[u8]) -> Result<Catalogue, String> {
+    #[derive(Deserialize)]
+    struct List {
+        schema: u64,
+        generated: String,
+        mods: Vec<Value>,
+    }
+    let list: List = serde_json::from_slice(bytes)
+        .map_err(|error| format!("the list of mods cannot be read: {error}"))?;
+    if list.schema > SCHEMA {
+        return Err(format!(
+            "the list of mods needs a newer VI Launcher (format {})",
+            list.schema
+        ));
+    }
+    let time = list.generated.as_bytes();
+    let dated = time.len() == 20
+        && time[10] == b'T'
+        && time[19] == b'Z'
+        && is_date(list.generated.get(..10).unwrap_or_default());
+    if list.schema != SCHEMA || !dated || list.mods.len() > MAX_ENTRIES {
+        return Err("the list of mods is not in the known format".into());
+    }
+    let mut seen = BTreeSet::new();
+    let mut entries = vec![];
+    for value in &list.mods {
+        match read_entry(value) {
+            Ok(Some(entry)) if seen.insert(entry.id.clone()) => entries.push(entry),
+            Ok(_) => {}
+            Err(error) => eprintln!("The mod {} is left out: {error}", value["id"]),
+        }
+    }
+    Ok(Catalogue {
+        generated: list.generated,
+        entries,
+    })
+}
+
+// ---------------------------------------------------- signature and storage ---
+
+impl Publisher {
+    fn verify(&self, list: &[u8], signature: &str) -> Result<(), String> {
+        let signed = VerifyingKey::from_bytes(&self.key).ok().and_then(|key| {
+            let signature = BASE64.decode(signature.trim()).ok()?;
+            let signature = Signature::from_slice(&signature).ok()?;
+            key.verify_strict(list, &signature).ok()
+        });
+        signed.ok_or_else(|| "the list of mods does not carry its publisher's signature".into())
+    }
+
+    /// The stored signature and list, checked.
+    fn stored(&self, data: &Path) -> Option<(String, Catalogue)> {
+        let bytes = fs::read(stored_at(data)).ok()?;
+        let end = bytes.iter().position(|byte| *byte == b'\n')?;
+        let signature = std::str::from_utf8(&bytes[..end]).ok()?;
+        let list = &bytes[end + 1..];
+        self.verify(list, signature).ok()?;
+        Some((signature.to_owned(), parse(list).ok()?))
+    }
+
+    /// Fetches a newer list with `get` and stores it. Returns whether there
+    /// was one.
+    fn update(
+        &self,
+        data: &Path,
+        get: impl Fn(&str, usize) -> Result<Vec<u8>, String>,
+    ) -> Result<bool, String> {
+        let known = self.stored(data);
+        let mut problem = None;
+        for address in self.lists {
+            let fetched = get(address.signature, 1024).and_then(|signature| {
+                let signature = String::from_utf8_lossy(&signature).trim().to_owned();
+                if known.as_ref().is_some_and(|(known, _)| *known == signature) {
+                    return Ok(None);
+                }
+                let list = get(address.list, MAX_BYTES)?;
+                self.verify(&list, &signature)?;
+                Ok(Some((signature, list)))
+            });
+            match fetched {
+                Ok(None) => {
+                    // Asked and unchanged, which counts as fetched.
+                    let _ = fs::File::options()
+                        .append(true)
+                        .open(stored_at(data))
+                        .and_then(|file| file.set_modified(SystemTime::now()));
+                    return Ok(false);
+                }
+                Ok(Some((signature, list))) => {
+                    let fetched = parse(&list)?;
+                    if let Some((_, known)) = &known
+                        && fetched.generated < known.generated
+                    {
+                        return Err(format!(
+                            "the list of mods is older ({}) than the one in use ({})",
+                            fetched.generated, known.generated
+                        ));
+                    }
+                    store(data, &signature, &list)
+                        .map_err(|error| format!("the list of mods cannot be stored: {error}"))?;
+                    return Ok(true);
+                }
+                // The first address says most: it is the one that usually works.
+                Err(error) => {
+                    problem.get_or_insert(error);
+                }
+            }
+        }
+        Err(problem.unwrap_or_default())
+    }
+}
+
+fn stored_at(data: &Path) -> PathBuf {
+    data.join(FOLDER).join(STORED)
+}
+
+/// Signature and list are one file, so they can only change together.
+fn store(data: &Path, signature: &str, list: &[u8]) -> std::io::Result<()> {
+    let folder = data.join(FOLDER);
+    fs::create_dir_all(&folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(&folder)?;
+    file.write_all(signature.as_bytes())?;
+    file.write_all(b"\n")?;
+    file.write_all(list)?;
+    file.persist(folder.join(STORED))?;
+    Ok(())
+}
+
+fn modified(data: &Path) -> Option<SystemTime> {
+    stored_at(data).metadata().ok()?.modified().ok()
+}
+
+/// The newest list known, without the network. Read once and kept until the
+/// stored copy changes, because the page asks for it often.
+pub fn current(data: &Path) -> Option<Arc<Catalogue>> {
+    type Kept = Option<(PathBuf, SystemTime, Arc<Catalogue>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(None);
+    let modified = modified(data)?;
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((path, at, catalogue)) = &*kept
+        && path == data
+        && *at == modified
+    {
+        return Some(catalogue.clone());
+    }
+    let (_, catalogue) = AVIARY.stored(data)?;
+    let catalogue = Arc::new(catalogue);
+    *kept = Some((data.to_owned(), modified, catalogue.clone()));
+    Some(catalogue)
+}
+
+/// Fetches the list when that is due, and returns whether it changed. The one
+/// in use stays when a new one cannot be fetched or used.
+pub fn refresh(tools: &Tools, data: &Path) -> Result<bool, String> {
+    // Held to the end, so two pages do not fetch it at the same time.
+    static ATTEMPT: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut attempt = ATTEMPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let recent = modified(data).is_some_and(|at| {
+        // A clock set back does not stop updates.
+        at.elapsed().is_ok_and(|age| age < INTERVAL)
+    });
+    // Without any list, opening the page again is a reason to try again.
+    let tried = attempt.is_some_and(|at| at.elapsed() < INTERVAL) && modified(data).is_some();
+    if recent || tried {
+        return Ok(false);
+    }
+    *attempt = Some(Instant::now());
+    AVIARY.update(data, |address, limit| get(tools, address, limit))
+}
+
+fn get(tools: &Tools, address: &str, limit: usize) -> Result<Vec<u8>, String> {
+    let output = crate::runtime_install::curl(tools, "Reading the list of mods")?
+        .args(["--max-time", "60", "--compressed", "--max-filesize"])
+        .arg(limit.to_string())
+        // The interface answers with the file itself; other hosts ignore it.
+        .args(["--header", "Accept: application/vnd.github.raw"])
+        .arg(address)
+        .output()
+        .map_err(|error| format!("the HTTPS client could not start: {error}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+    }
+    if output.stdout.len() > limit {
+        return Err("the server's answer is too large".into());
+    }
+    Ok(output.stdout)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use ed25519_dalek::{Signer, SigningKey};
+    use serde_json::json;
+    use std::cell::RefCell;
+
+    const LIST: &str = "https://first.example/index.json";
+    const MIRROR: &str = "https://second.example/index.json";
+    const PLACES: &[Address] = &[
+        Address {
+            list: LIST,
+            signature: "https://first.example/index.json.sig",
+        },
+        Address {
+            list: MIRROR,
+            signature: "https://second.example/index.json.sig",
+        },
+    ];
+
+    fn signer() -> SigningKey {
+        SigningKey::from_bytes(&[7; 32])
+    }
+
+    fn publisher() -> Publisher {
+        Publisher {
+            key: signer().verifying_key().to_bytes(),
+            lists: PLACES,
+        }
+    }
+
+    fn version(number: &str) -> Value {
+        json!({
+            "version": number,
+            "released": "2026-12-20",
+            "asset": {
+                "url": format!("https://github.com/Someone/Pets/releases/download/v{number}/pets.zip"),
+                "sha256": "ab".repeat(32),
+                "size": 1000
+            },
+            "builds": { "larpcity": "untested" },
+            "install": [{ "from": "plugins/**", "to": "{exe}/plugins/" }],
+            "keep_on_update": ["{exe}/plugins/pets.ini"],
+            "changelog": { "en": "Better pets.", "nl": "Betere dieren." }
+        })
+    }
+
+    pub(crate) fn published(id: &str) -> Value {
+        json!({
+            "schema": 1,
+            "id": id,
+            "name": "Companion Pets",
+            "author": "Someone",
+            "homepage": "https://github.com/someone/pets",
+            "license": "MIT",
+            "kind": "mod",
+            "category": ["gameplay"],
+            "summary": { "en": "A dog that follows you.", "nl": "Een hond." },
+            "description": {},
+            "how_to_use": null,
+            "images": ["https://raw.githubusercontent.com/someone/pets/main/dog%20one.png"],
+            "claims": { "files": [], "hotkeys": ["F6"] },
+            "requires": [{ "id": "vise", "min": "0.9.5" }],
+            "conflicts": [],
+            "downloads": 406,
+            "versions": [version("1.9.0"), version("1.10.0"), version("1.10.0-beta")]
+        })
+    }
+
+    fn list(generated: &str, mods: Vec<Value>) -> Vec<u8> {
+        json!({ "schema": 1, "generated": generated, "builds": [], "mods": mods })
+            .to_string()
+            .into_bytes()
+    }
+
+    pub(crate) fn catalogue(mods: Vec<Value>) -> Catalogue {
+        parse(&list("2026-12-25T07:17:20Z", mods)).unwrap()
+    }
+
+    /// The only entry, after `change`.
+    fn changed(change: impl FnOnce(&mut Value)) -> Option<Entry> {
+        let mut entry = published("companion-pets");
+        change(&mut entry);
+        catalogue(vec![entry]).entries.pop()
+    }
+
+    #[test]
+    fn an_entry_says_what_the_page_shows_and_what_an_install_needs() {
+        let entry = changed(|_| {}).unwrap();
+        assert_eq!(entry.summary, "A dog that follows you.");
+        assert_eq!(entry.pictures.len(), 1);
+        assert_eq!(entry.requires[0].min.as_deref(), Some("0.9.5"));
+        assert_eq!(entry.downloads, 406);
+        let newest = entry.newest();
+        assert_eq!(newest.version, "1.10.0");
+        assert_eq!(newest.tried["larpcity"], Tried::Untested);
+        assert_eq!(newest.install[0].to, "{exe}/plugins/");
+        assert_eq!(newest.changelog, "Better pets.");
+        let order: Vec<&str> = entry.versions.iter().map(|v| v.version.as_str()).collect();
+        assert_eq!(order, ["1.10.0", "1.10.0-beta", "1.9.0"]);
+    }
+
+    #[test]
+    fn versions_without_proper_numbers_are_sorted_as_text_with_numbers() {
+        let entry = changed(|entry| {
+            entry["versions"] = ["p11.99", "p11.187", "p9"].map(version).to_vec().into();
+        });
+        let order: Vec<String> = entry
+            .unwrap()
+            .versions
+            .into_iter()
+            .map(|v| v.version)
+            .collect();
+        assert_eq!(order, ["p11.187", "p11.99", "p9"]);
+    }
+
+    /// Everything that asks for more than putting files in place is not
+    /// offered, also when this launcher has never heard of it.
+    #[test]
+    fn a_version_that_asks_for_more_than_files_is_left_out() {
+        type Change = fn(&mut Value);
+        let asks: [(&str, Change); 9] = [
+            ("installer", |v| {
+                v["installer"] = json!({ "file": "Setup.exe" })
+            }),
+            ("launch", |v| v["launch"] = json!([{ "from": "a.exe" }])),
+            ("another mod's settings", |v| {
+                v["ini"] = json!([{ "file": "{exe}/vise.ini" }])
+            }),
+            ("something new", |v| v["run_after"] = json!("setup.lua")),
+            ("a program", |v| v["install"][0]["program"] = json!(true)),
+            ("a web page", |v| v["install"][0]["web"] = json!(true)),
+            ("nothing to place", |v| v["install"] = json!([])),
+            ("gone", |v| v["available"] = json!(false)),
+            ("another project's file", |v| {
+                v["asset"]["url"] =
+                    json!("https://github.com/other/pets/releases/download/v1/a.zip");
+            }),
+        ];
+        for (what, change) in asks {
+            let entry = changed(|entry| change(&mut entry["versions"][1])).unwrap();
+            assert_eq!(entry.newest().version, "1.10.0-beta", "{what}");
+            let none = changed(|entry| {
+                entry["versions"] = json!([version("1.0.0")]);
+                change(&mut entry["versions"][0]);
+            });
+            assert_eq!(none, None, "{what}");
+        }
+        // Said, but empty or off, it asks for nothing.
+        let entry = changed(|entry| {
+            entry["versions"][1]["launch"] = json!([]);
+            entry["versions"][1]["installer"] = Value::Null;
+            entry["versions"][1]["install"][0]["program"] = json!(false);
+        });
+        assert_eq!(entry.unwrap().newest().version, "1.10.0");
+    }
+
+    #[test]
+    fn only_files_of_the_projects_own_github_page_are_offered() {
+        for url in [
+            "http://github.com/someone/pets/releases/download/v1/a.zip",
+            "https://github.com.example.org/someone/pets/releases/download/v1/a.zip",
+            "https://github.com@example.org/someone/pets/releases/download/v1/a.zip",
+            "https://github.com/someone/pets/releases/download/../../../other/a/a.zip",
+            "https://github.com/someone/pets/releases/download/%2e%2e/a.zip",
+            "https://github.com/someone/pets/releases/download/v1/a.zip?token=1",
+            "https://github.com/someone/pets/raw/main/a.zip",
+            "https://git.gtahub.st/someone/pets/releases/download/v1/a.zip",
+        ] {
+            assert!(!belongs(url, "someone/pets"), "{url}");
+        }
+        for url in [
+            "https://github.com/Someone/Pets/releases/download/v1.0+2/Pets%20(x64).zip",
+            "https://github.com/someone/pets/archive/refs/tags/v1.zip",
+        ] {
+            assert!(belongs(url, "someone/pets"), "{url}");
+        }
+        assert_eq!(
+            changed(|entry| entry["homepage"] = json!("https://git.gtahub.st/a/b")),
+            None
+        );
+        let pictures = changed(|entry| {
+            entry["images"] = json!([
+                "https://git.gtahub.st/a/b/raw/one.png",
+                "https://raw.githubusercontent.com/a/b/main/two.png",
+                "https://raw.githubusercontent.com/a/b/../three.png",
+                "file:///etc/passwd"
+            ]);
+        });
+        assert_eq!(
+            pictures.unwrap().pictures,
+            ["https://raw.githubusercontent.com/a/b/main/two.png"]
+        );
+    }
+
+    #[test]
+    fn an_entry_with_a_mistake_does_not_take_the_others_away() {
+        type Change = fn(&mut Value);
+        let mistakes: [(&str, Change); 10] = [
+            ("target above", |e| {
+                e["versions"][0]["install"][0]["to"] = json!("{exe}/../up/")
+            }),
+            ("target elsewhere", |e| {
+                e["versions"][0]["install"][0]["to"] = json!("/etc/")
+            }),
+            ("source above", |e| {
+                e["versions"][0]["install"][0]["from"] = json!("../**")
+            }),
+            ("kept elsewhere", |e| {
+                e["versions"][0]["keep_on_update"] = json!(["/home/a"])
+            }),
+            ("no digest", |e| {
+                e["versions"][0]["asset"]["sha256"] = json!("")
+            }),
+            ("no size", |e| e["versions"][0]["asset"]["size"] = json!(0)),
+            ("odd version", |e| {
+                e["versions"][0]["version"] = json!("1/../2")
+            }),
+            ("odd ID", |e| e["id"] = json!("../pets")),
+            ("odd need", |e| e["requires"] = json!([{ "id": "../vise" }])),
+            ("no name", |e| e["name"] = json!(" ")),
+        ];
+        for (what, change) in mistakes {
+            let mut wrong = published("companion-pets");
+            change(&mut wrong);
+            let read = catalogue(vec![
+                wrong,
+                published("bank-heist"),
+                published("bank-heist"),
+            ]);
+            let ids: Vec<&str> = read.entries.iter().map(|e| e.id.as_str()).collect();
+            assert_eq!(ids, ["bank-heist"], "{what}");
+        }
+        assert_eq!(changed(|entry| entry["category"] = json!(["coop"])), None);
+    }
+
+    #[test]
+    fn a_list_in_another_format_is_refused() {
+        let newer = br#"{"schema":2,"generated":"2026-12-25T07:17:20Z","mods":[]}"#;
+        assert!(parse(newer).unwrap_err().contains("newer VI Launcher"));
+        for list in [
+            &b"<html>"[..],
+            br#"{"schema":1,"generated":"soon","mods":[]}"#,
+            br#"{"schema":0,"generated":"2026-12-25T07:17:20Z","mods":[]}"#,
+        ] {
+            assert!(parse(list).is_err());
+        }
+    }
+
+    /// A server with what is given for each address, and what was asked of it.
+    struct Server {
+        files: BTreeMap<String, Vec<u8>>,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl Server {
+        fn new() -> Self {
+            Self {
+                files: BTreeMap::new(),
+                asked: RefCell::default(),
+            }
+        }
+
+        /// `signed` is the list the signature is for.
+        fn serve(&mut self, address: &str, list: &[u8], signed: &[u8]) {
+            let signature = BASE64.encode(signer().sign(signed).to_bytes());
+            self.files.insert(address.into(), list.to_vec());
+            self.files
+                .insert(format!("{address}.sig"), format!("{signature}\n").into());
+        }
+
+        fn update(&self, data: &Path) -> Result<bool, String> {
+            self.asked.borrow_mut().clear();
+            publisher().update(data, |address, _| {
+                self.asked.borrow_mut().push(address.to_owned());
+                self.files
+                    .get(address)
+                    .cloned()
+                    .ok_or_else(|| "no connection".to_owned())
+            })
+        }
+    }
+
+    #[test]
+    fn a_signed_list_is_stored_and_fetched_again_only_when_it_changed() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut server = Server::new();
+        assert_eq!(server.update(temp.path()), Err("no connection".into()));
+        assert!(publisher().stored(temp.path()).is_none());
+
+        let first = list("2026-12-24T04:17:00Z", vec![published("companion-pets")]);
+        server.serve(LIST, &first, &first);
+        assert_eq!(server.update(temp.path()), Ok(true));
+        let (_, stored) = publisher().stored(temp.path()).unwrap();
+        assert_eq!(stored.entries.len(), 1);
+
+        let before = modified(temp.path()).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(server.update(temp.path()), Ok(false));
+        assert_eq!(*server.asked.borrow(), [format!("{LIST}.sig")]);
+        assert!(
+            modified(temp.path()).unwrap() > before,
+            "it counts as fetched"
+        );
+
+        let second = list("2026-12-25T04:17:00Z", vec![]);
+        server.serve(LIST, &second, &second);
+        assert_eq!(server.update(temp.path()), Ok(true));
+        assert!(
+            publisher()
+                .stored(temp.path())
+                .unwrap()
+                .1
+                .entries
+                .is_empty()
+        );
+
+        // The old one is still signed, but nobody may bring it back.
+        server.serve(LIST, &first, &first);
+        assert!(server.update(temp.path()).unwrap_err().contains("older"));
+        assert!(
+            publisher()
+                .stored(temp.path())
+                .unwrap()
+                .1
+                .entries
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_list_without_its_publishers_signature_is_never_used() {
+        let temp = tempfile::tempdir().unwrap();
+        let old = list("2026-12-24T04:17:00Z", vec![]);
+        let new = list("2026-12-25T04:17:00Z", vec![published("companion-pets")]);
+        let mut server = Server::new();
+        // Right after a publication: the new list with the old signature.
+        server.serve(LIST, &new, &old);
+        assert!(
+            server
+                .update(temp.path())
+                .unwrap_err()
+                .contains("signature")
+        );
+        assert!(!stored_at(temp.path()).exists());
+        server.serve(MIRROR, &new, &new);
+        assert_eq!(server.update(temp.path()), Ok(true));
+        assert_eq!(publisher().stored(temp.path()).unwrap().1.entries.len(), 1);
+
+        // The stored copy is checked as well.
+        let path = stored_at(temp.path());
+        let changed = String::from_utf8(fs::read(&path).unwrap())
+            .unwrap()
+            .replace("ab", "cd");
+        fs::write(&path, changed).unwrap();
+        assert!(publisher().stored(temp.path()).is_none());
+        assert_eq!(server.update(temp.path()), Ok(true), "and replaced");
+
+        // A list signed by someone else.
+        assert!(AVIARY.stored(temp.path()).is_none());
+        assert!(current(temp.path()).is_none());
+    }
+
+    /// `cargo test -- --ignored the_published_list` reads the real list and
+    /// some of its pictures into an empty folder.
+    #[test]
+    #[ignore = "uses the network"]
+    fn the_published_list_can_be_read() {
+        use super::super::pictures::{Size, picture};
+        let temp = tempfile::tempdir().unwrap();
+        let tools = Tools::new(BTreeMap::new());
+        assert_eq!(refresh(&tools, temp.path()), Ok(true));
+        assert_eq!(refresh(&tools, temp.path()), Ok(false));
+        let start = Instant::now();
+        let catalogue = current(temp.path()).unwrap();
+        println!(
+            "{} mods from {}, read in {:?}, again in {:?}",
+            catalogue.entries.len(),
+            catalogue.generated,
+            start.elapsed(),
+            {
+                let start = Instant::now();
+                current(temp.path()).unwrap();
+                start.elapsed()
+            }
+        );
+        assert!(catalogue.entries.len() > 200);
+        let addresses: Vec<&String> = catalogue
+            .entries
+            .iter()
+            .filter_map(|entry| entry.pictures.first())
+            .step_by(6)
+            .collect();
+        let start = Instant::now();
+        let problems: Vec<String> = std::thread::scope(|threads| {
+            let fetches: Vec<_> = addresses
+                .iter()
+                .map(|address| threads.spawn(|| picture(&tools, temp.path(), address, Size::Small)))
+                .collect();
+            fetches
+                .into_iter()
+                .zip(&addresses)
+                .filter_map(|(fetch, address)| {
+                    Some(format!("{address}: {}", fetch.join().unwrap().err()?))
+                })
+                .collect()
+        });
+        println!(
+            "{} pictures in {:?}, not shown: {problems:#?}",
+            addresses.len(),
+            start.elapsed()
+        );
+        assert!(problems.len() * 5 < addresses.len());
+    }
+}

@@ -103,6 +103,9 @@ mod interfaces are in [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
 - `deploy.rs`: one transactional deployment per installation under
   `<data>/mods/deploy`, never in runtime or game files. Play rebuilds it when
   the active profile changed or verification fails;
+- `catalogue.rs` and `pictures.rs`: the signed [list of mods](MOD-CATALOGUE.md)
+  and small copies of its pictures, in `<data>/mod-catalogue`. They install
+  nothing;
 - `service.rs` and `commands.rs`: the Mods page IPC. Every change holds the
   operation lease and is refused during a session. `ModEvents` subscribes to
   installation changes; nothing transfers between installations.

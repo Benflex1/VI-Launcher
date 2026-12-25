@@ -72,7 +72,8 @@ advice for Linux, is gone. ViceLauncher is the one to beat.
 | **PortWatch** (`/data/mods.json`) | 378 mods, 319 with a release | The only source with "did it work?" answers per runtime (251 mods have at least one) | No file names, digests or install rules; no published terms or API promise |
 
 So: aVIary's registry for Proton runtimes and PengVIn's catalogue for native
-ones. PortWatch is not used: its ratings are not needed, and its feed has no
+ones. (On 25 December 2026 PengVIn's `mods` branch was gone from Radicle and no
+longer among the refs its maintainer signs.) PortWatch is not used: its ratings are not needed, and its feed has no
 terms.
 
 ## Beyond this family

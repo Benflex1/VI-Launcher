@@ -4,16 +4,21 @@
 //!
 //! None of these commands launches anything or changes how a session starts.
 
-use super::domain::{self, ManifestFamily};
+use super::catalogue::{self, Catalogue, Entry, Kind};
+use super::domain::{self, Availability, ManifestFamily};
 use super::library::SourceKind;
+use super::pictures::{self, Size};
 use super::service::{
     ConsentRequest, Edit, InstallRequest, Installed, IntegrityProblem, ModService, ModsView,
     PreviewView, Target,
 };
 use crate::cancel::CancelToken;
 use crate::contract::RuntimeContract;
+use crate::tools::Tools;
 use crate::{App, Engine, OperationLease, Result, engine, err};
-use std::path::PathBuf;
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
 use tauri::State;
 
 const SESSION_RUNNING: &str =
@@ -209,6 +214,233 @@ pub(crate) fn mods_forget_detached(app: State<'_, App>, installation: String) ->
     service.forget_detached(&targets, &installation)
 }
 
+// -------------------------------------------------------------- catalogue ---
+
+/// A mod in the list of the browser.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Card {
+    id: String,
+    name: String,
+    author: String,
+    summary: String,
+    kind: Kind,
+    categories: Vec<String>,
+    downloads: u64,
+    /// The newest version that can be offered.
+    version: String,
+    released: String,
+    size: u64,
+    /// How many pictures `mods_picture` can show.
+    pictures: usize,
+}
+
+impl Card {
+    fn of(entry: &Entry) -> Self {
+        let newest = entry.newest();
+        Self {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            author: entry.author.clone(),
+            summary: entry.summary.clone(),
+            kind: entry.kind,
+            categories: entry.categories.clone(),
+            downloads: entry.downloads,
+            version: newest.version.clone(),
+            released: newest.released.clone(),
+            size: newest.asset.size,
+            pictures: entry.pictures.len(),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CatalogueView {
+    /// When the publisher made the list; `None` without a stored copy.
+    generated: Option<String>,
+    mods: Vec<Card>,
+    /// Why no mods are listed for this runtime, whatever the list holds.
+    unavailable: Option<String>,
+}
+
+const NATIVE_LIST: &str = "There is no signed list of mods for native Linux runtimes. You can add mods from a file or a folder.";
+
+/// What the browser lists for a runtime. The catalogue holds Windows mods
+/// only, so a runtime that is known to load nothing but `.so` gets none.
+fn browse(catalogue: Option<&Catalogue>, availability: Option<&Availability>) -> CatalogueView {
+    if let Some(Availability::Available { contract }) = availability
+        && contract.formats.iter().all(|format| format == "so")
+    {
+        return CatalogueView {
+            unavailable: Some(NATIVE_LIST.into()),
+            ..Default::default()
+        };
+    }
+    CatalogueView {
+        generated: catalogue.map(|catalogue| catalogue.generated.clone()),
+        mods: catalogue.map_or_else(Vec::new, |catalogue| {
+            catalogue.entries.iter().map(Card::of).collect()
+        }),
+        unavailable: None,
+    }
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NeededMod {
+    id: String,
+    name: String,
+    min: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VersionNotes {
+    version: String,
+    released: String,
+    size: u64,
+    changelog: String,
+}
+
+/// A mod's own page.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ModPage {
+    #[serde(flatten)]
+    card: Card,
+    description: String,
+    how_to_use: String,
+    homepage: String,
+    license: String,
+    hotkeys: Vec<String>,
+    requires: Vec<NeededMod>,
+    /// Names of the listed mods it does not work with.
+    conflicts: Vec<String>,
+    versions: Vec<VersionNotes>,
+}
+
+impl ModPage {
+    fn of(catalogue: &Catalogue, entry: &Entry) -> Self {
+        let name = |id: &str| catalogue.entry(id).map(|entry| entry.name.clone());
+        Self {
+            card: Card::of(entry),
+            description: entry.description.clone(),
+            how_to_use: entry.how_to_use.clone(),
+            homepage: entry.homepage.clone(),
+            license: entry.license.clone(),
+            hotkeys: entry.hotkeys.clone(),
+            requires: entry
+                .requires
+                .iter()
+                .map(|needed| NeededMod {
+                    id: needed.id.clone(),
+                    name: name(&needed.id).unwrap_or_else(|| needed.id.clone()),
+                    min: needed.min.clone(),
+                })
+                .collect(),
+            conflicts: entry.conflicts.iter().filter_map(|id| name(id)).collect(),
+            versions: entry
+                .versions
+                .iter()
+                .map(|version| VersionNotes {
+                    version: version.version.clone(),
+                    released: version.released.clone(),
+                    size: version.asset.size,
+                    changelog: version.changelog.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The data folder and programs for work that needs no lease, or `None` in
+/// synthetic mode, which never uses the network.
+fn online(app: &App) -> Result<Option<(PathBuf, Tools)>> {
+    let state = engine(app)?;
+    Ok((!state.mock).then(|| (state.data.clone(), state.tools.clone())))
+}
+
+fn listed(data: &Path, id: &str) -> Result<(std::sync::Arc<Catalogue>, usize)> {
+    let catalogue = catalogue::current(data).ok_or("The list of mods has not been read yet.")?;
+    let at = catalogue
+        .entries
+        .iter()
+        .position(|entry| entry.id == id)
+        .ok_or("This mod is no longer in the list.")?;
+    Ok((catalogue, at))
+}
+
+/// The list of mods for an installation, from the stored copy. Never waits
+/// for the network.
+#[tauri::command]
+pub(crate) async fn mods_catalogue(
+    app: State<'_, App>,
+    installation: Option<String>,
+) -> Result<CatalogueView> {
+    let (data, targets, selected) = {
+        let state = engine(app.inner())?;
+        (
+            state.data.clone(),
+            targets(&state),
+            state.prefs.selected.clone(),
+        )
+    };
+    let installation = installation.or_else(|| default_installation(&targets, &selected));
+    blocking(move || {
+        let target = targets
+            .iter()
+            .find(|target| Some(target.installation.as_str()) == installation.as_deref());
+        Ok(browse(
+            catalogue::current(&data).as_deref(),
+            target.map(|target| &target.availability),
+        ))
+    })
+    .await
+}
+
+/// Fetches a newer list, at most once an hour, and returns whether there was
+/// one. The list in use stays when it fails.
+#[tauri::command]
+pub(crate) async fn mods_refresh_catalogue(app: State<'_, App>) -> Result<bool> {
+    let Some((data, tools)) = online(app.inner())? else {
+        return Ok(false);
+    };
+    blocking(move || catalogue::refresh(&tools, &data)).await
+}
+
+#[tauri::command]
+pub(crate) async fn mods_catalogue_entry(app: State<'_, App>, id: String) -> Result<ModPage> {
+    let data = engine(app.inner())?.data.clone();
+    blocking(move || {
+        let (catalogue, at) = listed(&data, &id)?;
+        Ok(ModPage::of(&catalogue, &catalogue.entries[at]))
+    })
+    .await
+}
+
+/// One of a mod's pictures as a `data:` address. The window names the mod, not
+/// an address, so it cannot make the launcher fetch anything else.
+#[tauri::command]
+pub(crate) async fn mods_picture(
+    app: State<'_, App>,
+    id: String,
+    index: usize,
+    size: Size,
+) -> Result<String> {
+    let (data, tools) = online(app.inner())?.ok_or("Not available in synthetic mode.")?;
+    blocking(move || {
+        let (catalogue, at) = listed(&data, &id)?;
+        let address = catalogue.entries[at]
+            .pictures
+            .get(index)
+            .ok_or("The mod has no such picture.")?;
+        let picture = pictures::picture(&tools, &data, address, size)?;
+        Ok(format!("data:image/jpeg;base64,{}", BASE64.encode(picture)))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Target, absolute, default_installation};
@@ -246,6 +478,47 @@ mod tests {
             Some("cnf-v124-amd.00000000000000a1")
         );
         assert_eq!(default_installation(&targets, "vodka"), None);
+    }
+
+    #[test]
+    fn the_browser_lists_windows_mods_only_where_they_can_load() {
+        use super::super::catalogue::tests::{catalogue, published};
+        use super::{ModPage, browse};
+
+        let adapter = crate::adapters::roster(false)
+            .into_iter()
+            .find(|adapter| adapter.id == "cnf-v124-amd")
+            .unwrap();
+        let mut vise = published("vise");
+        vise["name"] = "VISE".into();
+        let mut pets = published("companion-pets");
+        pets["conflicts"] = serde_json::json!(["vise", "not-listed"]);
+        let list = catalogue(vec![pets, vise]);
+
+        let runtime = |formats: &[&str]| {
+            let mut contract = crate::mod_contract::tests::synthetic(&adapter);
+            contract.formats = formats.iter().map(|format| (*format).into()).collect();
+            Availability::Available {
+                contract: Box::new(contract),
+            }
+        };
+        let native = browse(Some(&list), Some(&runtime(&["so"])));
+        assert!(native.mods.is_empty() && native.unavailable.is_some());
+        let windows = browse(Some(&list), Some(&runtime(&["dll", "asi"])));
+        assert_eq!(windows.mods.len(), 2);
+        assert_eq!(windows.mods[0].version, "1.10.0");
+        assert_eq!(windows.unavailable, None);
+        assert_eq!(browse(Some(&list), None).mods.len(), 2);
+        let nothing = browse(None, None);
+        assert_eq!((nothing.generated, nothing.mods.len()), (None, 0));
+
+        let page = ModPage::of(&list, list.entry("companion-pets").unwrap());
+        assert_eq!(page.requires[0].name, "VISE");
+        assert_eq!(page.conflicts, ["VISE"]);
+        assert_eq!(page.versions.len(), 3);
+        let sent = serde_json::to_value(&page).unwrap();
+        assert_eq!(sent["howToUse"], "");
+        assert_eq!(sent["pictures"], 1, "how many, not where they are");
     }
 
     #[test]

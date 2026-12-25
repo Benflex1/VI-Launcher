@@ -134,6 +134,7 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 - [Persistent data and migration contract](docs/DATA-MIGRATION.md)
 - [Runtime integration checklist](docs/RUNTIME-INTEGRATION.md)
 - [Runtime list](docs/RUNTIME-LIST.md)
+- [Mod catalogue](docs/MOD-CATALOGUE.md)
 - [Asset provenance](docs/ASSETS.md)
 - [Third-party notices](THIRD-PARTY-NOTICES.md)
 
