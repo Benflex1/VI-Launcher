@@ -22,13 +22,15 @@
 use super::consent::{ConsentState, ConsentSubject, consent_identity};
 use super::deploy::{Deployments, Pointer};
 use super::domain::{Availability, Declaration, FileClass, ManifestFamily, ModManifest};
+use super::files;
 use super::library::{ImportOutcome, ImportPreview, Library, ModRecord, Source, SourceKind};
 use super::plan::{Issue, LoadEntry, Severity};
 use super::profiles::{self, ModProfiles};
 use crate::cancel::CancelToken;
 use crate::contract::InstallationId;
 use crate::mod_contract::{
-    InstallationChange, InstallationEvents, LaunchContribution, ModContract, ModLaunch,
+    InstallationChange, InstallationEvents, LaunchContribution, ModContract, ModLaunch, ModLayout,
+    ModMechanism,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -134,6 +136,8 @@ pub struct ProfileModView {
     pub missing: bool,
     /// A newer library version of the same mod, if one was imported later.
     pub newer: Option<String>,
+    /// Its settings files, inside the mod profile's folder.
+    pub settings: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -648,6 +652,10 @@ impl ModService {
                                                 })
                                         })
                                         .map(|r| r.digest.clone()),
+                                    settings: record
+                                        .filter(|_| contract.is_some_and(writes_beside_mods))
+                                        .map(|r| files::settings(&self.state_root(key, id), r))
+                                        .unwrap_or_default(),
                                 }
                             })
                             .collect();
@@ -832,6 +840,44 @@ impl ModService {
             }
         }
         self.save(&document)
+    }
+
+    /// Where a mod profile keeps what its sessions write.
+    fn state_root(&self, installation: &str, profile: &str) -> PathBuf {
+        let state = self.data.join(super::deploy::MOD_STATE);
+        state.join(installation).join(profile)
+    }
+
+    /// One of a mod's settings files, for an editor.
+    pub fn settings_file(
+        &self,
+        targets: &[Target],
+        installation: &str,
+        profile: &str,
+        id: &str,
+        path: &str,
+    ) -> Result<PathBuf, String> {
+        let target = Self::target(targets, installation)?;
+        if !target
+            .availability
+            .contract()
+            .is_some_and(writes_beside_mods)
+        {
+            return Err("This runtime does not let mods keep settings beside themselves.".into());
+        }
+        let document = self.profiles()?;
+        let item = document
+            .installations
+            .get(installation)
+            .and_then(|entry| entry.profiles.get(profile))
+            .and_then(|profile| profile.mods.iter().find(|item| item.id == id))
+            .ok_or("That mod is not in this profile")?;
+        files::open(
+            &self.state_root(installation, profile),
+            &self.library.record(&item.digest)?,
+            &self.library.content_dir(&item.digest)?,
+            path,
+        )
     }
 
     // ---------------------------------------------------------------------
@@ -1232,6 +1278,42 @@ impl LaunchContribution for ModService {
         self.deployments
             .launch(installation, profile, &self.library, &entry.consent)
     }
+
+    fn folder(
+        &self,
+        launch: &ModLaunch,
+        contract: &ModContract,
+        state_root: &Path,
+    ) -> Result<Option<PathBuf>, String> {
+        let ModLaunch::Modded {
+            installation,
+            profile,
+            deployment,
+            ..
+        } = launch
+        else {
+            return Ok(None);
+        };
+        if !writes_beside_mods(contract) {
+            return Ok(None);
+        }
+        let pointer = self
+            .deployments
+            .pointer(installation, profile)?
+            .ok_or(NO_MODS_ENABLED)?;
+        let mut named = vec![];
+        for item in &pointer.current.mods {
+            named.extend(self.library.record(&item.digest)?.settings);
+        }
+        files::refresh(state_root, deployment, &named).map(Some)
+    }
+}
+
+/// Whether mods find a folder they can write in where they are loaded from. A
+/// reviewed sandbox shows them the read-only deployment, and native mods have
+/// their loader's own folder for it.
+fn writes_beside_mods(contract: &ModContract) -> bool {
+    contract.mechanism == ModMechanism::RuntimeDeclared && contract.layout == ModLayout::Flat
 }
 
 /// Why Forget of a missing installation is refused while it has profiles.

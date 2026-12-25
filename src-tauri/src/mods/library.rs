@@ -89,6 +89,10 @@ pub struct ModRecord {
     pub total_bytes: u64,
     pub files: Vec<ScannedFile>,
     pub manifest: Option<ModManifest>,
+    /// The files, and folders with a `/` at the end, that the signed list calls
+    /// settings. The mod may only write them later.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settings: Vec<String>,
 }
 
 impl ModRecord {
@@ -244,7 +248,7 @@ impl Library {
     ) -> Result<ImportOutcome, String> {
         let (stage, preview) = self.unpack(archive, cancel)?;
         let unpacked = stage.path().join(UNPACKED);
-        let outcome = self.import_tree(&unpacked, preview, expected_digest, chosen_id, now);
+        let outcome = self.import_tree(&unpacked, preview, expected_digest, chosen_id, vec![], now);
         drop(stage);
         outcome
     }
@@ -330,7 +334,7 @@ impl Library {
         now: u64,
     ) -> Result<ImportOutcome, String> {
         let preview = self.preview_folder(selected)?;
-        self.import_tree(selected, preview, expected_digest, chosen_id, now)
+        self.import_tree(selected, preview, expected_digest, chosen_id, vec![], now)
     }
 
     /// Imports a package the launcher made from a file of the signed list
@@ -340,6 +344,7 @@ impl Library {
         package: &Path,
         name: String,
         asset: &str,
+        settings: Vec<String>,
         now: u64,
     ) -> Result<ModRecord, String> {
         let source = Source {
@@ -373,7 +378,7 @@ impl Library {
             return Err(describe_problems(&preview.scan.problems));
         }
         let digest = preview.scan.digest.clone();
-        let outcome = self.import_tree(package, preview, &digest, None, now)?;
+        let outcome = self.import_tree(package, preview, &digest, None, settings, now)?;
         Ok(match outcome {
             ImportOutcome::Added { record } | ImportOutcome::AlreadyPresent { record } => *record,
         })
@@ -385,6 +390,7 @@ impl Library {
         preview: ImportPreview,
         expected_digest: &str,
         chosen_id: Option<&str>,
+        settings: Vec<String>,
         now: u64,
     ) -> Result<ImportOutcome, String> {
         if preview.scan.digest != expected_digest {
@@ -445,6 +451,7 @@ impl Library {
             total_bytes: preview.scan.total_bytes,
             files: preview.scan.files,
             manifest,
+            settings,
         };
         self.commit(&root, record)
             .map(|record| ImportOutcome::Added {

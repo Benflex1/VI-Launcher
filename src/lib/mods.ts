@@ -79,6 +79,8 @@ export type LibraryModView = { id: string; name: string; versions: VersionView[]
 export type ProfileModView = {
   id: string; digest: string; enabled: boolean; name: string; version: string | null
   consent: ConsentState | null; declaration: Declaration | null; plugins: string[]; missing: boolean; newer: string | null
+  /** Its settings files in the profile's mods folder; one that ends with `/` is a folder. */
+  settings: string[]
 }
 export type LoadEntry = { file: string; modId: string; loadedBy?: string }
 export type PlanView = { issues: IssueView[]; loadOrder: LoadEntry[]; staged: number; deployable: boolean }
@@ -176,6 +178,7 @@ export const modsApi = {
    * Installs exactly what the offer said. Watched and cancelled like a runtime's
    * install (`api.installProgress`, `api.cancelRuntimeInstall`).
    */
+  openSettings: (installation: string, profile: string, id: string, path: string) => invoke<void>('mods_open_settings', { installation, profile, id, path }),
   acceptOffer: ({ installation, id, identity }: Offer) => invoke<Installed>('mods_accept_offer', { installation, id, identity }),
   /** A picture as a `data:` address, fetched by the back end the first time. */
   picture: (id: string, index: number, size: 'small' | 'large') => invoke<string>('mods_picture', { id, index, size }),

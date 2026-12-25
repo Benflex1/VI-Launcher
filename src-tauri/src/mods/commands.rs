@@ -530,6 +530,38 @@ pub(crate) async fn mods_accept_offer(
     .await
 }
 
+/// Opens one of a mod's settings files, or the folder with them, in the
+/// program the desktop has for it.
+#[tauri::command]
+pub(crate) async fn mods_open_settings(
+    app: State<'_, App>,
+    installation: String,
+    profile: String,
+    id: String,
+    path: String,
+) -> Result<()> {
+    let (data, targets, tools) = {
+        let state = engine(app.inner())?;
+        (state.data.clone(), targets(&state), state.tools.clone())
+    };
+    blocking(move || {
+        let service = ModService::new(&data);
+        let file = service.settings_file(&targets, &installation, &profile, &id, &path)?;
+        let opener = tools
+            .find("xdg-open")
+            .ok_or_else(|| format!("No opener (xdg-open) was found. Open {}.", file.display()))?;
+        std::process::Command::new(opener)
+            .arg(&file)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map(|_| ())
+            .map_err(|error| format!("Could not open {}: {error}", file.display()))
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Target, absolute, default_installation};

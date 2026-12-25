@@ -187,6 +187,12 @@ export function ModsPage({ pending, running, installs, run, say }: {
     setConsent({ digest, name, request: await modsApi.consentRequest(installationId, digest) })
   })
 
+  const settingsOf = (mod: ProfileModView | undefined): ReactNode => installationId && profile && mod?.settings.length
+    ? mod.settings.map((path, index) => <span key={path}>{index > 0 && ', '}<button type="button" className="link" title={path}
+        onClick={() => void modsApi.openSettings(installationId, profile.id, mod.id, path).catch(error => say(String(error)))}>
+        {path.replace(/\/$/, '').split('/').pop()}</button></span>)
+    : null
+
   const tab = chosen ?? (!view || !supported || profile?.mods.length ? 'Installed' : 'Browse')
   const listed = useModList(view ? installationId : undefined, Boolean(view) && tab === 'Browse')
   const cards = new Map(listed.list?.mods.map(card => [card.id, card]) ?? [])
@@ -212,7 +218,7 @@ export function ModsPage({ pending, running, installs, run, say }: {
   if (details) {
     const card = cards.get(details.id)
     return <ModDetails key={details.id} id={details.id} card={card} installation={installationId} powers={powers(installation?.availability)} installs={installs} say={say}
-      presence={card ? has(card) : 'none'}
+      presence={card ? has(card) : 'none'} settings={settingsOf(inProfile.get(details.id))}
       locked={running ? 'Mods cannot change while the game runs.' : view.problem ? 'Mod profiles cannot be read, so nothing can be installed.' : !installationId ? 'Set up a runtime first.' : false}
       back={{ label: details.from === 'Browse' ? 'Back to all mods' : 'Back to your mods', open: () => setDetails(null) }}
       manage={() => { setChosen('Installed'); setDetails(null) }} />
@@ -266,7 +272,7 @@ export function ModsPage({ pending, running, installs, run, say }: {
       aside={state === 'Ready for Play' ? <State tone="good">{state}</State> : state === 'Needs attention' ? <State tone="warn">{state}</State> : <span>{state}</span>}>
       <p className="text">{profiles.profiles.length > 1 && profile ? `Profile ${profile.name}, for` : 'For'} {installation.name} {installation.version}.{supported && ` Play with mods loads the ones that are on, and keeps its own saves${!declared ? '' : ownPrefix ? ', settings and Wine prefix' : ' and settings'}.`}</p>
       <div className="rows">
-        {profile?.mods.map(mod => <ModLine key={mod.id} mod={mod} card={cards.get(mod.id)}
+        {profile?.mods.map(mod => <ModLine key={mod.id} mod={mod} card={cards.get(mod.id)} settings={settingsOf(mod)}
           open={cards.has(mod.id) && has(cards.get(mod.id)!) !== 'own' ? () => setDetails({ id: mod.id, from: 'Installed' }) : undefined}>
           <span className="actions">
             {mod.newer && <Button size="sm" variant="secondary" disabled={locked} aria-label={`Update ${mod.name}`}
@@ -436,13 +442,13 @@ export function ModsPage({ pending, running, installs, run, say }: {
 }
 
 /** A mod in the profile. One from the list leads to its page. */
-function ModLine({ mod, card, open, children }: { mod: ProfileModView; card?: CatalogueCard; open?: () => void; children: ReactNode }) {
+function ModLine({ mod, card, settings, open, children }: { mod: ProfileModView; card?: CatalogueCard; settings: ReactNode; open?: () => void; children: ReactNode }) {
   const name = `${mod.name}${mod.version ? ` ${mod.version}` : ''}`
   return <div className="row mod-line">
     <ModPicture mod={open && card ? card : { id: mod.id, pictures: 0, categories: ['tools'] }} />
     <div>{open ? <button type="button" className="mod-name" onClick={open}>{name}</button> : <strong>{name}</strong>}
       <p>{mod.missing ? `Missing from the library (${short(mod.digest)})`
-        : `${mod.plugins.join(', ') || 'no plugins'}${mod.declaration && mod.declaration !== 'thisRelease' ? `, ${declarationLabel[mod.declaration]}` : ''}`}</p></div>
+        : `${mod.plugins.join(', ') || 'no plugins'}${mod.declaration && mod.declaration !== 'thisRelease' ? `, ${declarationLabel[mod.declaration]}` : ''}`}{settings && <>, settings in {settings}</>}</p></div>
     {children}
   </div>
 }

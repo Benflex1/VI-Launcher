@@ -22,8 +22,8 @@ const version = (digest: string, overrides: Partial<VersionView> = {}): VersionV
 const profile = (overrides: Partial<ProfileView> = {}): ProfileView => ({
   id: 'default', name: 'Default', created: 1_765_000_000, updated: 1_765_000_000,
   mods: [
-    { id: 'overlay', digest: OVERLAY, enabled: true, name: 'Overlay', version: '1.0', consent: 'required', declaration: 'thisRelease', plugins: ['overlay.asi'], missing: false, newer: null },
-    { id: 'hud', digest: HUD, enabled: false, name: 'HUD', version: null, consent: 'changedSinceConsent', declaration: 'silent', plugins: ['hud.dll'], missing: false, newer: null },
+    { id: 'overlay', digest: OVERLAY, enabled: true, name: 'Overlay', version: '1.0', consent: 'required', declaration: 'thisRelease', plugins: ['overlay.asi'], missing: false, newer: null, settings: [] },
+    { id: 'hud', digest: HUD, enabled: false, name: 'HUD', version: null, consent: 'changedSinceConsent', declaration: 'silent', plugins: ['hud.dll'], missing: false, newer: null, settings: [] },
   ],
   plan: {
     issues: [
@@ -302,6 +302,19 @@ describe('A supported installation', () => {
     renderPage(makeView({}, true))
     await screen.findByRole('region', { name: 'Mod profiles' })
     expect(screen.queryByLabelText('Transfer to')).not.toBeInTheDocument()
+  })
+
+  it('opens the settings files of a mod', async () => {
+    const [overlay, hud] = profile().mods
+    const mods = [{ ...overlay, settings: ['overlay.ini', 'overlay/skins/'] }, hud]
+    renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [profile({ mods })] } }, true))
+    const open = vi.spyOn(modsApi, 'openSettings').mockResolvedValueOnce().mockRejectedValueOnce('No opener was found.')
+    await userEvent.click(await screen.findByRole('button', { name: 'overlay.ini' }))
+    expect(open).toHaveBeenLastCalledWith(INSTALLATION, 'default', 'overlay', 'overlay.ini')
+    await userEvent.click(screen.getByRole('button', { name: 'skins' }))
+    expect(open).toHaveBeenLastCalledWith(INSTALLATION, 'default', 'overlay', 'overlay/skins/')
+    expect(await screen.findByText('No opener was found.')).toBeInTheDocument()
+    expect(screen.getAllByText(/settings in/)).toHaveLength(1)
   })
 
   it('has no note about a mod that says nothing about the runtime, except under its name', async () => {

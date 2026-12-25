@@ -1349,19 +1349,19 @@ impl Engine {
         let contribution = self
             .launch_contribution()
             .ok_or(mod_contract::MODDED_LAUNCH_UNAVAILABLE)?;
-        {
-            let _lease = self.exclusive()?;
-            contribution.prepare(&installation, contract, storage::now())?;
-        }
-        contribution
-            .for_launch(&installation)?
+        let _lease = self.exclusive()?;
+        contribution.prepare(&installation, contract, storage::now())?;
+        let launch = contribution.for_launch(&installation)?;
+        let mut authorized = launch
             .authorize(
                 &installation,
                 &support,
                 &self.data.join("mods").join("deploy"),
                 &self.data.join("mod-state"),
             )?
-            .ok_or_else(|| mods::service::NO_MODS_ENABLED.into())
+            .ok_or(mods::service::NO_MODS_ENABLED)?;
+        authorized.folder = contribution.folder(&launch, contract, &authorized.state_root)?;
+        Ok(authorized)
     }
 
     /// The runtime's reviewed mod support, as its runtime contract reports it.

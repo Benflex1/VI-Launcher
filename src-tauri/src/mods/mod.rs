@@ -13,6 +13,8 @@
 //! install nothing. `offer` works out what installing one of them does and does
 //! it, with the package `package` makes from the downloaded file.
 //!
+//! `files` is the folder of a mod profile that a session writes in.
+//!
 //! Nothing here loads or executes a mod. Plugin bytes are only copied, hashed
 //! and their PE header is inspected; deployments stay in launcher data and
 //! reach a session only through `ModLaunch::authorize`, which refuses while
@@ -23,6 +25,7 @@ pub mod commands;
 pub mod consent;
 pub mod deploy;
 pub mod domain;
+pub mod files;
 pub mod library;
 pub mod offer;
 pub mod package;

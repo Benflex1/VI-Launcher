@@ -1891,7 +1891,8 @@ mod_folder() {
 }
 if [[ "${VI_SESSION:-}" == modded ]]; then
     modded=1
-    mods="${VI_MOD_DEPLOYMENT:?VI Launcher did not name the prepared mods}"
+    # The same mods in a folder that stays, where they can keep their settings.
+    mods="${VI_MOD_FOLDER:-${VI_MOD_DEPLOYMENT:?VI Launcher did not name the prepared mods}}"
     mod_saves="$(mod_folder saves)"
     mod_prefix="$(mod_folder wine-prefix)"
     mod_config="$(mod_folder config)"
@@ -2002,7 +2003,7 @@ if [[ -n "$modded" ]]; then
     export LARP_LINUX_DLSS_DIR="$state/dlss" LARP_LINUX_FSR_DIR="$state/fsr"
     LARP_DATA_DIR="$(wine_path "$mod_saves")"
     export LARP_DATA_DIR
-    export PRESSURE_VESSEL_FILESYSTEMS_RW="${PRESSURE_VESSEL_FILESYSTEMS_RW:+$PRESSURE_VESSEL_FILESYSTEMS_RW:}$mod_saves"
+    export PRESSURE_VESSEL_FILESYSTEMS_RW="${PRESSURE_VESSEL_FILESYSTEMS_RW:+$PRESSURE_VESSEL_FILESYSTEMS_RW:}$mod_saves:$mods"
 else
     # Mods off on Play means no mods at all.
     export LARP_LINUX_DATA="$state" LARP_NO_MODS=1
@@ -2047,13 +2048,13 @@ chmod +x "$state/bin/winetricks"
 PATH="$state/bin:$PATH" once setup-done bash "$app/linux/setup.sh"
 if [[ -n "$modded" ]]; then
     local_mods="$mod_prefix/pfx/drive_c/users/steamuser/AppData/Local/larp/mods"
-    # The prepared mods are read-only, and so was every copy of them: a folder
-    # in it could not be deleted again, and no mod could save its settings.
-    if [[ -d "$local_mods" ]]; then chmod -R u+w -- "$local_mods"; fi
-    rm -rf -- "$local_mods"
-    mkdir -p -- "$local_mods"
-    cp -R -- "$mods/." "$local_mods/"
-    chmod -R u+w -- "$local_mods"
+    if [[ -d "$local_mods" && ! -L "$local_mods" ]]; then
+        # Earlier versions put a copy here, often a read-only one.
+        chmod -R u+w -- "$local_mods"
+        rm -rf -- "$local_mods"
+    fi
+    mkdir -p -- "${local_mods%/*}"
+    ln -sfnT -- "$mods" "$local_mods"
 fi
 args=()
 if [[ "$console" == series-s ]]; then args+=(--console series-s); fi
@@ -3600,6 +3601,7 @@ mod tests {
     /// prepared mods; vanilla Play turns the runtime's loader off.
     #[test]
     fn modded_play_uses_the_launcher_folders_and_vanilla_loads_no_mods() {
+        use std::os::unix::fs::PermissionsExt;
         let release = sample("v1.0.0.zip", b"zip");
         for id in ["larpcity", "vodka"] {
             let entry = entry(id).unwrap();
@@ -3625,22 +3627,25 @@ mod tests {
                 let bin = dir.path().join("bin");
                 fs::create_dir_all(&bin).unwrap();
                 program(&bin.join("umu-run"), "#!/usr/bin/env bash\n");
-                let deploy = dir.path().join("deploy");
+                // The prepared mods, and their folder that stays.
+                let (deploy, mods) = (dir.path().join("deploy"), dir.path().join("mods"));
                 fs::create_dir_all(&deploy).unwrap();
-                fs::write(deploy.join("overlay.asi"), b"MZ").unwrap();
-                // Prepared mods are read-only, folders included.
-                let folder = deploy.join("overlay");
-                fs::create_dir(&folder).unwrap();
-                fs::write(folder.join("hud.ini"), b"x=1").unwrap();
-                let mode = |path: &Path, mode| {
-                    fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap()
-                };
-                mode(&folder.join("hud.ini"), 0o400);
-                mode(&folder, 0o500);
+                fs::create_dir_all(mods.join("overlay")).unwrap();
+                fs::write(mods.join("overlay.asi"), b"MZ").unwrap();
+                fs::write(mods.join("overlay/hud.ini"), b"x=1").unwrap();
                 let state = dir.path().join("mod-state");
                 let folders = ["00-saves", "01-wine-prefix", "02-config"];
                 for folder in folders {
                     fs::create_dir_all(state.join(folder)).unwrap();
+                }
+                // What earlier versions left: a copy that cannot be written.
+                let loaded = state
+                    .join("01-wine-prefix/pfx/drive_c/users/steamuser/AppData/Local/larp/mods");
+                if modded {
+                    fs::create_dir_all(loaded.join("overlay")).unwrap();
+                    fs::write(loaded.join("overlay/hud.ini"), b"old").unwrap();
+                    let read_only = fs::Permissions::from_mode(0o500);
+                    fs::set_permissions(loaded.join("overlay"), read_only).unwrap();
                 }
                 let mut command = std::process::Command::new("bash");
                 command
@@ -3655,6 +3660,7 @@ mod tests {
                     command
                         .env("VI_SESSION", "modded")
                         .env("VI_MOD_DEPLOYMENT", &deploy)
+                        .env("VI_MOD_FOLDER", &mods)
                         .env("VI_MOD_STATE_COUNT", "3");
                     for (index, (kind, folder)) in ["saves", "wine-prefix", "config"]
                         .into_iter()
@@ -3674,7 +3680,6 @@ mod tests {
                         String::from_utf8_lossy(&output.stderr)
                     );
                 }
-                mode(&folder, 0o700);
                 // setup.sh once, then run.sh twice: all see the same state.
                 let lines = fs::read_to_string(&log).unwrap();
                 let lines: Vec<&str> = lines.lines().collect();
@@ -3699,12 +3704,10 @@ mod tests {
                                 "unset"
                             ]
                         );
-                        let loaded = prefix.join(
-                            "pfx/drive_c/users/steamuser/AppData/Local/larp/mods/overlay.asi",
-                        );
-                        assert!(loaded.is_file());
-                        let settings = loaded.with_file_name("overlay").join("hud.ini");
-                        fs::write(settings, b"x=2").expect("a mod can save its settings");
+                        assert_eq!(fs::read(loaded.join("overlay.asi")).unwrap(), b"MZ");
+                        fs::write(loaded.join("overlay/hud.ini"), b"x=2").unwrap();
+                        let kept = fs::read(mods.join("overlay/hud.ini")).unwrap();
+                        assert_eq!(kept, b"x=2", "settings land in the folder that stays");
                         assert!(config.join(".setup-done").is_file());
                         assert!(!root.join("state/.setup-done").exists());
                     }
@@ -3715,7 +3718,7 @@ mod tests {
                                 prefix.to_str().unwrap(),
                                 saves.to_str().unwrap(),
                                 "unset",
-                                deploy.to_str().unwrap(),
+                                mods.to_str().unwrap(),
                                 "unset"
                             ]
                         );

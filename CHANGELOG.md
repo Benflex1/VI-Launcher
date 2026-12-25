@@ -153,6 +153,11 @@ Semantic Versioning once it reaches a public release.
   game started, with "Permission denied" in the session log, until all mods were
   switched off. Installed copies are repaired when the launcher starts; nothing
   has to be installed again.
+- **Mods keep their settings** on LarpCity and other runtimes that load mods
+  themselves. The mods folder was made anew at every start and its files could not
+  be written, so everything a mod or you had changed was gone with the next Play.
+  Every mod profile has a mods folder of its own now that stays, also when a mod is
+  updated or turned off for a while. The Mods page links to the settings files.
 - Play says that the game is missing before the start for PengVIn and the
   runtimes you installed, too. They used to start and fail.
 - Choosing the `GTA6-Build` folder itself in Settings works for every runtime.

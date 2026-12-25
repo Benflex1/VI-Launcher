@@ -1,5 +1,5 @@
 import { ArrowUpCircle, Download, LoaderCircle, Search } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import {
   issueText, kindName, kindsOf, lines, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type Offer, type OfferStep, type Presence,
@@ -269,7 +269,7 @@ const stepText = ({ name, version, author, download, replaces }: OfferStep) => {
 }
 
 /** Everything about a mod, and what installing it does before it is done. */
-export function ModDetails({ id, card, installation, powers, presence, installs, locked, back, manage, say }: {
+export function ModDetails({ id, card, installation, powers, presence, installs, locked, back, manage, settings, say }: {
   id: string
   card: CatalogueCard | undefined
   installation: string | null
@@ -282,6 +282,8 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
   back: { label: string; open: () => void }
   /** Shows the installed mods. */
   manage: () => void
+  /** Links to its settings files, when it has some. */
+  settings: ReactNode
   say: (text: string) => void
 }) {
   const [mod, setMod] = useState<CataloguePage | null>(null)
@@ -340,6 +342,7 @@ export function ModDetails({ id, card, installation, powers, presence, installs,
           <dt>Version</dt><dd>{mod.version}, {day(mod.released)}</dd>
           <dt>Kind</dt><dd>{mod.categories.map(kindName).join(', ')}{mod.kind === 'framework' ? ', used by other mods' : ''}</dd>
           {mod.hotkeys.length > 0 && <><dt>Keys</dt><dd>{mod.hotkeys.join(', ')}</dd></>}
+          {settings && <><dt>Settings</dt><dd>{settings}</dd></>}
           {mod.requires.length > 0 && <><dt>Needs</dt><dd>{mod.requires.map(need => need.name).join(', ')}</dd></>}
           {mod.conflicts.length > 0 && <><dt>Not with</dt><dd>{mod.conflicts.join(', ')}</dd></>}
           {mod.downloads > 0 && <><dt>Downloads</dt><dd>{mod.downloads.toLocaleString()}</dd></>}

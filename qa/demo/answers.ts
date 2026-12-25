@@ -99,8 +99,8 @@ export const catalog: CatalogRuntime[] = [
 ]
 export const found: FoundRuntime[] = []
 
-const mod = (id: string, name: string, version: string, enabled = true) => ({
-  id, name, version, enabled, digest: id.padEnd(64, '0'), consent: 'granted' as const, declaration: 'thisRelease' as const, plugins: [`${id}.asi`], missing: false, newer: null,
+const mod = (id: string, name: string, version: string, enabled = true, settings: string[] = []) => ({
+  id, name, version, enabled, digest: id.padEnd(64, '0'), consent: 'granted' as const, declaration: 'thisRelease' as const, plugins: [`${id}.asi`], missing: false, newer: null, settings,
 })
 export const mods: ModsView = {
   problem: null, detached: [], installation: 'larpcity.1',
@@ -116,7 +116,7 @@ export const mods: ModsView = {
   })),
   profiles: { installationId: 'larpcity.1', supported: true, selected: 'default', profiles: [
     { id: 'default', name: 'Default', created: at(20, 15), updated: at(24, 15),
-      mods: [mod('cinecam', 'CineCam', '2.4.0'), mod('companion-pets', 'Companion Pets', '1.1.3'), mod('controller-icons', 'Controller Icons', '2.9'), mod('chaos-vi', 'Chaos VI', '1.8', false)],
+      mods: [mod('cinecam', 'CineCam', '2.4.0'), mod('companion-pets', 'Companion Pets', '1.1.3', true, ['companion-pets.ini']), mod('controller-icons', 'Controller Icons', '2.9'), mod('chaos-vi', 'Chaos VI', '1.8', false, ['chaos-vi/effects.ini', 'chaos-vi/timer.ini'])],
       plan: { issues: [], loadOrder: [{ file: 'cinecam.asi', modId: 'cinecam' }, { file: 'companion-pets.asi', modId: 'companion-pets' }], staged: 34, deployable: true },
       deployment: null, deploymentProblem: null },
     { id: 'chaos', name: 'Chaos night', created: at(21, 15), updated: at(21, 15), mods: [], plan: { issues: [], loadOrder: [], staged: 0, deployable: true }, deployment: null, deploymentProblem: null },
