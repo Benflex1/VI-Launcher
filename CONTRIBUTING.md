@@ -125,7 +125,15 @@ dependency scanning are described in
 
 Tests marked `#[ignore]` require real runtime installations, a desktop session
 or Bubblewrap. Before a release, run the short end-to-end session in
-[docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md).
+[docs/TESTING-GUIDE.md](docs/TESTING-GUIDE.md), and measure the speed targets of
+the [product spec](docs/V1-PRODUCT-SPEC.md#7-speed) with the release build:
+
+```bash
+npm run speed -- --check path/to/vi-launcher   # needs Xvfb, dbus-daemon, PyGObject
+```
+
+It takes about a minute, opens no window and does not touch your launcher data.
+Run it on an otherwise idle computer.
 
 ## Good first contributions
 

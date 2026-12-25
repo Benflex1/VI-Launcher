@@ -168,18 +168,29 @@ the runtime did not report are shown as unavailable, never estimated.
 
 ## 7. Speed
 
-Targets on the reference machine, checked with the script of D07. They are
-goals, not measurements: `v0.9.4` is measured first, and a target that turns
-out to be wrong is changed here, in writing.
+Targets on the reference machine, checked with `qa/speed.py` (D07) before every
+release. A target that turns out to be wrong is changed here, in writing. The
+baseline is the published `v0.9.4`, measured on 25 December 2026.
 
-| What | Target |
-| --- | --- |
-| Launcher start to a usable Play page | under 1 second when started before, under 2 seconds after a reboot |
-| Play pressed to the runtime starting, nothing to prepare | under 1 second |
-| Changing page | no visible wait |
-| Mod browser opens and searches | at once, from the local copy |
-| Installing a 10 MB mod | download time plus 1 second |
-| Idle or minimised | no polling, no animation, no more CPU or memory than `v0.9.4` |
+| What | Target | `v0.9.4` |
+| --- | --- | --- |
+| Launcher start to a usable Play page | under 1 second when started before, under 2 seconds after a reboot | 0.70 s; 0.75 s with its files dropped from memory |
+| Play pressed to the runtime starting, nothing to prepare | under 1 second | 0.17 s with a 150 MB program |
+| Changing page | no visible wait: at most 0.3 seconds | 0.07 to 0.23 s; 0.32 s back to Play |
+| Mod browser opens and searches | at once, from the local copy | — |
+| Installing a 10 MB mod | download time plus 1 second | — |
+| Idle on Play | no animation, no more CPU or memory than `v0.9.4` | 18 % of one core for a drifting background picture, 262 MiB |
+| Minimised | no polling, no animation | under 0.1 % of one core |
+
+The script runs the launcher in a virtual X server that renders in software, so
+a desktop with a graphics card is faster, and the idle figure is mostly the
+drawing a graphics card would do. "Dropped from memory" is the closest it gets
+to a reboot without administrator rights: libraries that other programs use
+stay loaded.
+
+After `v0.9.5` the background picture stands still, which takes the idle figure
+to 2.5 % of one core. Going back to Play stays just above its target until X01,
+because the checks before launch arrive after the page.
 
 How: an executable whose identity, size and change time are the same is not
 hashed again; mods are prepared when they change, not when Play is pressed;
