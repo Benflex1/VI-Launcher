@@ -1,13 +1,15 @@
 // Mods page: the mods Play loads, and the browser for more (mod-browser.tsx).
 // Install → enable → Play: an installed mod is enabled in the
 // installation's active profile (Default) and prepared automatically before a
-// Play with mods. Profiles have their own panel; the library, the load order
-// and transferring a profile to another runtime are under Advanced.
+// Play with mods. Profiles have their own panel; the library and the load order
+// are under Advanced. Sharing the mods and taking them to another runtime is in
+// mod-sets.tsx.
 // The backend enforces every rule shown here. See docs/MOD-MANAGEMENT-DESIGN.md.
-import { ArrowRightLeft, FileArchive, FolderOpen, Plus, RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
+import { ArrowRightLeft, FileArchive, FolderOpen, ListPlus, Plus, RefreshCw, Share2, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './ui/button'
 import { Browse, installingText, ModDetails, ModPicture, SearchField, UpdateNotes, useModList, useModUpdates, type ModInstalls, type Place } from './mod-browser'
+import { AddSet, ShareSet } from './mod-sets'
 import { InstallState } from './needs'
 import { Empty, formatBytes, formatDate, More, Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
 import { pickPath } from '@/lib/picker'
@@ -121,7 +123,10 @@ export function ModsPage({ pending, running, installs, run, say }: {
   const [integrity, setIntegrity] = useState<IntegrityProblem[] | null>(null)
   const [newProfile, setNewProfile] = useState('')
   const [rename, setRename] = useState('')
-  const [transferTo, setTransferTo] = useState('')
+  /** The line with the mods that are on, open to be shared. */
+  const [shared, setShared] = useState<string | null>(null)
+  /** Adding a list: somebody else's, or the user's own on another runtime. */
+  const [adding, setAdding] = useState<{ given: string | null } | null>(null)
   const consentDialog = useRef<HTMLDialogElement>(null)
   const confirmDialog = useRef<HTMLDialogElement>(null)
 
@@ -211,11 +216,15 @@ export function ModsPage({ pending, running, installs, run, say }: {
   // That a mod says nothing about this runtime stands under its name.
   const attention = profile?.plan.issues.filter(issue => issue.kind !== 'capabilityUnavailable' && issue.kind !== 'unknownCompatibility') ?? []
   const enabled = profile?.mods.filter(mod => mod.enabled).length ?? 0
+  const withLine = (then: (line: string) => void) => {
+    if (installationId) void run(async () => then(await modsApi.share(installationId)))
+  }
+  /** On, and not from the list. */
+  const ownMods = profile?.mods.filter(mod => mod.enabled && !library.some(({ versions }) => versions.some(version => version.digest === mod.digest && version.source.asset))) ?? []
   const contract = installation?.availability.state === 'available' ? installation.availability.contract : null
   const declared = contract?.mechanism === 'runtime-declared'
   const ownPrefix = contract?.modded?.state.winePrefix !== 'not-used'
-  const others = view.installations.filter(item => item.installationId !== installationId)
-  const transferTarget = others.find(item => item.installationId === transferTo) ?? others[0]
+  const others = view.installations.filter(item => item.installationId !== installationId && item.supported)
   const state = !supported ? 'Organize only' : !enabled ? 'No mods enabled' : profile?.plan.deployable ? 'Ready for Play' : 'Needs attention'
 
   if (details) {
@@ -270,6 +279,9 @@ export function ModsPage({ pending, running, installs, run, say }: {
       </div>
     </div>}
 
+    {shared && <ShareSet key={shared} line={shared} own={ownMods.map(mod => mod.name)} close={() => setShared(null)} />}
+    {adding && installation && <AddSet key={adding.given ?? ''} given={adding.given} targets={adding.given ? others : [installation]} disabled={locked || Boolean(view.problem)}
+      installs={installs} close={() => setAdding(null)} />}
     {preview && <ImportPreviewPanel key={preview.data.digest} preview={preview.data} disabled={locked || Boolean(view.problem)}
       target={installation ? `${installation.name}` : null} powers={powers(installation?.availability)} onCancel={() => setPreview(null)}
       onInstall={(id, allowCode) => void install(id, allowCode)} />}
@@ -300,6 +312,12 @@ export function ModsPage({ pending, running, installs, run, say }: {
       {!profile?.mods.length && <div className="empty"><strong>No mods installed</strong>
         <p>Find some under Browse, or choose a .zip, .tar.gz or .tgz archive or a mod folder you have. You see what it contains before anything is copied, and Play loads it next time.</p>
         <Button variant="secondary" onClick={() => setChosen('Browse')}>Browse mods</Button>
+      </div>}
+      {(enabled > 0 || supported) && <div className="actions">
+        {enabled > 0 && <Button size="sm" variant="quiet" onClick={() => withLine(line => { setAdding(null); setShared(line) })}><Share2 /> Share these mods</Button>}
+        {enabled > 0 && others.length > 0 && <Button size="sm" variant="quiet" disabled={locked} onClick={() => withLine(given => { setShared(null); setAdding({ given }) })}>
+          <ArrowRightLeft /> Use them on another runtime</Button>}
+        {supported && <Button size="sm" variant="quiet" disabled={locked} onClick={() => { setShared(null); setAdding({ given: null }) }}><ListPlus /> Add a list…</Button>}
       </div>}
     </Section>}
 
@@ -363,20 +381,6 @@ export function ModsPage({ pending, running, installs, run, say }: {
               {item.name} {item.version}{item.active ? ', active' : ''}{item.supported ? '' : ', organize only'}
             </option>)}
           </Select>
-        </Row>}
-        {installation && profile && others.length > 0 && <Row title={`Transfer ${profile.name} to another runtime`}
-          description="Copies only its mods, with their enabled state, into a new profile there. Saves, code consent and the prepared copy stay here: code mods ask again before they load there.">
-          <span className="actions">
-            <Select aria-label="Transfer to" value={transferTarget?.installationId ?? ''} disabled={locked} onChange={event => setTransferTo(event.target.value)}>
-              {others.map(item => <option key={item.installationId} value={item.installationId}>
-                {item.name} {item.version}{item.supported ? '' : ', organize only'}
-              </option>)}
-            </Select>
-            <Button size="sm" variant="secondary" disabled={locked || !transferTarget} onClick={() => transferTarget && void edit(
-              { action: 'transferProfile', profile: profile.id, to: transferTarget.installationId },
-              `${profile.name} copied to ${transferTarget.name}. Choose that runtime to use it; code mods ask again there.`,
-            )}><ArrowRightLeft /> Transfer</Button>
-          </span>
         </Row>}
         {profile && addable.length > 0 && <Row title="Add from the library" description="Mods already in the library, added disabled.">
           <AddFromLibrary addable={addable} disabled={locked} onAdd={digest => void edit({ action: 'addMod', profile: profile.id, digest }, 'Added')} />

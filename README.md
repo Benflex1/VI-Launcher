@@ -59,7 +59,7 @@
 - Per-runtime graphics presets that say what they give up, quick settings on Play with Undo, advanced options and hardware-aware recommendations.
 - Session history, standalone telemetry/benchmark import and privacy-safe report export.
 - Save backup, restore (including modded saves), migration, retention and disk-usage controls.
-- A mod browser with search, kinds and pictures, for runtimes that load Windows mods, from a list its curators sign. Updates come from it too, one mod at a time or all at once.
+- A mod browser with search, kinds and pictures, for runtimes that load Windows mods, from a list its curators sign. Updates come from it too, one mod at a time or all at once, and a set of mods can be shared as one line of text.
 - A mod library with profiles, conflict and load-order checks and per-version code consent, and a Mods On/Off switch on Play.
 - Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.
