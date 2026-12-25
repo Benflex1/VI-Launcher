@@ -1230,6 +1230,8 @@ pub struct LaunchContext<'a> {
     pub watchdog: bool,
     /// Descriptor-provided process names and the roots they may belong to.
     pub processes: &'a ProcessRules,
+    /// The Proton to use, when its own script should not choose.
+    pub proton: Option<&'a Path>,
     /// A modded session that passed `ModLaunch::authorize`. `None` is vanilla.
     pub modded: Option<&'a crate::mod_contract::AuthorizedModLaunch>,
 }
@@ -1473,6 +1475,7 @@ impl Active {
             acceptance,
             watchdog: watchdog_enabled,
             processes,
+            proton,
             modded,
         } = context;
         let mode = adapter.validate(settings)?;
@@ -1703,6 +1706,9 @@ impl Active {
             }
             // Set last, so that nothing else can point the wrapper elsewhere.
             command.env(INSTALLATION_ROOT_ENV, runtime_root);
+            if let Some(proton) = proton {
+                command.env(crate::needs::PROTON_ENV, proton);
+            }
             // Re-hash right before spawning. The bytes must still be the
             // reviewed build or the build the user accepted for this runtime,
             // the same rule the launch view applied above.

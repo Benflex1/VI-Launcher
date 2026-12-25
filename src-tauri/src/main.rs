@@ -20,6 +20,8 @@ mod layout;
 mod migration;
 mod mod_contract;
 mod mods;
+mod needs;
+mod packages;
 mod paths;
 mod pengvin;
 mod pengvin_build;
@@ -187,6 +189,8 @@ pub(crate) struct Engine {
     tools: Tools,
     gpu: Option<GpuDevice>,
     capabilities: HostCapabilities,
+    /// The Proton chosen in Settings, instead of the one that suits a runtime.
+    proton: Option<PathBuf>,
     execution: ExecutionMode,
     registry: Registry,
     adapters: Vec<Runtime>,
@@ -626,6 +630,8 @@ fn main() -> Result<()> {
             commands::setup::complete_setup,
             commands::setup::save_host_settings,
             commands::setup::validate_directory,
+            commands::setup::protons,
+            commands::setup::set_proton,
             commands::updates::launcher_update_view,
             commands::updates::launcher_update_check,
             commands::updates::launcher_update_settings,
@@ -657,6 +663,7 @@ fn main() -> Result<()> {
             commands::runtimes::delete_runtime,
             commands::runtimes::cancel_runtime_install,
             commands::runtimes::build_runtime,
+            commands::runtimes::set_up_runtime,
             commands::runtimes::remove_build_files,
             commands::runtimes::select_installation,
             commands::runtimes::forget_installation,

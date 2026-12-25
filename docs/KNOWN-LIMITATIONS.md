@@ -30,13 +30,20 @@ items are recorded in the [changelog](../CHANGELOG.md).
   - there is no version choice or rollback. **Delete** on the Runtimes page
     removes an install with its saves, settings, Proton prefix and caches;
     backups of its saves stay on the Saves page;
-  - the generated wrappers need `umu-run` (umu-launcher) and a Proton
-    install. VIctory Bogdy also needs a processor with AVX2, and `curl` and
-    `cabextract` for the shader compiler it fetches on first Play; its Linux
-    support is experimental upstream;
+  - what the launcher downloads for a runtime (umu-launcher, GE-Proton, Rust's
+    installer) is one fixed version of each. A newer one comes with a launcher
+    release;
+  - packages can be installed on Arch, Debian, Ubuntu, Fedora, openSUSE and
+    systems based on them. Elsewhere, and on systems that take no additional
+    packages such as SteamOS and Bazzite, the launcher only says what is
+    missing. Its command is not a system update: on an outdated Arch it can
+    fail, and the message then says to update first;
+  - VIctory Bogdy needs a processor with AVX2; its Linux support is
+    experimental upstream;
   - the game plays without network unless **Network access** on the Graphics
     page allows it. Blocking it needs bubblewrap with unprivileged user
-    namespaces (off by default on Ubuntu 24.04); otherwise the game keeps
+    namespaces around umu-launcher's container, which Ubuntu since 23.10 does
+    not allow. Where that is missing, the game keeps
     network access, and Play and the session log say so. The game has its own
     crash reporter, which uploads memory dumps when it can reach the network. A
     first Play before umu-launcher has its runtime also keeps the network;
@@ -182,9 +189,7 @@ items are recorded in the [changelog](../CHANGELOG.md).
   that runs in a Distrobox, as PengVIn's installer sets it up on SteamOS and
   similar systems. The Runtimes page says so in both cases.
 - **beta:** PengVIn is built on your computer, because the project publishes no
-  ready-made builds. That needs a C compiler, `glslangValidator` and rustup,
-  which the launcher names but does not install yet (X10), about 6 GB, and
-  minutes to an hour. Systems that take no additional packages, such as
+  ready-made builds. That needs about 6 GB and minutes to an hour. Systems that take no additional packages, such as
   SteamOS, are not supported yet. Only its stable channel is installed. A
   server could hold back a newer release from a first install without the
   launcher noticing.
@@ -215,11 +220,10 @@ items are recorded in the [changelog](../CHANGELOG.md).
 - GPU enumeration, cgroup, ntsync, Bubblewrap, systemd and Proton detection are
   read-only probes. A missing optional tool is reported as unavailable and does
   not block Play unless `host.json` sets an `"execution"` mode that needs it.
-- Proton detection searches `compatibilitytools.d`,
-  `steamapps/compatibilitytools.d` and `steamapps/common` below
-  `~/.steam/steam`, `~/.local/share/Steam` and `/usr/share/steam`. A Proton
-  build installed elsewhere is not found; set `"proton"` in `host.json` to its
-  folder.
+- Proton builds are found in `compatibilitytools.d` and `steamapps/common` of
+  Steam (also the Flatpak and its libraries on other disks) and in
+  `/usr/share/steam/compatibilitytools.d`. Settings lists only those; for one
+  elsewhere, set `"proton"` in `host.json` to its folder.
 - The capture-session path exists in the backend but no bundled descriptor
   declares `captureDriver`/`captureOutput`, so capture sessions are currently
   unavailable for shipped runtimes.

@@ -245,8 +245,10 @@ newest release. Neither needs a Radicle client, identity or node:
 
 1. The launcher downloads the source over HTTPS and checks the maintainer's
    signature ([how](RUNTIME-LIST.md#radicle)).
-2. It names missing tools (a C compiler, `glslangValidator`, rustup) and missing
-   disk space before it builds. A missing Rust version comes from rustup.
+2. It names missing disk space before it builds. A missing C compiler,
+   `glslangValidator`, Git or bubblewrap is installed as a package of your
+   system. Without rustup, the launcher installs Rust in `tools/rust` in its data
+   folder, where nothing else uses it.
 3. It runs PengVIn's own `scripts/install-release.sh` in
    `~/.local/share/PengVIn/staging`, under PengVIn's `update.lock`. PengVIn puts
    the program, its menu entries and the previous version where its own
@@ -378,8 +380,16 @@ prefix. The system Wine would update the prefix to its own version and ask to
 install Wine Mono. A Proton without its own winetricks falls back to the
 system one.
 
-The wrappers use the Proton path in `state/proton-path` when that file
-exists. Otherwise LarpCity's and VODKA's own scripts choose a Proton, and
-skip builds known to crash the game, and `umu-run` uses UMU-Proton for
-VIctory Bogdy, downloading it on first use.
+The wrappers use the first of these:
+
+1. the Proton path in `state/proton-path`, when that file exists;
+2. `VI_PROTON`, which the launcher sets to the Proton chosen in Settings, or to
+   its own GE-Proton (`tools` in its data folder) when no other on this
+   computer suits the runtime;
+3. the runtime's own choice. LarpCity's and VODKA's scripts skip builds known to
+   crash the game.
+
+`umu-run`, `cabextract` and Python come from your system when it has them. A
+missing `umu-run` is downloaded into `tools`, and `cabextract` is taken from a
+GE-Proton. An install, an update and **Set up** on Play get what is missing.
 

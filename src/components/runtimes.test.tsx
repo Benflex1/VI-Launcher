@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { RuntimesPage } from './runtimes'
 import { alternateRuntime, makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
@@ -86,7 +86,7 @@ describe('Runtime installs', () => {
     expect(install).not.toHaveBeenCalled()
     await userEvent.click(within(warning).getByRole('button', { name: 'I trust it, install' }))
     await waitFor(() => expect(onInstalled).toHaveBeenCalledWith({ id: 'vodka', tag: 'v0.7.0', unchanged: false }, true))
-    expect(install).toHaveBeenCalledWith('vodka', vodka.url, true)
+    expect(install).toHaveBeenCalledWith('vodka', vodka.url, true, undefined)
     expect(await screen.findByText(/VODKA v0.7.0 is installed and selected/)).toBeInTheDocument()
   })
 
@@ -163,10 +163,10 @@ describe('Runtime installs', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Install PengVIn' }))
     expect(screen.getByRole('alertdialog')).toHaveTextContent(/about 5 to 10 minutes and 6 GB/)
     await userEvent.click(screen.getByRole('button', { name: 'I trust it, install' }))
-    expect(build).toHaveBeenCalledWith('pengvin', pengvin.url, true)
+    expect(build).toHaveBeenCalledWith('pengvin', pengvin.url, true, undefined)
     expect(await screen.findByText(/Building · part 120 of 557/)).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toHaveAttribute('value', '120')
-    await userEvent.click(screen.getByRole('button', { name: 'Cancel the build' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel the install' }))
     expect(cancel).toHaveBeenCalled()
 
     const installed = { tag: '0.3.2', asset: '', sha256: '', installedAt: 0, built: { gitRef: 'main', commit: 'd3d6687c8650' } }
@@ -174,7 +174,7 @@ describe('Runtime installs', () => {
     finish({ id: 'pengvin', tag: '0.3.2', unchanged: false })
     expect(await screen.findByText(/PengVIn 0.3.2 is built and installed and selected/)).toBeInTheDocument()
     await userEvent.click(await screen.findByRole('button', { name: 'Update PengVIn' }))
-    expect(build).toHaveBeenLastCalledWith('pengvin', pengvin.url, false)
+    expect(build).toHaveBeenLastCalledWith('pengvin', pengvin.url, false, undefined)
     finish({ id: 'pengvin', tag: '0.3.2', unchanged: true })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Delete PengVIn' })).toBeEnabled())
     await userEvent.click(screen.getByRole('button', { name: 'Delete PengVIn' }))
@@ -220,6 +220,44 @@ describe('Runtime installs', () => {
     expect(screen.queryByText('No longer available')).toBeNull()
   })
 
+  it('names what comes with an install and sends back the command it showed', async () => {
+    const missing: Missing = {
+      downloads: [{ name: 'GE-Proton', size: 599_002_993 }],
+      packages: ['bubblewrap'], command: 'dnf install -y bubblewrap', help: 'Run this in a terminal: sudo dnf …', optional: true, why: null,
+    }
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.0', unchanged: false })
+    render(runtimesPage({ catalog: [{ ...vodka, missing }, { ...larpcity, missing }] }))
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
+    const question = screen.getByRole('alertdialog')
+    expect(question).toHaveTextContent('downloads GE-Proton (')
+    expect(question).toHaveTextContent('installs bubblewrap, which keeps the game off the network. It asks for your password and runs: dnf install -y bubblewrap')
+    await userEvent.click(within(question).getByRole('button', { name: 'I trust it, install' }))
+    await waitFor(() => expect(install).toHaveBeenCalledWith('vodka', vodka.url, true, missing.command))
+
+    // An update asks only because something is missing, not for trust again.
+    await userEvent.click(await screen.findByRole('button', { name: 'Update LarpCity' }))
+    const update = screen.getByRole('alertdialog', { name: 'Update LarpCity?' })
+    expect(update).not.toHaveTextContent('Nobody reviewed')
+    await userEvent.click(within(update).getByRole('button', { name: 'Update' }))
+    await waitFor(() => expect(install).toHaveBeenCalledWith('larpcity', larpcity.url, false, missing.command))
+  })
+
+  it('looks again after the user installed packages by hand', async () => {
+    const missing: Missing = { downloads: [], packages: ['gcc', 'git'], command: null, help: 'Install gcc and git with your distribution\'s package manager.', optional: false }
+    const install = vi.spyOn(api, 'installRuntime')
+    render(runtimesPage({ catalog: [{ ...vodka, missing }] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Install VODKA' }))
+    const question = screen.getByRole('alertdialog')
+    expect(question).toHaveTextContent("It also needs gcc and git. Install gcc and git with your distribution's package manager.")
+    expect(within(question).queryByRole('button', { name: /I trust it/ })).not.toBeInTheDocument()
+
+    vi.mocked(api.runtimeCatalog).mockResolvedValue([vodka])
+    await userEvent.click(within(question).getByRole('button', { name: 'Look again' }))
+    expect(await within(screen.getByRole('alertdialog')).findByRole('button', { name: 'I trust it, install' })).toBeEnabled()
+    expect(install).not.toHaveBeenCalled()
+  })
+
   it('updates an installed runtime without asking again', async () => {
     const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
     const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'vodka', tag: 'v0.7.6', unchanged: true })
@@ -228,7 +266,7 @@ describe('Runtime installs', () => {
     expect(await screen.findByText('v0.7.6')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(install).toHaveBeenCalledWith('vodka', vodka.url, false)
+    expect(install).toHaveBeenCalledWith('vodka', vodka.url, false, undefined)
     expect(await screen.findByText(/already installed/)).toBeInTheDocument()
   })
 
@@ -247,7 +285,7 @@ describe('Runtime installs', () => {
     const trust = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
     expect(build).not.toHaveBeenCalled()
     await userEvent.click(within(trust).getByRole('button', { name: 'I trust it, build' }))
-    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, true))
+    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, true, undefined))
     expect(install).not.toHaveBeenCalled()
     expect(onInstalled).toHaveBeenCalledWith({ id: 'vodka', tag: 'v0.7.6', unchanged: false }, true)
     expect(await screen.findByText(/VODKA v0.7.6 is built and installed and selected/)).toBeInTheDocument()
@@ -268,7 +306,7 @@ describe('Runtime installs', () => {
     render(runtimesPage({ catalog: [built] }))
     expect(await screen.findByText('v0.7.6 · built')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
-    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, false))
+    await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, false, undefined))
     expect(install).not.toHaveBeenCalled()
     await userEvent.click(await screen.findByRole('button', { name: 'Remove build files of VODKA' }))
     await waitFor(() => expect(removeFiles).toHaveBeenCalledWith('vodka'))
@@ -286,7 +324,7 @@ describe('Runtime installs', () => {
     expect(warning).toHaveTextContent('github.com/newhome/larp')
     expect(install).not.toHaveBeenCalled()
     await userEvent.click(within(warning).getByRole('button', { name: 'I trust it, install' }))
-    await waitFor(() => expect(install).toHaveBeenCalledWith('larpcity', moved.url, true))
+    await waitFor(() => expect(install).toHaveBeenCalledWith('larpcity', moved.url, true, undefined))
   })
 
   it('says before an install that the computer lacks something', async () => {
@@ -332,7 +370,7 @@ describe('Runtime installs', () => {
     render(runtimesPage({ catalog: [installed] }))
     await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
     await userEvent.click(within(screen.getByRole('alertdialog', { name: 'Build VODKA from source?' })).getByRole('button', { name: 'Build VODKA' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the build' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancel the install' }))
     expect(cancel).toHaveBeenCalled()
   })
 

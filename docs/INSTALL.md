@@ -60,7 +60,8 @@ start without a tray instead.
 Hard dependencies: `webkit2gtk-4.1`, `gtk3`, `openssl`,
 `hicolor-icon-theme`. Optional dependencies: `libayatana-appindicator` (tray),
 `xdg-desktop-portal` and a desktop implementation (native dialogs),
-`bubblewrap` (optional sandbox), `systemd` (scopes and
+`bubblewrap` (blocks the game's network, sandbox), `polkit` (password prompt when
+the launcher installs packages a runtime needs), `systemd` (scopes and
 notifications), `power-profiles-daemon` and `kde-inhibit` (gameplay holds),
 `curl` (upstream downloads), `libarchive` (offline source builds).
 

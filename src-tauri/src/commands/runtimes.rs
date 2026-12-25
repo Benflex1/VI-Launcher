@@ -133,11 +133,11 @@ pub(crate) fn forget_installation(app: State<'_, App>, id: String) -> Result<()>
 /// The runtimes VI Launcher can install, with the release installed of each.
 #[tauri::command]
 pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install::CatalogView>> {
-    let (data, card, homes, used, found) = {
+    let (computer, card, homes, used, found) = {
         let state = engine(&app)?;
         let homes = pengvin::Homes::of_user(&state.home);
         (
-            state.data.clone(),
+            state.computer(),
             state.gpu.as_ref().map(gpu::GpuDevice::card),
             homes.clone(),
             state.runtime_of_pengvin(&homes).is_some(),
@@ -154,18 +154,26 @@ pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install
             }),
             ..Default::default()
         });
-    let list = runtime_list::current(&data);
-    let mut runtimes = runtime_install::catalog_with(&data, &list, card, installed);
+    let list = runtime_list::current(&computer.data);
+    let mut runtimes = runtime_install::catalog_with(&computer.data, &list, card, installed);
+    for runtime in &mut runtimes {
+        let step = if runtime.installed.is_some() {
+            needs::Step::Update
+        } else {
+            needs::Step::Install
+        };
+        if let Some(entry) = list
+            .entry(&runtime.id)
+            .filter(|_| runtime.retired.is_none())
+        {
+            runtime.missing = computer.missing(entry.kind, step);
+        }
+    }
     // One that is there and not used yet is offered as such (`found_runtimes`),
     // before all others.
     runtimes.retain(|runtime| found.is_none() || runtime.id != pengvin::ID);
     if !matches!(found, Some(Ok(_))) {
-        let unbuildable: &[&str] = if !used && pengvin_build::fixed_system() {
-            &[pengvin::ID]
-        } else {
-            &[]
-        };
-        runtime_install::recommend(&mut runtimes, &list, card, unbuildable);
+        runtime_install::recommend(&mut runtimes, &list, card);
     }
     Ok(runtimes)
 }
@@ -235,7 +243,7 @@ pub(crate) fn use_found_runtime(app: State<'_, App>, id: String) -> Result<Strin
     state.use_pengvin(&homes)
 }
 
-/// Cancels the build in progress, if any. Downloads are not cancelled.
+/// Cancels the install in progress, if any.
 #[tauri::command]
 pub(crate) fn cancel_runtime_install() {
     runtime_install::cancel_install();
@@ -259,15 +267,17 @@ pub(crate) struct InstallOutcome {
 /// Installs a listed runtime or updates it to its newest release. An install
 /// built from source is built again, so Update keeps its mode. `project` is
 /// the page the user was shown, and `trusted` whether they confirmed the
-/// safety warning for it now (see [`runtime_install::consent`]).
+/// safety warning for it now (see [`runtime_install::consent`]). `command` is
+/// the one they were shown for missing packages, if any.
 #[tauri::command]
 pub(crate) async fn install_runtime(
     app: State<'_, App>,
     id: String,
     project: String,
     trusted: bool,
+    command: Option<String>,
 ) -> Result<InstallOutcome> {
-    install_or_build(&app, &id, &project, trusted, false).await
+    install_or_build(&app, &id, &project, trusted, command, false).await
 }
 
 /// Builds a listed runtime's newest release from its source and installs it.
@@ -278,8 +288,9 @@ pub(crate) async fn build_runtime(
     id: String,
     project: String,
     trusted: bool,
+    command: Option<String>,
 ) -> Result<InstallOutcome> {
-    install_or_build(&app, &id, &project, trusted, true).await
+    install_or_build(&app, &id, &project, trusted, command, true).await
 }
 
 /// The download or build runs without holding the launcher state; only
@@ -289,9 +300,10 @@ async fn install_or_build(
     id: &str,
     project: &str,
     trusted: bool,
+    command: Option<String>,
     build: bool,
 ) -> Result<InstallOutcome> {
-    let (data, tools) = {
+    let computer = {
         let state = engine(app)?;
         if state.mock {
             return Err("Runtime installs are disabled in synthetic mode.".into());
@@ -299,24 +311,31 @@ async fn install_or_build(
         if state.active.is_some() {
             return Err("Stop the session before installing a runtime".into());
         }
-        (state.data.clone(), state.tools.clone())
+        state.computer()
     };
-    let entry = runtime_list::current(&data).offered(id)?.clone();
+    let entry = runtime_list::current(&computer.data).offered(id)?.clone();
     if entry.kind == runtime_list::Kind::Pengvin {
-        return build_pengvin(app, entry, project, trusted).await;
+        return build_pengvin(app, computer, entry, project, trusted, command).await;
     }
-    runtime_install::consent(&data, &entry, project, trusted)?;
+    runtime_install::consent(&computer.data, &entry, project, trusted)?;
     let _slot = runtime_install::Slot::claim(&entry.id)?;
     let cancel = runtime_install::install_token();
     let (entry, release, staged) = tauri::async_runtime::spawn_blocking(move || {
-        let release = runtime_source::release(&tools, &data, &entry)?;
-        let root = runtime_install::root(&data, &entry.id);
-        let installed = runtime_install::installed(&data, &entry.id);
+        let (tools, data) = (&computer.tools, &computer.data);
+        let release = runtime_source::release(tools, data, &entry)?;
+        let root = runtime_install::root(data, &entry.id);
+        let installed = runtime_install::installed(data, &entry.id);
+        // First what the runtime needs: without it the package is no use.
+        let step = match installed {
+            Some(_) => needs::Step::Update,
+            None => needs::Step::Install,
+        };
+        computer.get(entry.kind, step, &entry.id, command.as_deref(), &cancel)?;
         let (mut release, staged) =
             if build || installed.as_ref().is_some_and(|had| had.built.is_some()) {
                 runtime_build::build_and_stage(
-                    &tools,
-                    &data,
+                    tools,
+                    data,
                     &entry,
                     release,
                     installed.as_ref(),
@@ -327,7 +346,8 @@ async fn install_or_build(
             {
                 (release, None)
             } else {
-                let staged = runtime_install::download_and_stage(&tools, &data, &entry, &release)?;
+                let staged =
+                    runtime_install::download_and_stage(tools, data, &entry, &release, &cancel)?;
                 (release, Some(staged))
             };
         // Files the package lacks (VODKA's FSR) are fetched into a cache
@@ -344,7 +364,7 @@ async fn install_or_build(
                 entry.extras(),
                 &root.join("pins"),
                 &cancel,
-                |pin, path| runtime_build::download_pin(&tools, pin, path),
+                |pin, path| runtime_build::download_pin(tools, pin, path),
             )?;
         }
         if staged.is_some() && release.extras_warning.is_none() {
@@ -353,7 +373,7 @@ async fn install_or_build(
         // Checked on every update, so a tag that could not be looked up
         // once is looked up again.
         release.source_warning = runtime_install::check_source(&entry, &release, &package, |tag| {
-            runtime_install::tag_commit(&tools, &entry, tag)
+            runtime_install::tag_commit(tools, &entry, tag)
         });
         Ok::<_, String>((entry, release, staged))
     })
@@ -377,6 +397,7 @@ async fn install_or_build(
         }
     }
     state.install_runtime(&entry, &release, staged)?;
+    state.sweep_tools();
     Ok(InstallOutcome {
         id: entry.id,
         tag: release.tag,
@@ -388,33 +409,34 @@ async fn install_or_build(
 /// own installer does.
 async fn build_pengvin(
     app: &State<'_, App>,
+    computer: needs::Computer,
     entry: runtime_list::Entry,
     project: &str,
     trusted: bool,
+    command: Option<String>,
 ) -> Result<InstallOutcome> {
-    let (data, tools, home, homes) = {
+    let (homes, known) = {
         let state = engine(app)?;
         let homes = pengvin::Homes::of_user(&state.home);
         state.ready_for_pengvin(&homes)?;
-        let known = trusted || state.runtime_of_pengvin(&homes).is_some();
-        runtime_install::consent_to(&entry, project, known)?;
-        (
-            state.data.clone(),
-            state.tools.clone(),
-            state.home.clone(),
-            homes,
-        )
+        let known = state.runtime_of_pengvin(&homes).is_some();
+        (homes, known)
     };
+    runtime_install::consent_to(&entry, project, trusted || known)?;
     let _slot = runtime_install::Slot::claim(&entry.id)?;
     let cancel = runtime_install::install_token();
     let (changed, version, homes) = tauri::async_runtime::spawn_blocking(move || {
         let build = pengvin_build::Build {
-            tools: &tools,
+            tools: &computer.tools,
             homes: &homes,
             project: &entry.repo,
             seeds: &radicle::SEEDS,
-            path: pengvin_build::search_path(&home, &tools),
-            log: data.join("pengvin-build.log"),
+            search: computer.search(),
+            prepare: &|| {
+                let step = needs::Step::Update;
+                computer.get(entry.kind, step, &entry.id, command.as_deref(), &cancel)
+            },
+            log: computer.data.join("pengvin-build.log"),
             cancel: &cancel,
         };
         let changed = build.install()?;
@@ -423,11 +445,49 @@ async fn build_pengvin(
     })
     .await
     .map_err(err)??;
+    let mut state = engine(app)?;
+    let id = state.pengvin_installed(&homes)?;
+    state.detect_capabilities();
     Ok(InstallOutcome {
-        id: engine(app)?.pengvin_installed(&homes)?,
+        id,
         tag: version,
         unchanged: !changed,
     })
+}
+
+/// Gets what an installed runtime needs to start and this computer lacks.
+/// `command` is the one the user was shown for missing packages, if any.
+#[tauri::command]
+pub(crate) async fn set_up_runtime(
+    app: State<'_, App>,
+    id: String,
+    command: Option<String>,
+) -> Result<()> {
+    let (computer, kind, root) = {
+        let state = engine(&app)?;
+        if state.active.is_some() {
+            return Err("Stop the session first".into());
+        }
+        let (kind, root) = state.kind_of(&id).ok_or("Unknown runtime")?;
+        (state.computer(), kind, root)
+    };
+    let _slot = runtime_install::Slot::claim(&id)?;
+    let cancel = runtime_install::install_token();
+    tauri::async_runtime::spawn_blocking(move || {
+        let step = needs::Step::Play(&root);
+        computer.get(kind, step, &id, command.as_deref(), &cancel)?;
+        match computer.missing(kind, step) {
+            Some(_) => Err(
+                "Something is still missing. If host.json names other programs under \"tools\", check them."
+                    .into(),
+            ),
+            None => Ok::<_, String>(()),
+        }
+    })
+    .await
+    .map_err(err)??;
+    engine(&app)?.detect_capabilities();
+    Ok(())
 }
 
 /// Deletes a runtime's checkout, build output and pin cache, and returns
@@ -440,7 +500,8 @@ pub(crate) fn remove_build_files(app: State<'_, App>, id: String) -> Result<u64>
     };
     if id == pengvin::ID {
         let _slot = runtime_install::Slot::claim(&id)?;
-        return pengvin_build::remove_build_files(&homes);
+        let rust = runtime_build::remove_folder(&needs::rust(&data))?;
+        return Ok(rust + pengvin_build::remove_build_files(&homes)?);
     }
     installed_name(&data, &id)?;
     let _slot = runtime_install::Slot::claim(&id)?;
@@ -478,8 +539,10 @@ pub(crate) fn delete_runtime(app: State<'_, App>, id: String, confirmation: Stri
         return Err("Runtime installs are disabled in synthetic mode.".into());
     }
     if own {
-        state.delete_pengvin(&homes)
+        state.delete_pengvin(&homes)?;
     } else {
-        state.delete_runtime(&id)
+        state.delete_runtime(&id)?;
     }
+    state.sweep_tools();
+    Ok(())
 }

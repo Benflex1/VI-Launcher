@@ -33,7 +33,7 @@ pub struct HostConfig {
     pub no_default_root: bool,
     /// Where game files live, when different from the runtime roots.
     pub game_directory: Option<PathBuf>,
-    /// Proton/compatibility tool directory override.
+    /// The Proton for the runtimes the launcher installed, chosen in Settings.
     pub proton: Option<PathBuf>,
     /// Preferred GPU: PCI slot, render node name, vendor or a name fragment.
     pub gpu: Option<String>,
@@ -194,6 +194,18 @@ impl HostConfig {
         Ok(config)
     }
 
+    /// Changes only the Proton, `None` for the automatic choice.
+    pub fn set_proton(config_path: &Path, proton: Option<PathBuf>) -> Result<(), String> {
+        let mut config = HostConfig::load(config_path)?;
+        config.version = HOST_VERSION;
+        config.proton = proton;
+        config.validate(config_path)?;
+        if let Some(parent) = config_path.parent() {
+            crate::storage::private_dir(parent).map_err(|error| error.to_string())?;
+        }
+        crate::storage::write_json(config_path, &config).map_err(|error| error.to_string())
+    }
+
     /// Persists overrides without requiring every existing root to be readable
     /// right now. Runtime import uses this so an absent default `~/Games` or a
     /// temporarily unmounted configured root cannot block registering a folder
@@ -233,6 +245,24 @@ mod tests {
     fn write(dir: &Path, text: &str) {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(crate::paths::HOST_CONFIG), text).unwrap();
+    }
+
+    #[test]
+    fn choosing_a_proton_keeps_every_other_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            r#"{"version": 2, "gpu": "AMD", "runtimeRoots": ["/srv/runtimes"]}"#,
+        );
+        let path = dir.path().join(crate::paths::HOST_CONFIG);
+        for proton in [Some(PathBuf::from("/opt/GE-Proton11-19")), None] {
+            HostConfig::set_proton(&path, proton.clone()).unwrap();
+            let config = HostConfig::load(&path).unwrap();
+            assert_eq!(config.proton, proton);
+            assert_eq!(config.gpu.as_deref(), Some("AMD"));
+            assert_eq!(config.runtime_roots, [PathBuf::from("/srv/runtimes")]);
+        }
+        assert!(HostConfig::set_proton(&path, Some("relative".into())).is_err());
     }
 
     #[test]

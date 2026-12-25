@@ -179,13 +179,15 @@ pub(crate) struct Preflight {
     runtime: String,
     checks: Vec<preflight::Check>,
     cache: Option<preflight::CacheDetails>,
+    /// What the runtime needs to start and this computer lacks.
+    missing: Option<needs::Missing>,
 }
 
 const CACHE_DETAILS_TTL: Duration = Duration::from_secs(300);
 
 #[tauri::command]
 pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
-    let (adapter, game_directory, mock, memo, gpu) = {
+    let (adapter, game_directory, mock, memo, gpu, computer, kind) = {
         let state = engine(app.inner())?;
         let adapter = state.adapter(&state.prefs.selected)?.clone();
         let memo = state
@@ -199,10 +201,12 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
             state.mock,
             memo,
             state.gpu.clone(),
+            state.computer(),
+            state.kind_of(&state.prefs.selected),
         )
     };
     let id = adapter.id.clone();
-    let (checks, cache, fresh) = tauri::async_runtime::spawn_blocking(move || {
+    let (checks, cache, fresh, missing) = tauri::async_runtime::spawn_blocking(move || {
         let fresh = memo.is_none();
         let cache = memo.unwrap_or_else(|| {
             (!mock && !adapter.cache_root.is_empty())
@@ -219,7 +223,9 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
             preflight::video_memory(gpu.as_ref()),
             preflight::shader_cache(&adapter, status, cache.as_ref()),
         ];
-        (checks, cache, fresh)
+        let missing =
+            kind.and_then(|(kind, root)| computer.missing(kind, needs::Step::Play(&root)));
+        (checks, cache, fresh, missing)
     })
     .await
     .map_err(err)?;
@@ -232,6 +238,7 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
         runtime: id,
         checks,
         cache,
+        missing,
     })
 }
 

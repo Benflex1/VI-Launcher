@@ -1,7 +1,8 @@
 import { Check, Download, ExternalLink, Hammer, RefreshCw, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type InstallProgress } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing } from '@/lib/api'
 import { Button } from './ui/button'
+import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
 import { BusyButton, formatBytes, Notice, WebLink } from './shared'
 
 /**
@@ -12,6 +13,9 @@ import { BusyButton, formatBytes, Notice, WebLink } from './shared'
  * Delete removes an install and everything in its folder; it is all that is
  * left for a runtime whose project ended. A project its host does not offer any
  * more can still be tried again, because that may change.
+ *
+ * What a runtime needs and this computer lacks comes along: the question names
+ * it. An update asks only when there is something like that.
  *
  * The known list is shown at once and refreshed in the background. A runtime
  * that another installer put on this computer comes first; it is used where it
@@ -27,10 +31,10 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
   const [using, setUsing] = useState<FoundRuntime | null>(null)
   const [confirming, setConfirming] = useState<{ runtime: CatalogRuntime; build: boolean } | null>(null)
   const [building, setBuilding] = useState<CatalogRuntime | null>(null)
-  const [buildRunning, setBuildRunning] = useState(false)
   const [deleting, setDeleting] = useState<CatalogRuntime | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
-  const [progress, setProgress] = useState<InstallProgress | null>(null)
+  const [cancellable, setCancellable] = useState(false)
+  const progress = useInstallProgress(cancellable)
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
 
   const load = () => api.runtimeCatalog().then(setCatalog).catch(error => setMessage({ text: String(error), error: true }))
@@ -40,23 +44,15 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
     void look()
     api.refreshRuntimeCatalog().then(changed => { if (changed) void load() }).catch(() => undefined)
   }, [])
-  useEffect(() => {
-    if (!installing) return
-    const timer = window.setInterval(() => {
-      void api.installProgress().then(setProgress).catch(() => undefined)
-    }, 400)
-    return () => window.clearInterval(timer)
-  }, [installing])
 
   const install = async (runtime: CatalogRuntime, build: boolean, trusted: boolean) => {
     setConfirming(null)
     setBuilding(null)
     setMessage(null)
-    setProgress(null)
     setInstalling(runtime.id)
-    setBuildRunning(build)
+    setCancellable(true)
     try {
-      const outcome = await (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted)
+      const outcome = await (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted, runtime.missing?.command)
       await onInstalled(outcome, !runtime.installed)
       setMessage({
         error: false,
@@ -68,8 +64,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
       setMessage({ text: String(error), error: true })
     } finally {
       setInstalling(null)
-      setBuildRunning(false)
-      setProgress(null)
+      setCancellable(false)
       void load()
     }
   }
@@ -93,10 +88,22 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
 
   // Trust is given once for each project: before the first install or build,
   // and again when the project of an installed runtime moved.
+  const known = (runtime: CatalogRuntime) => Boolean(runtime.installed && !runtime.movedFrom)
   const start = (runtime: CatalogRuntime, build: boolean) => {
     setBuilding(null)
-    if (runtime.installed && !runtime.movedFrom) void install(runtime, build, false)
+    if (known(runtime) && !runtime.missing) void install(runtime, build, false)
     else setConfirming({ runtime, build })
+  }
+
+  /** Packages were installed by hand meanwhile. */
+  const lookAgain = async () => {
+    const runtimes = await api.runtimeCatalog().catch(() => null)
+    if (!runtimes) return
+    setCatalog(runtimes)
+    setConfirming(question => {
+      const runtime = runtimes.find(item => item.id === question?.runtime.id)
+      return question && runtime ? { ...question, runtime } : null
+    })
   }
 
   const removeBuildFiles = async (runtime: CatalogRuntime) => {
@@ -170,7 +177,7 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
               {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
             </WebLink>}
             {installing === runtime.id && <InstallState progress={progress}
-              onCancel={buildRunning ? () => void api.cancelRuntimeInstall().catch(error => setMessage({ text: String(error), error: true })) : undefined} />}
+              onCancel={cancellable ? () => void api.cancelRuntimeInstall().catch(error => setMessage({ text: String(error), error: true })) : undefined} />}
           </div>
           <span className="actions">
             {!runtime.retired && <BusyButton size="sm" variant={runtime.installed || ended || (suggests && !runtime.recommended) ? 'outline' : 'default'} busy={installing === runtime.id}
@@ -213,10 +220,27 @@ export function InstallRuntimes({ disabled, onInstalled, onDeleted }: {
         </div>
       </div>
     </div>}
-    {confirming && <TrustWarning name={confirming.runtime.name} url={confirming.runtime.url}
+    {confirming && known(confirming.runtime) && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Update ${confirming.runtime.name}?`}>
+      <Download size={20} aria-hidden />
+      <div>
+        <strong>{confirming.runtime.name} needs something more</strong>
+        <NeedsNote missing={confirming.runtime.missing} />
+        <div className="actions">
+          {byHand(confirming.runtime.missing)
+            ? <Button size="sm" onClick={() => void lookAgain()}>Look again</Button>
+            : <Button size="sm" onClick={() => void install(confirming.runtime, confirming.build, false)}>
+              {confirming.build && !confirming.runtime.cost ? 'Build' : 'Update'}
+            </Button>}
+          <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
+        </div>
+      </div>
+    </div>}
+    {confirming && !known(confirming.runtime) && <TrustWarning name={confirming.runtime.name} url={confirming.runtime.url}
       movedFrom={confirming.runtime.installed && confirming.runtime.movedFrom}
       unmet={confirming.runtime.unmet}
       cost={confirming.runtime.cost}
+      missing={confirming.runtime.missing}
+      onLookAgain={() => void lookAgain()}
       confirm={confirming.build && !confirming.runtime.cost ? 'I trust it, build' : 'I trust it, install'}
       onConfirm={() => void install(confirming.runtime, confirming.build, true)} onCancel={() => setConfirming(null)} />}
     {deleting && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
@@ -246,8 +270,9 @@ function bringIntoView(question: HTMLElement | null) {
  * The one confirmation before a runtime first runs: nobody reviewed it, it
  * runs with the user's permissions, and the user must make sure it is safe.
  */
-export function TrustWarning({ name, url, movedFrom, unmet, cost, confirm, onConfirm, onCancel }: {
-  name: string; url?: string; movedFrom?: string | null; unmet?: string[]; cost?: string | null; confirm: string; onConfirm: () => void; onCancel: () => void
+export function TrustWarning({ name, url, movedFrom, unmet, cost, missing, confirm, onConfirm, onLookAgain, onCancel }: {
+  name: string; url?: string; movedFrom?: string | null; unmet?: string[]; cost?: string | null; missing?: Missing | null
+  confirm: string; onConfirm: () => void; onLookAgain?: () => void; onCancel: () => void
 }) {
   return <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Trust ${name}?`}>
     <ShieldAlert size={20} aria-hidden />
@@ -266,24 +291,13 @@ export function TrustWarning({ name, url, movedFrom, unmet, cost, confirm, onCon
         if you trust where it comes from. Play will not ask again.
       </p>
       {cost && <p>{cost} You can go on using this computer, or cancel, at any time.</p>}
+      <NeedsNote missing={missing} along />
       <div className="actions">
-        <Button size="sm" onClick={onConfirm}>{confirm}</Button>
+        {byHand(missing)
+          ? <Button size="sm" onClick={onLookAgain}>Look again</Button>
+          : <Button size="sm" onClick={onConfirm}>{confirm}</Button>}
         <Button size="sm" variant="ghost" onClick={onCancel}>Cancel</Button>
       </div>
     </div>
-  </div>
-}
-
-function InstallState({ progress, onCancel }: { progress: InstallProgress | null; onCancel?: () => void }) {
-  const measured = progress !== null && progress.total > 0
-  const amount = !measured ? '…'
-    : progress.phase === 'Downloading' ? ` · ${formatBytes(progress.received)} of ${formatBytes(progress.total)}`
-      : progress.phase === 'Building' ? ` · part ${progress.received} of ${progress.total}`
-        : ` · ${Math.floor(100 * progress.received / progress.total)}%`
-  return <div className="install-progress">
-    <span>{progress?.phase ?? 'Starting'}{amount}
-      {onCancel && <Button size="sm" variant="ghost" aria-label="Cancel the build" onClick={onCancel}>Cancel</Button>}</span>
-    <progress className="task-progress" aria-label="Install progress"
-      max={measured ? progress.total : undefined} value={measured ? progress.received : undefined} />
   </div>
 }

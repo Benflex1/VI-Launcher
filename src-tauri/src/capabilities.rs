@@ -104,12 +104,7 @@ pub struct HostCapabilities {
 }
 
 impl HostCapabilities {
-    pub fn detect(
-        tools: &Tools,
-        gpus: &[GpuDevice],
-        home: &Path,
-        proton_override: Option<&Path>,
-    ) -> Self {
+    pub fn detect(tools: &Tools, gpus: &[GpuDevice], proton: Option<&Path>) -> Self {
         let runtime = platform::runtime_dir(platform::current_uid());
         let wayland_display = std::env::var("WAYLAND_DISPLAY")
             .ok()
@@ -151,7 +146,6 @@ impl HostCapabilities {
             .is_ok_and(|controllers| controllers.split_whitespace().any(|name| name == "memory"));
         let bubblewrap = tools.find("bwrap");
         let ntsync = Path::new("/dev/ntsync").exists();
-        let proton = discover_proton(proton_override, home);
         let gpu = gpus.iter().any(|device| {
             device
                 .render_node
@@ -240,7 +234,7 @@ impl HostCapabilities {
                     PROTON,
                     "Proton",
                     proton.is_some(),
-                    proton.as_ref().map_or_else(
+                    proton.map_or_else(
                         || "No Proton installation found".to_owned(),
                         |path| path.display().to_string(),
                     ),
@@ -304,50 +298,6 @@ impl HostCapabilities {
     }
 }
 
-/// Finds a Proton-compatible directory: explicit override, Steam
-/// compatibility tools (user and system-wide), then Steam's common Proton
-/// installs. Used only to report availability; wrappers choose their own Proton.
-pub fn discover_proton(override_path: Option<&Path>, home: &Path) -> Option<PathBuf> {
-    discover_proton_in(override_path, home, Path::new("/usr/share/steam"))
-}
-
-fn discover_proton_in(
-    override_path: Option<&Path>,
-    home: &Path,
-    system_steam: &Path,
-) -> Option<PathBuf> {
-    let usable = |dir: &Path| dir.join("proton").is_file() || dir.join("files/bin/wine").is_file();
-    if let Some(path) = override_path {
-        return (path.is_dir() && usable(path)).then(|| path.to_path_buf());
-    }
-    let mut candidates = vec![];
-    for base in [
-        home.join(".steam/steam"),
-        home.join(".local/share/Steam"),
-        system_steam.to_path_buf(),
-    ] {
-        // `compatibilitytools.d` in the Steam root is where Steam, ProtonUp-Qt
-        // and distribution packages put custom builds (GE-Proton,
-        // proton-cachyos); `steamapps/common` holds Valve's own Proton.
-        for folder in [
-            "compatibilitytools.d",
-            "steamapps/compatibilitytools.d",
-            "steamapps/common",
-        ] {
-            let Ok(entries) = fs::read_dir(base.join(folder)) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    candidates.push(entry.path());
-                }
-            }
-        }
-    }
-    candidates.sort();
-    candidates.into_iter().find(|dir| usable(dir))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -384,68 +334,11 @@ mod tests {
     }
 
     #[test]
-    fn proton_discovery_uses_override_then_steam_libraries() {
-        let home = tempfile::tempdir().unwrap();
-        let steam = home
-            .path()
-            .join(".local/share/Steam/steamapps/compatibilitytools.d/Proton-Test");
-        fs::create_dir_all(&steam).unwrap();
-        fs::write(steam.join("proton"), b"#!/bin/sh\n").unwrap();
-        assert_eq!(discover_proton(None, home.path()), Some(steam.clone()));
-        let custom = home.path().join("custom-proton");
-        fs::create_dir_all(custom.join("files/bin")).unwrap();
-        fs::write(custom.join("files/bin/wine"), b"fixture").unwrap();
-        assert_eq!(discover_proton(Some(&custom), home.path()), Some(custom));
-        assert_eq!(
-            discover_proton(Some(Path::new("/nonexistent")), home.path()),
-            None
-        );
-    }
-
-    /// Steam and ProtonUp-Qt install custom tools such as GE-Proton in
-    /// `<steam>/compatibilitytools.d`, not below `steamapps`.
-    #[test]
-    fn proton_discovery_finds_custom_tools_in_the_steam_root() {
-        let home = tempfile::tempdir().unwrap();
-        let system = tempfile::tempdir().unwrap();
-        let ge = home
-            .path()
-            .join(".local/share/Steam/compatibilitytools.d/GE-Proton11-6");
-        fs::create_dir_all(&ge).unwrap();
-        fs::write(ge.join("proton"), b"#!/bin/sh\n").unwrap();
-        assert_eq!(
-            discover_proton_in(None, home.path(), system.path()),
-            Some(ge)
-        );
-    }
-
-    /// Distribution packages such as proton-cachyos install system-wide in
-    /// `/usr/share/steam/compatibilitytools.d`.
-    #[test]
-    fn proton_discovery_finds_system_wide_compatibility_tools() {
-        let home = tempfile::tempdir().unwrap();
-        let system = tempfile::tempdir().unwrap();
-        let packaged = system
-            .path()
-            .join("compatibilitytools.d/proton-cachyos-slr");
-        fs::create_dir_all(packaged.join("files/bin")).unwrap();
-        fs::write(packaged.join("files/bin/wine"), b"fixture").unwrap();
-        assert_eq!(
-            discover_proton_in(None, home.path(), system.path()),
-            Some(packaged.clone())
-        );
-        // A folder without a Proton entry point is not a Proton installation.
-        fs::remove_file(packaged.join("files/bin/wine")).unwrap();
-        assert_eq!(discover_proton_in(None, home.path(), system.path()), None);
-    }
-
-    #[test]
     #[ignore = "reads the live host session and device state"]
     fn live_host_capabilities() {
-        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         let tools = Tools::default();
         let gpus = crate::gpu::enumerate();
-        let caps = HostCapabilities::detect(&tools, &gpus, &home, None);
+        let caps = HostCapabilities::detect(&tools, &gpus, None);
         for item in caps.items() {
             println!(
                 "{}: {} · {}",

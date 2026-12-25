@@ -13,16 +13,62 @@ use std::process::Command;
 #[derive(Clone, Debug, Default)]
 pub struct Tools {
     overrides: BTreeMap<String, PathBuf>,
+    /// The folder with the launcher's own programs ([`crate::needs`]).
+    own: Option<PathBuf>,
+    /// Stands in for this computer's folders in a test.
+    #[cfg(test)]
+    system: Option<PathBuf>,
 }
 
 impl Tools {
     pub fn new(overrides: BTreeMap<String, PathBuf>) -> Self {
-        Self { overrides }
+        Self {
+            overrides,
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    pub fn in_system(self, folder: PathBuf) -> Self {
+        Self {
+            system: Some(folder),
+            ..self
+        }
+    }
+
+    /// Also finds the programs in `folder`, after all others.
+    pub fn with_own(self, folder: PathBuf) -> Self {
+        Self {
+            own: Some(folder),
+            ..self
+        }
     }
 
     pub fn find(&self, name: &str) -> Option<PathBuf> {
-        let path = self.path_env();
-        find_in(name, &path, &self.overrides, &platform::fallback_bin_dirs())
+        let (path, mut fallback) = self.system();
+        fallback.extend(self.own.clone());
+        find_in(name, &path, &self.overrides, &fallback)
+    }
+
+    /// This computer's PATH and the folders to look in after it.
+    fn system(&self) -> (std::ffi::OsString, Vec<PathBuf>) {
+        #[cfg(test)]
+        if let Some(folder) = &self.system {
+            return (folder.into(), vec![]);
+        }
+        (
+            std::env::var_os("PATH").unwrap_or_else(platform::default_path),
+            platform::fallback_bin_dirs(),
+        )
+    }
+
+    /// Every folder programs are looked for in, in this order.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        let (path, fallback) = self.system();
+        std::env::split_paths(&path)
+            .chain(fallback)
+            .chain(self.own.clone())
+            .collect()
     }
 
     /// Finds a tool or returns an error that names the tool, the purpose and
@@ -42,11 +88,16 @@ impl Tools {
 
     /// PATH for child processes, falling back to platform conventions.
     pub fn path_env(&self) -> std::ffi::OsString {
-        std::env::var_os("PATH").unwrap_or_else(platform::default_path)
+        let (path, _) = self.system();
+        let Some(own) = &self.own else {
+            return path;
+        };
+        let folders = std::env::split_paths(&path).chain([own.clone()]);
+        std::env::join_paths(folders).unwrap_or(path)
     }
 }
 
-fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     let Ok(metadata) = std::fs::metadata(path) else {
         return false;
     };

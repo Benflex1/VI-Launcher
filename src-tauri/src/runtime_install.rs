@@ -24,6 +24,7 @@
 use crate::archive::{self, Format, Policy};
 use crate::cancel::CancelToken;
 use crate::gpu::Card;
+use crate::needs::Missing;
 use crate::runtime_list::{self, Entry, Kind, List, Source, safe_name};
 use crate::runtime_source;
 use crate::staging::StagingArea;
@@ -183,6 +184,8 @@ pub struct CatalogView {
     pub moved_from: Option<String>,
     /// What this computer lacks to run it, as far as the launcher can tell.
     pub unmet: Vec<String>,
+    /// What installing or updating it brings along.
+    pub missing: Option<Missing>,
     /// Why this is the one to take on this computer, for one runtime at most.
     pub recommended: Option<String>,
 }
@@ -290,6 +293,7 @@ pub fn catalog_with(
             unavailable: runtime_source::reason(data, entry),
             moved_from: project(data, &entry.id).filter(|project| *project != url),
             unmet: entry.needs.unmet(card, runtime_list::cpu_has),
+            missing: None,
             recommended: None,
             url,
         }
@@ -323,6 +327,7 @@ pub fn catalog_with(
             unavailable: None,
             moved_from: None,
             unmet: vec![],
+            missing: None,
             recommended: None,
             id,
         });
@@ -331,11 +336,15 @@ pub fn catalog_with(
 }
 
 /// Marks the runtime to take on this computer and puts it first. One whose host
-/// does not offer it is left out, and so is `except`.
-pub fn recommend(views: &mut [CatalogView], list: &List, card: Option<Card>, except: &[&str]) {
+/// does not offer it is left out, and so is one that needs packages this system
+/// does not take.
+pub fn recommend(views: &mut [CatalogView], list: &List, card: Option<Card>) {
+    let possible = |missing: &Missing| missing.packages.is_empty() || missing.command.is_some();
     let offered = |entry: &&Entry| {
         views.iter().any(|view| {
-            view.id == entry.id && view.unavailable.is_none() && !except.contains(&&*view.id)
+            view.id == entry.id
+                && view.unavailable.is_none()
+                && view.missing.as_ref().is_none_or(possible)
         })
     };
     let entries = list.entries.iter().filter(offered);
@@ -404,7 +413,7 @@ pub(crate) fn report(id: &str, phase: &str, received: u64, total: u64) {
 /// The cancel token of the install that holds the slot.
 static CANCEL: Mutex<Option<CancelToken>> = Mutex::new(None);
 
-/// Cancels the build in progress, if any. Downloads do not watch it.
+/// Cancels the install in progress, if any.
 pub fn cancel_install() {
     if let Ok(cancel) = CANCEL.lock()
         && let Some(token) = cancel.as_ref()
@@ -827,9 +836,17 @@ fn no_package(entry: &Entry) -> String {
 }
 
 fn network_error(stderr: &str, entry: &Entry) -> String {
-    let host = entry.host_name();
+    format!(
+        "Could not get {}: {} Nothing was installed.",
+        entry.name,
+        network_reason(entry.host_name(), stderr)
+    )
+}
+
+/// What went wrong at `host`, from curl's message.
+pub(crate) fn network_reason(host: &str, stderr: &str) -> String {
     let status = refused_status(stderr);
-    let reason = if matches!(status, Some(403 | 429)) {
+    if matches!(status, Some(403 | 429)) {
         format!("{host} refused the request because of its rate limit. Try again in an hour.")
     } else if status == Some(451) {
         format!("{host} blocks the project.")
@@ -841,11 +858,55 @@ fn network_error(stderr: &str, entry: &Entry) -> String {
         "The connection timed out.".to_owned()
     } else {
         "The download failed.".to_owned()
+    }
+}
+
+/// Downloads the `size` bytes at `url` into `target` and continues what an
+/// earlier try left there. `progress` gets the bytes so far, and `explain`
+/// makes the error of curl's message. The caller checks the digest.
+pub(crate) fn fetch_file(
+    tools: &Tools,
+    url: &str,
+    size: u64,
+    target: &Path,
+    cancel: &CancelToken,
+    progress: impl Fn(u64),
+    explain: impl Fn(&str) -> String,
+) -> Result<(), String> {
+    let received = || fs::metadata(target).map_or(0, |meta| meta.len());
+    if received() == size {
+        return Ok(());
+    }
+    let mut child = curl(tools, "Installing runtimes")?
+        .args(["--retry", "2", "--max-time", "3600", "--max-filesize"])
+        .arg(size.to_string())
+        .args(["--continue-at", "-", "--output"])
+        .arg(target)
+        .arg(url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            break status;
+        }
+        if cancel.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return cancel.check();
+        }
+        progress(received());
+        std::thread::sleep(Duration::from_millis(250));
     };
-    format!(
-        "Could not get {}: {reason} Nothing was installed.",
-        entry.name
-    )
+    if status.success() {
+        return Ok(());
+    }
+    let mut stderr = String::new();
+    if let Some(mut pipe) = child.stderr.take() {
+        let _ = pipe.read_to_string(&mut stderr);
+    }
+    Err(explain(&stderr))
 }
 
 /// Downloads the release's files and joins them into `destination`, which
@@ -855,6 +916,7 @@ fn download(
     entry: &Entry,
     release: &Release,
     destination: &Path,
+    cancel: &CancelToken,
 ) -> Result<(), String> {
     let files = release.files();
     let single = files.len() == 1;
@@ -865,37 +927,15 @@ fn download(
         } else {
             destination.with_file_name(format!("{name}.part"))
         };
-        let mut child = curl(tools, "Installing runtimes")?
-            .args([
-                "--retry",
-                "2",
-                "--max-time",
-                "3600",
-                "--max-filesize",
-                &size.to_string(),
-                "--output",
-            ])
-            .arg(&target)
-            .arg(file_url(entry, &release.tag, &name))
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
-        let status = loop {
-            if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
-                break status;
-            }
-            let received = fs::metadata(&target).map_or(0, |meta| meta.len());
-            report(&entry.id, "Downloading", done + received, release.size);
-            std::thread::sleep(Duration::from_millis(250));
-        };
-        if !status.success() {
-            let mut stderr = String::new();
-            if let Some(mut pipe) = child.stderr.take() {
-                let _ = pipe.read_to_string(&mut stderr);
-            }
-            return Err(network_error(&stderr, entry));
-        }
+        fetch_file(
+            tools,
+            &file_url(entry, &release.tag, &name),
+            size,
+            &target,
+            cancel,
+            |received| report(&entry.id, "Downloading", done + received, release.size),
+            |stderr| network_error(stderr, entry),
+        )?;
         if !single {
             join_part(&target, destination)?;
         }
@@ -1029,9 +1069,10 @@ pub fn download_and_stage(
     data: &Path,
     entry: &Entry,
     release: &Release,
+    cancel: &CancelToken,
 ) -> Result<Staged, String> {
     stage(data, entry, release, |path| {
-        download(tools, entry, release, path)
+        download(tools, entry, release, path, cancel)
     })
 }
 
@@ -1852,19 +1893,21 @@ wine_path() {
     printf 'Z:%s\n' "${1//\//\\}"
 }
 
-# Proton: the path in state/proton-path when it exists. Otherwise the
-# runtime's own script chooses (LarpCity and VODKA know which builds break the
-# game), or umu-run uses UMU-Proton, which it downloads and keeps current.
+# Proton: the path in state/proton-path when it exists, else the one VI
+# Launcher names (chosen in Settings, or its own where no other suits), else
+# the runtime's own script chooses: it knows which builds break the game.
 use_proton() {
     if [[ -f "$state/proton-path" ]]; then
         PROTONPATH="$(head -n 1 "$state/proton-path")"
         export PROTONPATH
+    elif [[ -n "${VI_PROTON:-}" ]]; then
+        export PROTONPATH="$VI_PROTON"
     fi
 }
 
 need_umu() {
     if ! command -v umu-run >/dev/null 2>&1; then
-        echo "umu-run was not found. Install umu-launcher from your distribution, then press Play again." >&2
+        echo "umu-run was not found. Choose Set up on Play, or install umu-launcher from your distribution." >&2
         exit 1
     fi
 }
@@ -2839,18 +2882,26 @@ mod tests {
             vendor: crate::gpu::GpuVendor::Amd,
             core: Some((11, 0)),
         };
-        let ids = |card: Option<Card>, except: &[&str]| {
+        let ids = |card: Option<Card>, command: Option<&str>| {
             let mut views = catalog(data.path(), &list, card);
-            recommend(&mut views, &list, card, except);
+            for view in views.iter_mut().filter(|view| view.cost.is_some()) {
+                view.missing = Some(Missing {
+                    packages: vec!["gcc"],
+                    command: command.map(str::to_owned),
+                    ..Missing::default()
+                });
+            }
+            recommend(&mut views, &list, card);
             assert!(views[0].recommended.is_some());
             assert!(views[1..].iter().all(|view| view.recommended.is_none()));
             views.into_iter().map(|view| view.id).collect::<Vec<_>>()
         };
         let native = ["pengvin", "larpcity", "victory-bogdy"];
         let others = ["larpcity", "victory-bogdy", "pengvin"];
-        assert_eq!(ids(Some(radeon), &[]), native);
-        assert_eq!(ids(Some(radeon), &["pengvin"]), others);
-        assert_eq!(ids(None, &[]), others);
+        assert_eq!(ids(Some(radeon), Some("pacman")), native);
+        assert_eq!(ids(None, Some("pacman")), others);
+        // A system that takes no packages cannot build it.
+        assert_eq!(ids(Some(radeon), None), others);
     }
 
     /// Installs the newest release of each runtime on offer into
@@ -2870,7 +2921,8 @@ mod tests {
                 continue;
             }
             let release = fetch_release(&tools, entry).unwrap();
-            let staged = download_and_stage(&tools, &data, entry, &release).unwrap();
+            let staged =
+                download_and_stage(&tools, &data, entry, &release, &CancelToken::new()).unwrap();
             let root = place(&data, entry, &release, staged).unwrap();
             assert!(root.join("app").join(binary(entry)).is_file());
             println!("{} {} at {}", entry.name, release.tag, root.display());
@@ -3525,7 +3577,7 @@ mod tests {
     /// builds known to crash the game, and umu-run otherwise uses UMU-Proton.
     /// Only `state/proton-path` names one.
     #[test]
-    fn only_state_proton_path_chooses_proton() {
+    fn proton_path_comes_before_the_launchers_choice_and_that_before_the_scripts() {
         let tool = |path: &Path, body: &str| {
             program(path, &format!("#!/usr/bin/env bash\n{body}\n"));
         };
@@ -3533,7 +3585,11 @@ mod tests {
             let entry = entry(id).unwrap();
             let asset = entry.asset.sample();
             let release = sample(&asset, b"x");
-            for chosen in [false, true] {
+            for (file, named, expected) in [
+                (false, None, "unset"),
+                (false, Some("/opt/chosen proton"), "/opt/chosen proton"),
+                (true, Some("/opt/chosen proton"), "/opt/my-proton"),
+            ] {
                 let dir = tempfile::tempdir().unwrap();
                 let root = dir.path().join(id);
                 let log = dir.path().join("proton");
@@ -3555,7 +3611,7 @@ mod tests {
                 );
                 let bin = dir.path().join("bin");
                 tool(&bin.join("umu-run"), &record);
-                if chosen {
+                if file {
                     fs::write(root.join("state/proton-path"), "/opt/my-proton\n").unwrap();
                 }
                 let output = std::process::Command::new("bash")
@@ -3566,6 +3622,7 @@ mod tests {
                     .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
                     .env("HOME", &home)
                     .env("VI_INSTALLATION_ROOT", &root)
+                    .envs(named.map(|path| (crate::needs::PROTON_ENV, path)))
                     .output()
                     .unwrap();
                 assert!(
@@ -3573,7 +3630,6 @@ mod tests {
                     "{id}: {}",
                     String::from_utf8_lossy(&output.stderr)
                 );
-                let expected = if chosen { "/opt/my-proton" } else { "unset" };
                 assert_eq!(fs::read_to_string(&log).unwrap().trim(), expected, "{id}");
             }
         }

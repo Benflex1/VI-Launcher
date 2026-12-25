@@ -265,7 +265,27 @@ export type MigrationOutcome = { plan: MigrationPlan; backup: Backup | null; cop
 export type BackupFile = { name: string; bytes: number }
 export type PreflightCheck = { id: 'game' | 'controller' | 'memory' | 'vram' | 'cache'; label: string; state: 'Ok' | 'Warn' | 'Fail'; detail: string }
 export type CacheDetails = { bytes: number; files: number; updated: number | null }
-export type Preflight = { runtime: string; checks: PreflightCheck[]; cache: CacheDetails | null }
+export type Preflight = {
+  runtime: string; checks: PreflightCheck[]; cache: CacheDetails | null
+  /** What the runtime needs to start and this computer lacks. */
+  missing?: Missing | null
+}
+/** What a runtime needs besides its own package and this computer lacks. */
+export type Missing = {
+  /** Fetched into the launcher's folder. A size of 0 is not known before. */
+  downloads: { name: string; size: number }[]
+  /** Packages of the distribution. */
+  packages: string[]
+  /** Installs them as administrator. Shown before, and sent back unchanged. */
+  command: string | null
+  /** What to do when the launcher cannot install them. */
+  help: string | null
+  /** The runtime starts without the packages too. */
+  optional: boolean
+  /** Why the system itself has to allow something. */
+  why?: string | null
+}
+export type Protons = { chosen: string | null; found: { name: string; path: string }[] }
 export type FolderUsage = { name: string; path: string; bytes: number; complete: boolean; uses: string[] }
 export type DiskUsage = {
   scanned: number
@@ -351,6 +371,8 @@ export type CatalogRuntime = {
   movedFrom?: string | null
   /** What this computer lacks to run it, for example "a processor with AVX2". */
   unmet?: string[]
+  /** What installing or updating it brings along. */
+  missing?: Missing | null
   /** Why this is the one to take on this computer. At most one runtime has it. */
   recommended?: string | null
   /** Why it can no longer be installed, updated or built: its project ended or left the list. */
@@ -419,12 +441,15 @@ export const api = {
   installProgress: () => invoke<InstallProgress | null>('runtime_install_progress'),
   /** Installs or updates a listed runtime to its project's newest release.
    * `project` is the page the user was shown; `trusted` says that they just
-   * confirmed the safety warning for it. */
-  installRuntime: (id: string, project: string, trusted: boolean) =>
-    invoke<InstallOutcome>('install_runtime', { id, project, trusted }),
+   * confirmed the safety warning for it. `command` is the one they were shown
+   * for missing packages. */
+  installRuntime: (id: string, project: string, trusted: boolean, command?: string | null) =>
+    invoke<InstallOutcome>('install_runtime', { id, project, trusted, command }),
   deleteRuntime: (id: string, name: string) => invoke<void>('delete_runtime', { id, confirmation: name }),
-  buildRuntime: (id: string, project: string, trusted: boolean) =>
-    invoke<InstallOutcome>('build_runtime', { id, project, trusted }),
+  buildRuntime: (id: string, project: string, trusted: boolean, command?: string | null) =>
+    invoke<InstallOutcome>('build_runtime', { id, project, trusted, command }),
+  /** Gets what an installed runtime needs to start (`Preflight.missing`). */
+  setUpRuntime: (id: string, command?: string | null) => invoke<void>('set_up_runtime', { id, command }),
   cancelRuntimeInstall: () => invoke<void>('cancel_runtime_install'),
   removeBuildFiles: (id: string) => invoke<number>('remove_build_files', { id }),
   settings: (id: string, settings: Settings) => invoke<void>('save_settings', { id, settings }),
@@ -449,6 +474,9 @@ export const api = {
   setWatchdog: (enabled: boolean) => invoke<void>('set_watchdog', { enabled }),
   setPlayWithMods: (enabled: boolean) => invoke<void>('set_play_with_mods', { enabled }),
   preflight: () => invoke<Preflight>('preflight'),
+  protons: () => invoke<Protons>('protons'),
+  /** `null` uses the one that suits each runtime. */
+  setProton: (path: string | null) => invoke<void>('set_proton', { path }),
   diskUsage: () => invoke<DiskUsage>('disk_usage'),
   benchmarks: () => invoke<Benchmark[]>('saved_benchmarks'),
   artifacts: () => invoke<Artifact[]>('saved_artifacts'),

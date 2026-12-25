@@ -1,10 +1,10 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, Download, FolderOpen, FolderPlus, HardDrive, ShieldCheck, X } from 'lucide-react'
-import { api, type Setup } from '@/lib/api'
+import { api, type Protons, type Setup } from '@/lib/api'
 import { describeFolder } from '@/lib/folders'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
-import { Empty, Header, Notice, Row, type Run } from './shared'
+import { Empty, Header, Notice, Row, Select, type Run } from './shared'
 
 /** Where Settings leads. */
 export type SettingsTarget = 'Updates'
@@ -17,6 +17,10 @@ export function SettingsPage({ setup, pending, run, refresh, open }: {
   open: (page: SettingsTarget) => void
 }) {
   const [problem, setProblem] = useState('')
+  const [protons, setProtons] = useState<Protons | null>(null)
+  useEffect(() => {
+    if (!setup.mock) void api.protons().then(setProtons).catch(() => undefined)
+  }, [setup])
   const roots = setup.runtimeRoots
   const game = setup.gameDirectory
 
@@ -87,6 +91,18 @@ export function SettingsPage({ setup, pending, run, refresh, open }: {
     <details className="panel advanced">
       <summary>Advanced <ChevronDown size={16} /></summary>
       <div className="setting-list">
+        {protons && protons.found.length > 0 && <Row title="Proton" description="For the Windows runtimes VI Launcher installed. Automatic lets each runtime take the one on this computer that suits it, or VI Launcher's own. Applies from the next session.">
+          <Select aria-label="Proton" value={protons.chosen ?? ''} disabled={pending}
+            onChange={event => {
+              const path = event.target.value || null
+              void run(async () => { await api.setProton(path); await refresh() }, 'Proton changed')
+            }}>
+            <option value="">Automatic</option>
+            {protons.found.map(proton => <option key={proton.path} value={proton.path} title={proton.path}>{proton.name}</option>)}
+            {protons.chosen && !protons.found.some(proton => proton.path === protons.chosen) &&
+              <option value={protons.chosen}>{protons.chosen} (missing, Automatic is used)</option>}
+          </Select>
+        </Row>}
         <Row title="Launcher memory watchdog" description="For runtimes that support it, the launcher watches available RAM, GTT and scope memory and asks for a graceful stop after repeated critical readings. Turn it off to leave all stop authority to the runtime wrapper. Applies from the next session.">
           <label className="check">
             <input type="checkbox" checked={setup.watchdogEnabled} disabled={pending}

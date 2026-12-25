@@ -13,7 +13,7 @@ use crate::pengvin::{self, Homes};
 use crate::runtime_build::{git_quiet, run, scrub, tail};
 use crate::runtime_install::report;
 use crate::tools::Tools;
-use crate::{platform, radicle, staging, storage, tools};
+use crate::{radicle, staging, storage, tools};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
@@ -114,61 +114,69 @@ fn lock(homes: &Homes) -> Result<storage::Lock, String> {
     })
 }
 
-/// Whether the system takes no additional packages, such as SteamOS or Bazzite.
-pub fn fixed_system() -> bool {
-    Path::new("/run/ostree-booted").exists()
-        || fs::read_to_string("/etc/os-release")
-            .is_ok_and(|text| text.lines().any(|line| line == "ID=steamos"))
+/// The programs a build starts, besides Rust.
+const PROGRAMS: [&str; 4] = ["bash", "git", "cc", "glslangValidator"];
+
+/// Where a build finds its programs.
+#[derive(Clone, Debug)]
+pub struct Search {
+    path: OsString,
+    /// The launcher's own Rust, on a computer without rustup.
+    own_rust: Option<PathBuf>,
 }
 
-/// The packages that bring the missing tools, for the distributions PengVIn's
-/// installer knows.
-fn how_to_install(missing: &[&str], os_release: &str) -> String {
-    let field = |name: &str| {
-        os_release
-            .lines()
-            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
-            .unwrap_or_default()
-            .replace(['"', '\''], "")
-    };
-    let like = format!("{} {}", field("ID"), field("ID_LIKE"));
-    let family = like.split_whitespace().find_map(|id| match id {
-        "arch" | "cachyos" | "manjaro" | "endeavouros" => {
-            Some(("sudo pacman -S --needed", "glslang", Some("rustup")))
-        }
-        "fedora" | "nobara" | "rhel" | "centos" => Some(("sudo dnf install", "glslang", None)),
-        "debian" | "ubuntu" | "linuxmint" | "pop" => {
-            Some(("sudo apt install", "glslang-tools", None))
-        }
-        _ => None,
-    });
-    let mut packages = vec![];
-    let mut by_hand = vec![];
-    for tool in missing {
-        let package = family.and_then(|(_, glslang, rustup)| match *tool {
-            "cc" => Some("gcc"),
-            "glslangValidator" => Some(glslang),
-            "rustup" | "cargo" => rustup,
-            tool => Some(tool),
-        });
-        match package {
-            Some(package) if !packages.contains(&package) => packages.push(package),
-            Some(_) => {}
-            None if matches!(*tool, "rustup" | "cargo") => {
-                by_hand.push("Rustup: https://rustup.rs")
-            }
-            None => {}
-        }
+impl Search {
+    /// PATH with rustup's folder in front, as in PengVIn's installer: a
+    /// launcher started from the application menu often has a PATH without it.
+    pub fn of(home: &Path, tools: &Tools, own_rust: &Path) -> Self {
+        let cargo = std::env::var_os("CARGO_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute())
+            .unwrap_or_else(|| home.join(".cargo"));
+        Self::in_path(
+            std::iter::once(cargo.join("bin"))
+                .chain(tools.folders())
+                .collect(),
+            own_rust,
+        )
     }
-    by_hand.dedup();
-    let command = family
-        .filter(|_| !packages.is_empty())
-        .map(|(command, ..)| format!("{command} {}", packages.join(" ")));
-    command
-        .into_iter()
-        .chain(by_hand.into_iter().map(str::to_owned))
-        .collect::<Vec<_>>()
-        .join("\n")
+
+    fn in_path(mut folders: Vec<PathBuf>, own_rust: &Path) -> Self {
+        let join = |folders: &[PathBuf]| std::env::join_paths(folders).unwrap_or_default();
+        let mut search = Self {
+            path: join(&folders),
+            own_rust: None,
+        };
+        if search.find("rustup").is_none() || search.find("cargo").is_none() {
+            folders.insert(0, own_rust.join("cargo/bin"));
+            search = Self {
+                path: join(&folders),
+                own_rust: Some(own_rust.to_path_buf()),
+            };
+        }
+        search
+    }
+
+    fn find(&self, program: &str) -> Option<PathBuf> {
+        tools::find_in(program, &self.path, &Default::default(), &[])
+    }
+
+    pub fn missing(&self) -> Vec<&'static str> {
+        let gone = |program: &&str| self.find(program).is_none();
+        PROGRAMS.into_iter().filter(gone).collect()
+    }
+
+    pub fn has_rust(&self) -> bool {
+        self.find("rustup").is_some() && self.find("cargo").is_some()
+    }
+}
+
+/// The variables that make rustup and cargo stay in the folder `rust`.
+pub fn rust_folders(rust: &Path) -> [(&'static str, PathBuf); 2] {
+    [
+        ("CARGO_HOME", rust.join("cargo")),
+        ("RUSTUP_HOME", rust.join("rustup")),
+    ]
 }
 
 /// One install of PengVIn, or an update of it.
@@ -178,25 +186,12 @@ pub struct Build<'a> {
     /// PengVIn's Radicle ID, from the runtime list.
     pub project: &'a str,
     pub seeds: &'a [&'a str],
-    /// Where programs are looked up, see [`search_path`].
-    pub path: OsString,
+    pub search: Search,
+    /// Gets what [`Search`] does not find, once there is something to build.
+    pub prepare: &'a (dyn Fn() -> Result<(), String> + Sync),
     /// Receives the output of the build.
     pub log: PathBuf,
     pub cancel: &'a CancelToken,
-}
-
-/// PATH with rustup's folder in front, as in PengVIn's installer: a launcher
-/// started from the application menu often has a PATH without it.
-pub fn search_path(home: &Path, tools: &Tools) -> OsString {
-    let cargo = std::env::var_os("CARGO_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .unwrap_or_else(|| home.join(".cargo"));
-    let path = tools.path_env();
-    let folders = std::iter::once(cargo.join("bin"))
-        .chain(std::env::split_paths(&path))
-        .chain(platform::fallback_bin_dirs());
-    std::env::join_paths(folders).unwrap_or(path)
 }
 
 /// How far a build is, from cargo's output.
@@ -265,7 +260,9 @@ impl Build<'_> {
     }
 
     fn command(&self, program: &str) -> Result<Command, String> {
-        let found = tools::find_in(program, &self.path, &Default::default(), &[])
+        let found = self
+            .search
+            .find(program)
             .ok_or_else(|| format!("{program} was not found."))?;
         let mut command = Command::new(found);
         scrub(&mut command);
@@ -275,7 +272,13 @@ impl Build<'_> {
         }
         self.homes.set(&mut command);
         command
-            .env("PATH", &self.path)
+            .env("PATH", &self.search.path)
+            .envs(
+                self.search
+                    .own_rust
+                    .iter()
+                    .flat_map(|rust| rust_folders(rust)),
+            )
             .env("CARGO_TERM_COLOR", "never")
             .env("CARGO_TERM_PROGRESS_WHEN", "never");
         if std::env::var_os("CARGO_BUILD_JOBS").is_none() {
@@ -286,23 +289,21 @@ impl Build<'_> {
 
     /// Everything that can be known before minutes of building.
     fn check_needs(&self, staging: &Path) -> Result<(), String> {
-        let missing: Vec<&str> = ["bash", "git", "cc", "glslangValidator", "rustup", "cargo"]
-            .into_iter()
-            .filter(|tool| tools::find_in(tool, &self.path, &Default::default(), &[]).is_none())
-            .collect();
+        (self.prepare)()?;
+        let mut missing = self.search.missing();
+        if !self.search.has_rust() {
+            missing.push("rustup");
+        }
         if !missing.is_empty() {
-            let os_release = fs::read_to_string("/etc/os-release").unwrap_or_default();
-            let what = missing.join(", ");
-            return Err(if fixed_system() {
-                format!(
-                    "Building PengVIn needs {what}. This system does not take additional packages, so VI Launcher cannot build PengVIn on it yet."
-                )
-            } else {
-                format!(
-                    "Building PengVIn needs {what}. Install what is missing and try again.\n{}",
-                    how_to_install(&missing, &os_release)
-                )
-            });
+            return Err(format!(
+                "Building PengVIn needs {}, and {} not found.",
+                missing.join(", "),
+                if missing.len() == 1 {
+                    "it was"
+                } else {
+                    "they were"
+                }
+            ));
         }
         // An earlier build left most of it.
         if !staging.join("target").is_dir() {
@@ -540,13 +541,14 @@ ln -sfT "$build" "$data/current"
 
         fn install(&self) -> Result<bool, String> {
             let bin = self.folder.path().join("bin");
-            let path = std::env::join_paths([bin, "/usr/bin".into(), "/bin".into()]).unwrap();
+            let path = vec![bin, "/usr/bin".into(), "/bin".into()];
             Build {
                 tools: &Tools::default(),
                 homes: &self.homes,
                 project: &self.project.id,
                 seeds: &[&self.project.seed],
-                path,
+                search: Search::in_path(path, Path::new("/nonexistent")),
+                prepare: &|| Ok(()),
                 log: self.folder.path().join("build.log"),
                 cancel: &self.cancel,
             }
@@ -641,6 +643,40 @@ ln -sfT "$build" "$data/current"
         assert!(!world.homes.folder().join("staging/source").exists());
     }
 
+    /// The launcher's own Rust in `VI_TEST_TOOLS_HOME`, as
+    /// `needs::tests::live_tools_are_downloaded_and_run` leaves it.
+    #[test]
+    #[ignore = "downloads a Rust version; set VI_TEST_TOOLS_HOME"]
+    fn live_own_rust_gets_the_version_a_source_asks_for() {
+        let data = PathBuf::from(std::env::var("VI_TEST_TOOLS_HOME").unwrap());
+        let source = tempfile::tempdir().unwrap();
+        fs::write(
+            source.path().join("rust-toolchain.toml"),
+            "[toolchain]\nchannel = \"1.98.0\"\n",
+        )
+        .unwrap();
+        let build = Build {
+            tools: &Tools::default(),
+            homes: &Homes::new(source.path(), |_| None),
+            project: "",
+            seeds: &[],
+            search: Search::in_path(vec![], &crate::needs::rust(&data)),
+            prepare: &|| Ok(()),
+            log: source.path().join("log"),
+            cancel: &CancelToken::new(),
+        };
+        assert!(build.search.has_rust());
+        build.toolchain(source.path()).unwrap();
+        let mut cargo = build.command("cargo").unwrap();
+        let said = cargo
+            .arg("--version")
+            .current_dir(source.path())
+            .output()
+            .unwrap();
+        println!("{said:?}");
+        assert!(said.stdout.starts_with(b"cargo 1.98.0"));
+    }
+
     /// The real thing, in the home folder `VI_TEST_PENGVIN_HOME`, which should be
     /// an empty disposable one. Takes minutes and 6 GB, and runs PengVIn's build
     /// scripts: use a sandbox.
@@ -656,7 +692,8 @@ ln -sfT "$build" "$data/current"
             homes: &homes,
             project: &list.entry(pengvin::ID).unwrap().repo,
             seeds: &radicle::SEEDS,
-            path: search_path(&home, &tools),
+            search: Search::of(&home, &tools, &home.join("rust")),
+            prepare: &|| Ok(()),
             log: home.join("build.log"),
             cancel: &cancel,
         };
@@ -720,30 +757,44 @@ ln -sfT "$build" "$data/current"
         drop(held);
 
         fs::remove_file(world.folder.path().join("bin/rustup")).unwrap();
-        let path = std::env::join_paths([world.folder.path().join("bin")]).unwrap();
-        let build = Build {
+        let rust = world.folder.path().join("rust");
+        let mut build = Build {
             tools: &Tools::default(),
             homes: &world.homes,
             project: &world.project.id,
             seeds: &[],
-            path,
+            search: Search::in_path(vec![world.folder.path().join("bin")], &rust),
+            prepare: &|| Ok(()),
             log: world.folder.path().join("build.log"),
             cancel: &world.cancel,
         };
         let problem = build.check_needs(world.folder.path()).unwrap_err();
-        assert!(problem.contains("needs bash, git, rustup."), "{problem}");
+        assert!(problem.contains("needs bash, git, rustup,"), "{problem}");
+        build.prepare = &|| Err("The password prompt was closed.".into());
+        let problem = build.check_needs(world.folder.path()).unwrap_err();
+        assert_eq!(problem, "The password prompt was closed.");
         assert!(!world.folder.path().join("build.log").exists());
+    }
 
-        let how = |os: &str| how_to_install(&["cc", "glslangValidator", "rustup", "cargo"], os);
-        assert_eq!(
-            how("ID=cachyos\nID_LIKE=\"arch\"\n"),
-            "sudo pacman -S --needed gcc glslang rustup"
-        );
-        assert_eq!(
-            how("NAME=x\nID=neon\nID_LIKE=\"ubuntu debian\"\n"),
-            "sudo apt install gcc glslang-tools\nRustup: https://rustup.rs"
-        );
-        assert_eq!(how("ID=void\n"), "Rustup: https://rustup.rs");
+    /// The launcher's own Rust comes first where there is no rustup, also
+    /// before a cargo of the distribution, and stays in its folder.
+    #[test]
+    fn its_own_rust_is_used_only_without_rustup() {
+        let folder = tempfile::tempdir().unwrap();
+        let (system, rust) = (folder.path().join("bin"), folder.path().join("rust"));
+        tools::tests::program(&system.join("cargo"), WORKS);
+        let search = || Search::in_path(vec![system.clone()], &rust);
+        assert!(!search().has_rust());
+        for program in ["cargo", "rustup"] {
+            tools::tests::program(&rust.join("cargo/bin").join(program), WORKS);
+        }
+        assert!(search().has_rust());
+        assert_eq!(search().find("cargo"), Some(rust.join("cargo/bin/cargo")));
+        assert_eq!(search().own_rust, Some(rust.clone()));
+
+        tools::tests::program(&system.join("rustup"), WORKS);
+        assert_eq!(search().find("cargo"), Some(system.join("cargo")));
+        assert_eq!(search().own_rust, None);
     }
 
     #[test]
