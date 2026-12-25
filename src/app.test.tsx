@@ -392,7 +392,7 @@ describe('Application shell', () => {
       problem: null, installations: [], detached: [], installation: installationId, library: [],
       profiles: { installationId, supported: true, selected: 'night', profiles: [{
         id: 'night', name: 'Night', created: 1, updated: 1, deploymentProblem: null, deployment: null,
-        mods: [{ id: 'overlay', digest: 'a'.repeat(64), enabled: true, name: 'Overlay', version: null, consent: 'granted', declaration: 'silent', plugins: ['overlay.asi'], missing: false, newer: null }],
+        mods: [{ id: 'overlay', digest: 'a'.repeat(64), enabled: true, name: 'Overlay', version: null, consent: 'granted', declaration: 'silent', plugins: ['overlay.asi'], missing: false, newer: null, settings: [] }],
         plan: { issues: [], loadOrder: [], staged: 1, deployable: true },
       }] },
     })

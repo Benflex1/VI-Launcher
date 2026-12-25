@@ -96,6 +96,7 @@ struct Fetched {
     asset: String,
     /// The downloaded file's name.
     name: String,
+    settings: Vec<String>,
     package: PathBuf,
     _stage: StagingDir,
 }
@@ -384,6 +385,7 @@ impl ModService {
             files.push(Fetched {
                 asset: asset.clone(),
                 name: version.asset.file_name(),
+                settings: package::settings(version),
                 package,
                 _stage: stage,
             });
@@ -419,7 +421,13 @@ impl ModService {
                         .find(|had| Some(&had.asset) == asset.as_ref())
                         .ok_or(CHANGED)?;
                     self.library
-                        .import_listed(&had.package, had.name.clone(), &had.asset, now)
+                        .import_listed(
+                            &had.package,
+                            had.name.clone(),
+                            &had.asset,
+                            had.settings.clone(),
+                            now,
+                        )
                         .map_err(|error| cannot(&step.name, &error))?
                 }
             });
@@ -492,7 +500,7 @@ mod tests {
 
     /// A list, the files it names and a launcher that knows neither yet.
     struct World {
-        _data: tempfile::TempDir,
+        data: tempfile::TempDir,
         service: ModService,
         target: Target,
         mods: Vec<Value>,
@@ -506,7 +514,7 @@ mod tests {
             let data = tempfile::tempdir().unwrap();
             Self {
                 service: ModService::new(data.path()),
-                _data: data,
+                data,
                 target: target(),
                 mods: vec![],
                 files: BTreeMap::new(),
@@ -627,6 +635,121 @@ mod tests {
         }
     }
 
+    /// What a modded Play gets to load and to write in.
+    fn folder_of(world: &World) -> PathBuf {
+        use crate::mod_contract::{LaunchContribution, ModLayout, ModMechanism};
+        world.prepare().unwrap();
+        let mut contract = world.target.availability.contract().unwrap().clone();
+        let launch = world.service.for_launch(&world.target.installation);
+        let state = world.data.path().join("mod-state").join(HERE);
+        let state = state.join("default");
+        let folder = |contract: &_| {
+            let launch = launch.as_ref().unwrap();
+            world.service.folder(launch, contract, &state).unwrap()
+        };
+        contract.mechanism = ModMechanism::CnfNativePlugins;
+        assert_eq!(folder(&contract), None, "a sandbox shows the deployment");
+        contract.mechanism = ModMechanism::RuntimeDeclared;
+        contract.layout = ModLayout::Packages;
+        assert_eq!(folder(&contract), None, "native mods have their own");
+        contract.layout = ModLayout::Flat;
+        folder(&contract).unwrap()
+    }
+
+    #[test]
+    fn a_mod_keeps_its_settings_when_a_new_version_is_installed() {
+        let mut world = World::new();
+        let publish = |world: &mut World, number: &str, names: &str| {
+            let files: &[(&str, &[u8])] = &[
+                ("mods/pets.dll", &x64_dll()),
+                ("mods/pets/names.txt", names.as_bytes()),
+                ("mods/pets/about.txt", number.as_bytes()),
+            ];
+            let entry = world.publish("pets", number, files);
+            entry["versions"][0]["keep_on_update"] = json!([
+                "{mods}/Pets/names.txt",
+                "{exe}/mods/pets.ini",
+                "{exe}/bin/x.ini"
+            ]);
+        };
+        publish(&mut world, "1.0.0", "Rex");
+        assert!(world.install("pets").unwrap().enabled);
+        let folder = folder_of(&world);
+        fs::write(folder.join("pets/names.txt"), "Bello").unwrap();
+        fs::write(folder.join("pets.ini"), "bark=1").unwrap();
+
+        publish(&mut world, "1.1.0", "Rex, Mia");
+        world.install("pets").unwrap();
+        assert_eq!(folder_of(&world), folder);
+        let read = |path: &str| fs::read_to_string(folder.join(path)).unwrap();
+        assert_eq!(read("pets/names.txt"), "Bello");
+        assert_eq!(read("pets.ini"), "bark=1");
+        assert_eq!(read("pets/about.txt"), "1.1.0");
+        let record = world.profile().mods[0].digest.clone();
+        let record = world.service.library.record(&record).unwrap();
+        assert_eq!(record.settings, ["Pets/names.txt", "pets.ini"]);
+    }
+
+    #[test]
+    fn a_mods_settings_can_be_opened_before_the_first_play() {
+        let mut world = World::new();
+        let files: &[(&str, &[u8])] = &[
+            ("mods/pets.dll", &x64_dll()),
+            ("mods/pets/names.txt", b"Rex"),
+        ];
+        let entry = world.publish("pets", "1.0.0", files);
+        entry["versions"][0]["keep_on_update"] =
+            json!(["{mods}/pets/names.txt", "{mods}/pets.ini"]);
+        world.plugin("radio", "1.0.0");
+        world.import("own", json!({}));
+        world.install("pets").unwrap();
+        world.install("radio").unwrap();
+        let Availability::Available { contract } = &mut world.target.availability else {
+            unreachable!()
+        };
+        contract.mechanism = crate::mod_contract::ModMechanism::RuntimeDeclared;
+
+        let settings = |world: &World| -> Vec<Vec<String>> {
+            let targets = std::slice::from_ref(&world.target);
+            let view = world.service.view(targets, Some(HERE));
+            let mods = view.profiles.unwrap().profiles.remove(0).mods;
+            mods.into_iter().map(|item| item.settings).collect()
+        };
+        // A mod from disk that has not written any, one that brings a file, and
+        // one that says nothing.
+        let none: Vec<String> = vec![];
+        assert_eq!(
+            settings(&world),
+            [none.clone(), vec!["pets/names.txt".into()], none]
+        );
+        let open = |id: &str, path: &str| {
+            let targets = std::slice::from_ref(&world.target);
+            world
+                .service
+                .settings_file(targets, HERE, "default", id, path)
+        };
+        let names = open("pets", "pets/names.txt").unwrap();
+        assert_eq!(fs::read_to_string(&names).unwrap(), "Rex");
+        fs::write(&names, "Bello").unwrap();
+        for (id, path) in [
+            ("pets", "pets.dll"),
+            ("pets", "../../../mod-profiles.json"),
+            ("pets", "pets.ini"),
+            ("radio", "pets/names.txt"),
+            ("else", "pets/names.txt"),
+        ] {
+            assert!(open(id, path).is_err(), "{id} {path}");
+        }
+        let folder = names.parent().unwrap().parent().unwrap();
+        fs::write(folder.join("pets.ini"), "bark=1").unwrap();
+        fs::write(folder.join("own.ini"), "a=1").unwrap();
+        let found = settings(&world);
+        assert_eq!(found[0], ["own.ini"]);
+        assert_eq!(found[1], ["pets/names.txt", "pets.ini"]);
+        assert_eq!(folder_of(&world), folder);
+        assert_eq!(fs::read_to_string(&names).unwrap(), "Bello");
+    }
+
     fn needs(id: &str, min: &str) -> Value {
         json!([{ "id": id, "min": min }])
     }
@@ -733,7 +856,7 @@ mod tests {
         let error = world.download(offer).err().unwrap();
         assert!(error.contains("not the one the list describes"), "{error}");
         assert_eq!(world.state(), ["cats "]);
-        let staging = world._data.path().join("mods/staging");
+        let staging = world.data.path().join("mods/staging");
         drop(download);
         assert_eq!(fs::read_dir(staging).unwrap().count(), 0);
     }

@@ -212,18 +212,36 @@ mods, asks before code runs, and Play with mods starts a modded session. That
 session runs the same wrapper you trusted, with:
 
 - `VI_SESSION=modded`;
-- `VI_MOD_DEPLOYMENT`: the prepared mods, verified right before the start;
+- `VI_MOD_DEPLOYMENT`: the prepared mods, read-only and verified right before the
+  start;
+- `VI_MOD_FOLDER`: the same mods in a folder of the mod profile that stays and that
+  the session may write in. What mods and the player change there is kept (see
+  below). Native Linux runtimes get none; they have `stateDir`;
 - `VI_MOD_STATE_COUNT=3` and, for each `i`, `VI_MOD_STATE_<i>_KIND`
   (`saves`, `wine-prefix`, `config`) and `VI_MOD_STATE_<i>_SOURCE`, the
   launcher-owned folder below `mod-state/<installation>/<mod profile>/`.
 
 The wrapper must keep this mod profile's saves, Wine prefix and settings in
-those folders and load the mods from `VI_MOD_DEPLOYMENT`. The launcher backs
+those folders and load the mods from `VI_MOD_FOLDER`, or from `VI_MOD_DEPLOYMENT`
+when it wants them unchanged at every start. The launcher backs
 up the `saves` folder before every modded session under the save profile
 `<profile>-modded-<mod profile>`, and the vanilla saves are not part of it.
 Unlike a reviewed contract, nothing is sandboxed or pinned beyond the trust
 the runtime already has: the launcher relies on the wrapper to keep vanilla
 and modded state apart. A reviewed runtime never gets mod support this way.
+
+Before every modded session the launcher brings `VI_MOD_FOLDER`
+(`mod-state/<installation>/<mod profile>/mods/`) in line with the prepared mods:
+
+- Programs (`.dll`, `.asi` and so on) are always the prepared ones. One that belongs
+  to no mod of the profile does not stay there: it is moved to `mods-not-loaded/`
+  beside the folder. Install mods on the Mods page instead.
+- Files that mods or the player changed or made stay. When a new version of a mod
+  brings a changed file again, settings stay as they are and other files are
+  replaced. Settings are the files the signed list names for the mod, and every
+  `.ini`, `.toml`, `.cfg`, `.conf`, `.json`, `.yaml`, `.yml` and `.xml`.
+- The files of a mod that was turned off or removed go, except the ones that were
+  changed. They are there again when the mod comes back.
 
 ### Native Linux runtimes
 
@@ -431,8 +449,8 @@ LarpCity and VODKA load mods themselves, so their descriptors declare
 `"mods"`. With mods on Play, the wrapper uses the launcher's folders: the
 modded Wine prefix (with its own one-time setup), `LARP_DATA_DIR` or
 `LARP_LINUX_DATA` for the modded saves, and the settings folder. LarpCity
-loads the mods copied into the modded prefix's
-`AppData\Local\larp\mods`; VODKA gets them through `LARP_MODS_DIR`. The
+loads the mods from the modded prefix's `AppData\Local\larp\mods`, which is a link
+to `VI_MOD_FOLDER`; VODKA gets that folder through `LARP_MODS_DIR`. The
 shader cache and the downloaded upscaler files are shared. With mods off the
 wrapper sets `LARP_NO_MODS=1`, so vanilla Play loads no mods at all.
 

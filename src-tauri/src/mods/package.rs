@@ -38,6 +38,15 @@ fn target(to: &str) -> Option<&str> {
         .or_else(|| to.strip_prefix("{exe}/mods/"))
 }
 
+/// The settings files of a version, inside the mods folder.
+pub fn settings(version: &Version) -> Vec<String> {
+    let inside = version.keep.iter().filter_map(|path| target(path));
+    inside
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// Whether all of a version's files belong in the mods folder.
 pub fn in_mods_folder(version: &Version) -> bool {
     version

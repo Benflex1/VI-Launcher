@@ -265,6 +265,7 @@ pub(crate) mod tests {
             total_bytes: 2,
             files,
             manifest,
+            settings: vec![],
         }
     }
 

@@ -82,6 +82,10 @@ items are recorded in the [changelog](../CHANGELOG.md).
   folder of the selected runtime. Mods that put files next to the game's
   program are left out, and there is no list for native Linux runtimes yet.
   Accepted limitations of modded sessions:
+  - in the reviewed CNF sandbox mods cannot write in their folder, so they start
+    with the settings they came with;
+  - programs you put into a profile's mods folder yourself are moved out of it
+    before the next Play; install them on the Mods page;
   - no live telemetry in the launcher (#10);
   - the first modded session compiles its own pipeline caches (#13).
 - A mod file with a data name (`.txt`, `.bin`, …) that starts like a Windows

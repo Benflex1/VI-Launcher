@@ -886,6 +886,18 @@ pub trait LaunchContribution {
     }
 
     fn for_launch(&self, installation: &InstallationId) -> Result<ModLaunch, String>;
+
+    /// For a runtime that loads mods itself: the mod profile's lasting folder
+    /// with the mods of `launch`, which the session may write in. Runs under
+    /// the operation lease.
+    fn folder(
+        &self,
+        _launch: &ModLaunch,
+        _contract: &ModContract,
+        _state_root: &Path,
+    ) -> Result<Option<PathBuf>, String> {
+        Ok(None)
+    }
 }
 
 /// A modded launch that passed every check. Only this type may reach the
@@ -917,6 +929,8 @@ pub struct AuthorizedModLaunch {
     /// runtime's trusted wrapper, not a reviewed modded wrapper, and the
     /// executable follows the runtime's own trust.
     pub declared: bool,
+    /// See [`LaunchContribution::folder`].
+    pub folder: Option<PathBuf>,
 }
 
 impl StateAnchor {
@@ -939,6 +953,8 @@ impl AuthorizedModLaunch {
     /// - `VI_MOD_DEPLOYMENT`: the verified deployment, to bind read-only at
     /// - `VI_MOD_MOUNT`: the contract's fixed sandbox mount (reviewed
     ///   contracts only)
+    /// - `VI_MOD_FOLDER`: the same mods in a lasting folder the session may
+    ///   write in (runtimes that load Windows mods themselves only)
     /// - `VI_MOD_WINE_PREFIX`: `isolated` or `not-used`
     /// - `VI_MOD_STATE_COUNT` and, for each slot `i`, `VI_MOD_STATE_<i>_KIND`,
     ///   `_ANCHOR` (`installation`, `home` or `mods`), `_PATH` (relative to the
@@ -966,6 +982,9 @@ impl AuthorizedModLaunch {
         // A declaring runtime places the mods itself: no sandbox mount.
         if !self.mount.path().is_empty() {
             env.insert(2, ("VI_MOD_MOUNT".into(), self.mount.path().into()));
+        }
+        if let Some(folder) = &self.folder {
+            env.push(("VI_MOD_FOLDER".into(), folder.clone().into()));
         }
         for (index, binding) in self.bindings.iter().enumerate() {
             let key = |field: &str| format!("VI_MOD_STATE_{index}_{field}");
@@ -1055,6 +1074,7 @@ impl ModLaunch {
             state_root,
             backup_profile,
             declared: contract.mechanism == ModMechanism::RuntimeDeclared,
+            folder: None,
         }))
     }
 }

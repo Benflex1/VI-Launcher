@@ -32,6 +32,11 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- **Mods keep their settings** on LarpCity and other runtimes that load mods
+  themselves. The mods folder was made anew at every start and its files could not
+  be written, so everything a mod or you had changed was gone with the next Play.
+  Every mod profile has a mods folder of its own now that stays, also when a mod is
+  updated or turned off for a while. The Mods page links to the settings files.
 - A mod whose ZIP was made by a Windows program that writes `\` between folders
   can be added. It was refused because of unsafe characters.
 - Two mods that bring exactly the same file no longer count as a conflict.

@@ -34,7 +34,7 @@ function view(have: Have[] = [], supported = true): ModsView {
       manifest: { schema: 1, id, name: id, version, authors: [], license: null, description: null, homepage: null, runtimes: [], requires: needs, conflicts: [] }, usedBy: [], deployed: false,
     }] })),
     profiles: { installationId: HERE, supported, selected: null, profiles: [{ id: 'default', name: 'Default', created: 0, updated: 0,
-      mods: have.map(({ id, version = '1.6', enabled = true }) => ({ id, digest: `d-${id}`, enabled, name: cards.find(card => card.id === id)!.name, version, consent: 'granted', declaration: null, plugins: [`${id}.asi`], missing: false, newer: null })),
+      mods: have.map(({ id, version = '1.6', enabled = true }) => ({ id, digest: `d-${id}`, enabled, name: cards.find(card => card.id === id)!.name, version, consent: 'granted', declaration: null, plugins: [`${id}.asi`], missing: false, newer: null, settings: [] })),
       plan: { issues: [], loadOrder: [], staged: 1, deployable: true }, deployment: null, deploymentProblem: null }] },
   }
 }
