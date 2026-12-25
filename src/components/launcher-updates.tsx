@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowUpRight, Copy, RefreshCw } from 'lucide-react'
 import { api, type LauncherRelease, type LauncherUpdate, type UpdateChannel } from '@/lib/api'
 import { Button } from './ui/button'
-import { BusyButton, formatBytes, formatDate, Notice, Page, Row, Section, Select, Toggle, type Run } from './shared'
+import { BusyButton, formatBytes, formatDate, More, Notice, Page, Row, Section, Select, Toggle, type Run } from './shared'
 
 const REMIND_DAYS = 3
 
@@ -55,7 +55,7 @@ export function UpdatesPage({ update, onUpdate, run, pending, mock, back }: {
     {mock && <Notice>Update checks are disabled in synthetic mode.</Notice>}
 
     {release && <Section title={release.name || `VI Launcher ${release.version}`} label="Available launcher update"
-      aside={release.publishedAt && <span>Published {release.publishedAt.slice(0, 10)}</span>}>
+      aside={release.publishedAt && <p>Published {release.publishedAt.slice(0, 10)}</p>}>
       {update.hidden && <p className="text">{update.hidden === 'dismissed' ? 'You dismissed this version, so it is not announced.' : 'A reminder is set, so it is not announced for now.'} A newer release is announced again.</p>}
       <div className="actions">
         <Button onClick={() => open(release.pageUrl)}><ArrowUpRight /> View release</Button>
@@ -66,12 +66,10 @@ export function UpdatesPage({ update, onUpdate, run, pending, mock, back }: {
         </>}
         {copied === release.pageUrl && <span role="status">Link copied.</span>}
       </div>
-      <details className="more">
-        <summary>Release notes</summary>
+      <More summary="Release notes">
         <p className="release-notes">{release.notes || 'No release notes supplied.'}</p>
-      </details>
-      {release.assets.length > 0 && <details className="more">
-        <summary>Official downloads <span>{release.assets.length}</span></summary>
+      </More>
+      {release.assets.length > 0 && <More summary={<>Official downloads <span>{release.assets.length}</span></>}>
         <div className="rows">
           {release.assets.map(asset => <Row key={asset.url} title={asset.name} description={asset.size ? formatBytes(asset.size) : undefined}>
             <div className="actions">
@@ -81,7 +79,7 @@ export function UpdatesPage({ update, onUpdate, run, pending, mock, back }: {
             </div>
           </Row>)}
         </div>
-      </details>}
+      </More>}
       <p className="text">VI Launcher never downloads or installs updates itself. Download from the release page, then check the file against <code>SHA256SUMS</code> as described in the project's security notes. If you installed from a package manager, update through it instead.</p>
     </Section>}
 

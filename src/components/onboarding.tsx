@@ -3,7 +3,7 @@ import { Import, LoaderCircle, Play } from 'lucide-react'
 import { api, type FirstRun, type LauncherUpdate, type LegacyReport, type Setup } from '@/lib/api'
 import { Button } from './ui/button'
 import { FirstRuntime, type RuntimeInstalls } from './runtime-install'
-import { Notice, PathField, Section } from './shared'
+import { More, Notice, PathField, Section } from './shared'
 
 interface Props {
   setup: Setup
@@ -156,15 +156,14 @@ export function OnboardingView({ setup, installs, refresh, update, onUpdate, onC
 
         {(installing || (!selected && !looking)) && !setup.mock && <>
           <FirstRuntime installs={installs} disabled={busy} />
-          {!installing && <details className="more">
-            <summary>I already have a runtime</summary>
+          {!installing && <More summary="I already have a runtime">
             <p className="text">Choose its folder. VI Launcher looks for a supported runtime in it and in the folders above.</p>
             <form onSubmit={event => { event.preventDefault(); void importRuntime(runtimeFolder) }}>
               <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={runtimeFolder}
                 onChange={setRuntimeFolder} onPick={path => void importRuntime(path)} disabled={busy} title="Choose the folder of a runtime" />
               <Button type="submit" variant="secondary" disabled={busy || !runtimeFolder.trim()}>Add runtime</Button>
             </form>
-          </details>}
+          </More>}
         </>}
 
         <div className="steps-end">

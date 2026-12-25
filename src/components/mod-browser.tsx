@@ -7,7 +7,7 @@ import {
 } from '@/lib/mods'
 import { Button } from './ui/button'
 import { InstallState, useInstallProgress } from './needs'
-import { Empty, formatBytes, Notice, Page, Section, Select, State, Toggle, WebLink } from './shared'
+import { Empty, formatBytes, More, Notice, Page, Section, Select, State, Toggle, WebLink } from './shared'
 
 // ───────── The one install that can run ─────────
 
@@ -444,15 +444,14 @@ export function ModDetails({ id, card, installation, powers, presence, installed
         <p className="lead">{mod.summary}</p>
         {mod.description && <p className="text lined">{mod.description}</p>}
         {mod.howToUse && <Section title="How to use it"><p className="text lined">{mod.howToUse}</p></Section>}
-        {fresh.map(version => <Section key={version.version} title={`What is new in ${version.version}`} aside={fresh.length > 1 && <span>{day(version.released)}</span>}>
+        {fresh.map(version => <Section key={version.version} title={`What is new in ${version.version}`} aside={fresh.length > 1 && <p>{day(version.released)}</p>}>
           <Notes text={version.changelog} />
         </Section>)}
-        {older.length > 0 && <details className="more">
-          <summary>Earlier versions</summary>
-          {older.map(version => <Section key={version.version} title={version.version} aside={<span>{day(version.released)}</span>}>
+        {older.length > 0 && <More summary="Earlier versions">
+          {older.map(version => <Section key={version.version} title={version.version} aside={<p>{day(version.released)}</p>}>
             <Notes text={version.changelog} />
           </Section>)}
-        </details>}
+        </More>}
         </div>
       </div>
     </div>}
@@ -462,11 +461,10 @@ export function ModDetails({ id, card, installation, powers, presence, installed
 /** What the updates change, for reading before they are made. */
 export function UpdateNotes({ updates }: { updates: Update[] }) {
   const noted = updates.flatMap(({ offer, notes }) => notes.filter(note => note.changelog).map(note => ({ name: offer.name, id: offer.id, ...note })))
-  return noted.length > 0 && <details className="more">
-    <summary>What is new</summary>
+  return noted.length > 0 && <More summary="What is new">
     {noted.map(({ id, name, version, released, changelog }: VersionNotes & { id: string; name: string }) =>
-      <Section key={`${id}/${version}`} title={`${name} ${version}`} aside={<span>{day(released)}</span>}><Notes text={changelog} /></Section>)}
-  </details>
+      <Section key={`${id}/${version}`} title={`${name} ${version}`} aside={<p>{day(released)}</p>}><Notes text={changelog} /></Section>)}
+  </More>
 }
 
 function Notes({ text }: { text: string }) {

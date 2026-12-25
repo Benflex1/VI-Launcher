@@ -426,6 +426,7 @@ export const api = {
   importCnf: (id: string) => invoke<Session[]>('import_cnf_telemetry', { id }),
   minimize: () => invoke<boolean>('minimize_launcher'),
   window: (action: 'drag' | 'minimize' | 'maximize' | 'close') => invoke<void>('window_control', { action }),
+  windowMaximized: () => invoke<boolean>('window_maximized'),
   select: (id: string) => invoke<void>('select_runtime', { id }),
   /** Accepts the executable with `digest` as shown; `wrapper` also accepts a changed wrapper of a user runtime. */
   accept: (id: string, digest: string, wrapper = false) => invoke<void>('accept_runtime', { id, digest, wrapper }),

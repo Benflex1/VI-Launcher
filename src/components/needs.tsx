@@ -55,8 +55,8 @@ export function InstallState({ progress, onCancel }: { progress: Omit<InstallPro
       : progress.phase === 'Building' ? `, part ${progress.received} of ${progress.total}`
         : `, ${Math.floor(100 * progress.received / progress.total)}%`
   return <div className="progress">
-    <span>{progress?.phase ?? 'Starting'}{amount}
-      {onCancel && <Button size="sm" variant="quiet" aria-label="Cancel the install" onClick={onCancel}>Cancel</Button>}</span>
+    <div>{progress?.phase ?? 'Starting'}{amount}
+      {onCancel && <Button size="sm" variant="quiet" aria-label="Cancel the install" onClick={onCancel}>Cancel</Button>}</div>
     <progress aria-label="Install progress"
       max={measured ? progress.total : undefined} value={measured ? progress.received : undefined} />
   </div>

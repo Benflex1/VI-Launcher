@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './ui/button'
 import { Browse, installingText, ModDetails, ModPicture, SearchField, UpdateNotes, useModList, useModUpdates, type ModInstalls, type Place } from './mod-browser'
 import { InstallState } from './needs'
-import { Empty, formatBytes, formatDate, Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
+import { Empty, formatBytes, formatDate, More, Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
 import { pickPath } from '@/lib/picker'
 import {
   declarationLabel, issueText, leftOver, listing, modsApi, newAbout, powers, presence, problemText, type Availability, type CatalogueCard, type ConsentRequest, type ConsentState, type Edit, type Filter, type Installed,
@@ -74,8 +74,7 @@ export function ImportPreviewPanel({ preview, target, powers, disabled, onInstal
       <span><strong>Let this mod run code in the game</strong>
         <small>{code.map(file => file.path).join(', ')} {code.length === 1 ? 'is a program' : 'are programs'}. On this runtime a mod {powers}. VI Launcher does not check what mods do.</small></span>
     </label>}
-    <details className="more" open={!blocked && !validId(id)}>
-      <summary>Details</summary>
+    <More open={!blocked && !validId(id)} summary="Details">
       <div className="rows">
         <Row title={preview.source.kind === 'archive' ? 'Archive' : 'Folder'} description={`${preview.source.name}${preview.packageRoot ? `, uses the folder ${preview.packageRoot}` : ''}`}>
           <span className="mono" title={preview.digest}>{short(preview.digest)}</span>
@@ -89,7 +88,7 @@ export function ImportPreviewPanel({ preview, target, powers, disabled, onInstal
       <ul className="files" aria-label="Files">
         {preview.files.map(file => <li key={file.path}><span className="mono">{file.path}</span><span>{fileClass(file.class)}, {formatBytes(file.size)}</span></li>)}
       </ul>
-    </details>
+    </More>
     <div className="actions">
       <Button disabled={!importable || disabled || (needsConsent && !allowCode)} onClick={() => onInstall(preview.idEditable ? id : null, allowCode)}>{target ? 'Install' : 'Import to library'}</Button>
       <Button variant="quiet" onClick={onCancel}>Cancel</Button>
@@ -276,7 +275,7 @@ export function ModsPage({ pending, running, installs, run, say }: {
       onInstall={(id, allowCode) => void install(id, allowCode)} />}
 
     {installation && profiles && <Section title="Your mods"
-      aside={state === 'Ready for Play' ? <State tone="good">{state}</State> : state === 'Needs attention' ? <State tone="warn">{state}</State> : <span>{state}</span>}>
+      aside={state === 'Ready for Play' ? <State tone="good">{state}</State> : state === 'Needs attention' ? <State tone="warn">{state}</State> : <p>{state}</p>}>
       <p className="text">{profiles.profiles.length > 1 && profile ? `Profile ${profile.name}, for` : 'For'} {installation.name} {installation.version}.{supported && ` Play with mods loads the ones that are on, and keeps its own saves${!declared ? '' : ownPrefix ? ', settings and Wine prefix' : ' and settings'}.`}</p>
       <div className="rows">
         {profile?.mods.map(mod => <ModLine key={mod.id} mod={mod} card={cards.get(mod.id)} settings={settingsOf(mod)}
@@ -320,8 +319,7 @@ export function ModsPage({ pending, running, installs, run, say }: {
       </div>
     </Section>}
 
-    {installation && profiles && <Section label="Mod profiles"><details className="more" open={profiles.profiles.length > 1}>
-      <summary>Mod profiles<span>{profile?.name}</span></summary>
+    {installation && profiles && <Section label="Mod profiles"><More open={profiles.profiles.length > 1} summary={<>Mod profiles <span>{profile?.name}</span></>}>
       <p className="text">Each profile is its own set of mods with its own saves. Play with mods uses the profile chosen here; the saves you play without mods are never touched.</p>
       <div className="rows">
         {profiles.profiles.length > 0 && profile && <>
@@ -352,10 +350,9 @@ export function ModsPage({ pending, running, installs, run, say }: {
           </span>
         </Row>
       </div>
-    </details></Section>}
+    </More></Section>}
 
-    <Section label="Advanced"><details className="more">
-      <summary>Advanced</summary>
+    <Section label="Advanced"><More summary="Advanced">
       {integrity && (integrity.length
         ? <Notice error>{integrity.length} library version{integrity.length === 1 ? ' was' : 's were'} modified on disk: {integrity.map(item => `${nameOf(item.id)} (${short(item.digest)})`).join(', ')}. They cannot be allowed to run or loaded. Remove them and install them again.</Notice>
         : <Notice>Every library version matches what was imported.</Notice>)}
@@ -387,12 +384,12 @@ export function ModsPage({ pending, running, installs, run, say }: {
         {profile && <Row title="Load order" description={profile.plan.loadOrder.length
           ? profile.plan.loadOrder.map((entry, index) => `${index + 1}. ${entry.file}${entry.loadedBy ? ` (loaded by ${entry.loadedBy})` : ''}`).join(', ')
           : 'No plugins are enabled.'}>
-          <span className="value">By file name</span>
+          <div className="value">By file name</div>
         </Row>}
         {profile && <Row title="Prepared copy" description={profile.deploymentProblem ?? (profile.deployment
           ? `${profile.deployment.current.files} files, ${formatDate(profile.deployment.current.created)}. Rebuilt automatically when the enabled mods change.`
           : 'Built automatically before the first Play with mods.')}>
-          <span className="value">{profile.deploymentProblem ? 'Rebuilt on next Play' : profile.deployment ? 'Ready' : 'Not yet'}</span>
+          <div className="value">{profile.deploymentProblem ? 'Rebuilt on next Play' : profile.deployment ? 'Ready' : 'Not yet'}</div>
         </Row>}
         <Row title="Verify library" description="Re-reads every mod in the library and reports changed files.">
           <Button size="sm" variant="secondary" disabled={locked || !library.length} onClick={() => void run(async () => { setIntegrity(await modsApi.verifyLibrary()) })}><RefreshCw /> Verify</Button>
@@ -400,7 +397,7 @@ export function ModsPage({ pending, running, installs, run, say }: {
       </div>
       <Library library={library} profile={profile} inProfile={inProfile} locked={locked} edit={edit} ask={ask} />
       {view.detached.length > 0 && <Detached view={view} installation={installation} installationId={installationId} locked={locked} ask={ask} />}
-    </details></Section>
+    </More></Section>
 
     <dialog ref={confirmDialog} className="dialog" onClose={() => setConfirm(null)}>
       {confirm && <>
@@ -496,10 +493,9 @@ function Library({ library, profile, inProfile, locked, edit, ask }: {
   library: LibraryModView[]; profile: ProfileView | undefined; inProfile: Map<string, ProfileModView>; locked: boolean
   edit: (change: Edit, label?: string) => Promise<void>; ask: (confirm: Confirm) => void
 }) {
-  return <Section title="Library" aside={<span>{library.length} mod{library.length === 1 ? '' : 's'}</span>}>
+  return <Section title="Library" aside={<p>{library.length} mod{library.length === 1 ? '' : 's'}</p>}>
     {!library.length && <Empty title="No mods imported">Installed mods stay in the launcher's library until you remove them.</Empty>}
-    {library.map(mod => <details key={mod.id} className="more">
-      <summary><strong>{mod.name}</strong><span>{mod.versions.length} version{mod.versions.length === 1 ? '' : 's'}, {mod.id}</span></summary>
+    {library.map(mod => <More key={mod.id} summary={<><strong>{mod.name}</strong> <span>{mod.versions.length} version{mod.versions.length === 1 ? '' : 's'}, {mod.id}</span></>}>
       <div className="rows">
         {mod.versions.map((version, index) => {
           const used = version.usedBy.length > 0 || version.deployed
@@ -520,14 +516,14 @@ function Library({ library, profile, inProfile, locked, edit, ask }: {
           </Row>
         })}
       </div>
-    </details>)}
+    </More>)}
   </Section>
 }
 
 function Detached({ view, installation, installationId, locked, ask }: {
   view: ModsView; installation: InstallationView | undefined; installationId: string | null; locked: boolean; ask: (confirm: Confirm) => void
 }) {
-  return <Section title="Profiles of missing installations" label="Detached profiles" aside={<span>{view.detached.length}</span>}>
+  return <Section title="Profiles of missing installations" label="Detached profiles" aside={<p>{view.detached.length}</p>}>
     <p className="text">These installations are no longer found. Their profiles are kept unchanged and never deleted automatically. If the runtime only moved, choose where it is now on the Runtimes page and its profiles return. To forget an installation there, delete its profiles here first.</p>
     <div className="rows">
       {view.detached.map(item => <Row key={item.installationId} title={`${item.runtimeId}, ${item.profiles.join(', ')}`}

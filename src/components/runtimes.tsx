@@ -7,7 +7,7 @@ import { Button } from './ui/button'
 import { ListDetail } from './list-detail'
 import { InstallState } from './needs'
 import { foundNote, InstallQuestion, toInstall, TrustWarning, type RuntimeInstalls } from './runtime-install'
-import { Banner, BusyButton, Cover, Empty, Notice, Page, PathField, Row, Select, State, WebLink } from './shared'
+import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, Select, State, WebLink } from './shared'
 
 /** The prefix of every descriptor a one-click install wrote. */
 const INSTALLED = 'Installed by VI Launcher from '
@@ -140,7 +140,7 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
   const fact = (label: string, value: ReactNode) => value && <><dt>{label}</dt><dd>{value}</dd></>
 
   return <article aria-label={name}>
-    <Banner runtime={entry.id}><h2>{name}{version && <small>{version}</small>}</h2></Banner>
+    <Banner runtime={entry.id}><h2>{name}{version && <> <small>{version}</small></>}</h2></Banner>
     <p className="text">{listed?.summary || (runtime ? `${origin(runtime)}.` : found && !found.problem ? foundNote(found) : '')} {!over && listed?.note}</p>
     {ready && <State tone={ready.tone}>{ready.text}{mods && (mods.id === 'mods' ? ' Mods work with it.' : ' It does not load mods.')}</State>}
     {runtime?.launchIssue && !changed(runtime) && <Notice error>{runtime.launchIssue}</Notice>}
@@ -185,14 +185,13 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
       {fact('Shaders', runtime && `${runtime.cache}, ${runtime.cacheCompatibility}`)}
       {fact('Mods', mods?.detail)}
     </dl>
-    {runtime && <details className="more">
-      <summary>Revision and checksums</summary>
+    {runtime && <More summary="Revision and checksums">
       <dl className="facts">
         {fact('Revision', runtime.revision)}
         {fact('Executable SHA-256', runtime.hash && <span className="mono">{runtime.hash}</span>)}
         {fact('Reviewed SHA-256', runtime.trust === 'official' && runtime.expectedHash && runtime.expectedHash !== runtime.hash && <span className="mono">{runtime.expectedHash}</span>)}
       </dl>
-    </details>}
+    </More>}
     {!runtime && listed && !over && <p className="text">The newest release is downloaded from the project and checked against the SHA-256 it publishes{listed.cost ? '; this one is built on this computer from signed source' : ''}. VI Launcher does not review these projects.</p>}
   </article>
 }
@@ -217,8 +216,7 @@ function FromFolder({ locked, pending, importRuntime }: {
       <Button variant="quiet" onClick={() => setImporting(null)}>Cancel</Button>
     </div></TrustWarning>
       : <Button disabled={locked} onClick={() => void choose()}><FolderOpen /> Choose folder…</Button>}
-    <details className="more">
-      <summary>Type the path, or use a descriptor from another place</summary>
+    <More summary="Type the path, or use a descriptor from another place">
       <div className="rows">
         <Row title="Runtime folder">
           <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={setFolder} disabled={pending} title="Select runtime folder" />
@@ -230,7 +228,7 @@ function FromFolder({ locked, pending, importRuntime }: {
       </div>
       <p><Button variant="secondary" disabled={locked || !folder.trim()}
         onClick={() => setImporting({ folder: folder.trim(), descriptor: descriptor.trim() || undefined })}>Import runtime</Button></p>
-    </details>
+    </More>
   </>
 }
 
@@ -275,7 +273,7 @@ function MissingInstallations({ setup, pending, refresh, message, setMessage }: 
         return <Row key={id} title={setup.runtimes.find(runtime => runtime.id === runtimeId)?.name ?? runtimeId} description={`${root}${backups ? `, ${backups} backup${backups === 1 ? '' : 's'}` : ''}${accepted ? ', trusted' : ''}`}>
           {forgetting === id
             ? <div className="actions">
-              <span>Its settings and its trust are removed. Backups and files are kept.</span>
+              <p>Its settings and its trust are removed. Backups and files are kept.</p>
               <Button size="sm" variant="secondary" disabled={pending} onClick={() => forget(id)}>Confirm forget</Button>
               <Button size="sm" variant="quiet" disabled={pending} onClick={() => setForgetting(null)}>Cancel</Button>
             </div>
@@ -289,7 +287,7 @@ function MissingInstallations({ setup, pending, refresh, message, setMessage }: 
                   </Select>
                   <Button size="sm" variant="secondary" disabled={pending || !targets[id]} onClick={() => relocate(id, targets[id])}>Relocate</Button>
                 </>
-                : <span>Not found</span>}
+                : <p>Not found</p>}
               <Button size="sm" variant="quiet" disabled={pending} onClick={() => setForgetting(id)}>Forget</Button>
             </div>}
         </Row>

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
@@ -333,6 +333,16 @@ describe('A supported installation', () => {
 })
 
 describe('Library and installation changes', () => {
+  it('tells screen readers that a part is folded away and when it opens', async () => {
+    renderPage(makeView())
+    const advanced = await screen.findByRole('button', { name: 'Advanced' })
+    expect(advanced).toHaveAttribute('aria-expanded', 'false')
+    const details = advanced.closest('details')!
+    details.open = true
+    fireEvent(details, new Event('toggle'))
+    expect(advanced).toHaveAttribute('aria-expanded', 'true')
+  })
+
   it('only uninstalls versions nothing uses, after confirmation', async () => {
     const view = makeView()
     view.library.push({ id: 'spare', name: 'Spare', versions: [version('9'.repeat(64), { name: 'Spare', version: '0.1' })] })

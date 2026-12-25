@@ -64,10 +64,12 @@ export function Section({ title, label = title, aside, children }: {
 
 const symbols = { good: Check, warn: TriangleAlert, bad: CircleX, ended: Ban }
 
-/** What something is in: a word and a symbol, never only a colour. */
+/** What something is in: a word and a symbol, never only a colour.
+ * No text here is a span: WebKitGTK does not give screen readers the text of a
+ * span that a flex box or a grid lays out. qa/layout-check.mjs looks for them. */
 export function State({ tone, children }: { tone: keyof typeof symbols; children: ReactNode }) {
   const Symbol = symbols[tone]
-  return <span className={clsx('state', tone)}><Symbol aria-hidden /><span>{children}</span></span>
+  return <div className={clsx('state', tone)}><Symbol aria-hidden /><div>{children}</div></div>
 }
 
 /** The picture of a runtime, small. */
@@ -130,10 +132,20 @@ export function Row({ title, description, children }: { title: string; descripti
   return <div className="row"><div><strong>{title}</strong>{description && <p>{description}</p>}</div>{children}</div>
 }
 
+/** A part of a page that is folded away. WebKitGTK does not tell screen readers
+ * what a summary is, so it says itself that it is a button and whether it is open. */
+export function More({ summary, open = false, children }: { summary: ReactNode; open?: boolean; children: ReactNode }) {
+  const [shown, setShown] = useState(open)
+  return <details className="more" open={open} onToggle={event => setShown(event.currentTarget.open)}>
+    <summary role="button" aria-expanded={shown}>{summary}</summary>
+    {children}
+  </details>
+}
+
 export function Notice({ children, error = false }: { children: ReactNode; error?: boolean }) {
   const Symbol = error ? CircleAlert : Info
   return <div className={clsx('notice', error && 'notice-error')} role={error ? 'alert' : 'status'}>
-    <Symbol aria-hidden /><span>{children}</span>
+    <Symbol aria-hidden /><div>{children}</div>
   </div>
 }
 

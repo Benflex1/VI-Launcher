@@ -31,20 +31,22 @@ npm run check        # includes the frontend tests
 | Play/Diagnostic Play, Stop, unsupported runtimes and missing capabilities | `src/components/play.test.tsx` |
 | Saves: restore, delete, adding and importing saves | `src/components/saves.test.tsx` |
 | Settings, and the launcher's own updates | `src/components/settings.test.tsx`, `src/components/launcher-updates.test.tsx` |
-| Every page, the first run and the dialogs at 740–1920 px, with the built CSS and font | `qa/layout-check.mjs` (`npm run test:layout`, CI) |
+| Every page, the first run and the dialogs at 640–1920 px, with the built CSS and font | `qa/layout-check.mjs` (`npm run test:layout`, CI) |
 
 ### Layout check
 
 `npm run test:layout` needs a Chromium or Chrome binary
 (`CHROMIUM=/path/to/chrome`, default `/usr/bin/chromium`). It builds the real
 pages with example answers instead of the back end (`qa/demo/`), opens each
-state of `qa/demo/cases.ts` at five window widths, and fails on
+state of `qa/demo/cases.ts` at six window widths, and fails on
 
 - text that is cut off, and anything wider than the window,
 - controls that overlap,
 - text whose contrast with the picture or surface behind it is below WCAG AA,
   measured on the pixels that are really there,
-- controls that the Tab key does not reach or that show no focus.
+- controls that the Tab key does not reach or that show no focus,
+- text that a screen reader would not get. WebKitGTK leaves out the text of a
+  `<span>` that is laid out as a block, so use a `<p>` or `<div>` there.
 
 `node qa/layout-check.mjs --pictures <folder>` also saves a picture of every
 state. `npm run demo` serves the same states for a browser. A page or state
