@@ -8,7 +8,7 @@ Verify a downloaded release before running it; see
 [INSTALL.md](INSTALL.md#verification) for checksums and attestations.
 If a checksum or attestation does not match, stop and report it.
 
-The Runtimes tab installs the newest release of two community runtimes, or
+The Runtimes tab installs the newest release of three community runtimes, or
 imports a runtime folder you already have, or uses a PengVIn that its own
 installer put on the computer. Mods load on CNF v1.2.4-amd with the verified
 contract `cnf-v124-amd@3` and on LarpCity, VODKA and PengVIn, which load mods

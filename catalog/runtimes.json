@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 1,
+  "revision": 2,
   "runtimes": [
     {
       "id": "vodka",
@@ -34,6 +34,15 @@
       "summary": "VIctory-based runtime tuned for AMD Radeon cards.",
       "note": "From GTAHub, checked against the SHA-256 the project publishes with each release. Needs a processor with AVX2, umu-run, and cabextract for the shader compiler it fetches on first Play. Linux support is experimental upstream.",
       "needs": { "cpu": ["avx2"] }
+    },
+    {
+      "id": "pengvin",
+      "name": "PengVIn",
+      "source": "radicle",
+      "repo": "z2K8fticzSEZb5PF9YDFk2GHY3V3b",
+      "kind": "pengvin",
+      "summary": "Native Linux runtime, no Proton needed. Made for AMD Radeon RX 6000 and newer.",
+      "needs": { "cpu": ["avx2"], "gpu": ["amd"] }
     }
   ]
 }

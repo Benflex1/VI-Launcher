@@ -16,10 +16,10 @@ a check or the safety warning off.
 | --- | --- |
 | `id` | Letters, digits, `-` and `_`. Never changes: it names the install folder and the save profile. |
 | `name` | Shown to the user. Letters, digits, spaces and `._+-`, at most 40. |
-| `source` | Where releases come from and how they are checked. `github`: the SHA-256 GitHub records. `gtahub`, `larpcity`: the project's own `SHA256SUMS.txt` on that forge. |
-| `repo` | `owner/name` on that source. |
-| `kind` | What is in the package, which decides how it is started and built: `larp-linux`, `vodka` or `victory-bogdy`. |
-| `package` | The file of a release: `{"name": …}`, or `{"prefix": …, "suffix": …}` around the version. `"split": true` when it is published in numbered parts. |
+| `source` | Where releases come from and how they are checked. `github`: the SHA-256 GitHub records. `gtahub`, `larpcity`: the project's own `SHA256SUMS.txt` on that forge. `radicle`: the source, signed by the maintainer the project's ID names. |
+| `repo` | `owner/name` on that source, or the project's ID on Radicle (without `rad:`). |
+| `kind` | What is in the package, which decides how it is started and built: `larp-linux`, `vodka`, `victory-bogdy`, or `pengvin`, which goes with `radicle`. |
+| `package` | The file of a release: `{"name": …}`, or `{"prefix": …, "suffix": …}` around the version. `"split": true` when it is published in numbered parts. Left out for `radicle`, which has source only. |
 | `tag` | Only for a project that replaces one rolling release in place. |
 | `buildable` | Offers **Build from source**, for the kinds that have a recipe. |
 | `summary`, `note` | One or two sentences about the project. |
@@ -29,6 +29,23 @@ a check or the safety warning off.
 A new source, a new kind or a new check is code and needs a launcher release.
 Launchers that do not know an entry's `source` or `kind` leave that entry out,
 so it can be listed as soon as the first launcher supports it.
+
+### Radicle
+
+A Radicle ID is the hash of the project's first identity document, and that
+document names the maintainer's key. The ID in the list therefore decides whose
+signature counts, and no key is written down anywhere else. The launcher reads
+the source over HTTPS from public Radicle servers and refuses it unless
+
+- the identity document has the hash in the ID;
+- the maintainer's list of refs carries their Ed25519 signature and names this
+  project;
+- the commit received is the one in that list; and
+- it follows the installed version, so a server cannot hand out an older one.
+
+A first install cannot tell whether a server holds back a newer release. A
+project that needs several signatures, or whose later identity document drops
+the first key, is refused.
 
 ## Changing the list
 

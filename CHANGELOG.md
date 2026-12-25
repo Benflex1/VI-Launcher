@@ -24,6 +24,12 @@ Semantic Versioning once it reaches a public release.
   **Use PengVIn** selects it with its saves and settings (N01). Before, that
   took a hand-written `vi-runtime.json` and script. PengVIn's folder is not
   changed, and its own launcher and updates keep working.
+- **Install PengVIn in one click.** It is built on your computer from the source
+  its maintainer signed, without a Radicle client, identity or node (N02). The
+  launcher says beforehand how long that takes and what is missing, shows how
+  far the build is, and can cancel it. The result is the same as from PengVIn's
+  own installer, and PengVIn keeps its previous version. **Update** works the
+  same way; **Delete** leaves saves, settings and mods.
 - A runtime descriptor can carry its launch script (`wrapperScript`), for a
   runtime whose folder must stay as it is.
 - A runtime's card says when it needs a processor feature or graphics card this

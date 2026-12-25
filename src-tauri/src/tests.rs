@@ -3425,6 +3425,43 @@ fn pengvin_is_used_where_it_is_with_its_saves() {
     assert!(view.launch_issue.unwrap().contains("executable"));
 }
 
+/// What follows a build of the launcher: a first one, an update, a deletion.
+#[test]
+fn a_built_pengvin_is_used_trusted_and_deleted_without_its_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut state, homes, folder) = with_pengvin(dir.path());
+    assert!(state.ready_for_pengvin(&homes).is_ok());
+    assert_eq!(state.runtime_of_pengvin(&homes), None);
+    let playable = |state: &Engine| {
+        let runtime = state.adapter("pengvin").unwrap().clone();
+        let view = runtime.view(&folder, &state.acceptance(&runtime));
+        view.launch_issue.is_none()
+    };
+    assert_eq!(state.pengvin_installed(&homes).unwrap(), "pengvin");
+    assert_eq!(state.runtime_of_pengvin(&homes).as_deref(), Some("pengvin"));
+    assert!(playable(&state));
+
+    pengvin::tests::install(dir.path(), "b-2");
+    assert!(!playable(&state));
+    assert_eq!(state.pengvin_installed(&homes).unwrap(), "pengvin");
+    assert!(playable(&state), "the user asked for this update");
+
+    state.delete_pengvin(&homes).unwrap();
+    assert!(state.adapter("pengvin").is_err());
+    assert!(state.found_pengvin(&homes).is_none());
+    assert!(!state.config.join("runtimes/pengvin.json").exists());
+    assert!(folder.join("saves/7952987A/saves/1/v1/save.dat").is_file());
+
+    // A runtime of the user's own under this ID is found before the build.
+    fs::write(state.config.join("runtimes/pengvin.json"), "{}").unwrap();
+    assert!(
+        state
+            .ready_for_pengvin(&homes)
+            .unwrap_err()
+            .contains("Rename its ID")
+    );
+}
+
 #[test]
 fn another_pengvin_profile_brings_its_own_saves_and_backups() {
     let dir = tempfile::tempdir().unwrap();

@@ -227,7 +227,7 @@ pub fn source_ref(
 /// package was built from. GitHub releases need none.
 pub fn release_notes(tools: &Tools, entry: &Entry, tag: &str) -> Result<String, String> {
     match entry.source {
-        Source::GitHub => Ok(String::new()),
+        Source::GitHub | Source::Radicle => Ok(String::new()),
         Source::Gtahub | Source::LarpCity => {
             let url = format!(
                 "{}/api/v1/repos/{}/releases/tags/{tag}",
@@ -245,7 +245,7 @@ pub fn release_notes(tools: &Tools, entry: &Entry, tag: &str) -> Result<String, 
 /// Runs `command` in its own process group with its output in `log`, and
 /// hands each complete output line to `on_line`. Cancelling stops the whole
 /// group, so compilers the command started stop too.
-fn run(
+pub(crate) fn run(
     mut command: Command,
     log: &Path,
     cancel: &CancelToken,
@@ -270,7 +270,8 @@ fn run(
         let mut bytes = vec![];
         let _ = reader.read_to_end(&mut bytes);
         pending.push_str(&String::from_utf8_lossy(&bytes));
-        while let Some(end) = pending.find('\n') {
+        // git rewrites its progress line with a carriage return.
+        while let Some(end) = pending.find(['\n', '\r']) {
             let line: String = pending.drain(..=end).collect();
             on_line(line.trim_end());
         }
@@ -299,7 +300,7 @@ fn run(
 }
 
 /// The last `count` lines of a log, for an error message.
-fn tail(log: &Path, count: usize) -> String {
+pub(crate) fn tail(log: &Path, count: usize) -> String {
     let text = fs::read_to_string(log).unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(count)..].join("\n")
@@ -333,13 +334,13 @@ const SCRUBBED: &[&str] = &[
 ];
 
 /// Keeps the launcher's own environment overrides out of a build command.
-fn scrub(command: &mut Command) {
+pub(crate) fn scrub(command: &mut Command) {
     for key in SCRUBBED {
         command.env_remove(key);
     }
 }
 
-fn git(tools: &Tools, dir: &Path) -> Result<Command, String> {
+pub(crate) fn git(tools: &Tools, dir: &Path) -> Result<Command, String> {
     let mut command = tools.command("git", "Building runtimes from source")?;
     scrub(&mut command);
     command
@@ -355,7 +356,7 @@ fn git(tools: &Tools, dir: &Path) -> Result<Command, String> {
     Ok(command)
 }
 
-fn git_quiet(tools: &Tools, dir: &Path, args: &[&str]) -> Result<String, String> {
+pub(crate) fn git_quiet(tools: &Tools, dir: &Path, args: &[&str]) -> Result<String, String> {
     let output = git(tools, dir)?
         .args(args)
         .stdin(Stdio::null())
@@ -826,9 +827,14 @@ fn clear_outputs(recipe: &Recipe, src: &Path) -> Result<(), String> {
 /// the bytes freed. The installed runtime keeps working; the next update
 /// builds from scratch.
 pub fn remove_build_files(data: &Path, id: &str) -> Result<u64, String> {
-    let dir = runtime_install::root(data, id).join("build");
+    remove_folder(&runtime_install::root(data, id).join("build"))
+}
+
+/// Deletes a folder without following links, and returns the bytes freed. A
+/// missing one is not an error.
+pub(crate) fn remove_folder(dir: &Path) -> Result<u64, String> {
     let mut bytes = 0u64;
-    let mut pending = vec![dir.clone()];
+    let mut pending = vec![dir.to_path_buf()];
     while let Some(next) = pending.pop() {
         let Ok(items) = fs::read_dir(&next) else {
             continue;
@@ -844,10 +850,10 @@ pub fn remove_build_files(data: &Path, id: &str) -> Result<u64, String> {
             }
         }
     }
-    match fs::symlink_metadata(&dir) {
+    match fs::symlink_metadata(dir) {
         Err(_) => Ok(0),
         Ok(meta) if !meta.is_dir() => Err(format!("{} is not a folder", dir.display())),
-        Ok(_) => crate::staging::remove_tree(&dir)
+        Ok(_) => crate::staging::remove_tree(dir)
             .map(|()| bytes)
             .map_err(|error| format!("Could not delete {}: {error}", dir.display())),
     }

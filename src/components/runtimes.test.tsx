@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type CatalogRuntime, type FoundRuntime } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { RuntimesPage } from './runtimes'
 import { alternateRuntime, makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
@@ -148,6 +148,37 @@ describe('Runtime installs', () => {
     expect(onInstalled).toHaveBeenCalledWith({ id: 'pengvin', tag: '', unchanged: false }, true)
     expect(await screen.findByText(/ready and selected, with its saves/)).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByText('Found on this computer')).toBeNull())
+  })
+
+  it('builds PengVIn after saying what that takes, shows how far it is, and can cancel', async () => {
+    const pengvin: CatalogRuntime = {
+      id: 'pengvin', name: 'PengVIn', url: 'https://radicle.network/nodes/iris.radicle.network/rad:z2K8', summary: 'Native.', note: null,
+      installed: null, buildable: false, present: false, cost: 'That takes about 5 to 10 minutes and 6 GB of disk space.',
+    }
+    let finish: (outcome: InstallOutcome) => void = () => undefined
+    const build = vi.spyOn(api, 'buildRuntime').mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const cancel = vi.spyOn(api, 'cancelRuntimeInstall').mockResolvedValue(undefined)
+    vi.spyOn(api, 'installProgress').mockResolvedValue({ id: 'pengvin', phase: 'Building', received: 120, total: 557 })
+    render(runtimesPage({ catalog: [pengvin] }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Install PengVIn' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/about 5 to 10 minutes and 6 GB/)
+    await userEvent.click(screen.getByRole('button', { name: 'I trust it, install' }))
+    expect(build).toHaveBeenCalledWith('pengvin', pengvin.url, true)
+    expect(await screen.findByText(/Building · part 120 of 557/)).toBeInTheDocument()
+    expect(screen.getByRole('progressbar')).toHaveAttribute('value', '120')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel the build' }))
+    expect(cancel).toHaveBeenCalled()
+
+    const installed = { tag: '0.3.2', asset: '', sha256: '', installedAt: 0, built: { gitRef: 'main', commit: 'd3d6687c8650' } }
+    vi.mocked(api.runtimeCatalog).mockResolvedValue([{ ...pengvin, installed, present: true }])
+    finish({ id: 'pengvin', tag: '0.3.2', unchanged: false })
+    expect(await screen.findByText(/PengVIn 0.3.2 is built and installed and selected/)).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: 'Update PengVIn' }))
+    expect(build).toHaveBeenLastCalledWith('pengvin', pengvin.url, false)
+    finish({ id: 'pengvin', tag: '0.3.2', unchanged: true })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete PengVIn' })).toBeEnabled())
+    await userEvent.click(screen.getByRole('button', { name: 'Delete PengVIn' }))
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/saves, settings and mods stay/)
   })
 
   it('says why a found runtime cannot be used', async () => {

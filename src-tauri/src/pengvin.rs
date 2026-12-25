@@ -50,6 +50,35 @@ impl Homes {
     pub fn of_user(home: &Path) -> Self {
         Self::new(home, |name| std::env::var_os(name))
     }
+
+    /// PengVIn's data folder, which also holds its program.
+    pub fn folder(&self) -> PathBuf {
+        self.data.join(NAME)
+    }
+
+    /// What PengVIn's installer adds to the application menu.
+    pub fn menu_entries(&self) -> Vec<PathBuf> {
+        let mut files = vec![];
+        for name in ["pengvin", "pengvin-title"] {
+            files.push(self.data.join(format!("applications/{name}.desktop")));
+            for size in ["256x256", "512x512"] {
+                files.push(
+                    self.data
+                        .join(format!("icons/hicolor/{size}/apps/{name}.png")),
+                );
+            }
+        }
+        files
+    }
+
+    /// Makes a program use these folders.
+    pub fn set(&self, command: &mut std::process::Command) {
+        command
+            .env("XDG_DATA_HOME", &self.data)
+            .env("XDG_CONFIG_HOME", &self.config)
+            .env("XDG_CACHE_HOME", &self.cache)
+            .env("XDG_STATE_HOME", &self.state);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,6 +101,13 @@ pub fn find(homes: &Homes) -> Option<Result<Found, String>> {
         return None;
     }
     Some(describe(homes, root))
+}
+
+/// Why an installation in these folders could not be used, if so. Asked before
+/// one is made.
+pub fn problem(homes: &Homes) -> Option<String> {
+    let folder = homes.folder();
+    describe(homes, std::fs::canonicalize(&folder).unwrap_or(folder)).err()
 }
 
 fn describe(homes: &Homes, root: PathBuf) -> Result<Found, String> {

@@ -133,15 +133,32 @@ pub(crate) fn forget_installation(app: State<'_, App>, id: String) -> Result<()>
 /// The runtimes VI Launcher can install, with the release installed of each.
 #[tauri::command]
 pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install::CatalogView>> {
-    let (data, gpu) = {
+    let (data, gpu, homes, used, found) = {
         let state = engine(&app)?;
-        (state.data.clone(), state.gpu.as_ref().map(|gpu| gpu.vendor))
+        let homes = pengvin::Homes::of_user(&state.home);
+        (
+            state.data.clone(),
+            state.gpu.as_ref().map(|gpu| gpu.vendor),
+            homes.clone(),
+            state.runtime_of_pengvin(&homes).is_some(),
+            state.found_pengvin(&homes).is_some(),
+        )
     };
-    Ok(runtime_install::catalog(
-        &data,
-        &runtime_list::current(&data),
-        gpu,
-    ))
+    let installed = pengvin_build::installed(&homes)
+        .filter(|_| used)
+        .map(|pengvin| runtime_install::Installed {
+            tag: pengvin.version,
+            built: Some(runtime_install::Built {
+                git_ref: "main".into(),
+                commit: pengvin.commit,
+            }),
+            ..Default::default()
+        });
+    let list = runtime_list::current(&data);
+    let mut runtimes = runtime_install::catalog_with(&data, &list, gpu, installed);
+    // One that is there and not used yet is offered as such (`found_runtimes`).
+    runtimes.retain(|runtime| !(found && runtime.id == pengvin::ID));
+    Ok(runtimes)
 }
 
 /// Fetches the runtime list from the launcher's repository, at most once an
@@ -276,6 +293,9 @@ async fn install_or_build(
         (state.data.clone(), state.tools.clone())
     };
     let entry = runtime_list::current(&data).offered(id)?.clone();
+    if entry.kind == runtime_list::Kind::Pengvin {
+        return build_pengvin(app, entry, project, trusted).await;
+    }
     runtime_install::consent(&data, &entry, project, trusted)?;
     let _slot = runtime_install::Slot::claim(&entry.id)?;
     let cancel = runtime_install::install_token();
@@ -355,11 +375,64 @@ async fn install_or_build(
     })
 }
 
+/// Builds the newest PengVIn its maintainer signed and installs it where its
+/// own installer does.
+async fn build_pengvin(
+    app: &State<'_, App>,
+    entry: runtime_list::Entry,
+    project: &str,
+    trusted: bool,
+) -> Result<InstallOutcome> {
+    let (data, tools, home, homes) = {
+        let state = engine(app)?;
+        let homes = pengvin::Homes::of_user(&state.home);
+        state.ready_for_pengvin(&homes)?;
+        let known = trusted || state.runtime_of_pengvin(&homes).is_some();
+        runtime_install::consent_to(&entry, project, known)?;
+        (
+            state.data.clone(),
+            state.tools.clone(),
+            state.home.clone(),
+            homes,
+        )
+    };
+    let _slot = runtime_install::Slot::claim(&entry.id)?;
+    let cancel = runtime_install::install_token();
+    let (changed, version, homes) = tauri::async_runtime::spawn_blocking(move || {
+        let build = pengvin_build::Build {
+            tools: &tools,
+            homes: &homes,
+            project: &entry.repo,
+            seeds: &radicle::SEEDS,
+            path: pengvin_build::search_path(&home, &tools),
+            log: data.join("pengvin-build.log"),
+            cancel: &cancel,
+        };
+        let changed = build.install()?;
+        let version = pengvin_build::installed(&homes).map(|pengvin| pengvin.version);
+        Ok::<_, String>((changed, version.unwrap_or_default(), homes))
+    })
+    .await
+    .map_err(err)??;
+    Ok(InstallOutcome {
+        id: engine(app)?.pengvin_installed(&homes)?,
+        tag: version,
+        unchanged: !changed,
+    })
+}
+
 /// Deletes a runtime's checkout, build output and pin cache, and returns
 /// the bytes freed. Refused while that runtime is being installed or built.
 #[tauri::command]
 pub(crate) fn remove_build_files(app: State<'_, App>, id: String) -> Result<u64> {
-    let data = engine(&app)?.data.clone();
+    let (data, homes) = {
+        let state = engine(&app)?;
+        (state.data.clone(), pengvin::Homes::of_user(&state.home))
+    };
+    if id == pengvin::ID {
+        let _slot = runtime_install::Slot::claim(&id)?;
+        return pengvin_build::remove_build_files(&homes);
+    }
     installed_name(&data, &id)?;
     let _slot = runtime_install::Slot::claim(&id)?;
     runtime_build::remove_build_files(&data, &id)
@@ -380,7 +453,13 @@ fn installed_name(data: &Path, id: &str) -> Result<String> {
 /// to delete.
 #[tauri::command]
 pub(crate) fn delete_runtime(app: State<'_, App>, id: String, confirmation: String) -> Result<()> {
-    let name = installed_name(&engine(&app)?.data, &id)?;
+    let homes = pengvin::Homes::of_user(&engine(&app)?.home);
+    let own = id == pengvin::ID && pengvin_build::installed(&homes).is_some();
+    let name = if own {
+        "PengVIn".to_owned()
+    } else {
+        installed_name(&engine(&app)?.data, &id)?
+    };
     if confirmation != name {
         return Err(format!("Type {name} to confirm the deletion"));
     }
@@ -389,5 +468,9 @@ pub(crate) fn delete_runtime(app: State<'_, App>, id: String, confirmation: Stri
     if state.mock {
         return Err("Runtime installs are disabled in synthetic mode.".into());
     }
-    state.delete_runtime(&id)
+    if own {
+        state.delete_pengvin(&homes)
+    } else {
+        state.delete_runtime(&id)
+    }
 }

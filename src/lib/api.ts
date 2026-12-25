@@ -345,6 +345,8 @@ export type CatalogRuntime = {
   buildable: boolean
   /** Its build also downloads DLSS and FSR from their publishers. */
   buildFetches?: boolean
+  /** Installing it means building it: how long that takes and what it needs. PengVIn. */
+  cost?: string | null
   /** The project page the installed copy came from, when the list now names another. */
   movedFrom?: string | null
   /** What this computer lacks to run it, for example "a processor with AVX2". */

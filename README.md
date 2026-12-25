@@ -86,14 +86,14 @@ VI Launcher is an import-first launcher. It does not include or download game fi
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **VIctory Flatpak layouts** | Import-only |
 | **LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on GTAHub). LarpCity can instead be built from source on your computer (needs rustup, clang, lld, llvm, cargo-xwin and directx-shader-compiler). User-supplied: make sure you trust the project first |
-| **PengVIn**, installed by its own installer | Found on this computer and used in one click, with its saves and settings. Its folder is not changed. User-supplied: make sure you trust it first |
+| **PengVIn** (native Linux, no Proton) | One already on this computer is used in one click, with its saves and settings. Otherwise one click builds the newest release from the source its maintainer signed, without a Radicle client (needs a C compiler, glslangValidator, rustup and about 6 GB). User-supplied: make sure you trust the project first |
 
 A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.
 
 ## Release status and limitations
 
 - Linux x86_64 only. Windows is not planned.
-- Runtime installs cover two community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
+- Runtime installs cover three community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.

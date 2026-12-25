@@ -132,7 +132,12 @@ the descriptor for it, wrapper included. `Engine::use_pengvin` imports it like a
 folder the user chose; `Engine::refresh_pengvin` renews it at start and on
 Rescan. Both leave a descriptor with another provenance alone.
 
-`runtime_install.rs` installs an entry. It reads the newest
+`pengvin_build.rs` installs or updates that PengVIn from source, through
+PengVIn's own install script and into PengVIn's own folder.
+`radicle.rs` finds the newest commit a Radicle project's maintainer signed and
+fetches it over HTTPS. It knows nothing about PengVIn.
+
+`runtime_install.rs` installs an entry that is a package. It reads the newest
 release from the project's host through `curl` (HTTPS only, redirects included),
 takes the asset's name and size from the response and its SHA-256 from GitHub's
 record or the project's `SHA256SUMS.txt`, and builds
