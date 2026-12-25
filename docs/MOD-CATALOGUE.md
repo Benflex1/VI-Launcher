@@ -15,8 +15,9 @@ older than the one in use is refused.
 
 There is no list for native Linux runtimes yet. PengVIn's own list was a branch
 of its Radicle project; the refs its maintainer signs today name only `main` and
-`unstable`. The community's copy lies elsewhere and is not signed. What to do
-about it is an [open decision](V1-PRODUCT-SPEC.md#10-decisions).
+`unstable`. The community's copy lies elsewhere and is not signed. It will
+be listed whole, with a note that nobody signed or reviewed it
+([decision](V1-PRODUCT-SPEC.md#10-decisions)).
 
 ## What is listed
 

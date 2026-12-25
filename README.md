@@ -25,16 +25,16 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/v0.5.0-alpha.1-play.png" alt="Play page with runtime, graphics preset and session controls" /></td>
-    <td width="50%"><img src="docs/screenshots/v0.5.0-alpha.1-runtimes.png" alt="Runtimes page with import and installation controls" /></td>
+    <td width="50%"><img src="docs/screenshots/play.webp" alt="Play page: a picture of the coast at night, the Play button, the runtime, mods and quick settings" /></td>
+    <td width="50%"><img src="docs/screenshots/runtimes.webp" alt="Runtimes page: a list of runtimes with their pictures, and the details of the selected one" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>Play: runtime, preset and supervised session</sub></td>
-    <td align="center"><sub>Runtimes: import in place or select a reviewed layout</sub></td>
+    <td align="center"><sub>Play: one button, with the runtime, mods and quick settings below it</sub></td>
+    <td align="center"><sub>Runtimes: install, update or use one you already have</sub></td>
   </tr>
 </table>
 
-<p align="center"><sub>Screenshots use the built-in synthetic demo runtime. No game or runtime binary is included.</sub></p>
+<p align="center"><sub>Screenshots of the development version with example data. No game or runtime binary is included.</sub></p>
 
 ## Why VI Launcher
 

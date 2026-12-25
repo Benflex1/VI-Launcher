@@ -6,11 +6,33 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- **A new look** (X03). Every runtime has its own place on the coast: its picture
+  fills the window on Play and marks the runtime on every other page. The pages
+  are now on the left, Play has one large button with the runtime, mods and
+  quick settings below it, and one colour marks what is on or comes next.
+  Runtimes and Saves show a list with the details of one entry beside it. Questions
+  about a runtime open there, in place of the buttons they answer.
+
+### Changed
+
+- *Keep the screen awake* and the *performance power profile* moved from Play to
+  **Settings → While you play**, and the checks of your computer to **Settings →
+  This computer**. The left side of every page says whether something is missing
+  and leads there.
+
 ### Fixed
 
 - A mod whose ZIP was made by a Windows program that writes `\` between folders
   can be added. It was refused because of unsafe characters.
 - Two mods that bring exactly the same file no longer count as a conflict.
+
+### Internal
+
+- The layout check opens the real pages with example data in 35 states and five
+  window widths, and measures contrast on the pixels behind each text (X03).
+  Tailwind, five more packages and two fonts are gone.
 
 ## [0.10.0] - 2026-12-25
 

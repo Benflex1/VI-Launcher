@@ -51,7 +51,6 @@ function playPage(overrides: {
     onStop={overrides.onStop ?? vi.fn()}
     onPrepare={vi.fn()}
     onDiagnostics={vi.fn()}
-    onSessionOptions={vi.fn()}
     onPlayWithMods={overrides.onPlayWithMods ?? vi.fn()}
     onSetUp={overrides.onSetUp ?? vi.fn()}
     onCheckAgain={vi.fn()}
@@ -230,13 +229,15 @@ describe('Quick settings', () => {
   })
 })
 
-describe('Graphics summary', () => {
-  it('names the place once when the runtime has its own settings', () => {
-    const there = 'Set in PengVIn'
-    const own = { ...runtime, modes: runtime.modes.map(mode => ({ ...mode, output: there, internal: 'Set by PengVIn', upscaler: there, quality: there, frameGeneration: there })) }
-    render(playPage({ runtime: own }))
-    const summary = screen.getByLabelText('Current graphics mode')
-    expect(within(summary).getAllByText(/PengVIn/)).toHaveLength(1)
+describe('What Play starts', () => {
+  it('is named under the headline, without places where a runtime keeps a setting', () => {
+    const own = { ...runtime, modes: runtime.modes.map(mode => ({ ...mode, output: 'Set in PengVIn' })) }
+    const { rerender } = render(playPage())
+    const hero = () => screen.getByRole('region', { name: 'Session controls' })
+    expect(hero()).toHaveTextContent(`${runtime.name} ${runtime.version}, 2560 × 1440`)
+    rerender(playPage({ runtime: own }))
+    expect(hero()).toHaveTextContent(`${runtime.name} ${runtime.version}`)
+    expect(hero()).not.toHaveTextContent('Set in PengVIn')
   })
 })
 
@@ -305,9 +306,9 @@ describe('Play page session type', () => {
     const onDiagnosticPlay = vi.fn()
     const onPlayWithMods = vi.fn()
     render(playPage({ setup: setup(), runtime: available, onPlay, onDiagnosticPlay, onPlayWithMods }))
-    expect(await screen.findByText('Night · its own saves')).toBeInTheDocument()
+    expect(await screen.findByText('Night, its own saves')).toBeInTheDocument()
     expect(mods()).toHaveValue('on')
-    expect(screen.getByRole('option', { name: 'On · 2 mods' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'On, 2 mods' })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: /^Play$/ }))
     expect(onPlay).toHaveBeenLastCalledWith('modded')
     await userEvent.click(screen.getByRole('button', { name: /Diagnostic Play/ }))
@@ -320,7 +321,7 @@ describe('Play page session type', () => {
     vi.spyOn(modsApi, 'state').mockResolvedValue(view(2))
     const saves = makeLatestSaves()
     const page = render(playPage({ setup: setup(), runtime: available, saves }))
-    expect(await screen.findByText('Night · its own saves')).toBeInTheDocument()
+    expect(await screen.findByText('Night, its own saves')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Your latest saves' })).toBeNull()
     page.rerender(playPage({ setup: { ...setup(), playWithMods: false }, runtime: available, saves }))
     expect(screen.getByRole('region', { name: 'Your latest saves' })).toBeInTheDocument()
@@ -414,7 +415,7 @@ describe('What Play offers', () => {
     const onStop = vi.fn()
     const downloading = { state: 'preparing', phase: 'Downloading GE-Proton', received: 299_501_496, total: 599_002_993 } as const
     const page = show({ ...downloading, task: 'setUp' }, { onStop })
-    expect(screen.getByText(/Downloading GE-Proton · .* of /)).toBeInTheDocument()
+    expect(screen.getByText(/Downloading GE-Proton, .* of /)).toBeInTheDocument()
     expect(screen.getByRole('progressbar')).toHaveValue(downloading.received)
     expect(screen.getByRole('combobox', { name: 'Runtime' })).toBeEnabled()
     // Not by the second half of a double click on Play.
@@ -431,7 +432,7 @@ describe('What Play offers', () => {
   it('says why the shaders take a while', () => {
     const shaders = { state: 'preparing', task: 'start', received: 6400, total: 25985 } as const
     const page = show({ ...shaders, phase: 'Preparing shaders' })
-    expect(screen.getByText('Preparing shaders · 24%')).toBeInTheDocument()
+    expect(screen.getByText('Preparing shaders, 24%')).toBeInTheDocument()
     expect(screen.getByText(/Only the first time .* Cancel keeps what is done/)).toBeInTheDocument()
     page.unmount()
     show({ ...shaders, phase: 'Starting the game', received: 0, total: 0 })

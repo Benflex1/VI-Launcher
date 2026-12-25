@@ -1,5 +1,14 @@
 # VI Launcher screenshots
 
+`play.webp`, `runtimes.webp` and `mods.webp` show the interface as it is now and
+are used in the README. They come from the layout check, with example data:
+
+```bash
+node qa/layout-check.mjs --pictures <folder>
+```
+
+## Earlier versions
+
 Captured from the packaged Linux application in mock mode. The full window is 1440 × 960 pixels. The compact view is 755 × 740 pixels.
 
 | Screen | Screenshot |
@@ -22,7 +31,7 @@ Verification included the TypeScript/Vite production build, Rust formatting and 
 ## v0.5.0-alpha.1 presentation screenshots
 
 Captured offscreen from the packaged application using the built-in synthetic
-demo runtime. These are the images used in the public README and social preview.
+demo runtime. These were used in the public README and are part of the social preview.
 
 | Screen | Screenshot |
 | --- | --- |

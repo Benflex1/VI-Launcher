@@ -46,7 +46,7 @@ describe('Settings folders', () => {
 describe('Runtime folders', () => {
   it('says when there are none instead of bringing back a default', () => {
     render(<SettingsPage setup={makeSetup({ runtimeRoots: [], gameDirectory: '/g' })} pending={false} run={run} refresh={vi.fn()} open={vi.fn()} />)
-    expect(screen.getByText('No extra runtime folders.')).toBeInTheDocument()
+    expect(screen.getByText(/No extra runtime folders\./)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Remove/ })).not.toBeInTheDocument()
   })
 })
@@ -60,6 +60,32 @@ describe('Settings as the place for updates', () => {
     expect(open.mock.calls).toEqual([['Updates']])
     expect(screen.queryByLabelText('Execution mode')).not.toBeInTheDocument()
     expect(screen.getByText(/set "execution" in host.json/)).toBeInTheDocument()
+  })
+})
+
+describe('While you play', () => {
+  const page = (setup = {}, playing = false, done = run) =>
+    <SettingsPage setup={makeSetup({ mock: false, keepAwake: true, keepAwakeAvailable: true, performanceProfile: false, performanceAvailable: true, ...setup })} playing={playing} pending={false} run={done} refresh={vi.fn()} open={vi.fn()} />
+
+  it('changes one option and keeps the other', async () => {
+    vi.spyOn(api, 'protons').mockResolvedValue({ chosen: null, found: [] })
+    const save = vi.spyOn(api, 'sessionOptions').mockResolvedValue(undefined)
+    render(page())
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Keep the screen awake' }))
+    expect(save).toHaveBeenLastCalledWith(false, false)
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Use the performance power profile' }))
+    expect(save).toHaveBeenLastCalledWith(true, true)
+  })
+
+  it('says what an option needs, and that a running session goes on as it is', async () => {
+    vi.spyOn(api, 'protons').mockResolvedValue({ chosen: null, found: [] })
+    vi.spyOn(api, 'sessionOptions').mockResolvedValue(undefined)
+    const done = vi.fn(run)
+    render(page({ performanceAvailable: false }, true, done))
+    expect(screen.getByRole('checkbox', { name: 'Use the performance power profile' })).toBeDisabled()
+    expect(screen.getByText(/needs power-profiles-daemon/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Keep the screen awake' }))
+    expect(done).toHaveBeenCalledWith(expect.any(Function), 'Saved. Applies from the next session.')
   })
 })
 

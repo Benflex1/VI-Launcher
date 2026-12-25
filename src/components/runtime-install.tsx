@@ -1,321 +1,240 @@
-import { Check, Download, ExternalLink, Hammer, RefreshCw, ShieldAlert, Trash2, TriangleAlert } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Download } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing } from '@/lib/api'
 import { Button } from './ui/button'
 import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
-import { BusyButton, formatBytes, Notice, WebLink } from './shared'
+import { formatBytes, State, WebLink } from './shared'
+
+/** What the user is asked before something happens to a runtime. `source`: they
+ * want this one built, which is otherwise downloaded. */
+export type Question =
+  | { kind: 'install'; runtime: CatalogRuntime; build: boolean; source: boolean }
+  | { kind: 'use'; runtime: FoundRuntime }
+  | { kind: 'delete'; runtime: CatalogRuntime }
+
+export type RuntimeInstalls = ReturnType<typeof useRuntimeInstalls>
+
+/** What gets a listed runtime: most are downloaded, some are always built. */
+export const toInstall = (runtime: CatalogRuntime): Question =>
+  ({ kind: 'install', runtime, build: Boolean(runtime.cost ?? runtime.installed?.built), source: false })
+
+const needed = (question: Question | null) =>
+  question?.kind !== 'install' ? null : question.source ? question.runtime.buildMissing : question.runtime.missing
+
+/** Trust is given once for each project: before the first install or build, and
+ * again when the project of an installed runtime moved. */
+const known = (runtime: CatalogRuntime) => Boolean(runtime.installed && !runtime.movedFrom)
 
 /**
- * One-click installs of community runtimes. Each install takes the project's
- * newest release; the user confirms that they trust the project first, and
- * again when the project of an installed runtime moved. Some can also be built
- * from source on this computer, so nothing comes from the release package.
- * Delete removes an install and everything in its folder; it is all that is
- * left for a runtime whose project ended. A project its host does not offer any
- * more can still be tried again, because that may change.
+ * The community runtimes that can be installed and the one install that can
+ * run. The app holds it, so an install goes on while other pages are open.
  *
- * What a runtime needs and this computer lacks comes along: the question names
- * it. An update asks only when there is something like that.
- *
- * The known list is shown at once and refreshed in the background. A runtime
- * that another installer put on this computer comes first; it is used where it
- * is, and nothing of it is changed.
- *
- * With `suggest`, the question about the one to take on this computer is open
- * from the start, and the list comes when the user wants another one.
+ * Each install takes the project's newest release; some runtimes can be built
+ * from source on this computer instead. What a runtime needs and this computer
+ * lacks comes along: the question names it. An update asks only when there is
+ * something like that.
  */
-export function InstallRuntimes({ disabled, suggest = false, onBusy, onInstalled, onDeleted }: {
-  disabled: boolean
-  suggest?: boolean
-  /** An install or a build began or ended. */
-  onBusy?: (busy: boolean) => void
+export function useRuntimeInstalls({ say, onInstalled, onDeleted }: {
+  /** Tells the user how it ended, wherever they are. */
+  say: (text: string, error?: boolean) => void
   onInstalled: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
-  onDeleted?: () => Promise<void> | void
+  onDeleted: () => Promise<void> | void
 }) {
+  /** Null until it was read. */
   const [catalog, setCatalog] = useState<CatalogRuntime[] | null>(null)
-  const [found, setFound] = useState<FoundRuntime[]>([])
-  const [looked, setLooked] = useState(false)
-  const [suggesting, setSuggesting] = useState(suggest)
-  const [chosen, setUsing] = useState<FoundRuntime | null>(null)
-  const [asked, setConfirming] = useState<Question | null>(null)
-  const [deleting, setDeleting] = useState<CatalogRuntime | null>(null)
+  /** Runtimes another installer put on this computer. Null until it was looked for them. */
+  const [found, setFound] = useState<FoundRuntime[] | null>(null)
+  const [question, setQuestion] = useState<Question | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
   const [cancellable, setCancellable] = useState(false)
   const progress = useInstallProgress(cancellable)
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null)
 
-  const load = () => api.runtimeCatalog().then(setCatalog).catch(error => setMessage({ text: String(error), error: true }))
-  const look = () => api.foundRuntimes().then(setFound).catch(() => undefined).finally(() => setLooked(true))
-  useEffect(() => {
+  const load = () => api.runtimeCatalog().then(setCatalog).catch(error => say(String(error), true))
+  const look = () => api.foundRuntimes().then(setFound).catch(() => setFound([]))
+
+  /** Shows the known list at once and refreshes it in the background. */
+  const open = () => {
+    setQuestion(null)
     void load()
     void look()
     api.refreshRuntimeCatalog().then(changed => { if (changed) void load() }).catch(() => undefined)
-  }, [])
-
-  // What is on this computer already comes before a download.
-  const usable = suggesting && looked && catalog ? found.find(runtime => !runtime.problem) : undefined
-  const best = suggesting && looked && !usable
-    ? catalog?.find(runtime => runtime.recommended && !runtime.installed && !runtime.retired && !runtime.unavailable) : undefined
-  const using = chosen ?? usable ?? null
-  const confirming: Question | null = asked ?? (best ? { runtime: best, build: Boolean(best.cost), source: false } : null)
-  const reading = suggesting && !(looked && catalog) && !message
-  const suggested = Boolean(usable ?? best)
-  /** The question is answered, or the user wants to see the others. */
-  const close = () => {
-    setSuggesting(false)
-    setConfirming(null)
-    setUsing(null)
   }
 
-  const install = async (question: Question, trusted: boolean) => {
-    const { runtime, build } = question
-    close()
-    setMessage(null)
-    onBusy?.(true)
-    setInstalling(runtime.id)
-    setCancellable(true)
+  /** Does the work for one runtime; whatever happens, the lists are read again. */
+  const work = async (id: string, action: () => Promise<string>, canCancel = false) => {
+    setQuestion(null)
+    setInstalling(id)
+    setCancellable(canCancel)
     try {
-      const outcome = await (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted, needed(question)?.command)
-      await onInstalled(outcome, !runtime.installed)
-      setMessage({
-        error: false,
-        text: outcome.unchanged
-          ? `${runtime.name} ${outcome.tag} is the newest release and already installed.`
-          : `${runtime.name} ${outcome.tag} is ${build ? 'built and installed' : 'installed'}${runtime.installed ? '' : ' and selected'}. Press Play to start it.`,
-      })
+      say(await action())
     } catch (error) {
-      setMessage({ text: String(error), error: true })
+      say(String(error), true)
     } finally {
       setInstalling(null)
       setCancellable(false)
-      onBusy?.(false)
-      void load()
-    }
-  }
-
-  const use = async (runtime: FoundRuntime) => {
-    close()
-    setMessage(null)
-    setInstalling(runtime.id)
-    try {
-      const id = await api.useFoundRuntime(runtime.id)
-      await onInstalled({ id, tag: '', unchanged: false }, true)
-      setMessage({ error: false, text: `${runtime.name} is ready and selected, with its saves. Press Play to start it.` })
-    } catch (error) {
-      setMessage({ text: String(error), error: true })
-    } finally {
-      setInstalling(null)
       void look()
       void load()
     }
   }
 
-  // Trust is given once for each project: before the first install or build,
-  // and again when the project of an installed runtime moved.
-  const known = (runtime: CatalogRuntime) => Boolean(runtime.installed && !runtime.movedFrom)
-  const start = (question: Question) => {
-    if (known(question.runtime) && !question.source && !needed(question)) void install(question, false)
-    else setConfirming(question)
-  }
+  const install = (question: Extract<Question, { kind: 'install' }>, trusted: boolean) => work(question.runtime.id, async () => {
+    const { runtime, build } = question
+    const outcome = await (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted, needed(question)?.command)
+    await onInstalled(outcome, !runtime.installed)
+    return outcome.unchanged
+      ? `${runtime.name} ${outcome.tag} is the newest release and already installed.`
+      : `${runtime.name} ${outcome.tag} is ${build ? 'built and installed' : 'installed'}${runtime.installed ? '' : ' and selected'}. Press Play to start it.`
+  }, true)
 
-  /** Packages were installed by hand meanwhile. */
-  const lookAgain = async () => {
-    const runtimes = await api.runtimeCatalog().catch(() => null)
-    if (!runtimes) return
-    setCatalog(runtimes)
-    setConfirming(question => {
-      const runtime = runtimes.find(item => item.id === question?.runtime.id)
-      return question && runtime ? { ...question, runtime } : null
-    })
+  return {
+    catalog, found, question, installing, progress, open,
+    /** Asks, unless there is nothing to decide. */
+    ask: (question: Question) => {
+      if (question.kind === 'install' && known(question.runtime) && !question.source && !needed(question)) void install(question, false)
+      else setQuestion(question)
+    },
+    dismiss: () => setQuestion(null),
+    /** The answer to a question is yes. */
+    accept: (question: Question) => {
+      const { runtime } = question
+      if (question.kind === 'install') void install(question, !known(question.runtime))
+      else if (question.kind === 'use') void work(runtime.id, async () => {
+        const id = await api.useFoundRuntime(runtime.id)
+        await onInstalled({ id, tag: '', unchanged: false }, true)
+        return `${runtime.name} is ready and selected, with its saves. Press Play to start it.`
+      })
+      else void work(runtime.id, async () => {
+        await api.deleteRuntime(runtime.id, runtime.name)
+        await onDeleted()
+        return `${runtime.name} was deleted.`
+      })
+    },
+    /** Packages were installed by hand meanwhile. */
+    lookAgain: async () => {
+      const runtimes = await api.runtimeCatalog().catch(() => null)
+      if (!runtimes) return
+      setCatalog(runtimes)
+      setQuestion(question => {
+        const runtime = question?.kind === 'install' && runtimes.find(item => item.id === question.runtime.id)
+        return runtime ? { ...question, runtime } as Question : question
+      })
+    },
+    cancel: cancellable ? () => void api.cancelRuntimeInstall().catch(error => say(String(error), true)) : undefined,
+    removeBuildFiles: async (runtime: CatalogRuntime) => {
+      try {
+        const freed = await api.removeBuildFiles(runtime.id)
+        say(`Removed ${formatBytes(freed)} of build files from ${runtime.name}. The next build starts over.`)
+      } catch (error) {
+        say(String(error), true)
+      }
+    },
   }
-
-  const removeBuildFiles = async (runtime: CatalogRuntime) => {
-    setMessage(null)
-    try {
-      const freed = await api.removeBuildFiles(runtime.id)
-      setMessage({ error: false, text: `Removed ${formatBytes(freed)} of build files from ${runtime.name}. The next build starts over.` })
-    } catch (error) {
-      setMessage({ text: String(error), error: true })
-    }
-  }
-
-  const remove = async (runtime: CatalogRuntime) => {
-    setDeleting(null)
-    setMessage(null)
-    setInstalling(runtime.id)
-    try {
-      await api.deleteRuntime(runtime.id, runtime.name)
-      await onDeleted?.()
-      setMessage({ error: false, text: `${runtime.name} was deleted.` })
-    } catch (error) {
-      setMessage({ text: String(error), error: true })
-    } finally {
-      setInstalling(null)
-      void load()
-    }
-  }
-
-  const busy = Boolean(installing) || disabled
-  const suggests = found.some(runtime => !runtime.problem) || catalog?.some(runtime => runtime.recommended)
-  const asking = confirming !== null || deleting !== null || using !== null
-  return <section className="panel padded" aria-label="Install a runtime">
-    <div className="section-title"><h2><Download size={18} /> {suggested ? 'Runtime' : 'Install a runtime'}</h2>
-      {suggested && <span className="good">{usable ? 'Found on this computer' : 'Recommended for this computer'}</span>}</div>
-    {suggested && <p className="panel-note flow">{usable ? foundNote(usable) : `${best?.summary} ${best?.recommended}`}</p>}
-    {!suggested && !reading && <p className="panel-note flow">
-      One click downloads the newest release of a community runtime, checks it against the SHA-256 the
-      project publishes with it, and sets it up. PengVIn is built from its signed source on this computer, and others can be. VI Launcher does not review these projects.
-    </p>}
-    {message && <Notice error={message.error}>{message.text}</Notice>}
-    {(reading || !catalog) && !message && <p className="panel-note">Reading the runtime list…</p>}
-    {!suggested && !reading && <div className="setting-list runtime-catalog">
-      {found.map(runtime => <div className="setting-row" key={`found-${runtime.id}`}>
-        <div>
-          <strong>{runtime.name}<span className="status-chip good tag">Found on this computer</span></strong>
-          <p>{runtime.problem ?? foundNote(runtime)}</p>
-        </div>
-        {!runtime.problem && <span className="actions">
-          <BusyButton size="sm" busy={installing === runtime.id} disabled={busy || asking} onClick={() => setUsing(runtime)}>
-            <Check /> Use {runtime.name}
-          </BusyButton>
-        </span>}
-      </div>)}
-      {catalog?.map(runtime => {
-        const ended = runtime.retired ?? runtime.unavailable
-        return <div className="setting-row" key={runtime.id}>
-          <div>
-            <strong>{runtime.name}{runtime.installed && <span className="status-chip good tag">{runtime.installed.tag}{runtime.installed.built ? ' · built' : ''}</span>}
-              {ended && <span className="status-chip attention tag">No longer available</span>}
-              {runtime.recommended && <span className="status-chip good tag">Recommended for this computer</span>}</strong>
-            {runtime.recommended && <p>{runtime.recommended}</p>}
-            <p>{ended ?? `${runtime.summary}${runtime.note ? ` ${runtime.note}` : ''}`}</p>
-            {runtime.installed?.sourceWarning && <p className="source-warning" role="note" aria-label={`Source of ${runtime.name}`}>
-              <ShieldAlert size={14} aria-hidden /> {runtime.installed.sourceWarning}
-            </p>}
-            {!ended && runtime.installed?.extrasWarning && <p className="source-warning" role="note" aria-label={`Missing files of ${runtime.name}`}>
-              <TriangleAlert size={14} aria-hidden /> {runtime.installed.extrasWarning}
-            </p>}
-            {!ended && Boolean(runtime.unmet?.length) && <p className="source-warning" role="note" aria-label={`Requirements of ${runtime.name}`}>
-              <TriangleAlert size={14} aria-hidden /> It needs {runtime.unmet?.join(' and ')}, which this computer does not have.
-            </p>}
-            {!ended && <WebLink className="catalog-link" href={runtime.url} onError={text => setMessage({ text, error: true })}>
-              {runtime.url.replace('https://', '')} <ExternalLink size={12} aria-hidden />
-            </WebLink>}
-            {installing === runtime.id && <InstallState progress={progress}
-              onCancel={cancellable ? () => void api.cancelRuntimeInstall().catch(error => setMessage({ text: String(error), error: true })) : undefined} />}
-          </div>
-          <span className="actions">
-            {!runtime.retired && <BusyButton size="sm" variant={runtime.installed || ended || (suggests && !runtime.recommended) ? 'outline' : 'default'} busy={installing === runtime.id}
-              disabled={busy || asking} aria-label={ended ? `Try ${runtime.name} again` : `${runtime.installed ? 'Update' : 'Install'} ${runtime.name}`}
-              onClick={() => start({ runtime, build: Boolean(runtime.cost ?? runtime.installed?.built), source: false })}>
-              {ended ? <><RefreshCw /> Try again</> : runtime.installed ? <><RefreshCw /> Update</> : <><Download /> Install</>}
-            </BusyButton>}
-            {!ended && runtime.buildCost && !runtime.installed?.built && <Button size="sm" variant="outline" aria-label={`Build ${runtime.name} from source`}
-              disabled={busy || asking} onClick={() => start({ runtime, build: true, source: true })}>
-              <Hammer /> Build from source
-            </Button>}
-            {runtime.buildFiles && <Button size="sm" variant="ghost" aria-label={`Remove build files of ${runtime.name}`}
-              disabled={busy || asking} onClick={() => void removeBuildFiles(runtime)}>
-              Remove build files
-            </Button>}
-            {(runtime.installed || runtime.present) && <Button size="sm" variant="ghost" aria-label={`Delete ${runtime.name}`}
-              disabled={busy || asking} onClick={() => setDeleting(runtime)}>
-              <Trash2 /> Delete
-            </Button>}
-          </span>
-        </div>
-      })}
-    </div>}
-    {using && <TrustWarning name={using.name} confirm="I trust it, use it" cancel={suggested ? 'Choose another' : undefined}
-      onConfirm={() => void use(using)} onCancel={close} />}
-    {confirming && known(confirming.runtime) && <div ref={bringIntoView} className="install-warning" role="alertdialog"
-      aria-label={confirming.source ? `Build ${confirming.runtime.name} from source?` : `Update ${confirming.runtime.name}?`}>
-      {confirming.source ? <Hammer size={20} aria-hidden /> : <Download size={20} aria-hidden />}
-      <div>
-        <strong>{confirming.source ? `Build ${confirming.runtime.name} from source` : `${confirming.runtime.name} needs something more`}</strong>
-        {confirming.source && <p>{confirming.runtime.buildCost} It replaces the version you have; saves and settings stay.</p>}
-        <NeedsNote missing={needed(confirming)} along={confirming.source} />
-        <div className="actions">
-          {byHand(needed(confirming))
-            ? <Button size="sm" onClick={() => void lookAgain()}>Look again</Button>
-            : <Button size="sm" onClick={() => void install(confirming, false)}>{confirming.build && !confirming.runtime.cost ? 'Build' : 'Update'}</Button>}
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(null)}>Cancel</Button>
-        </div>
-      </div>
-    </div>}
-    {confirming && !known(confirming.runtime) && <TrustWarning name={confirming.runtime.name} url={confirming.runtime.url}
-      movedFrom={confirming.runtime.installed && confirming.runtime.movedFrom}
-      unmet={confirming.runtime.unmet}
-      cost={confirming.source ? confirming.runtime.buildCost : confirming.runtime.cost}
-      missing={needed(confirming)}
-      onLookAgain={() => void lookAgain()}
-      confirm={confirming.build && !confirming.runtime.cost ? 'I trust it, build' : 'I trust it, install'}
-      cancel={suggested ? 'Choose another' : undefined}
-      onConfirm={() => void install(confirming, true)} onCancel={close} />}
-    {deleting && <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Delete ${deleting.name}?`}>
-      <Trash2 size={20} aria-hidden />
-      <div>
-        <strong>Delete {deleting.name}{deleting.cost ? '' : ' and everything in its folder'}?</strong>
-        <p>
-          {deleting.cost
-            ? 'This removes the program, its build files and its menu entries. Its saves, settings and mods stay.'
-            : 'This removes the runtime with its saves, settings, Proton prefix and caches. It cannot be undone. Backups of its saves stay on the Saves page until you delete them there.'}
-        </p>
-        <div className="actions">
-          <Button size="sm" variant="danger" onClick={() => void remove(deleting)}>Delete {deleting.name}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setDeleting(null)}>Cancel</Button>
-        </div>
-      </div>
-    </div>}
-  </section>
 }
 
-/** What the user is asked about. `source`: they want this runtime built, which
- * is otherwise downloaded. */
-type Question = { runtime: CatalogRuntime; build: boolean; source: boolean }
-
-const needed = ({ runtime, source }: Question) => source ? runtime.buildMissing : runtime.missing
-
-const foundNote = (runtime: FoundRuntime) =>
+export const foundNote = (runtime: FoundRuntime) =>
   `A native Linux runtime, already installed in ${runtime.root}. It is used there with its saves and settings; nothing in that folder is changed. Mods come from the Mods page.`
 
-/** A question opens below the list, so it may start outside the window. */
-function bringIntoView(question: HTMLElement | null) {
-  question?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+/** The question in the place of the buttons that led to it. */
+export function InstallQuestion({ question, installs, cancel = 'Cancel', onCancel }: {
+  question: Question; installs: RuntimeInstalls; cancel?: string; onCancel: () => void
+}) {
+  const { runtime } = question
+  const missing = needed(question)
+  const yes = () => installs.accept(question)
+  const answers = (accept: string) => <div className="actions">
+    {byHand(missing) ? <Button onClick={() => void installs.lookAgain()}>Look again</Button> : <Button onClick={yes}>{accept}</Button>}
+    <Button variant="quiet" onClick={onCancel}>{cancel}</Button>
+  </div>
+  if (question.kind === 'use') return <TrustWarning name={runtime.name}>{answers('I trust it, use it')}</TrustWarning>
+  if (question.kind === 'delete') return <div className="question" role="alertdialog" aria-label={`Delete ${runtime.name}?`}>
+    <strong>Delete {runtime.name}{question.runtime.cost ? '' : ' and everything in its folder'}?</strong>
+    <p>{question.runtime.cost
+      ? 'This removes the program, its build files and its menu entries. Its saves, settings and mods stay.'
+      : 'This removes the runtime with its saves, settings, Proton prefix and caches. It cannot be undone. Backups of its saves stay on the Saves page until you delete them there.'}</p>
+    <div className="actions">
+      <Button variant="danger" onClick={yes}>Delete {runtime.name}</Button>
+      <Button variant="quiet" onClick={onCancel}>{cancel}</Button>
+    </div>
+  </div>
+  const { build, source } = question
+  const { cost, buildCost, installed, movedFrom, unmet, url } = question.runtime
+  if (known(question.runtime)) return <div className="question" role="alertdialog"
+    aria-label={source ? `Build ${runtime.name} from source?` : `Update ${runtime.name}?`}>
+    <strong>{source ? `Build ${runtime.name} from source` : `${runtime.name} needs something more`}</strong>
+    {source && <p>{buildCost} It replaces the version you have; saves and settings stay.</p>}
+    <NeedsNote missing={missing} along={source} />
+    {answers(build && !cost ? 'Build' : 'Update')}
+  </div>
+  return <TrustWarning name={runtime.name} url={url} movedFrom={installed && movedFrom} unmet={unmet} cost={source ? buildCost : cost} missing={missing}>
+    {answers(build && !cost ? 'I trust it, build' : 'I trust it, install')}
+  </TrustWarning>
 }
 
 /**
  * The one confirmation before a runtime first runs: nobody reviewed it, it
  * runs with the user's permissions, and the user must make sure it is safe.
+ * The children are the answers.
  */
-export function TrustWarning({ name, url, movedFrom, unmet, cost, missing, confirm, cancel = 'Cancel', onConfirm, onLookAgain, onCancel }: {
+export function TrustWarning({ name, url, movedFrom, unmet, cost, missing, children }: {
   name: string; url?: string; movedFrom?: string | null; unmet?: string[]; cost?: string | null; missing?: Missing | null
-  confirm: string; cancel?: string; onConfirm: () => void; onLookAgain?: () => void; onCancel: () => void
+  children: ReactNode
 }) {
-  return <div ref={bringIntoView} className="install-warning" role="alertdialog" aria-label={`Trust ${name}?`}>
-    <ShieldAlert size={20} aria-hidden />
-    <div>
-      <strong>Make sure {name} is safe before you use it</strong>
-      {movedFrom && <p>
-        Your copy came from {movedFrom.replace('https://', '')}. Updates now come from another page.
-      </p>}
-      {Boolean(unmet?.length) && <p>
-        The newest version needs {unmet?.join(' and ')}, which this computer does not have. It will probably not start.
-        {movedFrom && ' It replaces the version you have.'}
-      </p>}
-      <p>
-        Nobody reviewed this runtime for you. It runs with your user's permissions and can read and change your files.
-        {url ? <> Look at <WebLink href={url}>{url.replace('https://', '')}</WebLink> and continue</> : ' Continue'} only
-        if you trust where it comes from. Play will not ask again.
-      </p>
-      {cost && <p>{cost} You can go on using this computer, or cancel, at any time.</p>}
-      <NeedsNote missing={missing} along />
-      <div className="actions">
-        {byHand(missing)
-          ? <Button size="sm" onClick={onLookAgain}>Look again</Button>
-          : <Button size="sm" onClick={onConfirm}>{confirm}</Button>}
-        <Button size="sm" variant="ghost" onClick={onCancel}>{cancel}</Button>
-      </div>
-    </div>
+  return <div className="question" role="alertdialog" aria-label={`Trust ${name}?`}>
+    <strong>Make sure {name} is safe before you use it</strong>
+    {movedFrom && <p>Your copy came from {movedFrom.replace('https://', '')}. Updates now come from another page.</p>}
+    {Boolean(unmet?.length) && <p>
+      The newest version needs {unmet?.join(' and ')}, which this computer does not have. It will probably not start.
+      {movedFrom && ' It replaces the version you have.'}
+    </p>}
+    <p>
+      Nobody reviewed this runtime for you. It runs with your user's permissions and can read and change your files.
+      {url ? <> Look at <WebLink href={url}>{url.replace('https://', '')}</WebLink> and continue</> : ' Continue'} only
+      if you trust where it comes from. Play will not ask again.
+    </p>
+    {cost && <p>{cost} You can go on using this computer, or cancel, at any time.</p>}
+    <NeedsNote missing={missing} along />
+    {children}
   </div>
+}
+
+/**
+ * The runtime of the first run. The one to take on this computer comes with its
+ * question open, one that is here already before a download. The others are
+ * shown when the user wants another one.
+ */
+export function FirstRuntime({ installs, disabled }: { installs: RuntimeInstalls; disabled: boolean }) {
+  const { catalog, found, installing } = installs
+  const [another, setAnother] = useState(false)
+  useEffect(() => installs.open(), [])
+  if (installing) return <section className="section" aria-label="Install a runtime">
+    <h2>{catalog?.find(runtime => runtime.id === installing)?.name ?? 'Runtime'}</h2>
+    <InstallState progress={installs.progress} onCancel={installs.cancel} />
+  </section>
+  if (!catalog || !found) return <section className="section" aria-label="Install a runtime"><p className="text">Reading the runtime list…</p></section>
+  const usable = found.find(runtime => !runtime.problem)
+  const best = catalog.find(runtime => runtime.recommended && !runtime.installed && !runtime.retired && !runtime.unavailable)
+  const suggested: Question | null = another ? null : usable ? { kind: 'use', runtime: usable } : best ? toInstall(best) : null
+  // Looking again keeps the question open with what is new about it.
+  const question = installs.question ?? suggested
+  if (question) return <section className="section" aria-label="Install a runtime">
+    <div className="section-title"><h2>{question.runtime.name}</h2>
+      {question.runtime === suggested?.runtime && <State tone="good">{usable ? 'Found on this computer' : 'Recommended for this computer'}</State>}</div>
+    <p className="text">{question.kind === 'use' ? foundNote(question.runtime)
+      : question.kind === 'install' && `${question.runtime.summary} ${question.runtime.recommended ?? ''}`}</p>
+    <InstallQuestion question={question} installs={installs} cancel="Choose another" onCancel={() => { setAnother(true); installs.dismiss() }} />
+  </section>
+  return <section className="section" aria-label="Install a runtime">
+    <h2>Choose a runtime</h2>
+    <p className="text">The program that runs the game. VI Launcher downloads the newest release and checks it against the SHA-256 the project publishes with it.</p>
+    <div className="rows">
+      {found.map(runtime => <div className="row" key={`found-${runtime.id}`}>
+        <div><strong>{runtime.name}</strong><p>{runtime.problem ?? foundNote(runtime)}</p></div>
+        {!runtime.problem && <Button disabled={disabled} aria-label={`Use ${runtime.name}`} onClick={() => installs.ask({ kind: 'use', runtime })}>Use it</Button>}
+      </div>)}
+      {catalog.filter(runtime => !runtime.retired).map(runtime => <div className="row" key={runtime.id}>
+        <div><strong>{runtime.name}</strong><p>{runtime.unavailable ?? runtime.summary}{runtime.unmet?.length ? ` It needs ${runtime.unmet.join(' and ')}, which this computer does not have.` : ''}</p></div>
+        <Button variant="secondary" disabled={disabled} aria-label={`Install ${runtime.name}`} onClick={() => installs.ask(toInstall(runtime))}><Download /> Install</Button>
+      </div>)}
+    </div>
+  </section>
 }

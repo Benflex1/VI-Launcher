@@ -1,0 +1,300 @@
+import { Archive, FileInput, FolderOpen, GitMerge, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { api, type Backup, type BackupFile, type DiskUsage, type LatestSaves, type MigrationItem, type MigrationPlan, type Profile, type Setup } from '@/lib/api'
+import { pickPath } from '@/lib/picker'
+import { Button } from './ui/button'
+import { ListDetail } from './list-detail'
+import { Banner, BusyButton, Cover, Empty, formatBytes, formatDate, Notice, Page, Row, Section, Select, type Run } from './shared'
+
+type SaveAction =
+  | { kind: 'restore' | 'delete'; backup: Backup }
+  | { kind: 'migrate' | 'import'; target: string }
+
+const count = (number: number, one: string, more = `${one}s`) => `${number} ${number === 1 ? one : more}`
+/** The entry of the list that is no save profile. */
+const DISK = '+disk'
+
+/** What happens to one save, in the words of the plan's list. */
+function outcome({ action, fromVersion, writeVersion }: MigrationItem) {
+  if (action === 'Identical') return 'already present'
+  if (action !== 'Add') return 'kept'
+  if (fromVersion === 0) return `add as v${writeVersion}`
+  return `add v${fromVersion}${writeVersion !== null && writeVersion !== fromVersion ? ` as v${writeVersion}` : ''}`
+}
+
+export function SavesPage({ setup, pending, running, run, onSetup, compare = null, onCompared }: {
+  setup: Setup; pending: boolean; running: boolean; run: Run; onSetup: () => Promise<void>
+  /** Opens *Add latest saves* with these two profiles, once. */
+  compare?: LatestSaves | null
+  onCompared?: () => void
+}) {
+  const [profiles, setProfiles] = useState<Profile[]>([])
+  const [backups, setBackups] = useState<Backup[]>([])
+  const [ready, setReady] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [action, setAction] = useState<SaveAction | null>(null)
+  const [files, setFiles] = useState<Record<string, BackupFile[]>>({})
+  const [source, setSource] = useState('')
+  // The folder or save file an import reads from.
+  const [picked, setPicked] = useState('')
+  const [plan, setPlan] = useState<MigrationPlan | null>(null)
+  // "Use these saves anyway": also add saves the target holds in a newer state.
+  const [anyway, setAnyway] = useState(false)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const refresh = async () => {
+    const [profiles, backups] = await api.saves()
+    setProfiles(profiles)
+    setBackups(backups)
+    setReady(true)
+  }
+  useEffect(() => { void refresh().catch(error => setProblem(String(error))) }, [])
+  useEffect(() => {
+    if (action && !dialog.current?.open) dialog.current?.showModal()
+  }, [action])
+  const close = () => { dialog.current?.close(); setAction(null); setPlan(null); setAnyway(false); setPicked('') }
+  const adding = action?.kind === 'migrate' || action?.kind === 'import' ? action : null
+  // Any profile can be the source, modded saves included.
+  const sources = profiles.filter(profile => profile.available && profile.id !== adding?.target)
+  const moddedSource = adding?.kind === 'migrate' && profiles.some(profile => profile.id === source && profile.modded)
+  // Plans are read-only previews, so a changed source simply recomputes them.
+  useEffect(() => {
+    setPlan(null)
+    if (!adding) return
+    setProblem('')
+    const from = adding.kind === 'import' ? picked : source
+    if (!from) return
+    let canceled = false
+    const preview = adding.kind === 'import' ? api.planImport(from, adding.target, anyway) : api.planMigration(from, adding.target, anyway)
+    preview.then(next => { if (!canceled) setPlan(next) }, error => { if (!canceled) setProblem(String(error)) })
+    return () => { canceled = true }
+  }, [adding?.kind, adding?.target, source, picked, anyway])
+  useEffect(() => {
+    if (!compare || !ready) return
+    setSource(compare.source)
+    setProblem('')
+    setChosen(compare.target)
+    setAction({ kind: 'migrate', target: compare.target })
+    onCompared?.()
+  }, [compare, ready, onCompared])
+  const startMigration = (target: string) => {
+    // Suggest the newest saves made without mods; modded profiles can be chosen.
+    const latest = profiles.filter(profile => profile.available && !profile.modded && profile.id !== target)
+      .sort((a, b) => (b.newestSave ?? 0) - (a.newestSave ?? 0))[0]
+    setSource(latest?.id ?? '')
+    setProblem('')
+    setAction({ kind: 'migrate', target })
+  }
+  const startImport = (target: string) => {
+    setPicked('')
+    setProblem('')
+    setAction({ kind: 'import', target })
+  }
+  const choose = async (kind: 'directory' | 'file') => {
+    const path = await pickPath({ kind, current: picked || undefined, title: kind === 'directory' ? 'Choose a saves folder' : 'Choose a save file' })
+    if (path) { setAnyway(false); setPicked(path) }
+  }
+  // Installations of one runtime share a save profile name; the folder tells
+  // their backups apart.
+  const owner = (backup: Backup) => {
+    const present = setup.installations.find(item => item.installationId === backup.installationId)
+    if (present) return present.active ? `${present.root}, active` : present.root
+    const missing = setup.detached.find(item => item.installationId === backup.installationId)
+    return missing ? `${missing.root}, missing` : null
+  }
+
+  // Backups outlive their profile, so one that is gone keeps its entry.
+  const gone = [...new Set(backups.map(backup => backup.profile))].filter(id => !profiles.some(profile => profile.id === id))
+  const entries = [...profiles.map(({ id }) => id), ...gone, DISK]
+  const own = setup.runtimes.find(runtime => runtime.id === setup.prefs.selected)?.profile
+  const valid = chosen !== null && entries.includes(chosen)
+  const shown = valid ? chosen : own && entries.includes(own) ? own : entries[0]
+  const profileOf = (id: string) => profiles.find(profile => profile.id === id)
+  const nameOf = (id: string) => profileOf(id)?.runtime.join(', ') || id
+  /** Saves show the picture of the runtime they belong to. */
+  const runtimeOf = (id: string) => setup.runtimes.find(runtime => runtime.profile === id || profileOf(id)?.runtime.some(name => `${name} `.startsWith(`${runtime.name} `)))?.id ?? id
+  const profile = profileOf(shown)
+  const kept = backups.filter(backup => backup.profile === shown)
+  const locked = pending || running
+
+  return <Page title="Saves" layout="fixed" actions={
+    <BusyButton variant="quiet" busy={pending} onClick={() => void run(refresh)}><RefreshCw /> Refresh</BusyButton>
+  }>
+    <ListDetail label="All saves" shown={shown} chosen={valid} open={setChosen} detail={shown === DISK ? 'Disk usage' : nameOf(shown)}
+      items={entries.map(id => ({ id, content: id === DISK ? <><strong>Disk usage</strong><small>What the launcher and your games take up</small></> : <>
+        <Cover runtime={runtimeOf(id)} />
+        <strong>{nameOf(id)}</strong>
+        {profileOf(id)?.modded && <span className="state ended">With mods</span>}
+        <small>{!profileOf(id) ? 'Only backups are left'
+          : profileOf(id)?.newestSave ? `Last saved ${formatDate(profileOf(id)?.newestSave ?? 0)}`
+            : profileOf(id)?.available ? 'No saves yet' : 'Not started yet'}</small>
+      </> }))}>
+      {!action && problem && <Notice error>{problem}</Notice>}
+      {shown === DISK ? <>
+        {!ready && !problem && <p className="text">Reading your saves…</p>}
+        <DiskUsagePanel />
+      </> : <>
+        <Banner runtime={runtimeOf(shown)}><h2>{nameOf(shown)}</h2></Banner>
+        {profile?.modded && <p className="text">Saves made with mods. They are kept apart from the others and may not load without the same mods.</p>}
+        {profile && <div className="actions">
+          {profile.acceptsSaves && profiles.length > 1 && <Button disabled={locked} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
+          {profile.acceptsSaves && <Button variant="secondary" disabled={locked} onClick={() => startImport(profile.id)}><FileInput /> Import saves</Button>}
+          <Button variant="secondary" disabled={locked || !profile.available} onClick={() => void run(async () => {
+            await api.backup(profile.id)
+            await refresh()
+          }, 'Backup created')}><Archive /> Create backup</Button>
+        </div>}
+        {profile && <dl className="facts">
+          <dt>Last saved</dt><dd>{profile.newestSave ? formatDate(profile.newestSave) : 'Never'}</dd>
+          <dt>Size</dt><dd>{profile.inventory ? `${formatBytes(profile.inventory.bytes)} in ${count(profile.inventory.files, 'file')}` : profile.available ? 'Could not be read' : 'Nothing yet'}</dd>
+          <dt>Profile</dt><dd>{profile.id}{profile.isolated && ', only for this runtime'}</dd>
+        </dl>}
+        <Section title="Backups">
+          {kept.map(backup => <details className="more" key={backup.id}>
+            <summary><span>{formatDate(backup.created)}</span> {backup.reason}</summary>
+            <p className="text">{formatBytes(backup.inventory.bytes)} in {count(backup.inventory.files, 'file')}, {backup.id}</p>
+            {owner(backup) && <p className="text">Installation: {owner(backup)}</p>}
+            {files[backup.id] && <FileList files={files[backup.id]} total={backup.inventory.files} />}
+            <div className="actions">
+              <Button size="sm" variant="secondary" disabled={locked || !profile?.available} onClick={() => setAction({ kind: 'restore', backup })}><RotateCcw /> Restore</Button>
+              {!files[backup.id] && <Button size="sm" variant="quiet" disabled={pending} onClick={() => void run(async () => {
+                const contents = await api.inspect(backup.id)
+                setFiles(current => ({ ...current, [backup.id]: contents }))
+              })}>Inspect files</Button>}
+              <Button size="sm" variant="quiet" disabled={locked} onClick={() => setAction({ kind: 'delete', backup })}><Trash2 /> Delete</Button>
+            </div>
+          </details>)}
+          {!kept.length && <p className="text">No backups yet. VI Launcher makes one before each session.</p>}
+          <div className="rows"><Row title="Backups before each session" description="How many are kept for each profile. Backups you made yourself, and the ones made before a restore, are never removed for you.">
+            <Select aria-label="Automatic backups to keep" value={setup.snapshotLimit} disabled={pending}
+              onChange={event => {
+                const limit = Number(event.target.value)
+                void run(async () => {
+                  await api.snapshotLimit(limit)
+                  await onSetup()
+                  await refresh()
+                }, running
+                  ? `Keeping the last ${limit}. Older ones are removed when the next session starts.`
+                  : `Keeping the last ${limit} automatic backups`)
+              }}>
+              {setup.snapshotLimits.map(limit => <option key={limit} value={limit}>Keep last {limit}</option>)}
+            </Select>
+          </Row></div>
+        </Section>
+      </>}
+    </ListDetail>
+    <dialog ref={dialog} onClose={() => setAction(null)} className="dialog" aria-label="Change saves">
+      {action?.kind === 'restore' && <>
+        <h2>Restore {nameOf(action.backup.profile)}?</h2>
+        <p>This brings back the saves from {formatDate(action.backup.created)}. VI Launcher backs up the current ones before it replaces them.</p>
+        <div className="actions">
+          <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>
+          <Button disabled={locked} onClick={() => void run(async () => {
+            await api.restore(action.backup.profile, action.backup.id)
+            close()
+            await refresh()
+          }, 'Saves restored')}>Restore these saves</Button>
+        </div>
+      </>}
+      {adding && <>
+        <h2>{adding.kind === 'import' ? `Import saves into ${nameOf(adding.target)}` : `Add latest saves to ${nameOf(adding.target)}`}</h2>
+        <p>Copies newer saves. Saves, settings and caches that are there already are never replaced or deleted, and VI Launcher makes a backup first.</p>
+        {adding.kind === 'migrate'
+          ? <Row title="Copy from">
+            <Select aria-label="Source profile" value={source} onChange={event => { setAnyway(false); setSource(event.target.value) }}>
+              {sources.map(profile => <option key={profile.id} value={profile.id}>{nameOf(profile.id)}{profile.modded ? ', with mods' : ''}{profile.newestSave ? `, saved ${formatDate(profile.newestSave)}` : ''}</option>)}
+            </Select>
+          </Row>
+          : <Row title="Import from" description={picked || 'A saves or profile folder, one save folder, or a file inside one.'}>
+            <div className="actions">
+              <Button size="sm" variant="secondary" disabled={pending} onClick={() => void choose('directory')}><FolderOpen /> Choose folder…</Button>
+              <Button size="sm" variant="secondary" disabled={pending} onClick={() => void choose('file')}><FileInput /> Choose save file…</Button>
+            </div>
+          </Row>}
+        {problem && <Notice error>{problem}</Notice>}
+        {moddedSource && <Notice>These saves were made with mods. Without the same mods they may not load, or the game may behave differently.</Notice>}
+        {!plan && !problem && (adding.kind === 'import' ? picked : source) && <Empty title="Comparing saves…" />}
+        {plan && <ul className="files" aria-label="Planned changes">
+          {plan.items.map(item => <li key={item.container}>
+            <span>{item.container.split('/').pop()}, {outcome(item)}</span><span>{item.reason}</span>
+          </li>)}
+          {!plan.items.length && <li>No saves found there</li>}
+        </ul>}
+        {plan && (plan.overridable > 0 || anyway) && <>
+          <label className="check"><input type="checkbox" checked={anyway} disabled={locked} onChange={event => setAnyway(event.target.checked)} /> Use these saves anyway</label>
+          {anyway
+            ? <Notice error>The game will load the copied saves instead of the ones that are there, so that progress stops loading and the game may delete it later. VI Launcher makes a backup first: restore that backup on this page to get it back.</Notice>
+            : <Notice>{nameOf(adding.target)} went on from another point, or a new game was started there. Its own saves are kept unless you choose otherwise.</Notice>}
+        </>}
+        <div className="actions">
+          <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>
+          <Button disabled={locked || !plan?.additions} onClick={() => void run(async () => {
+            const outcome = adding.kind === 'import'
+              ? await api.importSaves(picked, adding.target, anyway)
+              : await api.migrateSaves(source, adding.target, anyway)
+            close()
+            await refresh()
+            setProblem('')
+            if (!outcome.copied) setProblem('Nothing needed to be added.')
+          }, adding.kind === 'import' ? 'Saves imported' : 'Saves added')}>{plan?.additions ? `Add ${count(plan.additions, 'save')}` : 'Nothing to add'}</Button>
+        </div>
+      </>}
+      {action?.kind === 'delete' && <>
+        <h2>Delete this backup?</h2>
+        <p>{nameOf(action.backup.profile)}, {action.backup.reason}, {formatDate(action.backup.created)}, {formatBytes(action.backup.inventory.bytes)}. It cannot be brought back. The saves you play with are not changed.</p>
+        <div className="actions">
+          <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>
+          <Button variant="danger" disabled={locked} onClick={() => void run(async () => {
+            await api.deleteBackup(action.backup.id)
+            close()
+            await refresh()
+          }, 'Backup deleted')}>Delete backup</Button>
+        </div>
+      </>}
+    </dialog>
+  </Page>
+}
+
+function FileList({ files, total }: { files: BackupFile[]; total: number }) {
+  return <ul className="files" aria-label="Backup contents">
+    {files.map(file => <li key={file.name}><span>{file.name}</span><span>{formatBytes(file.bytes)}</span></li>)}
+    {!files.length && <li>This backup has no files</li>}
+    {total > files.length && <li>These are the first {files.length} of {total}</li>}
+  </ul>
+}
+
+function DiskUsagePanel() {
+  const [usage, setUsage] = useState<DiskUsage | null>(null)
+  const [scanning, setScanning] = useState(false)
+  const [problem, setProblem] = useState('')
+  // Scanning reads hundreds of thousands of entries, so it runs outside the shared busy state.
+  const scan = async () => {
+    setScanning(true)
+    setProblem('')
+    try { setUsage(await api.diskUsage()) } catch (error) { setProblem(String(error)) } finally { setScanning(false) }
+  }
+  const largest = Math.max(1, ...(usage?.games.map(folder => folder.bytes) ?? []))
+  const sum = (items: { bytes: number }[]) => formatBytes(items.reduce((sum, item) => sum + item.bytes, 0))
+
+  return <>
+    <h2>Disk usage</h2>
+    <p className="text">Measures the launcher's data and every folder next to your game. Nothing is changed.{usage && ` Scanned ${formatDate(usage.scanned)}.`}</p>
+    {problem && <Notice error>{problem}</Notice>}
+    <BusyButton variant={usage ? 'secondary' : 'primary'} busy={scanning} onClick={() => void scan()}>{scanning ? 'Scanning…' : usage ? <><RefreshCw /> Scan again</> : 'Scan disk usage'}</BusyButton>
+    {usage && <>
+      <Section title="Launcher data" aside={<span>{sum(usage.launcher)}</span>}>
+        <p className="text mono">{usage.dataPath}</p>
+        <div className="rows">{usage.launcher.map(item => <Row key={item.id} title={item.label}><span className="value">{formatBytes(item.bytes)}</span></Row>)}</div>
+      </Section>
+      <Section title="Games folder" aside={<span>{sum(usage.games)}</span>}>
+        <p className="text">A folder nothing uses may still hold your own files. Look into it before you delete it yourself.</p>
+        <div className="rows">{usage.games.map(folder => <Row key={folder.name} title={folder.name} description={<>
+          {folder.uses.length ? `Used by ${folder.uses.join(', ')}` : 'Nothing in the launcher uses it'}<br />
+          <span className="mono">{folder.path}</span>
+          <span className="usage" aria-hidden><span style={{ width: `${Math.max(0.5, folder.bytes / largest * 100)}%` }} /></span>
+        </>}><span className="value">{!folder.complete && 'More than '}{formatBytes(folder.bytes)}</span></Row>)}</div>
+        {!usage.games.length && <Empty title="No folders found" />}
+      </Section>
+    </>}
+  </>
+}

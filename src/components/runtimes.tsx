@@ -1,167 +1,299 @@
-import { Box, Check, ChevronDown, ExternalLink, FolderOpen, HardDrive, RefreshCw, ShieldCheck, SlidersHorizontal, TriangleAlert } from 'lucide-react'
-import { useState } from 'react'
-import { api, type InstallOutcome, type Runtime, type Setup } from '@/lib/api'
+import { Download, FolderOpen, Hammer, RefreshCw, Trash2 } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { api, type CatalogRuntime, type FoundRuntime, type Runtime, type Setup } from '@/lib/api'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
-import { DetachedPanel } from './library'
-import { InstallRuntimes, TrustWarning } from './runtime-install'
-import { BusyButton, Header, Notice, PathField, Row, Select, WebLink } from './shared'
+import { ListDetail } from './list-detail'
+import { InstallState } from './needs'
+import { foundNote, InstallQuestion, toInstall, TrustWarning, type RuntimeInstalls } from './runtime-install'
+import { Banner, BusyButton, Cover, Empty, Notice, Page, PathField, Row, Select, State, WebLink } from './shared'
 
 /** The prefix of every descriptor a one-click install wrote. */
 const INSTALLED = 'Installed by VI Launcher from '
 /** The prefix of every descriptor a build from source wrote. */
 const BUILT = 'Built by VI Launcher from '
 
-export function RuntimesPage({ setup, pending, active, select, refresh, installation, importRuntime, onInstalled, open }: {
-  setup: Setup; pending: boolean; active: boolean
+/** One runtime with everything that is known about it: it is set up, it is on
+ * the list, or another installer put it on this computer. */
+type Entry = { id: string; name: string; runtime?: Runtime; listed?: CatalogRuntime; found?: FoundRuntime }
+
+function entriesOf(setup: Setup, { catalog, found }: RuntimeInstalls): Entry[] {
+  const entries = new Map<string, Entry>()
+  const add = (part: Partial<Entry> & { id: string; name: string }) => entries.set(part.id, { ...part, ...entries.get(part.id), ...part })
+  setup.runtimes.forEach(runtime => add({ id: runtime.id, name: runtime.name, runtime }))
+  found?.forEach(found => add({ id: found.id, name: found.name, found }))
+  catalog?.forEach(listed => add({ id: listed.id, name: listed.name, listed }))
+  return [...entries.values()]
+}
+
+const changed = (runtime?: Runtime) => Boolean(runtime?.needsAcceptance || runtime?.wrapperChanged)
+const ended = ({ listed }: Entry) => listed?.retired ?? listed?.unavailable
+const versionOf = ({ runtime, listed }: Entry) => runtime?.version || listed?.installed?.tag
+
+/** Entries of the list that are no runtime. */
+const FOLDER = '+folder'
+const MISSING = '+missing'
+
+export function RuntimesPage({ setup, installs, pending, active, select, refresh, installation, importRuntime, open }: {
+  setup: Setup; installs: RuntimeInstalls; pending: boolean; active: boolean
   select: (id: string) => void; refresh: () => void
   installation: (id: string, root: string) => void
   importRuntime: (folder: string, descriptor?: string, trusted?: boolean) => void
-  onInstalled: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
   open: (page: 'Graphics' | 'Saves') => void
 }) {
-  const [folder, setFolder] = useState('')
-  const [descriptor, setDescriptor] = useState('')
-  const [importing, setImporting] = useState<{ folder: string; descriptor?: string } | null>(null)
+  const [chosen, setChosen] = useState<string | null>(null)
   // Kept here, not in the panel: a successful relocation usually resolves the
-  // last missing installation, which unmounts the panel on refresh.
+  // last missing installation, which takes the panel away.
   const [relocation, setRelocation] = useState<{ text: string; error: boolean } | null>(null)
-  const chooseFolder = async () => {
-    const chosen = await pickPath({ kind: 'directory', title: 'Choose a runtime folder' })
-    if (chosen) setImporting({ folder: chosen })
-  }
+  useEffect(() => { if (!setup.mock) installs.open() }, [])
   const locked = pending || active
+  const entries = entriesOf(setup, installs)
+  const missing = setup.detached.length > 0 || relocation !== null
+  const valid = chosen === FOLDER || (chosen === MISSING ? missing : entries.some(entry => entry.id === chosen))
+  const shown = valid ? chosen : (entries.find(entry => entry.id === setup.prefs.selected) ?? entries[0])?.id ?? FOLDER
+  const entry = entries.find(entry => entry.id === shown)
 
+  return <Page title="Runtimes" layout="fixed" actions={<>
+    <BusyButton variant="quiet" busy={pending} onClick={refresh} title="Look for runtimes again"><RefreshCw /> Rescan</BusyButton>
+    <Button variant="secondary" onClick={() => setChosen(FOLDER)}><FolderOpen /> Use one from a folder</Button>
+  </>}>
+    <ListDetail label="All runtimes" shown={shown} chosen={valid} open={id => { installs.dismiss(); setChosen(id) }}
+      detail={entry?.name ?? (shown === MISSING ? 'Missing installations' : 'Use one from a folder')}
+      items={[
+        ...entries.map(entry => ({ id: entry.id, content: <Line entry={entry} selected={setup.prefs.selected === entry.id} installs={installs} /> })),
+        ...missing ? [{ id: MISSING, content: <><strong>Missing installations</strong>
+          {setup.detached.length > 0 && <State tone="warn">{setup.detached.length}</State>}<small>Their folders were not found</small></> }] : [],
+      ]}>
+      {entry ? <Details key={entry.id} entry={entry} setup={setup} installs={installs} locked={locked} select={select} installation={installation} open={open} />
+        : shown === MISSING ? <MissingInstallations setup={setup} pending={locked} refresh={refresh} message={relocation} setMessage={setRelocation} />
+          : <FromFolder locked={locked} pending={pending} importRuntime={(...choice) => { importRuntime(...choice); setChosen(null) }} />}
+    </ListDetail>
+  </Page>
+}
+
+function Line({ entry, selected, installs }: { entry: Entry; selected: boolean; installs: RuntimeInstalls }) {
+  const { runtime, listed, found } = entry
+  const { progress } = installs
+  const working = installs.installing === entry.id
+  const version = versionOf(entry)
+  const over = ended(entry)
+  const under = working ? progress?.phase ?? 'Working' : [
+    version ?? 'Not installed',
+    version && listed?.installed?.built && 'built here',
+    version && over && 'no longer available',
+    selected && (changed(runtime) || runtime?.launchIssue) && 'in use',
+  ].filter(Boolean).join(', ')
   return <>
-    <Header title="Runtimes" description="The programs that run the game. Install one in a click or use one you already have."
-      actions={<BusyButton variant="outline" busy={pending} onClick={refresh}><RefreshCw /> Rescan</BusyButton>} />
-
-    {setup.runtimes.length > 0 && <div className="runtime-list">
-      {setup.runtimes.map(runtime => <RuntimeCard key={`${runtime.id}:${runtime.root}`} runtime={runtime} setup={setup}
-        selected={setup.prefs.selected === runtime.id} locked={locked}
-        select={select} installation={installation} open={open} />)}
-    </div>}
-
-    {!setup.mock && <InstallRuntimes disabled={locked} onInstalled={onInstalled} onDeleted={refresh} />}
-
-    <section className="panel padded" aria-label="Use a runtime you already have">
-      <div className="setting-list">
-        <Row title="Use a runtime you already have" description="Choose its folder. A folder with a vi-runtime.json descriptor or a supported layout is used in place.">
-          <Button size="sm" variant="outline" disabled={locked || importing !== null} onClick={() => void chooseFolder()}><FolderOpen size={14} /> Choose folder…</Button>
-        </Row>
-      </div>
-      {importing && <TrustWarning name={`the runtime in ${importing.folder}`} confirm="I trust it, import"
-        onConfirm={() => { importRuntime(importing.folder, importing.descriptor, true); setImporting(null) }}
-        onCancel={() => setImporting(null)} />}
-      <details className="advanced import-advanced">
-        <summary>Type a path or use a descriptor from another place <ChevronDown size={16} /></summary>
-        <div className="setting-list">
-          <Row title="Runtime folder">
-            <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={setFolder}
-              disabled={pending} title="Select runtime folder" />
-          </Row>
-          <Row title="Descriptor (optional)" description="Defaults to vi-runtime.json inside the folder.">
-            <PathField ariaLabel="Descriptor path" kind="manifest" placeholder="vi-runtime.json" value={descriptor} onChange={setDescriptor}
-              disabled={pending} title="Select runtime descriptor" />
-          </Row>
-          <div className="actions">
-            <Button size="sm" variant="outline" disabled={locked || !folder.trim()}
-              onClick={() => setImporting({ folder: folder.trim(), descriptor: descriptor.trim() || undefined })}>Import runtime</Button>
-          </div>
-        </div>
-      </details>
-    </section>
-
-    {relocation && setup.detached.length === 0 && <Notice error={relocation.error}>{relocation.text}</Notice>}
-    {setup.detached.length > 0 && <DetachedPanel setup={setup} pending={locked} refresh={refresh}
-      message={relocation} setMessage={setRelocation} />}
+    <Cover runtime={entry.id} />
+    <strong>{entry.name}</strong>
+    {working ? null
+      : changed(runtime) ? <State tone="warn">Changed</State>
+        : runtime?.launchIssue ? <State tone="bad">Not ready</State>
+          : selected ? <State tone="good">In use</State>
+            : version ? null
+              : over ? <State tone="ended">No longer available</State>
+                : found && !found.problem ? <State tone="good">Found here</State>
+                  : listed?.recommended && <State tone="good">Recommended</State>}
+    <small>{under}</small>
+    {working && <progress aria-hidden max={progress?.total || undefined} value={progress?.total ? progress.received : undefined} />}
   </>
 }
 
-/** Where a runtime came from, in a few words, and the page that says more. */
-function source(runtime: Runtime): { text: string; link?: { href: string; label: string } } {
-  const repo = runtime.upstream?.replace('https://', '')
-  if ((runtime.provenance.startsWith(INSTALLED) || runtime.provenance.startsWith(BUILT)) && runtime.upstream) {
-    const text = runtime.provenance.startsWith(BUILT) ? `Built from source of ${repo}` : `Installed from ${repo}`
-    return { text, link: { href: `${runtime.upstream}/releases/tag/${runtime.version}`, label: 'Release notes' } }
-  }
-  if (runtime.trust === 'official') return { text: 'Reviewed build bundled with VI Launcher' }
-  if (runtime.trust === 'legacy') return { text: 'Carried over from an earlier VI Launcher setup' }
-  return { text: 'Imported from your folder' }
+/** Where a runtime came from, for one that is not on the list. */
+function origin(runtime: Runtime) {
+  if (runtime.trust === 'official') return 'Reviewed build bundled with VI Launcher'
+  if (runtime.trust === 'legacy') return 'Carried over from an earlier VI Launcher setup'
+  return 'Imported from your folder'
 }
 
 /** One line that says whether Play can start the runtime. */
-function readiness(runtime: Runtime): { tone: 'good' | 'warn'; text: string } | null {
-  if (runtime.needsAcceptance || runtime.wrapperChanged) return { tone: 'warn', text: runtime.trust === 'official'
+function readiness(runtime: Runtime, selected: boolean): { tone: 'good' | 'warn'; text: string } | null {
+  if (changed(runtime)) return { tone: 'warn', text: runtime.trust === 'official'
     ? 'Its executable is not the reviewed build. Play asks once before it runs.'
     : 'Its files changed since you trusted it. Play asks once before it runs.' }
   if (runtime.launchIssue) return null
-  if (runtime.trust === 'official') return { tone: 'good', text: 'Ready · matches the reviewed build' }
-  if (runtime.family === 'Mock') return { tone: 'good', text: 'Ready · synthetic runtime' }
-  return { tone: 'good', text: 'Ready · you trusted this build' }
+  const why = runtime.trust === 'official' ? 'It matches the reviewed build.' : runtime.family === 'Mock' ? 'It is a synthetic runtime.' : 'You trusted this build.'
+  return { tone: 'good', text: `${selected ? 'In use and ready' : 'Ready'}. ${why}` }
 }
 
-function RuntimeCard({ runtime, setup, selected, locked, select, installation, open }: {
-  runtime: Runtime; setup: Setup; selected: boolean; locked: boolean
+function Details({ entry, setup, installs, locked, select, installation, open }: {
+  entry: Entry; setup: Setup; installs: RuntimeInstalls; locked: boolean
   select: (id: string) => void; installation: (id: string, root: string) => void
   open: (page: 'Graphics' | 'Saves') => void
 }) {
   const [problem, setProblem] = useState('')
-  const origin = source(runtime)
-  const ready = readiness(runtime)
-  const mods = catalogue(runtime).find(tag => tag.id.startsWith('mods') || tag.id === 'no-mods')
-  const fallback = fallbackNotice(setup, runtime.id)
-  const installations = setup.installations.filter(item => item.runtimeId === runtime.id)
-  const openFolder = () => api.openRuntimeFolder(runtime.id).catch(error => setProblem(String(error)))
+  const { runtime, listed, found, name } = entry
+  const selected = setup.prefs.selected === entry.id
+  const version = versionOf(entry)
+  const over = ended(entry)
+  const ready = runtime && readiness(runtime, selected)
+  const mods = runtime && catalogue(runtime).find(tag => tag.id.startsWith('mods') || tag.id === 'no-mods')
+  const fallback = fallbackNotice(setup, runtime?.id)
+  const copies = setup.installations.filter(item => item.runtimeId === runtime?.id)
+  const working = installs.installing === entry.id
+  const question = installs.question?.runtime.id === entry.id ? installs.question : null
+  const busy = locked || installs.installing !== null
+  const own = runtime && (runtime.provenance.startsWith(INSTALLED) || runtime.provenance.startsWith(BUILT))
+  const built = Boolean(listed?.installed?.built ?? runtime?.provenance.startsWith(BUILT))
+  const project = over ? null : listed?.url ?? runtime?.upstream
+  const fact = (label: string, value: ReactNode) => value && <><dt>{label}</dt><dd>{value}</dd></>
 
-  return <article className={`panel runtime-card ${selected ? 'selected' : ''}`} aria-label={runtime.name}>
-    <header className="runtime-head">
-      <Box size={20} aria-hidden />
-      <div>
-        <h2>{runtime.name}{runtime.version && <span className="runtime-version">{runtime.version}</span>}</h2>
-        <p>{origin.text}</p>
-      </div>
-      {selected
-        ? <span className="status-chip good"><Check size={12} /> In use</span>
-        : <Button size="sm" variant="outline" disabled={locked} onClick={() => select(runtime.id)}>Use this runtime</Button>}
-    </header>
-
-    {runtime.launchIssue && !runtime.needsAcceptance && !runtime.wrapperChanged && <Notice error>{runtime.launchIssue}</Notice>}
-    {ready && <p className={`runtime-ready ${ready.tone}`}>
-      {ready.tone === 'good' ? <ShieldCheck size={15} /> : <TriangleAlert size={15} />} {ready.text}
-      {mods && <span className={`runtime-mods ${mods.tone}`} title={mods.detail}>{mods.id === 'mods' ? 'Mods supported' : 'No mods'}</span>}
-    </p>}
+  return <article aria-label={name}>
+    <Banner runtime={entry.id}><h2>{name}{version && <small>{version}</small>}</h2></Banner>
+    <p className="text">{listed?.summary || (runtime ? `${origin(runtime)}.` : found && !found.problem ? foundNote(found) : '')} {!over && listed?.note}</p>
+    {ready && <State tone={ready.tone}>{ready.text}{mods && (mods.id === 'mods' ? ' Mods work with it.' : ' It does not load mods.')}</State>}
+    {runtime?.launchIssue && !changed(runtime) && <Notice error>{runtime.launchIssue}</Notice>}
     {fallback && <Notice>{fallback}</Notice>}
+    {over && <State tone="ended">{over}</State>}
+    {!runtime && listed?.recommended && <State tone="good">Recommended for this computer. {listed.recommended}</State>}
+    {found?.problem && <State tone="warn">{found.problem}</State>}
+    {!runtime && found && !found.problem && listed && <State tone="good">Found on this computer, in {found.root}.</State>}
+    {listed?.installed?.sourceWarning && <div role="note" aria-label={`Source of ${name}`}><State tone="warn">{listed.installed.sourceWarning}</State></div>}
+    {!over && listed?.installed?.extrasWarning && <div role="note" aria-label={`Missing files of ${name}`}><State tone="warn">{listed.installed.extrasWarning}</State></div>}
+    {!over && Boolean(listed?.unmet?.length) && <div role="note" aria-label={`Requirements of ${name}`}>
+      <State tone="warn">It needs {listed?.unmet?.join(' and ')}, which this computer does not have.</State></div>}
     {problem && <Notice error>{problem}</Notice>}
 
-    <nav className="runtime-links" aria-label={`${runtime.name} links`}>
-      {selected && <button type="button" onClick={() => open('Graphics')}><SlidersHorizontal size={14} /> Graphics</button>}
-      {selected && <button type="button" onClick={() => open('Saves')}><HardDrive size={14} /> Saves</button>}
-      {runtime.family !== 'Mock' && <button type="button" onClick={() => void openFolder()}><FolderOpen size={14} /> Open folder</button>}
-      {runtime.upstream && <WebLink href={runtime.upstream} onError={setProblem}><ExternalLink size={14} /> Project page</WebLink>}
-      {origin.link && <WebLink href={origin.link.href} onError={setProblem}><ExternalLink size={14} /> {origin.link.label}</WebLink>}
-    </nav>
+    {question ? <InstallQuestion question={question} installs={installs} onCancel={installs.dismiss} />
+      : working ? <InstallState progress={installs.progress} onCancel={installs.cancel} />
+        : <div className="actions">
+          {runtime && !selected && <Button disabled={locked} onClick={() => select(runtime.id)}>Use this runtime</Button>}
+          {!runtime && found && !found.problem && <Button disabled={busy} onClick={() => installs.ask({ kind: 'use', runtime: found })}>Use {name}</Button>}
+          {listed && !listed.retired && <Button variant={runtime || version || over || found?.problem === null ? 'secondary' : 'primary'} disabled={busy}
+            aria-label={over ? `Try ${name} again` : `${version ? 'Update' : 'Install'} ${name}`} onClick={() => installs.ask(toInstall(listed))}>
+            {over ? <><RefreshCw /> Try again</> : version ? <><RefreshCw /> Update</> : <><Download /> Install</>}</Button>}
+          {selected && <Button variant="secondary" onClick={() => open('Graphics')}>Graphics</Button>}
+          {selected && <Button variant="secondary" onClick={() => open('Saves')}>Saves</Button>}
+          {runtime && runtime.family !== 'Mock' && <Button variant="secondary" onClick={() => void api.openRuntimeFolder(runtime.id).catch(error => setProblem(String(error)))}>Open folder</Button>}
+          {!over && listed?.buildCost && !listed.installed?.built && <Button variant="quiet" disabled={busy} aria-label={`Build ${name} from source`}
+            onClick={() => installs.ask({ kind: 'install', runtime: listed, build: true, source: true })}><Hammer /> Build from source</Button>}
+          {listed?.buildFiles && <Button variant="quiet" disabled={busy} aria-label={`Remove build files of ${name}`} onClick={() => void installs.removeBuildFiles(listed)}>Remove build files</Button>}
+          {(listed?.installed || listed?.present) && <Button variant="quiet" disabled={busy} aria-label={`Delete ${name}`}
+            onClick={() => installs.ask({ kind: 'delete', runtime: listed })}><Trash2 /> Delete</Button>}
+        </div>}
 
-    {installations.length > 1 && <Row title="Installation" description="Several copies of this runtime were found. Play uses the one chosen here.">
-      <Select aria-label="Runtime installation" value={installations.find(item => item.active)?.root} disabled={locked}
-        onChange={event => installation(runtime.id, event.target.value)}>
-        {installations.map(item => <option key={item.root} value={item.root}>{item.version} · {item.root}</option>)}
-      </Select>
-    </Row>}
-
-    <details className="runtime-details">
-      <summary>Details <ChevronDown size={14} /></summary>
+    <dl className="facts">
+      {fact('From', project ? <><WebLink href={project} onError={setProblem}>{project.replace('https://', '')}</WebLink>{built && ', built from source here'}</> : runtime && listed && origin(runtime))}
+      {fact('Release notes', project && own && runtime && <WebLink href={`${project}/releases/tag/${runtime.version}`} onError={setProblem}>What is new in {runtime.version}</WebLink>)}
+      {copies.length > 1 && <><dt>Installation</dt><dd><Select aria-label="Runtime installation" value={copies.find(item => item.active)?.root} disabled={locked}
+        onChange={event => installation(entry.id, event.target.value)}>
+        {copies.map(item => <option key={item.root} value={item.root}>{item.version}, {item.root}</option>)}
+      </Select></dd></>}
+      {fact('Folder', runtime && <span className="mono">{runtime.root}</span>)}
+      {fact('Saves', runtime && `Profile ${runtime.profile}`)}
+      {fact('Shaders', runtime && `${runtime.cache}, ${runtime.cacheCompatibility}`)}
+      {fact('Mods', mods?.detail)}
+    </dl>
+    {runtime && <details className="more">
+      <summary>Revision and checksums</summary>
       <dl className="facts">
-        <div className="fact-full"><dt>Folder</dt><dd className="mono">{runtime.root}</dd></div>
-        <div><dt>Revision</dt><dd>{runtime.revision}</dd></div>
-        <div><dt>Save profile</dt><dd>{runtime.profile}</dd></div>
-        <div><dt>Shader cache</dt><dd>{runtime.cacheCompatibility} · {runtime.cache}</dd></div>
-        {mods && <div><dt>Mods</dt><dd>{mods.detail}</dd></div>}
-        {runtime.hash && <div className="fact-full"><dt>Executable SHA-256</dt><dd className="mono">{runtime.hash}</dd></div>}
-        {runtime.trust === 'official' && runtime.expectedHash && runtime.expectedHash !== runtime.hash &&
-          <div className="fact-full"><dt>Reviewed SHA-256</dt><dd className="mono">{runtime.expectedHash}</dd></div>}
+        {fact('Revision', runtime.revision)}
+        {fact('Executable SHA-256', runtime.hash && <span className="mono">{runtime.hash}</span>)}
+        {fact('Reviewed SHA-256', runtime.trust === 'official' && runtime.expectedHash && runtime.expectedHash !== runtime.hash && <span className="mono">{runtime.expectedHash}</span>)}
       </dl>
-    </details>
+    </details>}
+    {!runtime && listed && !over && <p className="text">The newest release is downloaded from the project and checked against the SHA-256 it publishes{listed.cost ? '; this one is built on this computer from signed source' : ''}. VI Launcher does not review these projects.</p>}
   </article>
+}
+
+/** A runtime the user has, which stays where it is. */
+function FromFolder({ locked, pending, importRuntime }: {
+  locked: boolean; pending: boolean
+  importRuntime: (folder: string, descriptor?: string, trusted?: boolean) => void
+}) {
+  const [folder, setFolder] = useState('')
+  const [descriptor, setDescriptor] = useState('')
+  const [importing, setImporting] = useState<{ folder: string; descriptor?: string } | null>(null)
+  const choose = async () => {
+    const chosen = await pickPath({ kind: 'directory', title: 'Choose a runtime folder' })
+    if (chosen) setImporting({ folder: chosen })
+  }
+  return <>
+    <h2>Use one from a folder</h2>
+    <p className="text">Choose the folder of a runtime you already have. It is used where it is. VI Launcher knows the usual layouts; any other needs a <code>vi-runtime.json</code> that describes it.</p>
+    {importing ? <TrustWarning name={`the runtime in ${importing.folder}`}><div className="actions">
+      <Button onClick={() => importRuntime(importing.folder, importing.descriptor, true)}>I trust it, import</Button>
+      <Button variant="quiet" onClick={() => setImporting(null)}>Cancel</Button>
+    </div></TrustWarning>
+      : <Button disabled={locked} onClick={() => void choose()}><FolderOpen /> Choose folder…</Button>}
+    <details className="more">
+      <summary>Type the path, or use a descriptor from another place</summary>
+      <div className="rows">
+        <Row title="Runtime folder">
+          <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={folder} onChange={setFolder} disabled={pending} title="Select runtime folder" />
+        </Row>
+        <Row title="Descriptor" description="Without one, vi-runtime.json in the folder is used.">
+          <PathField ariaLabel="Descriptor path" kind="manifest" placeholder="vi-runtime.json" value={descriptor} onChange={setDescriptor}
+            disabled={pending} title="Select runtime descriptor" />
+        </Row>
+      </div>
+      <p><Button variant="secondary" disabled={locked || !folder.trim()}
+        onClick={() => setImporting({ folder: folder.trim(), descriptor: descriptor.trim() || undefined })}>Import runtime</Button></p>
+    </details>
+  </>
+}
+
+/**
+ * Installation records whose folder was not found. Their settings, backups
+ * and acceptance are kept. If the folder was moved, the user can attach the
+ * record to the installation now found elsewhere; the launcher verifies it.
+ */
+function MissingInstallations({ setup, pending, refresh, message, setMessage }: {
+  setup: Setup; pending: boolean; refresh: () => void
+  message: { text: string; error: boolean } | null
+  setMessage: (message: { text: string; error: boolean } | null) => void
+}) {
+  const [targets, setTargets] = useState<Record<string, string>>({})
+  const [forgetting, setForgetting] = useState<string | null>(null)
+  const finish = async (action: () => Promise<string>) => {
+    try {
+      setMessage({ error: false, text: await action() })
+      refresh()
+    } catch (error) {
+      setMessage({ error: true, text: String(error) })
+    }
+  }
+  const forget = (id: string) => {
+    setForgetting(null)
+    void finish(async () => {
+      await api.forgetMissingInstallation(id)
+      return 'Installation forgotten. Its backups were kept; no files were changed.'
+    })
+  }
+  const relocate = (id: string, to: string) => void finish(async () => await api.relocateInstallation(id, to)
+    ? 'Installation moved. Its settings, backups and trust were kept.'
+    : 'Installation moved. Its settings and backups were kept; the executable differs, so Play asks before it runs it.')
+  return <>
+    <h2>Missing installations</h2>
+    <p className="text">These installations were not found in their folders. Their settings and backups are kept. If you moved one, choose where it is now. Forget removes only the launcher's record of an installation you no longer use.</p>
+    {message && <Notice error={message.error}>{message.text}</Notice>}
+    {!setup.detached.length && <Empty title="Nothing is missing now" />}
+    <div className="rows">
+      {setup.detached.map(({ installationId: id, runtimeId, root, backups, accepted }) => {
+        const candidates = setup.installations.filter(installation => installation.runtimeId === runtimeId)
+        return <Row key={id} title={setup.runtimes.find(runtime => runtime.id === runtimeId)?.name ?? runtimeId} description={`${root}${backups ? `, ${backups} backup${backups === 1 ? '' : 's'}` : ''}${accepted ? ', trusted' : ''}`}>
+          {forgetting === id
+            ? <div className="actions">
+              <span>Its settings and its trust are removed. Backups and files are kept.</span>
+              <Button size="sm" variant="secondary" disabled={pending} onClick={() => forget(id)}>Confirm forget</Button>
+              <Button size="sm" variant="quiet" disabled={pending} onClick={() => setForgetting(null)}>Cancel</Button>
+            </div>
+            : <div className="actions">
+              {candidates.length > 0
+                ? <>
+                  <Select aria-label={`New location of ${root}`} value={targets[id] ?? ''} disabled={pending}
+                    onChange={event => setTargets({ ...targets, [id]: event.target.value })}>
+                    <option value="">Moved to…</option>
+                    {candidates.map(candidate => <option key={candidate.installationId} value={candidate.installationId}>{candidate.root}</option>)}
+                  </Select>
+                  <Button size="sm" variant="secondary" disabled={pending || !targets[id]} onClick={() => relocate(id, targets[id])}>Relocate</Button>
+                </>
+                : <span>Not found</span>}
+              <Button size="sm" variant="quiet" disabled={pending} onClick={() => setForgetting(id)}>Forget</Button>
+            </div>}
+        </Row>
+      })}
+    </div>
+  </>
 }

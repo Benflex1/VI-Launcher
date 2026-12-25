@@ -5,9 +5,10 @@ recorded here with its author, source and license before it is merged.
 
 | Asset | Used in | Author / source | License | Status |
 | --- | --- | --- | --- | --- |
-| `public/basalt.webp` | Background art | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
-| `public/biscayne.webp` | Background art | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
-| `public/vice-sunset.webp` | Background art | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
+| `public/basalt.webp` | Background art up to 0.9.5, not shown any more | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
+| `public/biscayne.webp` | Background art up to 0.9.5, not shown any more | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
+| `public/vice-sunset.webp` | Background art up to 0.9.5, not shown any more | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
+| `public/scenes/*.webp` (seven pictures and their small covers) | The place of a runtime, behind the pages | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded on 25 December 2026; the owner confirms them with the pull request |
 | `src-tauri/icons/icon.png` | Application icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `packaging/linux/vi-launcher.svg` | Desktop icon | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
 | `docs/screenshots/**` | Documentation | Screenshots of this application | Project documentation | OK (contains only the launcher UI) |
@@ -16,12 +17,8 @@ recorded here with its author, source and license before it is merged.
 | `docs/assets/portwatch-play-16x9.png` | PortWatch screenshot | VI Launcher Play screenshot, 16:9 framing with blurred side fill | Project documentation | OK |
 | `docs/assets/portwatch-runtimes-16x9.png` | PortWatch screenshot | VI Launcher Runtimes screenshot, 16:9 framing with blurred side fill | Project documentation | OK |
 | `docs/assets/portwatch-graphics-16x9.png` | PortWatch screenshot | VI Launcher Graphics screenshot, 16:9 framing with blurred side fill | Project documentation | OK |
-| Inter (via `@fontsource-variable/inter`) | Interface | The Inter Project Authors | OFL-1.1 | OK, notice in `THIRD-PARTY-NOTICES.md` |
 | Archivo (via `@fontsource-variable/archivo`) | Interface | The Archivo Project Authors | OFL-1.1 | OK, notice in `THIRD-PARTY-NOTICES.md` |
-| Yellowtail (via `@fontsource/yellowtail`) | Interface accent | Brian J. Bonislawsky, Astigmatic (AOETI) | Apache-2.0 | OK, notice in `THIRD-PARTY-NOTICES.md` |
-| `licenses/Inter-OFL-1.1.txt` | Bundled font license | The Inter Project Authors | OFL-1.1 | OK, copied from the installed package |
 | `licenses/Archivo-OFL-1.1.txt` | Bundled font license | The Archivo Project Authors | OFL-1.1 | OK, copied from the installed package |
-| `licenses/Yellowtail-Apache-2.0.txt` | Bundled font license | Brian J. Bonislawsky, Astigmatic (AOETI) | Apache-2.0 | OK, copied from the installed package |
 
 No third-party game artwork, logos or fonts are included. References to game or
 console titles in text are descriptive compatibility statements only.
@@ -49,9 +46,17 @@ audited third-party credits:
   under that license.
 - The owner approved **MPL-2.0** for the project as a whole.
 
-No specific generative tool, model or prompt is claimed here; the owner did not
-provide one, and this register does not invent it. Anyone reusing the artwork
+No specific generative tool, model or prompt is claimed for these; the owner
+did not provide one, and this register does not invent it. Anyone reusing the artwork
 should keep the MPL-2.0 notice.
+
+## Pictures of the coast (2026-12-25)
+
+The seven pictures in `public/scenes` (`pier`, `avenue`, `marina`, `causeway`,
+`skyline`, `wetlands`, `highway`) were made with Astra 6.3 from written
+descriptions of invented places on a subtropical coast. No game picture, logo,
+character, real person or existing building was given or asked for. The covers
+are crops of the same files.
 
 ## Audit record (2026-12-09)
 

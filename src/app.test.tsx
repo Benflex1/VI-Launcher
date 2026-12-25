@@ -5,6 +5,7 @@ import { open } from '@tauri-apps/plugin-dialog'
 import { App } from './app'
 import { api } from './lib/api'
 import { modsApi } from './lib/mods'
+import { sceneOf } from './lib/scenes'
 import { alternateRuntime, makeLatestSaves, makeLauncherUpdate, makePreflight, makeProfile, makeSession, makeSetup, makeStatus, newerRelease, runtime } from './test/fixtures'
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
@@ -25,6 +26,23 @@ describe('Application shell', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Launcher data could not be migrated.')
     expect(alert).toHaveTextContent('/tmp/vi-launcher/migrations')
+  })
+
+  it('shows the place of the runtime, on every page', async () => {
+    prepare()
+    let selected = 'larpcity'
+    const known = [{ ...runtime, id: 'larpcity', name: 'LarpCity' }, alternateRuntime]
+    vi.spyOn(api, 'setup').mockImplementation(async () => makeSetup({ runtimes: known, prefs: { selected, settings: { [selected]: makeSetup().prefs.settings[runtime.id] } } }))
+    vi.spyOn(api, 'select').mockImplementation(async id => { selected = id })
+    render(<App />)
+    await screen.findByText('Ready to play')
+    const place = () => document.querySelector('[data-place]')?.getAttribute('data-place')
+    expect(place()).toBe('avenue')
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(place()).toBe('avenue')
+    await userEvent.click(screen.getByRole('button', { name: 'Play' }))
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Runtime' }), alternateRuntime.id)
+    await waitFor(() => expect(place()).toBe(sceneOf(alternateRuntime.id)))
   })
 
   it('renders first-time onboarding and allows it to be completed', async () => {
@@ -84,6 +102,7 @@ describe('Application shell', () => {
     expect(nav.getAllByRole('button').map(button => button.textContent)).toEqual(['Play', 'Graphics', 'Runtimes', 'Mods', 'Saves', 'Diagnostics', 'Settings'])
     await userEvent.click(nav.getByRole('button', { name: 'Runtimes' }))
     expect(nav.getByRole('button', { name: 'Runtimes' })).toHaveAttribute('aria-current', 'page')
+    await userEvent.click(screen.getByRole('button', { name: 'Use one from a folder' }))
     await userEvent.type(screen.getByLabelText('Runtime folder'), '/srv/New Runtime')
     await userEvent.click(screen.getByRole('button', { name: 'Import runtime' }))
     expect(importRuntime).not.toHaveBeenCalled()
@@ -91,6 +110,7 @@ describe('Application shell', () => {
     await waitFor(() => expect(importRuntime).toHaveBeenCalledWith('/srv/New Runtime', undefined, true))
     await waitFor(() => expect(select).toHaveBeenCalledWith(runtime.id))
 
+    await userEvent.click(within(screen.getByRole('group', { name: 'All runtimes' })).getByRole('button', { name: /^VIctory test/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Use this runtime' }))
     expect(select).toHaveBeenCalledWith(alternateRuntime.id)
     await waitFor(() => expect(nav.getByRole('button', { name: 'Play' })).toHaveAttribute('aria-current', 'page'))
@@ -352,7 +372,7 @@ describe('Application shell', () => {
       const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0, overridable: 1 })
       const offer = await choose()
       await userEvent.click(offer.getByRole('button', { name: 'Compare saves' }))
-      expect(await screen.findByText(`Add latest saves to ${alternateRuntime.profile}?`)).toBeInTheDocument()
+      expect(await screen.findByText(`Add latest saves to ${alternateRuntime.name}`)).toBeInTheDocument()
       await waitFor(() => expect(plan).toHaveBeenCalledWith(runtime.profile, alternateRuntime.profile, false))
       expect(await screen.findByRole('checkbox', { name: 'Use these saves anyway' })).toBeInTheDocument()
     })

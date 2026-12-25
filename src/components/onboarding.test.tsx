@@ -1,9 +1,11 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type CatalogRuntime, type FirstRun, type Setup } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { OnboardingView } from './onboarding'
+import { useRuntimeInstalls } from './runtime-install'
 import { makeLauncherUpdate, makeSetup, runtime } from '@/test/fixtures'
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
@@ -17,11 +19,22 @@ const other: CatalogRuntime = { id: 'larpcity', name: 'LarpCity', url: 'https://
 const result = (overrides: Partial<FirstRun> = {}): FirstRun =>
   ({ gameDirectory: '/srv/Games', gameFilesFound: true, runtime: null, imported: false, ...overrides })
 
+type Props = Omit<Parameters<typeof OnboardingView>[0], 'installs'>
+/** The app holds the installs and tells how they ended. */
+function Screen(props: Props) {
+  const [said, setSaid] = useState('')
+  const installs = useRuntimeInstalls({
+    say: setSaid, onDeleted: props.refresh,
+    onInstalled: async ({ id }, fresh) => { if (fresh) await api.select(id); await props.refresh() },
+  })
+  return <><OnboardingView {...props} installs={installs} /><p>{said}</p></>
+}
+
 /** The screen with a back end whose answers change what is set up. */
-function mount(start: Setup, props: Partial<Parameters<typeof OnboardingView>[0]> = {}) {
+function mount(start: Setup, props: Partial<Props> = {}) {
   const onClose = vi.fn()
   const state = { setup: start }
-  const page = () => <OnboardingView setup={state.setup} refresh={refresh} update={null} onUpdate={vi.fn()} onClose={onClose} {...props} />
+  const page = () => <Screen setup={state.setup} refresh={refresh} update={null} onUpdate={vi.fn()} onClose={onClose} {...props} />
   const refresh = async () => { view.rerender(page()) }
   const view = render(page())
   return { onClose, now: (setup: Setup) => { state.setup = setup } }
@@ -51,7 +64,7 @@ describe('First-time setup', () => {
 
     const question = await screen.findByRole('alertdialog', { name: 'Trust PengVIn?' })
     expect(api.firstRun).toHaveBeenCalledWith('/srv/Games/GTA6-Build')
-    expect(screen.getByRole('list', { name: 'Setup result' })).toHaveTextContent('/srv/Games')
+    expect(screen.getByLabelText('Setup result')).toHaveTextContent('/srv/Games')
     expect(screen.getByRole('region', { name: 'Install a runtime' })).toHaveTextContent('Recommended for this computer')
     expect(screen.getByText(/runs without Proton on this graphics card/)).toBeInTheDocument()
     expect(question).toHaveTextContent('Nobody reviewed this runtime')
@@ -118,7 +131,7 @@ describe('First-time setup', () => {
     vi.mocked(pickPath).mockResolvedValue('/srv/Wrong')
     vi.mocked(api.firstRun).mockResolvedValueOnce(result({ gameDirectory: '/srv/Wrong', gameFilesFound: false }))
     const { onClose, now } = mount(empty())
-    expect(await screen.findByText('Where is your game?')).toBeInTheDocument()
+    expect(await screen.findByText(/^Your game was not found on this computer/)).toBeInTheDocument()
     // Choosing it in the dialog is enough.
     await userEvent.click(screen.getByTitle('Browse for Game folder'))
     expect(await screen.findByText(/not found in \/srv\/Wrong/)).toBeInTheDocument()
@@ -147,7 +160,7 @@ describe('First-time setup', () => {
     const settings = vi.spyOn(api, 'launcherUpdateSettings').mockResolvedValue(makeLauncherUpdate({ autoCheck: true }))
     const onUpdate = vi.fn()
     const { onClose } = mount(makeSetup({ needsSetup: true }), { update: makeLauncherUpdate({ autoCheck: false }), onUpdate })
-    expect(await screen.findByRole('list', { name: 'Setup result' })).toHaveTextContent(runtime.name)
+    expect(await screen.findByLabelText('Setup result')).toHaveTextContent(runtime.name)
     expect(screen.queryByRole('region', { name: 'Install a runtime' })).toBeNull()
     expect(onClose).not.toHaveBeenCalled()
 

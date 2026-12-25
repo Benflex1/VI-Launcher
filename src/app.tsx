@@ -1,18 +1,20 @@
-import { Activity, ArrowUpCircle, Boxes, ChevronLeft, Gamepad2, HardDrive, Puzzle, Settings2, ShieldCheck, SlidersHorizontal, X, PanelTopClose, Minus, Square } from 'lucide-react'
+import { Activity, ArrowUpCircle, Boxes, Gamepad2, HardDrive, Minus, PanelTopClose, Puzzle, Settings2, ShieldAlert, ShieldCheck, SlidersHorizontal, Square, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { pickPath } from '@/lib/picker'
 import { api, type Kind, type LatestSaves, type LauncherUpdate, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
-import { SavesPage, UpdatesPage } from '@/components/library'
-import { useLauncherInstaller } from '@/components/launcher-updates'
+import { SavesPage } from '@/components/saves'
+import { UpdatesPage, useLauncherInstaller } from '@/components/launcher-updates'
+import { useRuntimeInstalls } from '@/components/runtime-install'
 import { RuntimesPage } from '@/components/runtimes'
 import { DiagnosticsPage } from '@/components/diagnostics'
 import { SettingsPage, type SettingsTarget } from '@/components/settings'
 import { ModsPage } from '@/components/mods'
 import { OnboardingView } from '@/components/onboarding'
-import { duration, Empty, fixFor, Header, Notice } from '@/components/shared'
+import { duration, Empty, fixFor, Notice, Page } from '@/components/shared'
+import { picture, sceneOf } from '@/lib/scenes'
 
 const pages = [
   { title: 'Play', icon: Gamepad2 },
@@ -23,10 +25,11 @@ const pages = [
   { title: 'Diagnostics', icon: Activity },
   { title: 'Settings', icon: Settings2 },
 ] as const
-/** Updates opens from Settings (and the topbar chip). */
-type Page = typeof pages[number]['title'] | SettingsTarget
-const section = (page: Page) => (page === 'Updates' ? 'Settings' : page)
-const isControl = (target: EventTarget) => target instanceof Element && Boolean(target.closest('button, a, input, select, summary'))
+/** Updates opens from Settings and from the rail. */
+type PageName = typeof pages[number]['title'] | SettingsTarget
+const section = (page: PageName) => (page === 'Updates' ? 'Settings' : page)
+/** The rail and the title bars move the window, the controls on them do not. */
+const isHandle = (target: EventTarget) => target instanceof Element && Boolean(target.closest('[data-drag]')) && !target.closest('button, a, input, select, summary')
 const windowAction = (action: Parameters<typeof api.window>[0]) => void api.window(action).catch(() => undefined)
 
 /** What the page shows from the click until the back end reports the same. */
@@ -38,7 +41,7 @@ const initialStatus: Status = { play: null, gamePid: null, active: null, history
 type Step = { runtime: string; settings: Settings }
 
 export function App() {
-  const [page, setPage] = useState<Page>('Play')
+  const [page, setPage] = useState<PageName>('Play')
   const [setup, setSetup] = useState<Setup | null>(null)
   const [status, setStatus] = useState(initialStatus)
   const [draft, setDraft] = useState<Settings>()
@@ -59,9 +62,10 @@ export function App() {
   const [comparing, setComparing] = useState<LatestSaves | null>(null)
   const cancelled = useRef(false)
   const busy = useRef(false)
-  const shown = useRef<Page>(page)
+  /** Settings opens at the checks of this computer. */
+  const [atSystem, setAtSystem] = useState(false)
+  const shown = useRef<PageName>(page)
   shown.current = page
-  const scroll = useRef<HTMLElement>(null)
   const wasPreparing = useRef(false)
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
@@ -142,13 +146,13 @@ export function App() {
     }
     wasPreparing.current = preparing
   }, [status.active?.kind, status.history, refreshSetup])
-  useEffect(() => { scroll.current?.scrollTo(0, 0) }, [page])
   useEffect(() => {
     const navigate = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.shiftKey || event.metaKey || document.querySelector('dialog[open]')) return
       const next = pages[Number(event.key) - 1]
       if (!next) return
       event.preventDefault()
+      setAtSystem(false)
       setPage(next.title)
     }
     window.addEventListener('keydown', navigate)
@@ -297,115 +301,104 @@ export function App() {
     saving.current = saved
     void saved.then(() => { if (saving.current === saved) saving.current = undefined })
   }
+  const installs = useRuntimeInstalls({
+    say: (text, error = false) => setMessage({ text, error }),
+    onInstalled: async ({ id }, fresh) => {
+      if (fresh) await api.select(id)
+      await refreshSetup()
+    },
+    onDeleted: refreshSetup,
+  })
   const lastStep = steps.filter(step => step.runtime === runtime?.id).at(-1)
   const undo = lastStep && (() => saveGraphics(lastStep.settings, lastStep))
 
   const fix = message?.error ? fixFor(message.text) : undefined
-  return <div className="shell" data-page={page.toLowerCase()} data-maximized={maximized || undefined}>
-    <div className="backdrop" aria-hidden><div className="backdrop-art" /></div>
-    <header className="topbar" onDoubleClick={event => { if (!isControl(event.target)) windowAction('maximize') }}
-      onMouseDown={event => { if (event.button === 0 && event.detail === 1 && !isControl(event.target)) windowAction('drag') }}>
-      <div className="brand">
-        <div className="brand-mark" aria-hidden>VI</div>
-        <div><strong>Launcher</strong><span>Xbox Series runtimes</span></div>
-      </div>
-      <nav aria-label="Launcher pages">
-        {pages.map(({ title, icon: Icon }, index) => (
-          <button
-            key={title}
-            type="button"
-            onClick={() => setPage(title)}
-            title={`${title} · Alt+${index + 1}`}
-            aria-keyshortcuts={`Alt+${index + 1}`}
-            aria-current={section(page) === title ? 'page' : undefined}
-          >
-            <Icon size={17} strokeWidth={1.9} /><span>{title}</span>
-          </button>
-        ))}
-      </nav>
-      <div className="topbar-end">
-        {status.active && <button type="button" className="live-chip" onClick={() => setPage(page === 'Play' ? 'Diagnostics' : 'Play')}
-          aria-label={`Session active: ${status.active.runtime}, ${status.active.outcome}. Open ${page === 'Play' ? 'Diagnostics' : 'Play'}`}
-          title={status.active.runtime}>
-          <i /><b>Live</b><span>{duration(status.active.seconds)}</span>
+  const ready = !setup?.health.some(check => !check.available && runtime?.requires.includes(check.id))
+  const system = setup?.mock ? 'Test mode' : ready ? 'System ready' : 'System needs a look'
+  /** The first run takes the place of every page. */
+  const welcome = Boolean(setup?.needsSetup && !setup.mock)
+  const show = (page: PageName) => { setAtSystem(false); setPage(page) }
+  /** The place of the runtime. The other pages lie on it as a sheet. */
+  const scene = setup && sceneOf(welcome ? null : runtime?.id)
+  const open = welcome || page === 'Play'
+  return <div className="shell" data-maximized={maximized || undefined} data-open={open || undefined}
+    onDoubleClick={event => { if (isHandle(event.target)) windowAction('maximize') }}
+    onMouseDown={event => { if (event.button === 0 && event.detail === 1 && isHandle(event.target)) windowAction('drag') }}>
+    {scene && <div className="scene" key={scene} data-place={scene} aria-hidden style={{ backgroundImage: picture(scene) }} />}
+    <aside className="rail" data-drag>
+      <div className="brand"><b aria-label="VI">VI</b><span>Launcher</span></div>
+      {!welcome && <nav aria-label="Launcher pages">
+        {pages.map(({ title, icon: Icon }, index) => <button key={title} type="button" onClick={() => show(title)}
+          title={`${title} (Alt+${index + 1})`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={section(page) === title ? 'page' : undefined}>
+          <Icon size={18} /><span>{title}</span>
+        </button>)}
+      </nav>}
+      <div className="rail-end">
+        {status.active && <button type="button" className="good" title={status.active.runtime} onClick={() => show(page === 'Play' ? 'Diagnostics' : 'Play')}
+          aria-label={`Session active: ${status.active.runtime}, ${status.active.outcome}. Open ${page === 'Play' ? 'Diagnostics' : 'Play'}`}>
+          <Activity size={17} /><span>Playing, {duration(status.active.seconds)}</span>
         </button>}
-        {launcherUpdate?.available && !launcherUpdate.hidden && !setup?.needsSetup && <button type="button" className="update-chip" onClick={() => setPage('Updates')}
-          aria-label={`VI Launcher ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}. Open Updates`}
-          title={`VI Launcher ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}`}>
-          <ArrowUpCircle size={15} /><b>{launcherUpdate.install.ready ? 'Restart' : 'Update'}</b><span>{launcherUpdate.available.version}</span>
+        {launcherUpdate?.available && !launcherUpdate.hidden && !welcome && <button type="button" onClick={() => show('Updates')}
+          title={`VI Launcher ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}`}
+          aria-label={`VI Launcher ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}. Open Updates`}>
+          <ArrowUpCircle size={17} /><span>{launcherUpdate.install.ready ? 'Restart to update' : 'Update available'}</span>
         </button>}
-        <div className="host-chip" title={setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}>
-          <ShieldCheck size={15} /><div><strong>{setup?.mock ? 'Development mode' : 'Linux desktop'}</strong>
-            <span>{setup?.mock ? 'Synthetic runtime only' : 'Audited sandbox wrappers'}</span></div>
-        </div>
-        <Button className="tray-button" variant="ghost" size="icon" onClick={() => void run(async () => { await api.minimize() })}
-          aria-label="Minimize launcher" title="Minimize launcher"><PanelTopClose /></Button>
-        <div className="window-controls">
-          <Button variant="ghost" size="icon" onClick={() => windowAction('minimize')} aria-label="Minimize window" title="Minimize"><Minus /></Button>
-          <Button variant="ghost" size="icon" onClick={() => windowAction('maximize')} aria-label="Maximize window" title="Maximize"><Square className="maximize-icon" /></Button>
-          <Button variant="ghost" size="icon" className="window-close" onClick={() => windowAction('close')} aria-label="Close window" title="Close"><X /></Button>
-        </div>
+        {setup && !welcome && <button type="button" className={ready ? 'good' : 'warn'} title={system} onClick={() => { setAtSystem(true); setPage('Settings') }}>
+          {ready ? <ShieldCheck size={17} /> : <ShieldAlert size={17} />}<span>{system}</span>
+        </button>}
       </div>
-    </header>
-    <main ref={scroll}>
-      {setup?.needsSetup && !setup.mock ? (
-        <OnboardingView setup={setup} refresh={refreshSetup} update={launcherUpdate} onUpdate={setLauncherUpdate}
-          onClose={() => setPage('Play')} />
-      ) : (
-      <div className="content" key={page}>
-      {section(page) !== page && <button type="button" className="back-link" onClick={() => setPage('Settings')}><ChevronLeft size={15} /> Settings</button>}
-      {!setup || (page === 'Play' && !play) ? <><Header title={page} />{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading runtime configuration…" />}</> : <></>}
-      {setup && <>
-        {page === 'Play' && play && <PlayPage setup={setup} runtime={runtime} settings={draft ?? settings} status={status} play={play} preflight={preflight} saves={saves} pending={pending} ending={ending}
-          onContinue={continueWith} onCompareSaves={saves => { setComparing(saves); setPage('Saves') }}
-          onDeclineSaves={saves => void run(async () => { await api.declineLatestSaves(saves.target, saves.saved); askAgain() })}
-          onRuntime={chooseRuntime} onSettings={next => saveGraphics(next)} onUndo={undo} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
-          onStop={() => void stop()} onPrepare={() => launch('PrepareShaders')}
-          onDiagnostics={() => setPage('Diagnostics')}
-          onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}
-          onCheckAgain={() => void run(async () => { await api.rescan(); await refreshSetup() })}
-          onFindGame={findGame}
-          open={setPage}
-          onSessionOptions={(keepAwake, performanceProfile) => void run(async () => {
-            await api.sessionOptions(keepAwake, performanceProfile)
-            await refreshSetup()
-          }, status.active ? 'Saved. Applies from the next session.' : undefined)}
-          onPlayWithMods={enabled => void run(async () => {
-            await api.setPlayWithMods(enabled)
-            await refreshSetup()
-          })} />}
-        {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={next => saveGraphics(next)} undo={undo} pending={pending} />}
-        {page === 'Runtimes' && <RuntimesPage setup={setup} pending={pending} active={Boolean(status.active)}
-          select={id => void run(async () => { await api.select(id); await refreshSetup(); setPage('Play') })}
-          refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
-          installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
-          importRuntime={(folder, descriptor, trusted) => void run(async () => {
-            const id = await api.importRuntime(folder, descriptor, trusted)
-            await api.select(id)
-            await refreshSetup()
-          }, 'Runtime imported and selected')}
-          onInstalled={async (outcome, fresh) => {
-            if (fresh) await api.select(outcome.id)
-            await refreshSetup()
-          }}
-          open={setPage} />}
-        {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
-        {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run}
-          launcherUpdate={launcherUpdate} onLauncherUpdate={setLauncherUpdate} installer={installer} />}
-        {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup}
-          compare={comparing} onCompared={() => setComparing(null)} />}
-        {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
-          devTools={setup.devTools}
-          onImported={history => setStatus(current => ({ ...current, history }))}
-          launchIssue={play?.state !== 'ready' && play?.state !== 'failed'} onLaunch={launch} onStop={() => void stop()} run={run} />}
-        {page === 'Settings' && <SettingsPage setup={setup} pending={pending} run={run} refresh={refreshSetup} open={setPage} />}
-      </>}
-      </div>
-      )}
+    </aside>
+    <main className={open ? undefined : 'sheet'}>
+      {setup && welcome
+        ? <OnboardingView setup={setup} installs={installs} refresh={refreshSetup} update={launcherUpdate} onUpdate={setLauncherUpdate} onClose={() => show('Play')} />
+        : !setup || (page === 'Play' && !play)
+          ? <Page title={page}>{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading your settings…" />}</Page>
+          : <>
+            {page === 'Play' && play && <PlayPage setup={setup} runtime={runtime} settings={draft ?? settings} status={status} play={play} preflight={preflight} saves={saves} pending={pending} ending={ending}
+              onContinue={continueWith} onCompareSaves={saves => { setComparing(saves); show('Saves') }}
+              onDeclineSaves={saves => void run(async () => { await api.declineLatestSaves(saves.target, saves.saved); askAgain() })}
+              onRuntime={chooseRuntime} onSettings={next => saveGraphics(next)} onUndo={undo} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
+              onStop={() => void stop()} onPrepare={() => launch('PrepareShaders')}
+              onDiagnostics={() => show('Diagnostics')}
+              onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}
+              onCheckAgain={() => void run(async () => { await api.rescan(); await refreshSetup() })}
+              onFindGame={findGame}
+              open={show}
+              onPlayWithMods={enabled => void run(async () => {
+                await api.setPlayWithMods(enabled)
+                await refreshSetup()
+              })} />}
+            {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={next => saveGraphics(next)} undo={undo} pending={pending} />}
+            {page === 'Runtimes' && <RuntimesPage setup={setup} installs={installs} pending={pending} active={Boolean(status.active)}
+              select={id => void run(async () => { await api.select(id); await refreshSetup(); show('Play') })}
+              refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
+              installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
+              importRuntime={(folder, descriptor, trusted) => void run(async () => {
+                const id = await api.importRuntime(folder, descriptor, trusted)
+                await api.select(id)
+                await refreshSetup()
+              }, 'Runtime imported and selected')}
+              open={show} />}
+            {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} run={run} />}
+            {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run} back={() => show('Settings')} update={launcherUpdate} onUpdate={setLauncherUpdate} installer={installer} />}
+            {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup}
+              compare={comparing} onCompared={() => setComparing(null)} />}
+            {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
+              devTools={setup.devTools}
+              onImported={history => setStatus(current => ({ ...current, history }))}
+              launchIssue={play?.state !== 'ready' && play?.state !== 'failed'} onLaunch={launch} onStop={() => void stop()} run={run} />}
+            {page === 'Settings' && <SettingsPage key={String(atSystem)} setup={setup} pending={pending} playing={Boolean(status.active)} atSystem={atSystem} run={run} refresh={refreshSetup} open={show} />}
+          </>}
+      {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>
+        {fix && fix.page !== page && <Button size="sm" variant="secondary" onClick={() => { show(fix.page); setMessage(undefined) }}>{fix.label}</Button>}
+        <Button aria-label="Dismiss message" variant="quiet" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
+      </div>}
     </main>
-    {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>
-      {fix && fix.page !== page && <Button size="sm" variant="outline" onClick={() => { setPage(fix.page); setMessage(undefined) }}>{fix.label}</Button>}
-      <Button aria-label="Dismiss message" variant="ghost" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
-    </div>}
+    <div className="window-controls">
+      <button type="button" onClick={() => void run(async () => { await api.minimize() })} aria-label="Minimize launcher" title="Hide in the tray"><PanelTopClose size={16} /></button>
+      <button type="button" onClick={() => windowAction('minimize')} aria-label="Minimize window" title="Minimize"><Minus size={16} /></button>
+      <button type="button" onClick={() => windowAction('maximize')} aria-label="Maximize window" title="Maximize"><Square size={13} /></button>
+      <button type="button" className="window-close" onClick={() => windowAction('close')} aria-label="Close window" title="Close"><X size={17} /></button>
+    </div>
   </div>
 }

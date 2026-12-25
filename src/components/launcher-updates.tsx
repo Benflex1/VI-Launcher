@@ -1,9 +1,11 @@
 import { useCallback, useState } from 'react'
-import { ArrowUpRight, Copy, Download, RefreshCw, RotateCw, Rocket } from 'lucide-react'
+import { ArrowUpRight, Copy, Download, RefreshCw, RotateCw } from 'lucide-react'
 import { api, type LauncherRelease, type LauncherUpdate, type UpdateChannel } from '@/lib/api'
 import { Button } from './ui/button'
 import { InstallState, useInstallProgress } from './needs'
-import { BusyButton, formatDate, Notice, Row, Select, type Run } from './shared'
+import { BusyButton, formatDate, Notice, Page, Row, Section, Select, type Run } from './shared'
+
+const REMIND_DAYS = 3
 
 /** Installs the newer launcher. It lives in the application shell, so that an
  * update goes on while another page is open. */
@@ -35,7 +37,9 @@ export function useLauncherInstaller(onUpdate: (update: LauncherUpdate) => void)
 
 type Automatic = 'off' | 'check' | 'install'
 
-interface Props {
+/** The newer version of VI Launcher itself, and what the launcher does about
+ * new versions. */
+export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, back }: {
   update: LauncherUpdate | null
   onUpdate: (update: LauncherUpdate) => void
   installer: ReturnType<typeof useLauncherInstaller>
@@ -43,19 +47,12 @@ interface Props {
   pending: boolean
   /** Synthetic mode never contacts the network. */
   mock: boolean
-}
-
-const REMIND_DAYS = 3
-
-/** The newer version of VI Launcher itself, and what the launcher does about
- * new versions. */
-export function LauncherUpdates({ update, onUpdate, installer, run, pending, mock }: Props) {
+  back: () => void
+}) {
   const [copied, setCopied] = useState('')
   const progress = useInstallProgress(installer.busy)
-  if (!update) return <section className="panel padded">
-    <div className="section-title"><h2><Rocket size={18} /> VI Launcher</h2></div>
-    <p className="panel-note">Reading update settings…</p>
-  </section>
+  const toSettings = { label: 'Back to Settings', open: back }
+  if (!update) return <Page title="Updates" back={toSettings}><p className="text">Reading update settings…</p></Page>
 
   const release = update.available
   const { kind, command, ready, previous } = update.install
@@ -79,88 +76,78 @@ export function LauncherUpdates({ update, onUpdate, installer, run, pending, moc
       setCopied('')
     }
   }
-  const terminal = <div className="update-command">
+  /** The new version is in place and starts next time. */
+  const waiting = ready !== null && ready === release?.version
+  const terminal = <div className="terminal">
     <code>{command}</code>
-    <Button size="sm" variant="outline" onClick={() => void copy(command)}><Copy /> Copy command</Button>
+    <Button size="sm" variant="secondary" onClick={() => void copy(command)}><Copy /> Copy command</Button>
     {copied === command && <span role="status">Copied.</span>}
   </div>
 
-  return <section className="panel padded" aria-labelledby="launcher-update-title">
-    <div className="section-title">
-      <h2 id="launcher-update-title"><Rocket size={18} /> VI Launcher</h2>
-      <div className="actions">
-        <BusyButton size="sm" variant="outline" busy={pending} disabled={mock} onClick={check}><RefreshCw /> Check for updates</BusyButton>
-      </div>
-    </div>
+  return <Page title="Updates" back={toSettings} actions={
+    <BusyButton variant="secondary" busy={pending} disabled={mock} onClick={check}><RefreshCw /> Check for updates</BusyButton>
+  }>
     <dl className="facts">
-      <div><dt>Installed</dt><dd>{update.installed}{update.installedPrerelease ? ' · pre-release' : ''}</dd></div>
-      <div><dt>Available</dt><dd>{release ? `${release.version}${release.prerelease ? ' · pre-release' : ''}` : update.status === 'never' ? 'Not checked yet' : 'None — you are up to date'}</dd></div>
-      <div><dt>Last checked</dt><dd>{update.lastChecked ? formatDate(update.lastChecked) : 'Never'}</dd></div>
+      <dt>Installed</dt><dd>{update.installed}{update.installedPrerelease && ', pre-release'}</dd>
+      <dt>Available</dt><dd>{release ? `${release.version}${release.prerelease ? ', pre-release' : ''}` : update.status === 'never' ? 'Not checked yet' : 'None, you are up to date'}</dd>
+      <dt>Last checked</dt><dd>{update.lastChecked ? formatDate(update.lastChecked) : 'Never'}</dd>
     </dl>
-
     {update.error && <Notice error>{update.error}{update.status === 'available' ? ' The result below is from the last successful check.' : ''}</Notice>}
     {mock && <Notice>Update checks are disabled in synthetic mode.</Notice>}
 
-    {release && <div className="update-release" aria-label="Available launcher update">
-      <div className="flat-row">
-        <div>
-          <strong>{release.name || `VI Launcher ${release.version}`}</strong>
-          <p>{release.tag}{release.publishedAt ? ` · ${release.publishedAt.slice(0, 10)}` : ''}{release.prerelease ? ' · pre-release' : ''}</p>
-        </div>
-        <div className="actions">
-          {ready === release.version
-            ? <BusyButton busy={installer.busy} onClick={() => void installer.restart()}><RotateCw /> Restart now</BusyButton>
-            : kind !== 'other' && <BusyButton busy={installer.busy} disabled={mock} onClick={() => void installer.install()}><Download /> Update and restart</BusyButton>}
-          <Button variant="outline" onClick={() => open(release.pageUrl)}><ArrowUpRight /> View release</Button>
-        </div>
+    {release && <Section title={release.name || `VI Launcher ${release.version}`} label="Available launcher update"
+      aside={release.publishedAt && <span>Published {release.publishedAt.slice(0, 10)}</span>}>
+      {update.hidden && <p className="text">{update.hidden === 'dismissed' ? 'You dismissed this version, so it is not announced.' : 'A reminder is set, so it is not announced for now.'} A newer release is announced again.</p>}
+      {waiting ? <p className="text">It is installed and starts the next time you open VI Launcher.</p>
+        : kind === 'pacman' ? <p className="text">Your system asks for your password to install the package.</p>
+          : kind === 'other' && <p className="text">This copy did not come from a release, so it cannot update itself. This command installs the newest release:</p>}
+      {kind === 'other' && !waiting && terminal}
+      <div className="actions">
+        {waiting ? <BusyButton busy={installer.busy} onClick={() => void installer.restart()}><RotateCw /> Restart now</BusyButton>
+          : kind !== 'other' && <BusyButton busy={installer.busy} disabled={mock} onClick={() => void installer.install()}><Download /> Update and restart</BusyButton>}
+        <Button variant="secondary" onClick={() => open(release.pageUrl)}><ArrowUpRight /> View release</Button>
+        {!update.hidden && !waiting && !installer.busy && <>
+          <Button variant="quiet" disabled={pending} onClick={() => dismiss(release, true)}>Remind me in {REMIND_DAYS} days</Button>
+          <Button variant="quiet" disabled={pending} onClick={() => dismiss(release, false)}>Dismiss this version</Button>
+        </>}
       </div>
-      {installer.busy && ready !== release.version && <InstallState progress={progress} onCancel={() => void api.cancelRuntimeInstall()} />}
+      {installer.busy && !waiting && <InstallState progress={progress} onCancel={() => void api.cancelRuntimeInstall()} />}
       {installer.error && <Notice error>{installer.error}</Notice>}
-      {ready === release.version ? <p className="panel-note">It is installed and starts the next time you open VI Launcher.</p>
-        : kind === 'pacman' ? <p className="panel-note">Your system asks for your password to install the package.</p>
-          : kind === 'other' && <>
-            <p className="panel-note">This copy did not come from a release, so it cannot update itself. This command installs the newest release:</p>
-            {terminal}
-          </>}
-      {update.hidden && <Notice>{update.hidden === 'dismissed' ? 'You dismissed this version, so the header will not announce it.' : 'A reminder is set, so the header is quiet for now.'} A newer release is announced again.</Notice>}
-      <details>
+      <details className="more">
         <summary>Release notes</summary>
         <p className="release-notes">{release.notes || 'No release notes supplied.'}</p>
       </details>
-      {kind !== 'other' && <details>
+      {kind !== 'other' && <details className="more">
         <summary>Update from a terminal instead</summary>
         {terminal}
       </details>}
-      {!update.hidden && ready !== release.version && <div className="actions">
-        <Button size="sm" variant="outline" disabled={pending} onClick={() => dismiss(release, true)}>Remind me in {REMIND_DAYS} days</Button>
-        <Button size="sm" variant="ghost" disabled={pending} onClick={() => dismiss(release, false)}>Dismiss this version</Button>
-      </div>}
-    </div>}
-    {!release && update.status === 'upToDate' && !update.error && <p className="panel-note">You have the newest {update.channel === 'stable' ? 'stable release' : 'release or pre-release'}.</p>}
-    {previous && <p className="panel-note flow">The version before the last update is kept at <code>{previous}</code>.</p>}
+    </Section>}
 
-    <div className="setting-list">
-      <Row title="Update channel" description="Stable offers final releases only. Pre-releases also offers alpha, beta and release-candidate builds.">
-        <Select aria-label="Update channel" value={update.channel} disabled={pending || mock}
-          onChange={event => setChannel(event.target.value as UpdateChannel)}>
-          <option value="stable">Stable releases</option>
-          <option value="prerelease">Pre-releases</option>
-        </Select>
-      </Row>
-      <Row title="New versions" description="VI Launcher looks once a day while it is open, never during a session.">
-        <Select aria-label="New versions" value={automatic} disabled={pending || mock}
-          onChange={event => setAutomatic(event.target.value as Automatic)}>
-          <option value="off">Only look when I ask</option>
-          <option value="check">Tell me about them</option>
-          {kind === 'appImage' && <option value="install">Install them</option>}
-        </Select>
-      </Row>
-    </div>
-    <p className="panel-note flow">
-      <strong>Network use.</strong> Checks send one HTTPS request to <code>{update.endpoint.replace('https://', '').split('?')[0]}</code> for
-      the official release list. GitHub sees your IP address and a generic client name; VI Launcher sends no identifiers,
-      versions, usage data or paths, and there is no telemetry. An update is downloaded from GitHub when you ask for it or
-      have it installed automatically, and only a file with VI Launcher's signature is installed.
-    </p>
-  </section>
+    <Section title="New versions">
+      <div className="rows">
+        <Row title="When there is a new version" description="VI Launcher looks once a day while it is open, never during a session.">
+          <Select aria-label="When there is a new version" value={automatic} disabled={pending || mock}
+            onChange={event => setAutomatic(event.target.value as Automatic)}>
+            <option value="off">Only look when I ask</option>
+            <option value="check">Tell me about it</option>
+            {kind === 'appImage' && <option value="install">Install it</option>}
+          </Select>
+        </Row>
+        <Row title="Update channel" description="Stable offers final releases only. Pre-releases also offers alpha, beta and release-candidate builds.">
+          <Select aria-label="Update channel" value={update.channel} disabled={pending || mock}
+            onChange={event => setChannel(event.target.value as UpdateChannel)}>
+            <option value="stable">Stable releases</option>
+            <option value="prerelease">Pre-releases</option>
+          </Select>
+        </Row>
+      </div>
+      {previous && <p className="text">The version before the last update is kept at <code>{previous}</code>.</p>}
+      <p className="text">
+        <strong>Network use.</strong> A check sends one HTTPS request to <code>{update.endpoint.replace('https://', '').split('?')[0]}</code> for
+        the official release list. GitHub sees your IP address and a generic client name; VI Launcher sends no identifiers,
+        versions, usage data or paths, and there is no telemetry. An update is downloaded from GitHub when you ask for it or
+        have it installed automatically, and only a file with VI Launcher's signature is installed.
+      </p>
+    </Section>
+  </Page>
 }

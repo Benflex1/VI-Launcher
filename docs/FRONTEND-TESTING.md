@@ -24,26 +24,31 @@ npm run check        # includes the frontend tests
 | Tauri command names, payloads, error propagation | `src/lib/api.test.ts` |
 | App shell, setup failure, onboarding, navigation, Play/Stop, dev-only UI | `src/app.test.tsx` |
 | First run: the search, the suggested runtime, choosing by hand, legacy import | `src/components/onboarding.test.tsx` |
-| Runtime import and selection, discovered forks, update workflow visibility | `src/components/library.test.tsx` |
+| Runtimes: import, selection, install, update, delete, what is missing | `src/components/runtimes.test.tsx` |
 | What the graphics controls offer, what a change leads to, what presets say | `src/lib/graphics.test.ts` |
 | Graphics page: presets, changes, Reset | `src/components/graphics.test.tsx` |
 | Undo on both pages, Play waiting for a change | `src/app.test.tsx` |
 | Play/Diagnostic Play, Stop, unsupported runtimes and missing capabilities | `src/components/play.test.tsx` |
-| Delete/restore confirmation dialogs | `src/components/library.test.tsx` |
-| Header and Play hero layout at 740–1920 px, with the built CSS and fonts | `qa/layout-check.mjs` (`npm run test:layout`, CI) |
+| Saves: restore, delete, adding and importing saves | `src/components/saves.test.tsx` |
+| Settings, and the launcher's own updates | `src/components/settings.test.tsx`, `src/components/launcher-updates.test.tsx` |
+| Every page, the first run and the dialogs at 740–1920 px, with the built CSS and font | `qa/layout-check.mjs` (`npm run test:layout`, CI) |
 
-### Responsive layout check
+### Layout check
 
-`npm run test:layout` needs a prior `npm run build` and a Chromium or Chrome
-binary (`CHROMIUM=/path/to/chrome`, default `/usr/bin/chromium`). It serves
-`dist/` and `qa/layout-fixture.template.html` from a loopback HTTP server, so
-the real display fonts load; it refuses to measure if they do not. At each
-width it fails on horizontal overflow, page content wider than the window,
-header overlap or clipping, and any Play headline wider than its box. The
-headline is painted with `background-clip: text`, so overflowing glyphs are
-not drawn at all rather than spilling visibly. The headline list in the script
-must follow `src/components/play.tsx`, and the fixture's nav must follow the
-real header.
+`npm run test:layout` needs a Chromium or Chrome binary
+(`CHROMIUM=/path/to/chrome`, default `/usr/bin/chromium`). It builds the real
+pages with example answers instead of the back end (`qa/demo/`), opens each
+state of `qa/demo/cases.ts` at five window widths, and fails on
+
+- text that is cut off, and anything wider than the window,
+- controls that overlap,
+- text whose contrast with the picture or surface behind it is below WCAG AA,
+  measured on the pixels that are really there,
+- controls that the Tab key does not reach or that show no focus.
+
+`node qa/layout-check.mjs --pictures <folder>` also saves a picture of every
+state. `npm run demo` serves the same states for a browser. A page or state
+that is new needs a line in `cases.ts`; a new headline or button does not.
 
 The migration failure path is covered twice: the app test renders the
 actionable error returned by setup IPC, and the Rust startup text test verifies

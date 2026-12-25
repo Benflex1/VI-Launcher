@@ -105,7 +105,7 @@ What is still asked on these journeys, and why (X09):
 | Mods | Library, profiles, consent, conflicts, load order, profile transfer; modded Play on `cnf-v124-amd@3`, LarpCity, VODKA and native runtimes that declare it. | No browser, no downloads, no automatic loaders, no update notice; consent per version. | B01–B09, R06, R07 |
 | Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive import and migration, disk usage; changing runtime offers the latest saves. | No names on backups. | D08 |
 | Diagnostics | Live graphs, timelines, FPS, 1 % and 0.1 % lows, percentiles, session comparison, redacted report. | The results are not shown after play. | X06 |
-| Look and feel | Consistent identity, but each page builds its own states. | One visual system, accessibility and scaling checks. | X03, X04 |
+| Look and feel | One visual system on every page; layout, contrast and keyboard access are checked in CI. | Checks at 100–200 % scaling and with a screen reader. | X04 |
 | Updates | The launcher updates itself in one click; runtimes update on their page. | One place for all updates. | R02 |
 | Platform | AppImage and Arch package, tested on Arch. | Tests on five distribution families; DEB, RPM and AUR; Steam and controller; community testing. | D02, D09–D11, E02 |
 
@@ -163,10 +163,12 @@ the runtime did not report are shown as unavailable, never estimated.
 
 ## 6. Look and feel
 
-- **Direction.** A restrained dark interface with strong type, clear hierarchy
-  and crisp controls, keeping the launcher's identity. Two directions are drawn
-  for Play, Runtimes and Mods with the same content and states, and the
-  maintainer picks one before X03 is built.
+- **Direction.** Polished, modern and premium. Every runtime has its own place on
+  a subtropical coast. Play is that picture, filling the window, with one large
+  button; the other pages are a quiet dark sheet lying on it, so that lists and
+  numbers are easy to read. One typeface, and one warm accent for what is on or
+  comes next. Pages with several things of a kind are a list with details
+  beside it.
 - **System.** Tokens for surfaces, text, accent, borders, state colours, type,
   spacing, radius, elevation and motion. Shared components for cards, buttons,
   dialogs, badges, selects, segmented choices, notices, progress, and empty,
@@ -248,9 +250,19 @@ Settled on 25 December 2026:
 - A mod browser is part of 1.0.
 - The launcher does the work instead of handing it to the user.
 - The mod browser shows no community ratings.
-- The launcher is renamed **Pierhead** (X12) once the name has been checked for
-  trademarks. Another launcher is called VILauncher, and guides already treat
-  the two names as one project.
+- The launcher is renamed **Pierhead** (X12). Another launcher is called
+  VILauncher, and guides already treat the two names as one project.
+- **The visual direction** (X03) is the one in section 6. It started as the second
+  of two drafts, with lists and details; America's Launcher is the reference for
+  how finished it should look, not a template.
+- **Native runtimes get every mod on PengVIn's list** (B01, B08), although the list
+  no longer carries its maintainer's signature. The launcher says that nobody
+  signed or reviewed them and asks the user to check a mod before installing it.
+- **The runtime list only chooses among servers built into the launcher** (R05). A
+  new server takes a release, so an edit of the list cannot send users to a
+  stranger's download.
+- **Set up may turn on Ubuntu's own AppArmor profile for bubblewrap** (X10), with
+  the user's password. Without it no container starts on Ubuntu 24.04.
 - **Mod consent moves to the Install button** (B02, B05). Today it is given
   separately for each exact version on each installation. From the browser,
   Install is the consent, and it stays valid for updates from the same
@@ -270,11 +282,8 @@ Proposed in this revision, and settled when it is merged:
 
 Still open:
 
-- **Which visual direction to build**, decided at the start of X03.
-- **Which mods native runtimes get.** PengVIn's list is no longer published with
-  its maintainer's signature, and the community's copy is not signed, so neither
-  passes the rule for the browser. Proposed: the mods in PengVIn's own signed
-  source, built by the launcher (B08), and more as soon as someone signs a list.
+- **Where the launcher reads PengVIn's list of mods.** The community keeps it in
+  one repository on a forge the launcher does not use for anything else.
 - **What happens if E02 finds fewer than five outside testers**, or none on a
   distribution family. Either 1.0 waits, or that family is listed as
   "maintainer tested" in the support matrix. Decided when the release candidate

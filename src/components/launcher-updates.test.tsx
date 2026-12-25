@@ -1,17 +1,18 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api, type LauncherUpdate } from '@/lib/api'
-import { LauncherUpdates, useLauncherInstaller } from './launcher-updates'
-import { UpdatesPage } from './library'
-import { makeLauncherUpdate, newerRelease, runtime } from '@/test/fixtures'
+import { UpdatesPage, useLauncherInstaller } from './launcher-updates'
+import { makeLauncherUpdate, newerRelease } from '@/test/fixtures'
 
 const run = async (action: () => Promise<void>) => { await action() }
 const available = (overrides: Partial<LauncherUpdate> = {}) =>
   makeLauncherUpdate({ status: 'available', available: newerRelease, lastChecked: 1_800_000_000, ...overrides })
 
-function Shell({ update, onUpdate = vi.fn(), mock = false }: { update: LauncherUpdate | null; onUpdate?: (update: LauncherUpdate) => void; mock?: boolean }) {
-  return <LauncherUpdates update={update} onUpdate={onUpdate} installer={useLauncherInstaller(onUpdate)} run={run} pending={false} mock={mock} />
+function Shell({ update, onUpdate = vi.fn(), mock = false, back = vi.fn() }: {
+  update: LauncherUpdate | null; onUpdate?: (update: LauncherUpdate) => void; mock?: boolean; back?: () => void
+}) {
+  return <UpdatesPage update={update} onUpdate={onUpdate} installer={useLauncherInstaller(onUpdate)} run={run} pending={false} mock={mock} back={back} />
 }
 
 function mount(update: LauncherUpdate | null, onUpdate = vi.fn(), mock = false) {
@@ -73,13 +74,13 @@ describe('Launcher updates', () => {
     mount(installedBy({ kind: 'other' }))
     expect(screen.queryByRole('button', { name: 'Update and restart' })).not.toBeInTheDocument()
     expect(screen.getByText(makeLauncherUpdate().install.command)).toBeVisible()
-    expect(screen.queryByRole('option', { name: 'Install them' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: 'Install it' })).not.toBeInTheDocument()
   })
 
   it('shows installed and available versions with notes and a link to the release', async () => {
     mount(available())
-    expect(screen.getByText('0.5.0-alpha.2 · pre-release')).toBeInTheDocument()
-    expect(screen.getByText('0.6.0-beta.1 · pre-release')).toBeInTheDocument()
+    expect(screen.getByText('0.5.0-alpha.2, pre-release')).toBeInTheDocument()
+    expect(screen.getByText('0.6.0-beta.1, pre-release')).toBeInTheDocument()
     expect(screen.getByText(/First public beta/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /View release/ })).toBeInTheDocument()
   })
@@ -104,8 +105,7 @@ describe('Launcher updates', () => {
 
   it('reports an up-to-date launcher', () => {
     mount(makeLauncherUpdate({ status: 'upToDate', lastChecked: 1_800_000_000, channel: 'stable', installed: '0.6.0', installedPrerelease: false }))
-    expect(screen.getByText('None — you are up to date')).toBeInTheDocument()
-    expect(screen.getByText(/newest stable release/)).toBeInTheDocument()
+    expect(screen.getByText('None, you are up to date')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /View release/ })).not.toBeInTheDocument()
   })
 
@@ -118,7 +118,7 @@ describe('Launcher updates', () => {
       const { unmount } = render(<Shell update={available({ error })} />)
       expect(screen.getByRole('alert')).toHaveTextContent(error)
       expect(screen.getByRole('alert')).toHaveTextContent('last successful check')
-      expect(screen.getByText('0.6.0-beta.1 · pre-release')).toBeInTheDocument()
+      expect(screen.getByText('0.6.0-beta.1, pre-release')).toBeInTheDocument()
       unmount()
     }
   })
@@ -145,16 +145,16 @@ describe('Launcher updates', () => {
     expect(text).toMatch(/no identifiers, versions, usage data or paths/)
     expect(text).toMatch(/no telemetry/)
     expect(text).toMatch(/only a file with VI Launcher's signature is installed/)
-    expect(screen.getByText('Network use.').closest('p')).toHaveClass('flow')
-    expect(screen.getByLabelText('New versions')).toHaveValue('off')
+    expect(screen.getByText('Network use.').closest('p')).toHaveClass('text')
+    expect(screen.getByLabelText('When there is a new version')).toHaveValue('off')
   })
 
   it('sets what happens with new versions and switches the channel through the backend', async () => {
     const settings = vi.spyOn(api, 'launcherUpdateSettings').mockResolvedValue(makeLauncherUpdate({ autoCheck: true }))
     mount(makeLauncherUpdate())
-    await userEvent.selectOptions(screen.getByLabelText('New versions'), 'Tell me about them')
+    await userEvent.selectOptions(screen.getByLabelText('When there is a new version'), 'Tell me about it')
     expect(settings).toHaveBeenLastCalledWith(true, false, 'prerelease')
-    await userEvent.selectOptions(screen.getByLabelText('New versions'), 'Install them')
+    await userEvent.selectOptions(screen.getByLabelText('When there is a new version'), 'Install it')
     expect(settings).toHaveBeenLastCalledWith(true, true, 'prerelease')
     await userEvent.selectOptions(screen.getByLabelText('Update channel'), 'stable')
     expect(settings).toHaveBeenLastCalledWith(false, false, 'stable')
@@ -163,7 +163,7 @@ describe('Launcher updates', () => {
   it('is inert in synthetic mode', () => {
     mount(makeLauncherUpdate(), vi.fn(), true)
     expect(screen.getByRole('button', { name: /Check for updates/ })).toBeDisabled()
-    expect(screen.getByLabelText('New versions')).toBeDisabled()
+    expect(screen.getByLabelText('When there is a new version')).toBeDisabled()
     expect(screen.getByText(/disabled in synthetic mode/)).toBeInTheDocument()
   })
 
@@ -174,11 +174,10 @@ describe('Launcher updates', () => {
     expect(screen.getByText(/<img src=x/)).toBeInTheDocument()
   })
 
-  it('is part of the Updates page', async () => {
-    const installer = { busy: false, error: '', install: vi.fn(), installQuietly: vi.fn(), restart: vi.fn() }
-    render(<UpdatesPage mock={false} pending={false} run={run}
-      launcherUpdate={available()} onLauncherUpdate={vi.fn()} installer={installer} />)
-    const panel = await screen.findByRole('region', { name: /VI Launcher/ })
-    expect(within(panel).getByText('0.6.0-beta.1 · pre-release')).toBeInTheDocument()
+  it('leads back to Settings', async () => {
+    const back = vi.fn()
+    render(<Shell update={available()} back={back} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Settings' }))
+    expect(back).toHaveBeenCalledOnce()
   })
 })

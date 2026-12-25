@@ -31,30 +31,23 @@ their own upstream projects, and are covered by those projects' licenses.
 | Package | License |
 | --- | --- |
 | `react`, `react-dom` | MIT |
-| `@radix-ui/react-slot` | MIT |
-| `class-variance-authority` | Apache-2.0 |
 | `clsx` | MIT |
 | `lucide-react` | ISC |
-| `tailwind-merge` | MIT |
 | `@tauri-apps/api`, `@tauri-apps/plugin-dialog` | Apache-2.0 OR MIT |
-| `@fontsource-variable/inter`, `@fontsource-variable/archivo` | OFL-1.1 |
-| `@fontsource/yellowtail` | Apache-2.0 |
+| `@fontsource-variable/archivo` | OFL-1.1 |
 | `vite`, `@vitejs/plugin-react` | MIT |
-| `tailwindcss`, `@tailwindcss/vite` | MIT |
 | `typescript` | Apache-2.0 |
 | `@tauri-apps/cli` | Apache-2.0 OR MIT |
 
 ## Fonts
 
-The interface loads these fonts through Fontsource packages:
+The interface loads this font through a Fontsource package:
 
 | Font | License | Attribution |
 | --- | --- | --- |
-| Inter | OFL-1.1 | Copyright 2016 The Inter Project Authors (https://github.com/rsms/inter) |
 | Archivo | OFL-1.1 | Copyright 2020 The Archivo Project Authors (https://github.com/Omnibus-Type/Archivo) |
-| Yellowtail | Apache-2.0 | Copyright (c) 2011 by Brian J. Bonislawsky DBA Astigmatic (AOETI) |
 
-Full font license texts are kept in `licenses/` and shipped with the
+The full font license text is kept in `licenses/` and shipped with the
 application. OFL font licenses are also available at
 https://openfontlicense.org.
 
