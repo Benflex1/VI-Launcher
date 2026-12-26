@@ -63,7 +63,8 @@ with the real game files:
 - **LarpCity.** Installed in one click, then a mod with the mod it needs (Radio
   Wheel with ViceHook). The game started with them, ViceHook's log names all three
   plugins as loaded, and Stop ended everything. The files the mods wrote were still
-  there after the second start.
+  there after the second start. It also started without mods, and took the latest
+  saves from a CNF build after a backup.
 - **PengVIn.** VISE and Merge Da Bags were built from source and loaded in a
   session of 65 seconds.
 - **The lists.** All 73 mods of the community's list, and 160 of the 209 in aVIary's,
@@ -72,6 +73,23 @@ with the real game files:
 
 Nobody has *played* a longer session with this version yet. Only these four mods were
 loaded in the real game; whether a mod works is up to its author.
+
+## Release checks
+
+- Release workflow run `51912899370` (tag `v0.11.0`, commit `5d394c8`,
+  `release.yml`) passed `npm run check`, the dependency audits and the tag
+  check, built the AppImage, Arch package and source tarball, and attested them.
+- Before publishing, `sha256sum --check --strict SHA256SUMS` and
+  `gh attestation verify` passed on the downloaded artifacts, the source tarball
+  matched the pinned Arch checksum, and the AppImage passed `--mock-smoke` with an
+  empty home folder.
+- `SHA256SUMS` was signed with the project's release key. The published assets
+  were downloaded again and are the same files.
+- The published 0.10.0 AppImage updated itself to this version with one click,
+  restarted and said that it is up to date. In a fresh Arch container the package
+  replaced the published 0.10.0 one, and the command `vi-launcher` still starts it.
+- The command at the top installed this version in fresh containers of Ubuntu
+  24.04, Fedora 45 and Arch.
 
 ## Known limitations
 
