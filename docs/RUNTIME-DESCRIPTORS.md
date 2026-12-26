@@ -197,6 +197,26 @@ Without it, Play names the exit code and points to the session log.
 - Invalid files in these folders are skipped at startup. One bad file never
   blocks the launcher.
 
+### Removing a runtime
+
+**Remove from Pierhead** in the menu of a runtime you added deletes its
+installation record, with its settings and trust, and its mod profiles. **Delete**
+also moves its folder to the trash. Neither deletes a file for good.
+
+- With the last installation of a runtime, its descriptor moves to
+  `runtimes/removed/<id>.json`, which is not read. So a build with a changed
+  descriptor can be imported under the same ID, and one you wrote there is not
+  lost. Forgetting the last missing installation does the same.
+- A runtime with a bundled descriptor would be found again in a folder that is
+  searched. `state.json` therefore lists it under `removed`, until it is imported
+  or added again.
+- The folder can go to the trash only if it is not a link and holds none of
+  these: the game, your home folder, Pierhead's own files, the chosen Proton,
+  another folder that is searched, or the program, wrapper or saves of another
+  runtime, links followed.
+- Saves of sessions with mods stay in `mod-state/<installation>`. They belong to
+  the runtime again when the same folder is imported again.
+
 ## Mods the runtime loads itself
 
 A descriptor may declare that its wrapper loads native mods:
@@ -352,7 +372,7 @@ it can be deleted.
 
 **Delete** on the Runtimes page removes `runtimes/<id>` (package, saves,
 settings, Proton prefix and caches), the descriptor an install wrote, the
-runtime's trust and its installation records. Save backups stay on the Saves
+runtime's trust, its mod profiles and its installation records. Save backups stay on the Saves
 page, and a descriptor with the same ID that you imported yourself is left
 alone.
 

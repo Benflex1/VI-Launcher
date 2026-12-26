@@ -37,6 +37,9 @@ export type Installation = {
 /** A runtime whose selected installation was not found; launches use another one. */
 export type MissingActive = { runtimeId: string; root: string; using: string }
 
+/** A runtime the user removed, which is still in its folder. */
+export type RemovedRuntime = { runtimeId: string; name: string; root: string }
+
 /** An installation record whose folder was not found. Kept, never deleted. */
 export type DetachedInstallation = {
   installationId: string
@@ -113,6 +116,9 @@ export type Runtime = {
   /** The wrapper changed since it was reviewed or accepted, and may be accepted. */
   wrapperChanged: boolean
   contract: RuntimeContract
+  /** Set when the runtime is the user's own and can be removed. `folderStays`
+   * says why its folder cannot go to the trash. */
+  removal?: { folderStays: string | null } | null
 }
 export type Setup = {
   version: number
@@ -124,6 +130,8 @@ export type Setup = {
   detached: DetachedInstallation[]
   /** Runtimes whose selected installation was not found, and the one used instead. */
   missingActive: MissingActive[]
+  /** Runtimes the user removed that are still in their folders. */
+  removed?: RemovedRuntime[]
   health: Capability[]
   gpuName: string | null
   /** Graphics recommendation for the selected runtime on this hardware. */
@@ -494,6 +502,11 @@ export const api = {
   installRuntime: (id: string, project: string, trusted: boolean, command?: string | null) =>
     invoke<InstallOutcome>('install_runtime', { id, project, trusted, command }),
   deleteRuntime: (id: string, name: string) => invoke<void>('delete_runtime', { id, confirmation: name }),
+  /** Removes a runtime of the user's own; `trash` takes its folder too.
+   * Returns the folder of another copy that is used now. */
+  removeRuntime: (id: string, root: string, trash: boolean) => invoke<string | null>('remove_runtime', { id, root, trash }),
+  /** Adds a removed runtime again. */
+  restoreRuntime: (id: string, root: string) => invoke<void>('restore_runtime', { id, root }),
   buildRuntime: (id: string, project: string, trusted: boolean, command?: string | null) =>
     invoke<InstallOutcome>('build_runtime', { id, project, trusted, command }),
   /** Gets what an installed runtime needs to start (`Preflight.missing`). */

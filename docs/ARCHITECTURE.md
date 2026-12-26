@@ -76,7 +76,8 @@ mod interfaces are in [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
   acceptance, owned save backups and relocation history.
 - Discovery searches the configured runtime folders and the folders of
   existing records, so an imported folder stays known without changing
-  `host.json`.
+  `host.json`. It passes over what the user removed (`removed` in `state.json`,
+  `runtime_remove.rs`).
 - Relocation is an explicit user action. A copy never inherits an identity.
   Trust the user gave the new folder (by importing it) moves with it when it
   names the executable there; backups at the new folder refuse the merge.

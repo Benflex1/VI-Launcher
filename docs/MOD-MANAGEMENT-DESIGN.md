@@ -368,7 +368,8 @@ and update chips.
 | --- | --- |
 | Activate (switch installation) | Nothing moves; each installation keeps its own profiles, consent and deployments. |
 | Repair | Nothing changes; the reviewed contract and identity stay. |
-| Remove | Profiles stay, shown as detached and read-only, until moved or deleted on request. |
+| Remove or delete a runtime | The user is told that its profiles go: profiles, code consent and deployments are deleted. Mods stay in the library, and modded state is kept without an owner. Refused only while the profiles cannot be read. |
+| Its folder is missing | Profiles stay, shown as detached and read-only, until moved or deleted on request. |
 | Relocate, executable identical | Profiles stay attached under the kept ID. |
 | Relocate, executable changed or unknown | Mods disabled, consent cleared, deployments removed; the profile contents stay. |
 | Explicit "Move here" of detached profiles | Mods disabled, consent cleared, old deployments removed. |

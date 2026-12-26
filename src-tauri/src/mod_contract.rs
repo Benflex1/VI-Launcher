@@ -1123,12 +1123,15 @@ pub enum InstallationChange {
     /// The record of a detached installation was removed at the user's
     /// request. Its backups stay without an owner; no file changes.
     Forget,
+    /// The user removed or deleted the runtime itself, and was told that what
+    /// is kept for it goes too. Saves and backups stay without an owner.
+    Remove,
 }
 
 /// Implemented by mod management; called by the lifecycle under the
 /// operation lease, after the session check and before any file or record
 /// changes. `before_change` may refuse and the operation then changes
-/// nothing. It is called for `Activate` and `Forget`; relocation is
+/// nothing. It is called for `Activate`, `Forget` and `Remove`; relocation is
 /// reported only through `after_change`, because its outcome is known only
 /// once the new executable has been hashed. `after_change` is called once the
 /// change and its records are saved.

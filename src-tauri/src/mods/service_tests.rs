@@ -815,6 +815,50 @@ fn deployed_fixture() -> (Fixture, [Target; 1], ModRecord, ModRecord) {
     (f, targets, overlay, hud)
 }
 
+/// The user removed the runtime itself, and was told that its profiles go.
+#[test]
+fn removing_a_runtime_deletes_its_profiles_and_keeps_mods_and_saves() {
+    let (f, targets, overlay, hud) = deployed_fixture();
+    let events = ModEvents {
+        service: ModService::new(&f.data),
+    };
+    let a = InstallationId::parse(A).unwrap();
+    let modded_saves = f.data.join("mod-state").join(A).join("default");
+    fs::create_dir_all(&modded_saves).unwrap();
+    fs::write(modded_saves.join("slot.sav"), b"modded progress").unwrap();
+
+    // Refused before anything happens when the profiles cannot be read.
+    let path = f.data.join(profiles::DOCUMENT);
+    let good = fs::read(&path).unwrap();
+    fs::write(&path, b"{ not json").unwrap();
+    assert!(
+        events
+            .before_change(&a, InstallationChange::Remove)
+            .is_err()
+    );
+    fs::write(&path, &good).unwrap();
+
+    events
+        .before_change(&a, InstallationChange::Remove)
+        .unwrap();
+    events.after_change(&a, &a, InstallationChange::Remove);
+    assert!(!f.data.join("mods/deploy").join(A).exists());
+    assert!(modded_saves.join("slot.sav").is_file());
+    let view = f.service.view(&targets, Some(A));
+    assert!(view.detached.is_empty());
+    assert!(view.profiles.unwrap().profiles.is_empty());
+    // The mods stay in the library, and their code is asked about again.
+    for record in [&overlay, &hud] {
+        assert_eq!(
+            f.service
+                .consent_request(&targets, A, &record.digest)
+                .unwrap()
+                .state,
+            ConsentState::Required
+        );
+    }
+}
+
 #[test]
 fn forget_is_refused_while_profiles_remain_and_reimport_starts_clean() {
     let (f, targets, overlay, _) = deployed_fixture();
