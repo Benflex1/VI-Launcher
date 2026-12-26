@@ -6,6 +6,7 @@ import { api } from '@/lib/api'
 import { modsApi, type CatalogueCard, type CataloguePage, type CatalogueView, type ModsView, type Offer, type OfferStep, type Update } from '@/lib/mods'
 import { still, useModInstalls } from './mod-browser'
 import { ModsPage } from './mods'
+import { choose, optionsOf } from '@/test/menus'
 
 const HERE = 'larpcity.1'
 const card = (id: string, name: string, more: Partial<CatalogueCard> = {}): CatalogueCard => ({
@@ -95,7 +96,7 @@ describe('Browsing', () => {
     render(<Page />)
     await screen.findByRole('button', { name: /^Dial In/ })
     expect(names()).toEqual(['Dial In', 'Storm Season', 'Hookline'])
-    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Sort by' }), 'Name')
+    await choose(screen.getByRole('combobox', { name: 'Sort by' }), 'Name')
     expect(names()).toEqual(['Dial In', 'Hookline', 'Storm Season'])
     await userEvent.click(screen.getByRole('button', { name: 'Music' }))
     expect(names()).toEqual(['Dial In'])
@@ -189,8 +190,8 @@ describe('A mod\'s page', () => {
       expect(await screen.findByText(/collects these mods and does not vouch for them/)).toBeInTheDocument()
       expect(screen.queryByText(/curators review/)).toBeNull()
       const sort = screen.getByLabelText('Sort by')
-      expect(sort).toHaveValue('name')
-      expect(within(sort).queryByRole('option', { name: 'Most downloaded' })).toBeNull()
+      expect(sort).toHaveTextContent('Name')
+      expect(await optionsOf(sort)).not.toContain('Most downloaded')
       expect(names()).toEqual(['Dial In', 'Hookline', 'Storm Season'])
     })
 
@@ -432,7 +433,7 @@ describe('Updates', () => {
     // It can still be updated on purpose.
     expect(await screen.findByRole('button', { name: 'Update to 1.6' })).toBeEnabled()
     await userEvent.click(screen.getByRole('button', { name: 'Back to your mods' }))
-    expect(screen.getByText(/stays on this version/)).toBeInTheDocument()
+    expect(screen.getByText(/Stays on this version/)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Storm Season 1.5' }))
     await userEvent.click(await screen.findByRole('checkbox', { name: 'Stay on 1.5' }))
     expect(edit).toHaveBeenLastCalledWith(HERE, { action: 'setLocked', profile: 'default', modId: 'storm', locked: false })

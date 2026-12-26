@@ -6,6 +6,7 @@ import { useModInstalls } from './mod-browser'
 import { ModsPage } from './mods'
 import { modsApi, type Availability, type Installed, type ModsView, type Offer, type OfferStep, type PreviewView, type ProfileView, type SetOffer, type VersionView } from '@/lib/mods'
 import { pickPath } from '@/lib/picker'
+import { choose, optionsOf, pick } from '@/test/menus'
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
 
@@ -121,7 +122,7 @@ describe('Mods page on an unsupported installation', () => {
     const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
     await userEvent.click(await screen.findByLabelText('Enable HUD'))
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'setEnabled', profile: 'default', modId: 'hud', enabled: true })
-    await userEvent.selectOptions(screen.getByLabelText('Winner for shared/config.ini'), 'overlay')
+    await choose(screen.getByLabelText('Winner for shared/config.ini'), 'Overlay')
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'resolve', profile: 'default', path: 'shared/config.ini', winner: 'overlay' })
     await userEvent.type(screen.getByLabelText('New profile name'), 'Night Run')
     await userEvent.click(screen.getByRole('button', { name: /Create/ }))
@@ -134,8 +135,7 @@ describe('Mods page on an unsupported installation', () => {
     renderPage(makeView(), { running: true })
     expect(await screen.findByText(/A session is running/)).toBeInTheDocument()
     expect(screen.getByLabelText('Enable HUD')).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Choose archive/ })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Choose folder/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add a mod' })).toBeDisabled()
   })
 })
 
@@ -143,7 +143,7 @@ describe('Install', () => {
   const previewFolder = async () => {
     const previewCall = vi.spyOn(modsApi, 'preview').mockResolvedValue(preview)
     vi.mocked(pickPath).mockResolvedValue('/srv/mods/Example Overlay')
-    await userEvent.click(await screen.findByRole('button', { name: /Choose folder/ }))
+    await pick('Add a mod', 'From a folder…')
     await waitFor(() => expect(previewCall).toHaveBeenCalledWith('/srv/mods/Example Overlay', 'folder'))
     expect(pickPath).toHaveBeenCalledWith(expect.objectContaining({ kind: 'directory' }))
     return screen.findByRole('region', { name: 'Import preview' })
@@ -199,7 +199,7 @@ describe('Install', () => {
     }
     const previewCall = vi.spyOn(modsApi, 'preview').mockResolvedValue(rejected)
     vi.mocked(pickPath).mockResolvedValue('/srv/mods/bad.zip')
-    await userEvent.click(await screen.findByRole('button', { name: /Choose archive/ }))
+    await pick('Add a mod', 'From an archive…')
     await waitFor(() => expect(previewCall).toHaveBeenCalledWith('/srv/mods/bad.zip', 'archive'))
     expect(pickPath).toHaveBeenCalledWith(expect.objectContaining({ kind: 'archive' }))
     expect(await screen.findByText(/setup.exe is an installer or script/)).toBeInTheDocument()
@@ -254,11 +254,11 @@ describe('A supported installation', () => {
     renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: 'default', profiles: [ready, night] } }, true))
     const mods = await screen.findByRole('region', { name: 'Your mods' })
     expect(within(mods).getByText('Ready for Play')).toBeInTheDocument()
-    expect(within(mods).getByText(/Play with mods loads the ones that are on, and keeps its own saves\./)).toBeInTheDocument()
+    expect(within(mods).getByText(/Profile Default, for .*\. Play loads the ones that are on, with their own saves\./)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Needs attention' })).not.toBeInTheDocument()
     expect(screen.getByText(/1 files, .*Rebuilt automatically when the enabled mods change/)).toBeInTheDocument()
     const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
-    await userEvent.selectOptions(screen.getByLabelText('Mod profile'), 'night')
+    await choose(screen.getByLabelText('Mod profile'), 'Night')
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'night' })
   })
 
@@ -275,7 +275,7 @@ describe('A supported installation', () => {
     view.installations[0].availability = { state: 'available', contract: { adapterId: 'larpcity', release: '1.3.1', asiHosts: ['vicehook.dll'], requiresConsent: true, mechanism: 'runtime-declared' } }
     renderPage(view)
     const mods = await screen.findByRole('region', { name: 'Your mods' })
-    expect(within(mods).getByText(/keeps its own saves, settings and Wine prefix\./)).toBeInTheDocument()
+    expect(within(mods).getByText(/with their own saves and settings\./)).toBeInTheDocument()
     expect(screen.queryByText(/Organize only/)).not.toBeInTheDocument()
   })
 
@@ -292,7 +292,7 @@ describe('A supported installation', () => {
     const open = vi.spyOn(modsApi, 'openSettings').mockResolvedValue()
     await userEvent.click(await screen.findByRole('button', { name: 'its own folder' }))
     expect(open).toHaveBeenCalledExactlyOnceWith(INSTALLATION, 'default', 'overlay', 'overlay/')
-    expect(screen.getAllByText(/files in/)).toHaveLength(1)
+    expect(screen.getAllByText(/Files in/)).toHaveLength(1)
   })
 
   it('names no Wine prefix for a native Linux runtime that loads .so packages', async () => {
@@ -300,7 +300,7 @@ describe('A supported installation', () => {
     view.installations[0].availability = nativeMods
     renderPage(view)
     const mods = await screen.findByRole('region', { name: 'Your mods' })
-    expect(within(mods).getByText(/keeps its own saves and settings\./)).toBeInTheDocument()
+    expect(within(mods).getByText(/with their own saves and settings\./)).toBeInTheDocument()
     expect(within(mods).queryByText(/Wine prefix/)).not.toBeInTheDocument()
   })
 
@@ -314,13 +314,14 @@ describe('A supported installation', () => {
     await userEvent.click(screen.getByRole('button', { name: 'skins' }))
     expect(open).toHaveBeenLastCalledWith(INSTALLATION, 'default', 'overlay', 'overlay/skins/')
     expect(await screen.findByText('No opener was found.')).toBeInTheDocument()
-    expect(screen.getAllByText(/settings in/)).toHaveLength(1)
+    expect(screen.getAllByText(/^Settings in/)).toHaveLength(1)
   })
 
   it('has no note about a mod that says nothing about the runtime, except under its name', async () => {
     const silent = profile({ plan: { ...ready.plan, issues: [{ kind: 'unknownCompatibility', id: 'hud', declaration: 'silent', blocking: false }] } })
     renderPage(makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [silent] } }, true))
-    expect(await screen.findByText('hud.dll, No compatibility declared')).toBeInTheDocument()
+    expect(await screen.findByText('No compatibility declared')).toBeInTheDocument()
+    expect(screen.getByText('hud.dll')).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Needs attention' })).toBeNull()
   })
 
@@ -426,7 +427,7 @@ describe('Mod sets', () => {
     renderPage(makeView({}, true))
     const read = vi.spyOn(modsApi, 'set').mockResolvedValue(set())
     const accept = vi.spyOn(modsApi, 'acceptSet').mockResolvedValue(installed({ name: '2 mods' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a list…' }))
+    await pick('Add a mod', 'From a shared list…')
     const panel = screen.getByRole('region', { name: 'Add a list of mods' })
     expect(within(panel).queryByRole('button', { name: /Install/ })).not.toBeInTheDocument()
     await userEvent.click(within(panel).getByRole('textbox'))
@@ -451,7 +452,7 @@ describe('Mod sets', () => {
   it('says why a line cannot be used', async () => {
     renderPage(makeView({}, true))
     vi.spyOn(modsApi, 'set').mockRejectedValue('This is not a list of mods. It starts with vi-mods/1.')
-    await userEvent.click(await screen.findByRole('button', { name: 'Add a list…' }))
+    await pick('Add a mod', 'From a shared list…')
     const panel = screen.getByRole('region', { name: 'Add a list of mods' })
     await userEvent.click(within(panel).getByRole('textbox'))
     await userEvent.paste('hello')
@@ -472,8 +473,8 @@ describe('Mod sets', () => {
     expect(await within(panel).findByText('There is nothing to install for LarpCity.')).toBeInTheDocument()
     expect(read).toHaveBeenLastCalledWith(other.installationId, LINE)
     const runtimes = within(panel).getByLabelText('Runtime for these mods')
-    expect(within(runtimes).getAllByRole('option').map(option => option.textContent)).toEqual(['LarpCity 1.3', 'VIctory Bogdy 1.3'])
-    await userEvent.selectOptions(runtimes, third.installationId)
+    expect(await optionsOf(runtimes)).toEqual(['LarpCity 1.3', 'VIctory Bogdy 1.3'])
+    await choose(runtimes, 'VIctory Bogdy 1.3')
     expect(await within(panel).findByText('There is nothing to install for VIctory Bogdy.')).toBeInTheDocument()
     expect(read).toHaveBeenLastCalledWith(third.installationId, LINE)
     // Each may have another list.

@@ -2,8 +2,10 @@ import { useCallback, useState } from 'react'
 import { ArrowUpRight, Copy, Download, RefreshCw, RotateCw } from 'lucide-react'
 import { api, type LauncherRelease, type LauncherUpdate, type UpdateChannel } from '@/lib/api'
 import { Button } from './ui/button'
+import { Select } from './ui/menu'
 import { InstallState, useInstallProgress } from './needs'
-import { BusyButton, formatDate, More, Notice, Page, Row, Section, Select, type Run } from './shared'
+import { Notes } from './mod-browser'
+import { BusyButton, formatDate, More, Notice, Page, Row, Section, type Run } from './shared'
 
 const REMIND_DAYS = 3
 
@@ -114,7 +116,7 @@ export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, b
       {installer.busy && !waiting && <InstallState progress={progress} onCancel={() => void api.cancelRuntimeInstall()} />}
       {installer.error && <Notice error>{installer.error}</Notice>}
       <More summary="Release notes">
-        <p className="release-notes">{release.notes || 'No release notes supplied.'}</p>
+        {release.notes ? <Notes text={release.notes} /> : <p className="text">This release has no notes.</p>}
       </More>
       {kind !== 'other' && <More summary="Update from a terminal instead">
         {terminal}
@@ -124,19 +126,17 @@ export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, b
     <Section title="New versions">
       <div className="rows">
         <Row title="When there is a new version" description="Pierhead looks once a day while it is open, never during a session.">
-          <Select aria-label="When there is a new version" value={automatic} disabled={pending || mock}
-            onChange={event => setAutomatic(event.target.value as Automatic)}>
-            <option value="off">Only look when I ask</option>
-            <option value="check">Tell me about it</option>
-            {kind === 'appImage' && <option value="install">Install it</option>}
-          </Select>
+          <Select<Automatic> label="When there is a new version" value={automatic} disabled={pending || mock} onChange={setAutomatic} options={[
+            { value: 'off', label: 'Only look when I ask' },
+            { value: 'check', label: 'Tell me about it' },
+            ...kind === 'appImage' ? [{ value: 'install' as const, label: 'Install it', note: 'The next start has it.' }] : [],
+          ]} />
         </Row>
         <Row title="Update channel" description="Stable offers final releases only. Pre-releases also offers alpha, beta and release-candidate builds.">
-          <Select aria-label="Update channel" value={update.channel} disabled={pending || mock}
-            onChange={event => setChannel(event.target.value as UpdateChannel)}>
-            <option value="stable">Stable releases</option>
-            <option value="prerelease">Pre-releases</option>
-          </Select>
+          <Select<UpdateChannel> label="Update channel" value={update.channel} disabled={pending || mock} onChange={setChannel} options={[
+            { value: 'stable', label: 'Stable releases' },
+            { value: 'prerelease', label: 'Pre-releases', note: 'Newer, and less tried.' },
+          ]} />
         </Row>
       </div>
       {previous && <p className="text">The version before the last update is kept at <code>{previous}</code>.</p>}

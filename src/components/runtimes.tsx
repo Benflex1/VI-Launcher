@@ -1,13 +1,14 @@
-import { Download, FolderOpen, Hammer, RefreshCw, Trash2 } from 'lucide-react'
+import { Download, Eraser, FolderOpen, Hammer, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { api, type CatalogRuntime, type FoundRuntime, type Runtime, type Setup } from '@/lib/api'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
+import { Menu, Select } from './ui/menu'
 import { ListDetail } from './list-detail'
 import { InstallState } from './needs'
 import { foundNote, InstallQuestion, toInstall, TrustWarning, type RuntimeInstalls } from './runtime-install'
-import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, Select, State, WebLink } from './shared'
+import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, State, WebLink, withVersion } from './shared'
 
 /** The prefix of every descriptor a one-click install wrote. */
 const INSTALLED = 'Installed by VI Launcher from '
@@ -79,7 +80,7 @@ function Line({ entry, selected, installs }: { entry: Entry; selected: boolean; 
   const version = versionOf(entry)
   const over = ended(entry)
   const under = working ? progress?.phase ?? 'Working' : [
-    version ?? 'Not installed',
+    version ? withVersion(entry.name, version) === entry.name ? 'Installed' : version : 'Not installed',
     version && listed?.installed?.built && 'built here',
     version && over && 'no longer available',
     selected && (changed(runtime) || runtime?.launchIssue) && 'in use',
@@ -140,7 +141,7 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
   const fact = (label: string, value: ReactNode) => value && <><dt>{label}</dt><dd>{value}</dd></>
 
   return <article aria-label={name}>
-    <Banner runtime={entry.id}><h2>{name}{version && <> <small>{version}</small></>}</h2></Banner>
+    <Banner runtime={entry.id}><h2>{name}{version && withVersion(name, version) !== name && <> <small>{version}</small></>}</h2></Banner>
     <p className="text">{listed?.summary || (runtime ? `${origin(runtime)}.` : found && !found.problem ? foundNote(found) : '')} {!over && listed?.note}</p>
     {ready && <State tone={ready.tone}>{ready.text}{mods && (mods.id === 'mods' ? ' Mods work with it.' : ' It does not load mods.')}</State>}
     {runtime?.launchIssue && !changed(runtime) && <Notice error>{runtime.launchIssue}</Notice>}
@@ -165,28 +166,27 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
             {over ? <><RefreshCw /> Try again</> : version ? <><RefreshCw /> Update</> : <><Download /> Install</>}</Button>}
           {selected && <Button variant="secondary" onClick={() => open('Graphics')}>Graphics</Button>}
           {selected && <Button variant="secondary" onClick={() => open('Saves')}>Saves</Button>}
-          {runtime && runtime.family !== 'Mock' && <Button variant="secondary" onClick={() => void api.openRuntimeFolder(runtime.id).catch(error => setProblem(String(error)))}>Open folder</Button>}
-          {!over && listed?.buildCost && !listed.installed?.built && <Button variant="quiet" disabled={busy} aria-label={`Build ${name} from source`}
-            onClick={() => installs.ask({ kind: 'install', runtime: listed, build: true, source: true })}><Hammer /> Build from source</Button>}
-          {listed?.buildFiles && <Button variant="quiet" disabled={busy} aria-label={`Remove build files of ${name}`} onClick={() => void installs.removeBuildFiles(listed)}>Remove build files</Button>}
-          {(listed?.installed || listed?.present) && <Button variant="quiet" disabled={busy} aria-label={`Delete ${name}`}
-            onClick={() => installs.ask({ kind: 'delete', runtime: listed })}><Trash2 /> Delete</Button>}
+          <Menu label={`More about ${name}`} actions={[
+            runtime && runtime.family !== 'Mock' && { label: 'Open folder', icon: <FolderOpen />, onSelect: () => void api.openRuntimeFolder(runtime.id).catch(error => setProblem(String(error))) },
+            listed?.buildCost != null && !over && !listed.installed?.built && { label: 'Build from source', name: `Build ${name} from source`, icon: <Hammer />, note: 'On this computer, instead of the ready-made files.', disabled: busy,
+              onSelect: () => installs.ask({ kind: 'install', runtime: listed, build: true, source: true }) },
+            listed?.buildFiles && { label: 'Remove build files', name: `Remove build files of ${name}`, icon: <Eraser />, note: 'Frees disk space. The runtime stays.', disabled: busy, onSelect: () => void installs.removeBuildFiles(listed) },
+            (listed?.installed || listed?.present) && { label: 'Delete', name: `Delete ${name}`, icon: <Trash2 />, danger: true, disabled: busy, onSelect: () => installs.ask({ kind: 'delete', runtime: listed! }) },
+          ]} />
         </div>}
 
     <dl className="facts">
       {fact('From', project ? <><WebLink href={project} onError={setProblem}>{project.replace('https://', '')}</WebLink>{built && ', built from source here'}</> : runtime && listed && origin(runtime))}
       {fact('Release notes', project && own && runtime && <WebLink href={`${project}/releases/tag/${runtime.version}`} onError={setProblem}>What is new in {runtime.version}</WebLink>)}
-      {copies.length > 1 && <><dt>Installation</dt><dd><Select aria-label="Runtime installation" value={copies.find(item => item.active)?.root} disabled={locked}
-        onChange={event => installation(entry.id, event.target.value)}>
-        {copies.map(item => <option key={item.root} value={item.root}>{item.version}, {item.root}</option>)}
-      </Select></dd></>}
+      {copies.length > 1 && <><dt>Installation</dt><dd><Select label="Runtime installation" value={copies.find(item => item.active)?.root ?? ''} disabled={locked}
+        onChange={root => installation(entry.id, root)} options={copies.map(item => ({ value: item.root, label: item.version, note: item.root }))} /></dd></>}
       {fact('Folder', runtime && <span className="mono">{runtime.root}</span>)}
-      {fact('Saves', runtime && `Profile ${runtime.profile}`)}
-      {fact('Shaders', runtime && `${runtime.cache}, ${runtime.cacheCompatibility}`)}
-      {fact('Mods', mods?.detail)}
     </dl>
-    {runtime && <More summary="Revision and checksums">
+    {runtime && <More summary="Technical details">
       <dl className="facts">
+        {fact('Save profile', runtime.profile)}
+        {fact('Shader cache', `${runtime.cache}, ${runtime.cacheCompatibility}`)}
+        {fact('Mods', mods?.detail)}
         {fact('Revision', runtime.revision)}
         {fact('Executable SHA-256', runtime.hash && <span className="mono">{runtime.hash}</span>)}
         {fact('Reviewed SHA-256', runtime.trust === 'official' && runtime.expectedHash && runtime.expectedHash !== runtime.hash && <span className="mono">{runtime.expectedHash}</span>)}
@@ -280,11 +280,9 @@ function MissingInstallations({ setup, pending, refresh, message, setMessage }: 
             : <div className="actions">
               {candidates.length > 0
                 ? <>
-                  <Select aria-label={`New location of ${root}`} value={targets[id] ?? ''} disabled={pending}
-                    onChange={event => setTargets({ ...targets, [id]: event.target.value })}>
-                    <option value="">Moved to…</option>
-                    {candidates.map(candidate => <option key={candidate.installationId} value={candidate.installationId}>{candidate.root}</option>)}
-                  </Select>
+                  <Select label={`New location of ${root}`} value={targets[id] ?? ''} placeholder="Moved to…" disabled={pending}
+                    onChange={target => setTargets({ ...targets, [id]: target })}
+                    options={candidates.map(candidate => ({ value: candidate.installationId, label: candidate.root }))} />
                   <Button size="sm" variant="secondary" disabled={pending || !targets[id]} onClick={() => relocate(id, targets[id])}>Relocate</Button>
                 </>
                 : <p>Not found</p>}

@@ -122,7 +122,7 @@ async function inspect(behind) {
       if (scrolls) { box.top = -Infinity; box.bottom = Infinity }
       else { box.top = Math.max(box.top, top); box.bottom = Math.min(box.bottom, bottom) }
       // It lies over the page, whose edges do not cut it off.
-      if (parent.tagName === 'DIALOG') break
+      if (parent.matches('dialog, .popup')) break
     }
     return box
   }
@@ -132,7 +132,7 @@ async function inspect(behind) {
   while (walker.nextNode()) {
     const node = walker.currentNode
     const element = node.parentElement
-    if (!node.data.trim() || !element || element.closest('option, script, style, .log') || hidden(element)) continue
+    if (!node.data.trim() || !element || element.closest('script, style, .log') || hidden(element)) continue
     const range = document.createRange()
     range.selectNodeContents(node)
     const box = frame(element, false)
@@ -155,30 +155,24 @@ async function inspect(behind) {
     }
     if (block && !part.matches(`span, ${reads}`) && !element.closest('[aria-hidden="true"]')) problems.add(`Screen readers do not get: ${describe(element)}`)
   }
-  const ruler = document.createElement('canvas').getContext('2d')
-  for (const select of root.querySelectorAll('select')) {
-    if (hidden(select) || !select.selectedOptions[0]) continue
-    const style = getComputedStyle(select)
-    ruler.font = `${style.fontWeight} ${style.fontSize} "Archivo Variable"`
-    const width = ruler.measureText(select.selectedOptions[0].textContent).width
-    const rect = select.getBoundingClientRect()
-    const left = rect.left + parseFloat(style.paddingLeft)
-    if (left + width > rect.right - parseFloat(style.paddingRight) + 4) problems.add(`Cut off: the choice "${select.selectedOptions[0].textContent}" of ${describe(select).slice(0, 60)}`)
-    const middle = (rect.top + parseFloat(style.paddingTop) + rect.bottom - parseFloat(style.paddingBottom)) / 2
-    texts.push({ element: select, rect: { left, right: left + width, top: middle - 8, bottom: middle + 8 } })
-  }
-
   const over = (a, b, high = 1) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > high
   /** What is over the page hides it on purpose. */
-  const layer = element => element.closest('.toast, dialog') ?? null
-  texts.forEach((a, index) => {
-    for (const b of texts.slice(index + 1)) {
+  const layer = element => element.closest('.toast, .popup, dialog') ?? null
+  /** What there is to see of a text now, and nothing if it is under a menu. */
+  const menu = root.querySelector('.popup')
+  const seen = texts.map(({ element, rect }) => {
+    const box = frame(element, true)
+    const part = { left: Math.max(rect.left, box.left), right: Math.min(rect.right, box.right), top: Math.max(rect.top, box.top), bottom: Math.min(rect.bottom, box.bottom) }
+    return { element, rect: part, covered: Boolean(menu && !menu.contains(element) && over(part, menu.getBoundingClientRect(), 0)) }
+  })
+  seen.forEach((a, index) => {
+    for (const b of seen.slice(index + 1)) {
       // A line box is higher than its letters.
       if (a.element !== b.element && layer(a.element) === layer(b.element) && over(a.rect, b.rect, 5)) problems.add(`Texts on top of each other: ${describe(a.element)} and ${describe(b.element)}`)
     }
   })
 
-  const controls = [...root.querySelectorAll('button, a[href], input, select, summary')].filter(element => !hidden(element))
+  const controls = [...root.querySelectorAll('button, a[href], input, summary')].filter(element => !hidden(element))
   controls.forEach((control, index) => {
     const target = control.closest('label') ?? control
     const rect = target.getBoundingClientRect()
@@ -205,11 +199,10 @@ async function inspect(behind) {
   canvas.width = innerWidth; canvas.height = innerHeight
   const pixels = canvas.getContext('2d', { willReadFrequently: true })
   pixels.drawImage(image, 0, 0)
-  for (const { element, rect } of texts) {
+  for (const { element, rect, covered } of seen) {
     // The mark is painted with a gradient; a disabled control may be faint.
-    if (element.closest('.brand, :disabled, label:has(:disabled)')) continue
-    const box = frame(element, true)
-    const [left, top, right, bottom] = [Math.max(rect.left, box.left), Math.max(rect.top, box.top), Math.min(rect.right, box.right), Math.min(rect.bottom, box.bottom)].map(Math.round)
+    if (covered || element.closest('.brand, :disabled, label:has(:disabled)')) continue
+    const [left, top, right, bottom] = [rect.left, rect.top, rect.right, rect.bottom].map(Math.round)
     // What is scrolled out of sight is seen in another state or size.
     if (right - left < 2 || bottom - top < 2) continue
     const { data } = pixels.getImageData(left, top, right - left, bottom - top)
@@ -250,7 +243,7 @@ function focused() {
 /** Runs in the page: which controls Tab did not reach. */
 function missed() {
   const root = document.querySelector('dialog[open]') ?? document
-  return [...root.querySelectorAll('button, a[href], input, select, summary')].filter(element => element.checkVisibility({ visibilityProperty: true }) && !element.disabled && !window.reached?.has(element))
+  return [...root.querySelectorAll('button, a[href], input, summary')].filter(element => element.checkVisibility({ visibilityProperty: true }) && !element.disabled && !window.reached?.has(element))
     .map(element => `Tab does not reach "${(element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 48)}"`)
 }
 /** Runs in the page: whether every headline fits, however long the state's name is. */

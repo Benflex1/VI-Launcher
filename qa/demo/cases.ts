@@ -30,6 +30,9 @@ const needing = { ...mods, library: [
 /** Every state a page can be in that looks different. */
 export const cases: Record<string, Case> = {
   play: {},
+  'play-choose': { show: hand => hand.press('Runtime') },
+  'play-presets': { show: hand => hand.press('Graphics preset') },
+  'play-more': { show: hand => hand.press('More ways to start') },
   'play-saves': { answers: { ...withSetup({ playWithMods: false }), latest_saves: makeLatestSaves({ target: larp.profile, name: 'PengVIn' }) } },
   'play-checks': { answers: { preflight: makePreflight({ runtime: larp.id, checks: [
     { id: 'memory', label: 'System memory', state: 'Warn', detail: '3.1 GiB free. The game takes about 9 GiB; close other programs first.' },
@@ -47,7 +50,7 @@ export const cases: Record<string, Case> = {
   graphics: on('Graphics', hand => hand.press('Memory and compatibility')),
   'graphics-changed': on('Graphics', undefined, withSetup({ prefs: { selected: larp.id, settings: { [larp.id]: { preset: 'Custom', mode: '1080p', options: { sharpening: 'high', fps: '60' }, env: { DXVK_HUD: 'fps' } } } } })),
   runtimes: on('Runtimes', hand => hand.see('VIctory Bogdy')),
-  'runtimes-one': on('Runtimes', async hand => { await hand.press('LarpCity'); await hand.press('Revision and checksums') }),
+  'runtimes-one': on('Runtimes', async hand => { await hand.press('LarpCity'); await hand.press('Technical details'); await hand.press('More about LarpCity') }),
   'runtimes-trust': on('Runtimes', async hand => { await hand.press('VIctory Bogdy'); await hand.press('Install VIctory Bogdy') }),
   'runtimes-installing': on('Runtimes', async hand => {
     await hand.press('VIctory Bogdy')
@@ -64,9 +67,9 @@ export const cases: Record<string, Case> = {
       { kind: 'fileCollision', path: 'shared/config.ini', mods: ['cinecam', 'companion-pets'], winner: null, blocking: true },
       { kind: 'missingDependency', id: 'chaos-vi', requires: 'vise', installedButDisabled: false, blocking: true },
     ] } })) } } }),
-  'mods-import': on('Mods', async hand => { await hand.press('Choose archive…'); await hand.see('Let this mod run code') }, { 'plugin:dialog|open': '/home/lucia/Downloads/bank-heist-1.2.zip' }),
+  'mods-import': on('Mods', async hand => { await hand.press('Add a mod'); await hand.press('From an archive…'); await hand.see('Let this mod run code') }, { 'plugin:dialog|open': '/home/lucia/Downloads/bank-heist-1.2.zip' }),
   'mods-share': on('Mods', async hand => { await hand.press('Share these mods'); await hand.see('Send this line') }),
-  'mods-add-list': on('Mods', async hand => { await hand.press('Add a list…'); await hand.type('The line somebody shared with you', 'vi-mods/1 storm-season@1.5#aaaaaaaaaaaaaaaa'); await hand.see('Left out') }),
+  'mods-add-list': on('Mods', async hand => { await hand.press('Add a mod'); await hand.press('From a shared list…'); await hand.type('The line somebody shared with you', 'vi-mods/1 storm-season@1.5#aaaaaaaaaaaaaaaa'); await hand.see('Left out') }),
   'mods-elsewhere': on('Mods', async hand => { await hand.press('Use them on another runtime'); await hand.see('Left out') },
     { mods_state: { ...mods, installations: ['LarpCity', 'VIctory Bogdy', 'PengVIn'].map((name, at) => ({ ...mods.installations[0], name, installationId: at ? `other.${at}` : mods.installations[0].installationId })) } }),
   'mods-empty': on('Mods', async hand => { await hand.press('Installed'); await hand.see('No mods installed') }, { mods_state: { ...mods, library: [], profiles: { ...mods.profiles!, profiles: mods.profiles!.profiles.map(profile => ({ ...profile, mods: [] })) } } }),
@@ -92,10 +95,10 @@ export const cases: Record<string, Case> = {
   'browse-none': on('Mods', async hand => { await hand.press('Browse'); await hand.see('No mods to browse') },
     { mods_catalogue: { list: 'windows', generated: null, mods: [], unavailable: 'This version of the runtime has no mod loader.' } }),
   saves: on('Saves', hand => hand.see('PengVIn')),
-  'saves-one': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('24 Dec 2026'); await hand.press('Inspect files') }),
+  'saves-one': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('More about the backup of 24 Dec 2026'); await hand.press('Show its files') }),
   'saves-add': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('Add latest saves'); await hand.see('already present') }),
   'saves-disk': on('Saves', async hand => { await hand.press('Disk usage'); await hand.press('Scan disk usage'); await hand.see('old-prefix') }),
-  diagnostics: on('Diagnostics', undefined, play({ state: 'running' }, { active })),
+  diagnostics: on('Diagnostics', hand => hand.press('All numbers'), play({ state: 'running' }, { active })),
   'diagnostics-sessions': on('Diagnostics', async hand => {
     await hand.press('Sessions')
     for (const box of document.querySelectorAll<HTMLElement>('main input[type=checkbox]')) if (/2[34] Dec/.test(box.ariaLabel ?? '')) box.click()

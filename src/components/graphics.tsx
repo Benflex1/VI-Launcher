@@ -1,9 +1,10 @@
 import { Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react'
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import type { Runtime, Settings } from '@/lib/api'
 import { availablePresets, changedFrom, currentMode, list, modeControl, optionControl, presetNote, resolvePreset, size, type Control } from '@/lib/graphics'
 import { Button } from './ui/button'
-import { Empty, More, Page, Row, Section, Select } from './shared'
+import { Select } from './ui/menu'
+import { Empty, More, Page, Row, Section } from './shared'
 
 /** Every change is saved right away by `change`. */
 export function GraphicsPage({ runtime, running, draft, change, undo, pending }: {
@@ -79,31 +80,28 @@ export function GraphicsPage({ runtime, running, draft, change, undo, pending }:
 export function ControlSelect({ control, disabled, change }: {
   control: Control; disabled?: boolean; change: (settings: Settings) => void
 }) {
-  return <Select aria-label={control.label} value={control.value}
+  return <Select label={control.label} value={control.value} options={control.choices}
     disabled={disabled || control.choices.length < 2 || control.unavailable !== undefined}
-    onChange={event => {
-      const choice = control.choices.find(choice => choice.value === event.target.value)
+    onChange={value => {
+      const choice = control.choices.find(choice => choice.value === value)
       if (choice) change(choice.settings)
-    }}>
-    {control.choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-  </Select>
+    }} />
 }
 
-/** Says what was changed from which preset, with the ways back. Otherwise it
- * shows `children`. The Graphics page and Play share it. */
-export function PresetState({ runtime, settings, disabled, change, undo, more, children }: {
+/** Says what was changed from which preset, with the ways back. The Graphics
+ * page and Play share it. */
+export function PresetState({ runtime, settings, disabled, change, undo }: {
   runtime: Runtime; settings: Settings; disabled?: boolean
-  change: (settings: Settings) => void; undo?: () => void; more?: ReactNode; children?: ReactNode
+  change: (settings: Settings) => void; undo?: () => void
 }) {
   const changed = changedFrom(runtime, settings)
-  if (!changed && !undo && !children) return null
+  if (!changed && !undo) return null
   return <div className="preset-state">
-    <p role="status">{changed ? <><b>Changed from {changed.preset}</b> {list(changed.changes)}</> : children}</p>
+    <p role="status">{changed ? <><b>Changed from {changed.preset}</b> {list(changed.changes)}</> : 'Your change is saved.'}</p>
     <div className="actions">
       {undo && <Button variant="quiet" size="sm" disabled={disabled} onClick={undo}><Undo2 /> Undo</Button>}
       {changed && <Button variant="quiet" size="sm" disabled={disabled}
         onClick={() => change(resolvePreset(runtime, settings, changed.preset))}><RotateCcw /> Reset to {changed.preset}</Button>}
-      {more}
     </div>
   </div>
 }

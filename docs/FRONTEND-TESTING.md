@@ -31,6 +31,7 @@ npm run check        # includes the frontend tests
 | Play/Diagnostic Play, Stop, unsupported runtimes and missing capabilities | `src/components/play.test.tsx` |
 | Saves: restore, delete, adding and importing saves | `src/components/saves.test.tsx` |
 | Settings, and the launcher's own updates | `src/components/settings.test.tsx`, `src/components/launcher-updates.test.tsx` |
+| The launcher's own menus: keyboard, typing, Escape in a dialog | `src/components/ui/menu.test.tsx` (`src/test/menus.ts` opens them in other tests) |
 | Every page, the first run and the dialogs at 640–1920 px, with the built CSS and font | `qa/layout-check.mjs` (`npm run test:layout`, CI) |
 
 ### Layout check

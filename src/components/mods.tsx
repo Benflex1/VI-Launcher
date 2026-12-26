@@ -6,12 +6,13 @@
 // mod-sets.tsx.
 // The backend enforces every rule shown here. See docs/MOD-MANAGEMENT-DESIGN.md.
 import { ArrowRightLeft, FileArchive, FolderOpen, ListPlus, Plus, RefreshCw, Share2, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from './ui/button'
+import { Menu, Select } from './ui/menu'
 import { Browse, installingText, ModDetails, ModPicture, SearchField, UpdateNotes, useModList, useModUpdates, type ModInstalls, type Place } from './mod-browser'
 import { AddSet, ShareSet } from './mod-sets'
 import { InstallState } from './needs'
-import { Empty, formatBytes, formatDate, More, Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
+import { Empty, formatBytes, formatDate, More, Notice, Page, Row, Section, State, Toggle, withVersion, type Run } from './shared'
 import { pickPath } from '@/lib/picker'
 import {
   isNative,
@@ -229,7 +230,6 @@ export function ModsPage({ pending, running, installs, run, say }: {
   const ownMods = profile?.mods.filter(mod => mod.enabled && !library.some(({ versions }) => versions.some(version => version.digest === mod.digest && version.source.asset))) ?? []
   const contract = installation?.availability.state === 'available' ? installation.availability.contract : null
   const declared = contract?.mechanism === 'runtime-declared'
-  const ownPrefix = contract?.modded?.state.winePrefix !== 'not-used'
   const others = view.installations.filter(item => item.installationId !== installationId && item.supported)
   const state = !supported ? 'Organize only' : !enabled ? 'No mods enabled' : profile?.plan.deployable ? 'Ready for Play' : 'Needs attention'
 
@@ -254,8 +254,11 @@ export function ModsPage({ pending, running, installs, run, say }: {
   </Page>
 
   return <Page key="installed" title="Mods" tabs={tabs} actions={<>
-    <Button variant="secondary" disabled={locked} onClick={() => void choose('archive')}><FileArchive /> Choose archive…</Button>
-    <Button variant="secondary" disabled={locked} onClick={() => void choose('folder')}><FolderOpen /> Choose folder…</Button>
+    <Menu label="Add a mod" variant="secondary" disabled={locked} actions={[
+      { label: 'From an archive…', icon: <FileArchive />, note: 'A .zip, .tar.gz or .tgz you downloaded.', onSelect: () => void choose('archive') },
+      { label: 'From a folder…', icon: <FolderOpen />, note: 'A mod that is unpacked already.', onSelect: () => void choose('folder') },
+      supported && { label: 'From a shared list…', icon: <ListPlus />, note: 'A line of text that somebody sent you.', onSelect: () => { setShared(null); setAdding({ given: null }) } },
+    ]}><Plus /> Add a mod</Menu>
   </>}>
     {running && <Notice>A session is running. Mod changes wait until it ends; the running session is not affected.</Notice>}
     {view.problem && <Notice error>Mod profiles cannot be read: {view.problem} Profiles cannot be changed until the file is repaired or restored from a migration backup. The library and vanilla play are unaffected.</Notice>}
@@ -294,7 +297,7 @@ export function ModsPage({ pending, running, installs, run, say }: {
 
     {installation && profiles && <Section title="Your mods"
       aside={state === 'Ready for Play' ? <State tone="good">{state}</State> : state === 'Needs attention' ? <State tone="warn">{state}</State> : <p>{state}</p>}>
-      <p className="text">{profiles.profiles.length > 1 && profile ? `Profile ${profile.name}, for` : 'For'} {installation.name} {installation.version}.{supported && ` Play with mods loads the ones that are on, and keeps its own saves${!declared ? '' : ownPrefix ? ', settings and Wine prefix' : ' and settings'}.`}</p>
+      <p className="text">{profiles.profiles.length > 1 && profile ? `Profile ${profile.name}, for` : 'For'} {withVersion(installation.name, installation.version)}.{supported && ` Play loads the ones that are on, with their own saves${declared ? ' and settings' : ''}.`}</p>
       <div className="rows">
         {profile?.mods.map(mod => <ModLine key={mod.id} mod={mod} card={cards.get(mod.id)} settings={settingsOf(mod)} native={native}
           open={cards.has(mod.id) && has(cards.get(mod.id)!) !== 'own' ? () => setDetails({ id: mod.id, from: 'Installed' }) : undefined}>
@@ -316,14 +319,13 @@ export function ModsPage({ pending, running, installs, run, say }: {
         </ModLine>)}
       </div>
       {!profile?.mods.length && <div className="empty"><strong>No mods installed</strong>
-        <p>Find some under Browse, or choose a .zip, .tar.gz or .tgz archive or a mod folder you have. You see what it contains before anything is copied, and Play loads it next time.</p>
+        <p>Find some under Browse, or add one you have as an archive or a folder. You see what it contains before anything is copied.</p>
         <Button variant="secondary" onClick={() => setChosen('Browse')}>Browse mods</Button>
       </div>}
-      {(enabled > 0 || supported) && <div className="actions">
-        {enabled > 0 && <Button size="sm" variant="quiet" onClick={() => withLine(line => { setAdding(null); setShared(line) })}><Share2 /> Share these mods</Button>}
-        {enabled > 0 && others.length > 0 && <Button size="sm" variant="quiet" disabled={locked} onClick={() => withLine(given => { setShared(null); setAdding({ given }) })}>
+      {enabled > 0 && <div className="actions">
+        <Button size="sm" variant="quiet" onClick={() => withLine(line => { setAdding(null); setShared(line) })}><Share2 /> Share these mods</Button>
+        {others.length > 0 && <Button size="sm" variant="quiet" disabled={locked} onClick={() => withLine(given => { setShared(null); setAdding({ given }) })}>
           <ArrowRightLeft /> Use them on another runtime</Button>}
-        {supported && <Button size="sm" variant="quiet" disabled={locked} onClick={() => { setShared(null); setAdding({ given: null }) }}><ListPlus /> Add a list…</Button>}
       </div>}
     </Section>}
 
@@ -332,11 +334,9 @@ export function ModsPage({ pending, running, installs, run, say }: {
       <div className="rows">
         {attention.map((issue, index) => <Row key={`${issue.kind}-${index}`} title={issue.blocking ? 'Must be fixed' : issue.kind === 'fileCollision' ? 'Resolved' : 'Note'} description={issueText(issue, nameOf)}>
           {issue.kind === 'fileCollision'
-            ? <Select aria-label={`Winner for ${issue.path}`} value={issue.winner ?? ''} disabled={locked}
-                onChange={event => void edit({ action: 'resolve', profile: profile.id, path: issue.path, winner: event.target.value || null })}>
-                <option value="">Choose a mod</option>
-                {issue.mods.map(id => <option key={id} value={id}>{nameOf(id)}</option>)}
-              </Select>
+            ? <Select label={`Winner for ${issue.path}`} value={issue.winner ?? ''} placeholder="Choose a mod" disabled={locked}
+                onChange={winner => void edit({ action: 'resolve', profile: profile.id, path: issue.path, winner })}
+                options={issue.mods.map(id => ({ value: id, label: nameOf(id) }))} />
             : issue.kind === 'consentRequired' &&
               <Button size="sm" variant="secondary" disabled={locked} onClick={() => void openConsent(issue.digest, nameOf(issue.id))}>Review code</Button>}
         </Row>)}
@@ -348,10 +348,9 @@ export function ModsPage({ pending, running, installs, run, say }: {
       <div className="rows">
         {profiles.profiles.length > 0 && profile && <>
           <Row title="Play uses" description={supported ? 'The profile Play loads when mods are on.' : 'This runtime cannot load mods; profiles only organize them.'}>
-            <Select aria-label="Mod profile" value={profile.id} disabled={locked || !supported}
-              onChange={event => void edit({ action: 'select', profile: event.target.value }, 'Play uses this profile')}>
-              {profiles.profiles.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </Select>
+            <Select label="Mod profile" value={profile.id} disabled={locked || !supported}
+              onChange={profile => void edit({ action: 'select', profile }, 'Play uses this profile')}
+              options={profiles.profiles.map(item => ({ value: item.id, label: item.name }))} />
           </Row>
           <Row title={`Rename or delete ${profile.name}`} description={`Created ${formatDate(profile.created)}, ${enabled} of ${profile.mods.length} enabled`}>
             <span className="actions">
@@ -382,11 +381,9 @@ export function ModsPage({ pending, running, installs, run, say }: {
         : <Notice>Every library version matches what was imported.</Notice>)}
       <div className="rows">
         {view.installations.length > 1 && <Row title="Installation" description="Profiles and code consent belong to one installation. Nothing is shared or copied between installations.">
-          <Select aria-label="Installation" value={installationId ?? ''} onChange={event => void load(event.target.value).catch(error => setLoadError(String(error)))}>
-            {view.installations.map(item => <option key={item.installationId} value={item.installationId}>
-              {item.name} {item.version}{item.active ? ', active' : ''}{item.supported ? '' : ', organize only'}
-            </option>)}
-          </Select>
+          <Select label="Installation" value={installationId ?? ''} onChange={id => void load(id).catch(error => setLoadError(String(error)))}
+            options={view.installations.map(item => ({ value: item.installationId, label: withVersion(item.name, item.version),
+              note: [item.active && 'In use', !item.supported && 'Cannot load mods'].filter(Boolean).join(', ') }))} />
         </Row>}
         {profile && addable.length > 0 && <Row title="Add from the library" description="Mods already in the library, added disabled.">
           <AddFromLibrary addable={addable} disabled={locked} onAdd={digest => void edit({ action: 'addMod', profile: profile.id, digest }, 'Added')} />
@@ -460,12 +457,17 @@ export function ModsPage({ pending, running, installs, run, say }: {
 
 /** A mod in the profile. One from the list leads to its page. */
 function ModLine({ mod, card, settings, native, open, children }: { mod: ProfileModView; card?: CatalogueCard; settings: ReactNode; native: boolean; open?: () => void; children: ReactNode }) {
-  const name = `${mod.name}${mod.version ? ` ${mod.version}` : ''}`
+  const name = withVersion(mod.name, mod.version)
+  const notes = [
+    !mod.missing && mod.declaration && mod.declaration !== 'thisRelease' && declarationLabel[mod.declaration],
+    mod.locked && 'Stays on this version',
+    settings && <>{native ? 'Files' : 'Settings'} in {settings}</>,
+  ].filter(Boolean)
   return <div className="row mod-line">
     <ModPicture mod={open && card ? card : { id: mod.id, pictures: 0, categories: ['tools'] }} />
-    <div>{open ? <button type="button" className="mod-name" onClick={open}>{name}</button> : <strong>{name}</strong>}
-      <p>{mod.missing ? `Missing from the library (${short(mod.digest)})`
-        : `${mod.plugins.join(', ') || 'no plugins'}${mod.declaration && mod.declaration !== 'thisRelease' ? `, ${declarationLabel[mod.declaration]}` : ''}`}{mod.locked && ', stays on this version'}{settings && <>, {native ? 'files' : 'settings'} in {settings}</>}</p></div>
+    <div>{open ? <button type="button" className="mod-name" title={mod.plugins.join(', ')} onClick={open}>{name}</button> : <strong>{name}</strong>}
+      <p>{mod.missing ? `Missing from the library (${short(mod.digest)})` : open && card ? card.summary : mod.plugins.join(', ') || 'No plugins'}</p>
+      {notes.length > 0 && <p>{notes.map((note, index) => <Fragment key={index}>{index > 0 && ', '}{note}</Fragment>)}</p>}</div>
     {children}
   </div>
 }
@@ -491,10 +493,8 @@ type Addable = { mod: LibraryModView; version: VersionView }
 function AddFromLibrary({ addable, disabled, onAdd }: { addable: Addable[]; disabled: boolean; onAdd: (digest: string) => void }) {
   const [digest, setDigest] = useState('')
   return <span className="actions">
-    <Select aria-label="Mod to add" value={digest} onChange={event => setDigest(event.target.value)}>
-      <option value="">Choose a library mod</option>
-      {addable.map(({ mod, version }) => <option key={version.digest} value={version.digest}>{mod.name}{version.version ? ` ${version.version}` : ''}, {short(version.digest)}</option>)}
-    </Select>
+    <Select label="Mod to add" value={digest} placeholder="Choose a mod" onChange={setDigest}
+      options={addable.map(({ mod, version }) => ({ value: version.digest, label: withVersion(mod.name, version.version), note: <span className="mono">{short(version.digest)}</span> }))} />
     <Button size="sm" variant="secondary" disabled={disabled || !digest} onClick={() => { onAdd(digest); setDigest('') }}><Plus /> Add</Button>
   </span>
 }

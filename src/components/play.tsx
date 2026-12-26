@@ -1,11 +1,12 @@
-import { Boxes, ChevronDown, CircleX, FolderOpen, Play, RefreshCw, RotateCw, ShieldCheck, Square, TriangleAlert, Wrench, X } from 'lucide-react'
+import { Boxes, CircleX, FolderOpen, Gauge, Play, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Square, TriangleAlert, Wrench, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useEffect, useState, type ComponentProps } from 'react'
-import { api, type LatestSaves, type ModSuspects, type PlayState, type Preflight, type Preset, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
+import { api, type LatestSaves, type ModSuspects, type PlayState, type Preflight, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
 import { PresetState } from './graphics'
 import { Button } from './ui/button'
+import { Menu, Select } from './ui/menu'
 import { InstallState, NeedsNote } from './needs'
-import { duration, fixFor, formatDate, metric, Notice, SessionLogDialog } from './shared'
+import { Cover, duration, fixFor, formatDate, metric, Notice, SessionLogDialog, State, withVersion } from './shared'
 import { fallbackNotice } from '@/lib/catalogue'
 import { availablePresets, presetNote, quickControls, resolution, resolvePreset } from '@/lib/graphics'
 import { modsApi, type ProfileView } from '@/lib/mods'
@@ -90,8 +91,9 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
   const offered = !undecidedMods && session === 'vanilla'
     && (canPlay || play.state === 'setupMissing' || (play.state === 'blocked' && play.fix === 'accept'))
   const starts = runtime && settings && [
-    `${runtime.name}${runtime.version && ` ${runtime.version}`}${session === 'modded' ? ` with ${count(mods.enabled)}` : ''}`,
-    resolution(runtime, settings),
+    `${withVersion(runtime.name, runtime.version)}${session === 'modded' ? ` with ${count(mods.enabled)}` : ''}`,
+    // It stays on one line.
+    resolution(runtime, settings)?.replaceAll(' ', '\u00a0'),
   ].filter(Boolean).join(', ')
   const network = networkNotice(active ?? last, Boolean(active))
   const fallback = fallbackNotice(setup, runtime?.id)
@@ -110,9 +112,10 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
         <div className="launch">
           <MainAction play={play} pending={play.state === 'setupMissing' ? pending : undecided} ending={ending} onStop={onStop} onCheckAgain={onCheckAgain} onFindGame={onFindGame} open={open} onSetUp={onSetUp}
             onPlay={() => onPlay(session)} onAcceptAndPlay={() => onAcceptAndPlay(session)} />
-          {canPlay && runtime?.detailedTiming && <Button variant="glass" title="Play and record the time of every picture"
-            disabled={undecided} onClick={() => onDiagnosticPlay(session)}>Diagnostic Play</Button>}
-          {canPlay && runtime?.shaderPreparation && <Button variant="glass" disabled={pending} onClick={onPrepare}>Prepare shaders</Button>}
+          {canPlay && <Menu label="More ways to start" variant="glass" className="more-ways" actions={[
+            runtime?.shaderPreparation && { label: 'Prepare shaders', icon: <Sparkles />, note: 'Takes a few minutes now, and the game stutters less later.', disabled: pending, onSelect: onPrepare },
+            runtime?.detailedTiming && { label: 'Diagnostic Play', icon: <Gauge />, note: 'Plays as usual and records the time of every picture.', disabled: undecided, onSelect: () => onDiagnosticPlay(session) },
+          ]} />}
         </div>
       </section>
       {play.state === 'blocked' && play.fix !== 'accept' && <Notice error>{play.reason}</Notice>}
@@ -151,27 +154,38 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
           <Button size="sm" variant="quiet" disabled={pending} onClick={() => onDeclineSaves(saves)}>Not now</Button>
         </div>
       </section>}
-      <div className="glass last">
-        <SessionNumbers session={active ?? last} running={Boolean(active)} />
+      {(active || last) && <div className="glass last">
+        <SessionNumbers session={(active ?? last)!} running={Boolean(active)} />
         {last?.explanation && !active && play.state !== 'failed' && <p>{last.explanation}</p>}
         <div className="actions">
           <Button variant="quiet" size="sm" onClick={onDiagnostics}>{active ? 'Live diagnostics' : 'Diagnostics'}</Button>
           {!active && last?.hasLog && play.state !== 'failed' && <Button variant="quiet" size="sm" onClick={() => setLogOpen(true)}>View log</Button>}
         </div>
-      </div>
+      </div>}
     </div>
-    {runtime && settings && <div className="dock">
-      <section className="glass" aria-label="Launch configuration">
-        <div className="choices">
-          <Choice label="Runtime" value={runtime.id} onChange={event => onRuntime(event.target.value)} disabled={locked}>
-            {setup.runtimes.map(build => <option value={build.id} key={build.id}>{build.name}{build.version && ` ${build.version}`}{build.optIn && ' (experimental)'}</option>)}
-          </Choice>
-          <ModsChoice mods={mods} on={setup.playWithMods} onChange={onPlayWithMods} disabled={locked} />
-        </div>
-        <p className="dock-note">{modsNote(mods, setup.playWithMods)}</p>
-      </section>
-      <QuickSettings runtime={runtime} settings={settings} disabled={locked} change={onSettings} undo={onUndo} all={() => open('Graphics')} />
-    </div>}
+    {runtime && settings && <section className="dock glass" aria-label="Quick settings">
+      <div className="tiles">
+        <Select tile className="tile-wide" label="Runtime" value={runtime.id} disabled={locked} onChange={onRuntime} options={setup.runtimes.map(build => ({
+          value: build.id, label: withVersion(build.name, build.version), picture: <Cover runtime={build.id} />,
+          note: build.launchIssue ? 'Not ready' : build.optIn ? 'Experimental' : undefined,
+        }))} />
+        <ModsTile mods={mods} on={setup.playWithMods} onChange={onPlayWithMods} disabled={locked} open={() => open('Mods')} />
+        <Select tile label="Graphics preset" value={settings.preset} disabled={locked} onChange={preset => onSettings(resolvePreset(runtime, settings, preset))}
+          options={availablePresets(runtime, settings.preset).map(preset => ({ value: preset, label: preset, note: presetNote(runtime, preset) }))} />
+        {/* What this runtime fixes is on the Graphics page. */}
+        {quickControls(runtime, settings).filter(control => control.choices.length > 1 && !control.unavailable).map(control => <Select key={control.id} tile label={control.label}
+          title={control.description} value={control.value} disabled={locked} options={control.choices} onChange={value => {
+            const choice = control.choices.find(choice => choice.value === value)
+            if (choice) onSettings(choice.settings)
+          }} />)}
+        <button type="button" className="tile-all" title="All graphics settings" aria-label="All graphics settings" onClick={() => open('Graphics')}><SlidersHorizontal size={18} aria-hidden /><small>All settings</small></button>
+      </div>
+      <PresetState runtime={runtime} settings={settings} disabled={locked} change={onSettings} undo={onUndo} />
+      {setup.playWithMods && mods.supported && mods.enabled > 0 && !mods.ready && <div className="preset-state">
+        <State tone="warn">Your mods need a look before Play can load them.</State>
+        <Button variant="quiet" size="sm" onClick={() => open('Mods')}>Open Mods</Button>
+      </div>}
+    </section>}
     {logOpen && last && <SessionLogDialog session={last} onClose={() => setLogOpen(false)} />}
   </div>
 }
@@ -205,50 +219,13 @@ const count = (mods: number) => `${mods} mod${mods === 1 ? '' : 's'}`
 
 /** The running session, or how the last one went. A number that nobody
  * reported stays empty. */
-function SessionNumbers({ session, running }: { session: Session | undefined; running: boolean }) {
-  if (!session) return <p>No session with this runtime yet.</p>
+function SessionNumbers({ session, running }: { session: Session; running: boolean }) {
   const { realFps, frameStats } = session.metrics
   return <dl className="numbers" aria-label={running ? 'This session' : 'Last session'}>
     <div><dt>{running ? 'Playing for' : 'Last played'}</dt><dd>{duration(session.seconds)}</dd></div>
     <div><dt>{running ? 'Now' : 'Average'}</dt><dd>{metric(realFps, 'FPS')}</dd></div>
     <div><dt>1% low</dt><dd>{metric(frameStats.lowOne, 'FPS')}</dd></div>
   </dl>
-}
-
-/** One choice of the dock: the whole tile opens it. `fixed`: there is nothing
- * to choose. */
-function Choice({ label, fixed, children, ...select }: ComponentProps<'select'> & { label: string; fixed?: boolean }) {
-  return <label className="choice"><span>{label}</span>
-    <select {...select} disabled={select.disabled || fixed}>{children}</select>
-    {!fixed && <ChevronDown size={15} aria-hidden />}
-  </label>
-}
-
-/** The settings of the Graphics page that are changed most. */
-function QuickSettings({ runtime, settings, disabled, change, undo, all }: {
-  runtime: Runtime; settings: Settings; disabled: boolean
-  change: (settings: Settings) => void; undo?: () => void
-  /** Opens the page with all of them. */
-  all: () => void
-}) {
-  return <section className="glass" aria-label="Quick settings"><div className="choices">
-    <Choice label="Graphics preset" value={settings.preset} disabled={disabled}
-      onChange={event => change(resolvePreset(runtime, settings, event.target.value as Preset))}>
-      {availablePresets(runtime, settings.preset).map(preset => <option key={preset}>{preset}</option>)}
-    </Choice>
-    {quickControls(runtime, settings).map(control => <Choice key={control.id} label={control.label} title={control.description} value={control.value}
-      disabled={disabled} fixed={control.choices.length < 2 || control.unavailable !== undefined} onChange={event => {
-        const choice = control.choices.find(choice => choice.value === event.target.value)
-        if (choice) change(choice.settings)
-      }}>
-      {control.choices.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-    </Choice>)}
-    </div>
-    <PresetState runtime={runtime} settings={settings} disabled={disabled} change={change} undo={undo}
-      more={<Button variant="quiet" size="sm" onClick={all}>All graphics settings</Button>}>
-      {presetNote(runtime, settings.preset)}
-    </PresetState>
-  </section>
 }
 
 /** The button of the page. */
@@ -382,22 +359,19 @@ function useMods(setup: Setup, runtime: Runtime | undefined, busy: boolean): Mod
   }
 }
 
-function modsNote(mods: Mods, on: boolean) {
-  return !mods.enabled ? 'No mods enabled'
-    : !mods.supported ? MODDED_UNAVAILABLE
-      : !on ? 'Play starts without mods'
-        : mods.ready ? `${mods.profile}, its own saves` : 'Mods need attention on the Mods page'
-}
-
-function ModsChoice({ mods, on, onChange, disabled }: {
-  mods: Mods; on: boolean; onChange: (on: boolean) => void; disabled: boolean
+/** Whether Play loads the mods. Without any that could load, it leads to them. */
+function ModsTile({ mods, on, onChange, disabled, open }: {
+  mods: Mods; on: boolean; onChange: (on: boolean) => void; disabled: boolean; open: () => void
 }) {
-  const usable = mods.supported && mods.enabled > 0
-  return <Choice label="Mods" value={usable && on ? 'on' : 'off'} disabled={disabled || !usable}
-    onChange={event => onChange(event.target.value === 'on')}>
-    <option value="on">{mods.enabled ? `On, ${count(mods.enabled)}` : 'On'}</option>
-    <option value="off">Off</option>
-  </Choice>
+  if (!mods.supported || !mods.enabled) {
+    const state = !mods.supported ? 'Not with this one' : mods.known ? 'None yet' : '…'
+    return <button type="button" className="tile-open" disabled={!mods.supported} aria-label={`Mods: ${state.toLowerCase()}`}
+      title={mods.supported ? 'Open the Mods page' : MODDED_UNAVAILABLE} onClick={open}><small>Mods</small><strong>{state}</strong></button>
+  }
+  return <Select tile label="Mods" value={on ? 'on' : 'off'} disabled={disabled} onChange={choice => onChange(choice === 'on')} options={[
+    { value: 'on', label: `On, ${count(mods.enabled)}`, note: `${mods.profile}, with its own saves` },
+    { value: 'off', label: 'Off', note: 'Play starts without mods, with your normal saves' },
+  ]} />
 }
 
 /** Says when a session that should have run offline kept network access. */

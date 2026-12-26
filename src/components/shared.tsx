@@ -1,5 +1,5 @@
 import { clsx } from 'clsx'
-import { Ban, Check, ChevronDown, ChevronLeft, CircleAlert, CircleX, FolderOpen, Info, LoaderCircle, TriangleAlert, X } from 'lucide-react'
+import { Ban, Check, ChevronLeft, CircleAlert, CircleX, FolderOpen, Info, LoaderCircle, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { Button } from './ui/button'
 import { api, type Session } from '@/lib/api'
@@ -28,6 +28,10 @@ export const duration = (seconds: number) => {
 
 export const metric = (value: number | null | undefined, unit = '') => value == null
   ? '—' : `${value.toFixed(1)}${unit && ` ${unit}`}`
+
+/** A name with its version, unless the name says it already. */
+export const withVersion = (name: string, version?: string | null) =>
+  !version || name.toLowerCase().includes(version.toLowerCase()) ? name : `${name} ${version}`
 
 /** A page: its title bar, which also moves the window, and what it shows. */
 export function Page({ title, back, actions, tabs, layout, children }: {
@@ -78,19 +82,13 @@ export function Cover({ runtime }: { runtime: string }) {
 }
 
 /** The name of what the details are about, on the picture of its runtime. */
-export function Banner({ runtime, children }: { runtime: string; children: ReactNode }) {
-  return <header className="banner" style={{ backgroundImage: picture(sceneOf(runtime)) }}>{children}</header>
+export function Banner({ runtime, low, children }: { runtime: string; low?: boolean; children: ReactNode }) {
+  return <header className={clsx('banner', low && 'banner-low')} style={{ backgroundImage: picture(sceneOf(runtime)) }}>{children}</header>
 }
 
 /** On or off, saved at once. */
 export function Toggle({ children, ...props }: ComponentProps<'input'>) {
   return <label className="toggle">{children}<input type="checkbox" {...props} /></label>
-}
-
-export function Select({ className, children, ...props }: ComponentProps<'select'>) {
-  return <span className={clsx('select-wrap', className)}>
-    <select {...props}>{children}</select><ChevronDown size={15} aria-hidden />
-  </span>
 }
 
 /** Text input with an optional native Browse button. Cancelling the dialog

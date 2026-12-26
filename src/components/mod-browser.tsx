@@ -6,8 +6,9 @@ import {
   type ProfileModView, type Update, type VersionNotes,
 } from '@/lib/mods'
 import { Button } from './ui/button'
+import { Select } from './ui/menu'
 import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
-import { Empty, formatBytes, More, Notice, Page, Section, Select, State, Toggle, WebLink } from './shared'
+import { Empty, formatBytes, More, Notice, Page, Section, State, Toggle, WebLink } from './shared'
 
 // ───────── The one install that can run ─────────
 
@@ -315,11 +316,11 @@ export function Browse({ mods, filter, change, presence, installing, place, open
         {['', ...kindsOf(list.mods)].map(kind => <button key={kind} type="button" aria-pressed={filter.kind === kind}
           onClick={() => change({ ...filter, kind })}>{kind ? kindName(kind) : 'All'}</button>)}
       </div>
-      <Select aria-label="Sort by" value={sort} onChange={event => change({ ...filter, sort: event.target.value as Filter['sort'] })}>
-        {counted && <option value="popular">Most downloaded</option>}
-        <option value="new">Newest</option>
-        <option value="name">Name</option>
-      </Select>
+      <Select<Filter['sort']> label="Sort by" value={sort} onChange={sort => change({ ...filter, sort })} options={[
+        ...counted ? [{ value: 'popular' as const, label: 'Most downloaded' }] : [],
+        { value: 'new', label: 'Newest' },
+        { value: 'name', label: 'Name' },
+      ]} />
     </div>
     {problem && <Notice>There may be newer mods: {problem} <button type="button" className="link" onClick={again}>Try again</button></Notice>}
     <p className="sr-only" role="status">{shown.length} mod{shown.length === 1 ? '' : 's'}</p>
@@ -509,7 +510,7 @@ export function UpdateNotes({ updates }: { updates: Update[] }) {
   </More>
 }
 
-function Notes({ text }: { text: string }) {
+export function Notes({ text }: { text: string }) {
   return <div className="notes">
     {lines(text).map(({ kind, text }, index) => kind === 'heading' ? <h3 key={index}>{text}</h3> : <p key={index} className={kind === 'item' ? 'point' : undefined}>{text}</p>)}
   </div>

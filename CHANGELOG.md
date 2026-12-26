@@ -6,6 +6,35 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Changed
+
+- **A calmer launcher** (X13). Every page shows first what most people need, and
+  the rest is one press away.
+  - **Play** has one row for the runtime, mods, preset and quick settings, with
+    the picture of the runtime. *Prepare shaders* and *Diagnostic Play* are in the
+    menu beside the Play button. A setting that a runtime does not let you change
+    is only on the Graphics page.
+  - **Menus are the launcher's own.** They show pictures, and what a choice means,
+    such as what each preset gives up. They work with the keyboard, by typing the
+    first letters, and with a screen reader.
+  - **Runtimes**: *Open folder*, *Build from source*, *Remove build files* and
+    *Delete* are in one menu, and the technical details are folded away.
+  - **Saves**: every backup is a line with *Restore* next to it. Its files and
+    *Delete* are in the menu beside that.
+  - **Mods**: *Add a mod* holds the archive, the folder and the shared list. The
+    list says what each mod does instead of naming its files.
+  - **Diagnostics**: the four numbers that matter are large, above a wide chart of
+    the frame time. *All numbers* has the rest.
+  - Release notes in *Updates* are laid out instead of shown as raw text.
+- In windows about 1024 pixels wide, the list and the details of Runtimes and
+  Saves, and the presets, have room for their texts.
+
+### Fixed
+
+- The name of a runtime no longer repeats its version, as in "CNF stable-4.2-rc1
+  stable-4.2-rc1".
+- The pictures at the top of Runtimes and Saves had a faint vertical line in them.
+
 ## [0.11.0] - 2026-12-26
 
 VI Launcher is now Pierhead, with a new look, and mods come from inside the

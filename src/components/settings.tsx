@@ -4,7 +4,8 @@ import { api, type Protons, type Setup } from '@/lib/api'
 import { describeFolder } from '@/lib/folders'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
-import { More, Notice, Page, Row, Section, Select, State, Toggle, type Run } from './shared'
+import { Select } from './ui/menu'
+import { More, Notice, Page, Row, Section, State, Toggle, type Run } from './shared'
 
 /** Where Settings leads. */
 export type SettingsTarget = 'Updates'
@@ -95,16 +96,12 @@ export function SettingsPage({ setup, pending, playing = false, atSystem = false
           description={setup.performanceAvailable ? 'The power profile you had comes back after the session.' : 'It needs power-profiles-daemon, which is not installed.'}
           change={value => save(() => api.sessionOptions(setup.keepAwake, value), later)} />
         {protons && protons.found.length > 0 && <Row title="Proton" description="For the Windows runtimes Pierhead installed. Automatic lets each runtime take the one on this computer that suits it, or Pierhead's own. Applies from the next session.">
-          <Select aria-label="Proton" value={protons.chosen ?? ''} disabled={pending}
-            onChange={event => {
-              const path = event.target.value || null
-              save(() => api.setProton(path), 'Proton changed')
-            }}>
-            <option value="">Automatic</option>
-            {protons.found.map(proton => <option key={proton.path} value={proton.path} title={proton.path}>{proton.name}</option>)}
-            {protons.chosen && !protons.found.some(proton => proton.path === protons.chosen) &&
-              <option value={protons.chosen}>{protons.chosen} (missing, Automatic is used)</option>}
-          </Select>
+          <Select label="Proton" value={protons.chosen ?? ''} disabled={pending} onChange={path => save(() => api.setProton(path || null), 'Proton changed')} options={[
+            { value: '', label: 'Automatic' },
+            ...protons.found.map(({ path, name }) => ({ value: path, label: name, note: path })),
+            ...protons.chosen && !protons.found.some(proton => proton.path === protons.chosen)
+              ? [{ value: protons.chosen, label: `${protons.chosen.split('/').pop()} (missing)`, note: 'Automatic is used instead.' }] : [],
+          ]} />
         </Row>}
       </div>
     </Section>}

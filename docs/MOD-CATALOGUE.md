@@ -205,7 +205,7 @@ Each word is a mod's ID, its version if it has one (anything but letters, digits
 and `._+-` is written as `%` and two hex digits), and the first 16 digits of a
 SHA-256: of the published file for a mod from the list, of the content for one
 from the user's disk. There is no address, no path and nothing about the user in
-it. **Add a list…** reads such a line, also out of quotes or broken into several
+it. **Add a mod**, **From a shared list…** reads such a line, also out of quotes or broken into several
 lines, and **Use them on another runtime** does the same with the user's own
 mods.
 
