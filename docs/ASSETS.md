@@ -5,16 +5,13 @@ recorded here with its author, source and license before it is merged.
 
 | Asset | Used in | Author / source | License | Status |
 | --- | --- | --- | --- | --- |
-| `public/basalt.webp` | Background art up to 0.10, not shown any more | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
-| `public/biscayne.webp` | Background art up to 0.10, not shown any more | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
-| `public/vice-sunset.webp` | Background art up to 0.10, not shown any more | Benflex; AI-generated for this project | MPL-2.0 | Recorded, owner-confirmed |
-| `public/scenes/*.webp` (seven pictures and their small covers) | The place of a runtime, behind the pages | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded on 25 December 2026; the owner confirms them with the pull request |
-| `public/kinds/*.webp` (eight pictures) | Mods without a picture of their own | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded on 25 December 2026; the owner confirms them with the pull request |
-| `qa/demo/pictures/*.webp` (five pictures) | The made-up mods of the layout check and the README's screenshots; not part of the launcher | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded on 25 December 2026; the owner confirms them with the pull request |
-| `packaging/linux/pierhead.svg` | Desktop icon and mark: a P whose opening is the sun behind the deck of a pier | Benflex; AI-generated for this project as vector shapes | MPL-2.0 | Recorded on 25 December 2026; the owner confirms it with the pull request |
+| `public/scenes/*.webp` (seven pictures and their small covers) | The place of a runtime, behind the pages | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
+| `public/kinds/*.webp` (eight pictures) | Mods without a picture of their own | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
+| `qa/demo/pictures/*.webp` (five pictures) | The made-up mods of the layout check and the README's screenshots; not part of the launcher | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
+| `packaging/linux/pierhead.svg` | Desktop icon and mark: a P whose opening is the sun behind the deck of a pier | Benflex; AI-generated for this project as vector shapes | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
 | `src-tauri/icons/icon.png` | Application icon | `packaging/linux/pierhead.svg` at 256 × 256 | MPL-2.0 | As above |
 | `docs/screenshots/**` | Documentation | Screenshots of this application | Project documentation | OK (contains only the launcher UI) |
-| `docs/assets/social-preview.jpg` | Repository social preview | `public/scenes/pier.webp` with the mark and the name in Archivo | MPL-2.0 | Recorded on 25 December 2026; the owner confirms it with the pull request |
+| `docs/assets/social-preview.jpg` | Repository social preview | `public/scenes/pier.webp` with the mark and the name in Archivo | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
 | `docs/assets/portwatch-banner.png` | PortWatch promotional banner | Benflex; AI-generated approved social preview extended to 1280×720 with an 80px top safe area | MPL-2.0 | Owner-approved derivative |
 | `docs/assets/portwatch-play-16x9.png` | PortWatch screenshot | VI Launcher Play screenshot, 16:9 framing with blurred side fill | Project documentation | OK |
 | `docs/assets/portwatch-runtimes-16x9.png` | PortWatch screenshot | VI Launcher Runtimes screenshot, 16:9 framing with blurred side fill | Project documentation | OK |

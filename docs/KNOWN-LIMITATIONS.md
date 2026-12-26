@@ -1,4 +1,4 @@
-# Known limitations — v0.9
+# Known limitations — v0.11
 
 The list below is what the build deliberately does not do, and which known
 risks remain. It is the list referenced by the
@@ -125,16 +125,19 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 ## Security and trust
 
-- Artifacts are unsigned. Provenance relies on GitHub OIDC build attestations
-  and published SHA-256 checksums. `v0.5.0-alpha.1` and `v0.5.0-alpha.2`
+- Since `v0.9.6` the checksum list of a release (`SHA256SUMS`) is signed with the
+  project's release key, which is not on GitHub. The launcher and `install.sh`
+  install nothing without that signature. If the key were lost, users would have
+  to install one release by hand.
+- Older releases rely on GitHub OIDC build attestations and published SHA-256
+  checksums alone. `v0.5.0-alpha.1` and `v0.5.0-alpha.2`
   artifacts have their own published checksums; the published
   `v0.5.0-alpha.3` artifacts are attested by the tagged release workflow, and
   the published `v0.5.0-alpha.4` artifacts are the exact bytes attested by the
   release-candidate workflow run for the tagged commit. The published
   `v0.5.0-alpha.5`, `v0.7.0` and `v0.8.0` artifacts are likewise the exact
   attested bytes of their release workflow runs.
-- There is no repository signing key. `gh attestation verify` is the documented
-  verification path.
+- Commits and tags are not signed.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
   (`git archive` with normalized metadata), so its checksum can be reproduced
   from the tag.
