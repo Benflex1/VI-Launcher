@@ -39,13 +39,20 @@ names() {
 # The release decides by the name of its files.
 names_of() { case ${1##*/} in vi-launcher-*) names vi-launcher ;; *) names pierhead ;; esac; }
 
+# Lets pacman ask. The terminal is there even when this script comes through a
+# pipe; without one, the user who started this wants it done.
+packages() {
+  if [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; then root pacman "$@" </dev/tty
+  else root pacman --noconfirm --ask 4 "$@"; fi
+}
+
 # SteamOS has pacman, but its system takes no packages.
 uses_pacman() { has pacman && ! grep -qs '^ID=.*steamos' /etc/os-release; }
 
 remove() {
   for name in vi-launcher pierhead; do
     names "$name"
-    if uses_pacman && pacman -Q "$id" >/dev/null 2>&1; then root pacman -R "$id"; fi
+    if uses_pacman && pacman -Q "$id" >/dev/null 2>&1; then packages -R "$id"; fi
     rm -f "$bin" "$entry" "$icon"
   done
   menu
@@ -80,9 +87,7 @@ download() {
 install_package() {
   file=$(download '-x86_64\.pkg\.tar\.zst' "$(say "$version" | tr - _)")
   names_of "$file"
-  # A terminal is there even when this script comes through a pipe.
-  if [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; then root pacman -U "$file" </dev/tty
-  else root pacman -U --noconfirm --ask 4 "$file"; fi
+  packages -U "$file"
 }
 
 # Puts the AppImage at $1, or in ~/.local/bin.

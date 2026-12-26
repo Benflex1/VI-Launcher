@@ -424,11 +424,14 @@ def button(session, name):
     return [int(part) for part in result.stdout.split()]
 
 
-def play(session, binary):
+def play(session, binary, seen=lambda: None):
+    """Presses Play and returns how long the runtime took to start. `seen` is
+    called when the page is there."""
     marker = session.root / "started"
     marker.unlink(missing_ok=True)
     with Launcher(session, binary) as launcher:
         session.screen.settle(launcher.started)
+        seen()
         at = button(session, "Play")
         pressed = time.time()
         session.input.click(*at)

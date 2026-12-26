@@ -31,11 +31,13 @@ chmod +x pierhead-0.11.1-x86_64.AppImage
 ./pierhead-0.11.1-x86_64.AppImage
 ```
 
-If your distribution does not have FUSE 2 available, run the AppImage with
+If your distribution has no FUSE (`fusermount3`), run the AppImage with
 `--appimage-extract-and-run`. The AppImage is built in a pinned Ubuntu 22.04 container (glibc 2.35
 baseline) and bundles GTK/WebKit libraries, but it still needs the host's normal
-GTK 3 runtime dependencies: X11 or Wayland client libraries, OpenGL/EGL/GBM,
-fontconfig, freetype, harfbuzz, fribidi, expat, xcb and the graphics driver. It
+GTK 3 runtime dependencies: X11 or Wayland client libraries, OpenGL, OpenGL ES,
+EGL and GBM, fontconfig, freetype, harfbuzz, fribidi, expat, xcb,
+`shared-mime-info` and the graphics driver. Every desktop has them; a window that
+stays empty or closes at once on a small installation means that one is missing. It
 also uses the host audio stack, desktop portal and WebKit data. It is not a
 self-contained runtime environment and is not intended for a bare server or a
 slim container without a desktop graphics stack.
