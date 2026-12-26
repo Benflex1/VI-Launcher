@@ -109,7 +109,7 @@ export function SettingsPage({ setup, pending, playing = false, atSystem = false
     <div ref={system}><Section title="This computer">
       {setup.mock ? <p className="text">Test mode does not look at this computer.</p> : <>
         <div className="rows" role="group" aria-label="Host capabilities">
-          <Row title="Graphics card" description={setup.gpuName ?? 'It reports no memory use, so Diagnostics cannot show it.'} />
+          <Row title="Graphics card" description={setup.gpuName ?? 'Not recognised'} />
           {setup.health.map(cap => <Row key={cap.id} title={cap.label}
             description={cap.available ? cap.detail : `${cap.detail}${cap.hint ? `. ${cap.hint}` : ''}`}>
             <State tone={cap.available ? 'good' : 'warn'}>{cap.available ? 'Available' : 'Missing'}</State>

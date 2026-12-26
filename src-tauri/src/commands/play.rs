@@ -215,7 +215,7 @@ const CACHE_DETAILS_TTL: Duration = Duration::from_secs(300);
 
 #[tauri::command]
 pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
-    let (adapter, mock, memo, gpu) = {
+    let (adapter, mock, memo, gpu, tools) = {
         let state = engine(app.inner())?;
         let adapter = state.adapter(&state.prefs.selected)?.clone();
         let memo = state
@@ -223,7 +223,13 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
             .get(&adapter.id)
             .filter(|(at, _)| at.elapsed() < CACHE_DETAILS_TTL)
             .map(|(_, details)| details.clone());
-        (adapter, state.mock, memo, state.gpu.clone())
+        (
+            adapter,
+            state.mock,
+            memo,
+            state.gpu.clone(),
+            state.tools.clone(),
+        )
     };
     let id = adapter.id.clone();
     let (checks, cache, fresh) = tauri::async_runtime::spawn_blocking(move || {
@@ -239,7 +245,7 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
         let checks = vec![
             preflight::controller(devices.as_deref()),
             preflight::memory(meminfo.as_deref()),
-            preflight::video_memory(gpu.as_ref()),
+            preflight::video_memory(gpu.as_ref(), &tools),
             preflight::shader_cache(&adapter, status, cache.as_ref()),
         ];
         (checks, cache, fresh)

@@ -71,6 +71,14 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- **The right graphics card counts** (D04). In a computer with a Ryzen processor
+  and an NVIDIA or Intel Arc card, Pierhead looked at the small chip in the
+  processor and could suggest a runtime that the card cannot run.
+- Settings shows the name of the graphics card. For AMD and Intel it was a number.
+- Play no longer warns on every NVIDIA and Intel computer that the graphics memory
+  cannot be read. With NVIDIA's own driver it now says how much is free.
+- A preset is no longer said to fit when the driver does not tell how much memory
+  the graphics card has.
 - Removing Pierhead with the one command works on Arch too. It stopped at pacman's
   question when the script came through a pipe.
 

@@ -3,8 +3,9 @@
 //! The launcher only recommends; it never claims a mode is validated when the
 //! descriptor lacks the data to say so. When VRAM or vendor requirements are
 //! known, modes that do not fit are skipped and the reason is reported. When
-//! the host GPU is unknown or the descriptor declares no requirements, the
-//! runtime's own Recommended preset is used and labelled a runtime default.
+//! the host GPU is unknown, its driver does not say how much memory it has or the
+//! descriptor declares no requirements, the runtime's own Recommended preset is
+//! used and called that.
 
 use crate::adapters::{Adapter, Mode};
 use crate::gpu::{GpuDevice, GpuVendor};
@@ -29,36 +30,22 @@ const fn vendor_id(vendor: GpuVendor) -> Option<&'static str> {
     }
 }
 
-fn mode_fits(mode: &Mode, gpu: &GpuDevice) -> (bool, Vec<String>) {
-    let mut reasons = vec![];
-    if let Some(required_gb) = mode.min_vram_gb {
-        match gpu.vram_total() {
-            Some(bytes) => {
-                let gb = bytes / (1024 * 1024 * 1024);
-                if gb < u64::from(required_gb) {
-                    reasons.push(format!(
-                        "{} needs about {} GiB VRAM; this GPU reports {} GiB",
-                        mode.id, required_gb, gb
-                    ));
-                }
-            }
-            None => {
-                // Unknown VRAM: do not block, but do not claim it fits.
-            }
-        }
-    }
+const GIB: u64 = 1024 * 1024 * 1024;
+
+/// Whether `mode` is for this card. `None` when it wants an amount of memory and
+/// the driver does not say how much there is.
+fn mode_fits(mode: &Mode, gpu: &GpuDevice) -> Option<bool> {
     if !mode.vendors.is_empty()
         && let Some(id) = vendor_id(gpu.vendor)
         && !mode.vendors.iter().any(|v| v.eq_ignore_ascii_case(id))
     {
-        reasons.push(format!(
-            "{} is validated for {} GPUs, not {}",
-            mode.id,
-            mode.vendors.join("/"),
-            gpu.vendor.label()
-        ));
+        return Some(false);
     }
-    (reasons.is_empty(), reasons)
+    let Some(needed) = mode.min_vram_gb else {
+        return Some(true);
+    };
+    // Drivers report a little less than what is on the box.
+    Some(gpu.memory()?.div_ceil(GIB) >= u64::from(needed))
 }
 
 fn rank(mode: &Mode) -> (u32, u32) {
@@ -80,79 +67,79 @@ pub fn recommend(adapter: &Adapter, gpu: Option<&GpuDevice>) -> Recommendation {
         .or_else(|| adapter.modes.first().map(|m| m.id.clone()))
         .unwrap_or_default();
 
-    let Some(gpu) = gpu else {
-        return Recommendation {
-            mode_id: recommended_mode,
-            preset: "Recommended".into(),
-            hardware_aware: false,
-            reason: "No GPU memory or vendor data was available, so the runtime's own recommended preset is used.".into(),
-        };
+    let own_choice = |because: String| Recommendation {
+        mode_id: recommended_mode.clone(),
+        preset: "Recommended".into(),
+        hardware_aware: false,
+        reason: format!("The runtime's own choice. {because}"),
     };
-
-    // If the descriptor declares no hardware facts, the choice is a default.
+    let Some(gpu) = gpu else {
+        return own_choice("Your graphics card was not recognised.".into());
+    };
     let declares_requirements = adapter
         .modes
         .iter()
         .any(|mode| mode.min_vram_gb.is_some() || !mode.vendors.is_empty());
     if !declares_requirements {
-        return Recommendation {
-            mode_id: recommended_mode,
-            preset: "Recommended".into(),
-            hardware_aware: false,
-            reason: format!(
-                "The runtime does not declare hardware requirements, so its recommended preset is used for {}.",
-                gpu.name
-            ),
-        };
+        return own_choice("It does not say what it needs of a graphics card.".into());
     }
 
-    let fitting: Vec<&Mode> = adapter
+    // The runtime's Recommended mode comes first when it is for this card.
+    let preferred = adapter
         .modes
         .iter()
-        .filter(|mode| mode_fits(mode, gpu).0)
-        .collect();
-
-    // Prefer the runtime's Recommended mode when it fits.
-    if let Some(mode) = fitting.iter().find(|mode| mode.id == recommended_mode) {
-        let vram = gpu
-            .vram_total()
-            .map(|bytes| format!("{} GiB", bytes / (1024 * 1024 * 1024)))
-            .unwrap_or_else(|| "unknown VRAM".into());
-        return Recommendation {
-            mode_id: mode.id.clone(),
-            preset: "Recommended".into(),
-            hardware_aware: true,
-            reason: format!(
-                "Recommended because {} ({}, {}) fits this mode's declared requirements.",
-                gpu.name,
-                gpu.vendor.label(),
-                vram
-            ),
-        };
+        .find(|mode| mode.id == recommended_mode);
+    match preferred.map(|mode| (mode, mode_fits(mode, gpu))) {
+        Some((mode, Some(true))) => {
+            return Recommendation {
+                mode_id: mode.id.clone(),
+                preset: "Recommended".into(),
+                hardware_aware: true,
+                reason: match gpu.memory() {
+                    Some(bytes) => format!(
+                        "It fits your {} with {} GiB of graphics memory.",
+                        gpu.name,
+                        bytes.div_ceil(GIB)
+                    ),
+                    None => format!("It is made for {} graphics cards.", gpu.vendor.label()),
+                },
+            };
+        }
+        Some((mode, None)) => {
+            return own_choice(format!(
+                "It needs about {} GiB of graphics memory, and your driver does not say how much your {} has.",
+                mode.min_vram_gb.unwrap_or_default(),
+                gpu.name
+            ));
+        }
+        _ => {}
     }
 
-    // Otherwise choose the highest-ranked fitting mode.
-    if let Some(best) = fitting.into_iter().max_by_key(|mode| rank(mode)) {
+    // Otherwise the highest-ranked mode that is known to fit.
+    let best = adapter
+        .modes
+        .iter()
+        .filter(|mode| mode_fits(mode, gpu) == Some(true))
+        .max_by_key(|mode| rank(mode));
+    if let Some(best) = best {
         return Recommendation {
             mode_id: best.id.clone(),
             preset: "Balanced".into(),
             hardware_aware: true,
             reason: format!(
-                "The runtime's preferred mode may exceed this GPU; {} was chosen as the highest compatible declared mode.",
-                best.id
+                "The runtime's own choice needs more than your {}. This is the best one that fits.",
+                gpu.name
             ),
         };
     }
 
-    // Nothing fits: keep the runtime default but say so honestly.
+    // Nothing is known to fit: the runtime's own choice, said honestly.
     Recommendation {
-        mode_id: recommended_mode,
-        preset: "Recommended".into(),
         hardware_aware: true,
-        reason: format!(
-            "No declared mode is known to fit {}; the runtime default is shown, but it may not run well.",
+        ..own_choice(format!(
+            "Nothing it offers is known to fit your {}, so it may not run well.",
             gpu.name
-        ),
+        ))
     }
 }
 
@@ -219,7 +206,7 @@ mod tests {
         let rec = recommend(&a, Some(&gpu(GpuVendor::Amd, 12)));
         assert!(rec.hardware_aware);
         assert_eq!(rec.mode_id, "high");
-        assert!(rec.reason.contains("may exceed"));
+        assert!(rec.reason.contains("best one that fits"));
     }
 
     #[test]
@@ -236,7 +223,10 @@ mod tests {
         let a = adapter();
         let rec = recommend(&a, Some(&gpu(GpuVendor::Amd, 24)));
         assert_eq!(rec.mode_id, "ultra");
-        assert!(rec.reason.contains("fits"));
+        assert_eq!(
+            rec.reason,
+            "It fits your Test GPU with 24 GiB of graphics memory."
+        );
     }
 
     #[test]
@@ -248,6 +238,28 @@ mod tests {
         }
         let rec = recommend(&a, Some(&gpu(GpuVendor::Amd, 24)));
         assert!(!rec.hardware_aware);
-        assert!(rec.reason.contains("does not declare"));
+        assert!(rec.reason.contains("does not say what it needs"));
+    }
+
+    #[test]
+    fn unknown_memory_never_counts_as_enough() {
+        let mut a = adapter();
+        a.modes[0].vendors.clear();
+        let mut card = gpu(GpuVendor::Nvidia, 0);
+        card.vram_bytes = None;
+        let rec = recommend(&a, Some(&card));
+        assert!(!rec.hardware_aware);
+        assert_eq!(rec.mode_id, "ultra");
+        assert!(rec.reason.contains("needs about 24 GiB"), "{}", rec.reason);
+        assert!(rec.reason.contains("does not say"), "{}", rec.reason);
+        // A card that is short of a few megabytes has what is on its box.
+        card.vram_bytes = Some((24 << 30) - (100 << 20));
+        assert!(recommend(&a, Some(&card)).reason.starts_with("It fits"));
+        // A mode for another maker's cards does not fit, whatever the memory.
+        a.modes[0].vendors = vec!["amd".into()];
+        card.vram_bytes = None;
+        let rec = recommend(&a, Some(&card));
+        assert_eq!(rec.mode_id, "ultra");
+        assert!(rec.reason.contains("may not run well"), "{}", rec.reason);
     }
 }

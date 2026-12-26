@@ -90,6 +90,10 @@ order in the file matters. A card that cannot be identified is not reported as
 missing, but it does not count as supported either. The generation of an AMD
 card is what the `amdgpu` driver reports (Linux 5.18 or newer).
 
+In a computer with several graphics chips a card counts before the one in the
+processor, then the one with the most memory. `"gpu"` in `host.json` can name
+another one.
+
 ## In the launcher
 
 - The list is read when a page that shows it is opened, at most once an hour,

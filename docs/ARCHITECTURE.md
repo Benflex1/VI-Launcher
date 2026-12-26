@@ -12,7 +12,7 @@ Runtime discovery lists regular fork and staging directories under the known CNF
 
 ## v0.4 additions
 
-Pre-launch checks only read host state: `/proc/bus/input/devices` for gamepad buttons, `/proc/meminfo`, the AMD device's VRAM counters (lowest of three readings) and the adapter's cache tree, whose walk is cached for five minutes. Missing game files disable Play; the other checks only warn.
+Pre-launch checks only read host state: `/proc/bus/input/devices` for gamepad buttons, `/proc/meminfo`, the graphics memory (lowest of three readings of the AMD driver's counters, or of `nvidia-smi` with NVIDIA's driver; Intel's does not tell) and the adapter's cache tree, whose walk is cached for five minutes. Missing game files disable Play; the other checks only warn.
 
 Gameplay sessions can hold two host settings outside the sandbox: `kde-inhibit --screenSaver --power` (or `systemd-inhibit` without KDE, whose idle inhibitors PowerDevil ignores) and `powerprofilesctl launch --profile performance`. Each tool runs `pierhead --hold <launcher pid>` as its child, which waits on a pidfd and exits with the launcher, so a crash releases the hold. Holds lead their own process group and receive SIGTERM when the session ends. Benchmarks, shader preparation and synthetic sessions take no holds. Desktop notifications use `busctl` with fixed arguments and are skipped while the launcher window has focus.
 
