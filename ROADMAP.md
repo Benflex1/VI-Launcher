@@ -1,6 +1,6 @@
 # Pierhead — Roadmap to v1.0
 
-Updated 25 December 2026. Baseline: `v0.10.0`, released 25 December 2026.
+Updated 26 December 2026. Baseline: `v0.11.0`, released 26 December 2026.
 The product direction is in [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md);
 what other launchers do, and how they are built, is in
 [docs/LAUNCHER-RESEARCH.md](docs/LAUNCHER-RESEARCH.md).
@@ -92,6 +92,8 @@ press Play. Find a mod, press Install.
 - **v0.10.0** (25 December 2026, [notes](docs/RELEASE-NOTES-v0.10.0.md)): the
   milestone below, with native play, a setup that does the work, and one-click
   updates of the launcher.
+- **v0.11.0** (26 December 2026, [notes](docs/RELEASE-NOTES-v0.11.0.md)): the mod
+  browser, one look for all pages, and the name Pierhead.
 
 ## 0.9.x — Fixes
 
@@ -138,9 +140,12 @@ Goal: finding, adding, updating and removing a mod takes one click each, and
 the whole launcher looks like one product. The visual system comes first, so
 the browser is built with it once.
 
+**Released** as `v0.11.0` on 26 December 2026. The gate's sessions, played by a
+person, and R06 and R07 are still open.
+
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| X12 | P0 | The launcher is renamed **Pierhead**: window, icon, documentation, repository and packages. The data and configuration folders and the application ID keep their names, so an upgrade finds everything, and the new package replaces the old one. The address of the runtime list (R05) keeps answering launchers released before the rename. The maintainer settled on the name on 25 December 2026. |
+| X12 | P0 | **Done, except the name of the repository**; the row is under 0.10. |
 | X03 | P0 | **Done.** Visual system: shared tokens (colour, type, spacing, radius, motion) and components for buttons, lists, dialogs, notices, progress, and empty, loading and error states, applied to all seven pages, the first run and every dialog. Of two directions the maintainer chose the one with lists and details, and asked for a more polished finish: every runtime has its own picture. |
 | B01 | P0 | **Done** ([how it works](docs/MOD-CATALOGUE.md)). **Browse** on the Mods page: search, categories, sorting, pictures, and a page per mod with its description, licence, source and version. It opens from a local copy at once and refreshes in the background. Two catalogues: aVIary's signed registry for mods on Proton runtimes and the list of PengVIn's community for native mods. aVIary's is checked against its publisher's signature before it is used; nobody signs the other one, and the launcher says so and links the code of every mod. Pictures are fetched, size-limited and stored by the back end; the window itself still loads nothing from the internet. |
 | B02 | P0 | **Done** ([how it works](docs/MOD-CATALOGUE.md#what-install-does)). **Install** in one click: downloaded, checked against the SHA-256 in the catalogue, unpacked safely, put where the catalogue says and enabled. The mod's page says that a mod runs code and who publishes it, so pressing Install is the consent; no second dialog. A file without a digest, or on a host the launcher does not know, is not installed from the browser. |
@@ -158,8 +163,7 @@ the browser is built with it once.
 Local archives and folders keep working, for mods that are in no catalogue.
 Install rules from a catalogue are data under the same limits as the runtime
 list (R05): they can place files inside the launcher's own mod folder, never
-elsewhere. aVIary's registry is MIT-licensed; its maintainer is told before B01
-ships.
+elsewhere. aVIary's registry is MIT-licensed.
 
 Gate: an end-to-end session on a native and on a Proton runtime: install a mod
 with a dependency, play, update it, go back, remove it, play vanilla; each step

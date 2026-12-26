@@ -6,6 +6,11 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-26
+
+VI Launcher is now Pierhead, with a new look, and mods come from inside the
+launcher: find one, press Install, play.
+
 ### Added
 
 - **Browse mods** (B01 to B04). The Mods page has a browser with search, kinds,
@@ -94,6 +99,7 @@ Semantic Versioning once it reaches a public release.
 - The layout check opens the real pages with example data in 55 states and six
   window widths, and measures contrast on the pixels behind each text (X03).
   Tailwind, five more packages and two fonts are gone.
+- The three background pictures of 0.10 and older are deleted.
 
 ## [0.10.0] - 2026-12-25
 
