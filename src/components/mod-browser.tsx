@@ -11,7 +11,7 @@ import {
 import { Button } from './ui/button'
 import { Select } from './ui/menu'
 import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
-import { Empty, formatBytes, More, Notice, Page, Section, State, Toggle, WebLink } from './shared'
+import { Empty, formatBytes, formatDay, More, Notice, Page, Section, State, Toggle, WebLink } from './shared'
 import { Keyed, KeyList, Markdown, Prose, Remarks } from './text'
 
 // ───────── The one install that can run ─────────
@@ -289,12 +289,6 @@ function Thumb({ mod, index, label, shown, show }: { mod: CataloguePage; index: 
 // ───────── Browse ─────────
 
 const count = (amount: number) => amount.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })
-/** The list writes days as 2026-12-22. */
-const day = (date: string) => {
-  const at = new Date(`${date.slice(0, 10)}T12:00`)
-  return Number.isNaN(at.getTime()) ? date : at.toLocaleDateString(undefined, { dateStyle: 'medium' })
-}
-
 function Mark({ presence }: { presence: Presence }) {
   switch (presence) {
     case 'on': return <State tone="good">Installed</State>
@@ -387,8 +381,8 @@ export function Browse({ mods, filter, change, presence, installing, place, open
       {narrowed && <Button variant="secondary" onClick={() => change({ ...filter, text: '', kind: '' })}>Show all mods</Button>}
     </div>}
     <p className="text source">{list.list === 'native'
-      ? <>From the list of <WebLink href="https://git.gtahub.st/pengvin-community/pengvin-community-mods">PengVIn's community</WebLink> of {day(list.generated)}. It collects these mods and does not vouch for them. Each page links the code, so that you can verify a mod before you install it.</>
-      : <>From <WebLink href="https://github.com/CrumbleCode/aVIary-registry">aVIary's list</WebLink> of {day(list.generated)}, which its curators review and sign. Only mods that work with your runtime are shown.</>}</p>
+      ? <>From the list of <WebLink href="https://git.gtahub.st/pengvin-community/pengvin-community-mods">PengVIn's community</WebLink> of {formatDay(list.generated)}. It collects these mods and does not vouch for them. Each page links the code, so that you can verify a mod before you install it.</>
+      : <>From <WebLink href="https://github.com/CrumbleCode/aVIary-registry">aVIary's list</WebLink> of {formatDay(list.generated)}, which its curators review and sign. Only mods that work with your runtime are shown.</>}</p>
   </div>
 }
 
@@ -508,7 +502,7 @@ export function ModDetails({ id, card, installation, powers, presence, installed
         </div>
         <dl className="facts">
           <dt>By</dt><dd>{mod.author}</dd>
-          <dt>Version</dt><dd>{mod.version}{mod.released && `, ${day(mod.released)}`}</dd>
+          <dt>Version</dt><dd>{mod.version}{mod.released && `, ${formatDay(mod.released)}`}</dd>
           <dt>Kind</dt><dd>{mod.categories.map(kindName).join(', ')}{mod.kind === 'framework' ? ', used by other mods' : ''}</dd>
           {mod.hotkeys.length > 0 && <><dt>Keys</dt><dd className="chords">{mod.hotkeys.map(key => <span key={key}><Keyed text={key} about /></span>)}</dd></>}
           {installed && mod.list === 'native' && <><dt>Settings</dt><dd>If it has any, in the game: Pause, Settings, PengVIn, Mods</dd></>}
@@ -533,11 +527,11 @@ export function ModDetails({ id, card, installation, powers, presence, installed
         {mod.controls && <Section title="Controls"><KeyList text={mod.controls} /></Section>}
         {mod.howToUse && (mod.list === 'native' ? <Section title="Good to know"><Remarks text={mod.howToUse} /></Section>
           : <Section title="How to use it"><Prose text={mod.howToUse} /></Section>)}
-        {fresh.map(version => <Section key={version.version} title={`What is new in ${version.version}`} aside={fresh.length > 1 && <p>{day(version.released)}</p>}>
+        {fresh.map(version => <Section key={version.version} title={`What is new in ${version.version}`} aside={fresh.length > 1 && <p>{formatDay(version.released)}</p>}>
           <Markdown text={version.changelog} />
         </Section>)}
         {older.length > 0 && <More summary="Earlier versions">
-          {older.map(version => <Section key={version.version} title={version.version} aside={<p>{day(version.released)}</p>}>
+          {older.map(version => <Section key={version.version} title={version.version} aside={<p>{formatDay(version.released)}</p>}>
             <Markdown text={version.changelog} />
           </Section>)}
         </More>}
@@ -552,6 +546,6 @@ export function UpdateNotes({ updates }: { updates: Update[] }) {
   const noted = updates.flatMap(({ offer, notes }) => notes.filter(note => note.changelog).map(note => ({ name: offer.name, id: offer.id, ...note })))
   return noted.length > 0 && <More summary="What is new">
     {noted.map(({ id, name, version, released, changelog }: VersionNotes & { id: string; name: string }) =>
-      <Section key={`${id}/${version}`} title={`${name} ${version}`} aside={<p>{day(released)}</p>}><Markdown text={changelog} /></Section>)}
+      <Section key={`${id}/${version}`} title={`${name} ${version}`} aside={<p>{formatDay(released)}</p>}><Markdown text={changelog} /></Section>)}
   </More>
 }

@@ -1,14 +1,15 @@
 import { Download } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing, type Runtime } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing, type Runtime, type RuntimeVersion } from '@/lib/api'
 import { Button } from './ui/button'
 import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
 import { formatBytes, State, WebLink } from './shared'
 
 /** What the user is asked before something happens to a runtime. `source`: they
- * want this one built, which is otherwise downloaded. */
+ * want this one built, which is otherwise downloaded. Without a `chosen` version
+ * it is the newest; `stays` keeps the runtime on that one. */
 export type Question =
-  | { kind: 'install'; runtime: CatalogRuntime; build: boolean; source: boolean }
+  | { kind: 'install'; runtime: CatalogRuntime; build: boolean; source: boolean; chosen?: { version: RuntimeVersion; stays: boolean } }
   | { kind: 'use'; runtime: FoundRuntime }
   | { kind: 'delete'; runtime: CatalogRuntime }
   | { kind: 'remove'; runtime: Runtime; trash: boolean }
@@ -78,10 +79,23 @@ export function useRuntimeInstalls({ say, onInstalled, onDeleted }: {
     }
   }
 
+  /** Something that is done at once. */
+  const settle = async (action: () => Promise<string>) => {
+    try {
+      say(await action())
+    } catch (error) {
+      say(String(error), true)
+    }
+    await load()
+  }
+
   const install = (question: Extract<Question, { kind: 'install' }>, trusted: boolean) => work(question.runtime.id, async () => {
-    const { runtime, build } = question
-    const outcome = await (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted, needed(question)?.command)
+    const { runtime, build, chosen } = question
+    const command = needed(question)?.command
+    const outcome = await (chosen ? api.installRuntime(runtime.id, runtime.url, trusted, command, chosen.version.id, chosen.stays)
+      : (build ? api.buildRuntime : api.installRuntime)(runtime.id, runtime.url, trusted, command))
     await onInstalled(outcome, !runtime.installed)
+    if (chosen) return `${runtime.name} ${outcome.tag} is installed.${chosen.stays ? ' You stay on it until you want updates again.' : ''}`
     return outcome.unchanged
       ? `${runtime.name} ${outcome.tag} is the newest release and already installed.`
       : `${runtime.name} ${outcome.tag} is ${build ? 'built and installed' : 'installed'}${runtime.installed ? '' : ' and selected'}. Press Play to start it.`
@@ -126,14 +140,19 @@ export function useRuntimeInstalls({ say, onInstalled, onDeleted }: {
       })
     },
     cancel: cancellable ? () => void api.cancelRuntimeInstall().catch(error => say(String(error), true)) : undefined,
-    removeBuildFiles: async (runtime: CatalogRuntime) => {
-      try {
-        const freed = await api.removeBuildFiles(runtime.id)
-        say(`Removed ${formatBytes(freed)} of build files from ${runtime.name}. The next build starts over.`)
-      } catch (error) {
-        say(String(error), true)
-      }
-    },
+    removeBuildFiles: (runtime: CatalogRuntime) => settle(async () =>
+      `Removed ${formatBytes(await api.removeBuildFiles(runtime.id))} of build files from ${runtime.name}. The next build starts over.`),
+    goBack: (runtime: CatalogRuntime) => work(runtime.id, async () => {
+      const version = await api.goBackRuntime(runtime.id)
+      await onInstalled({ id: runtime.id, tag: version, unchanged: false }, false)
+      return `${runtime.name} is back on ${version}. You stay on it until you want updates again.`
+    }),
+    stay: (runtime: CatalogRuntime, stays: boolean) => settle(async () => {
+      await api.setRuntimeStays(runtime.id, stays)
+      return stays ? `${runtime.name} stays on ${runtime.installed?.tag}.` : `${runtime.name} gets updates again.`
+    }),
+    removePrevious: (runtime: CatalogRuntime) => settle(async () =>
+      `Deleted ${runtime.name} ${runtime.previous} and freed ${formatBytes(await api.removePreviousVersion(runtime.id))}.`),
   }
 }
 
@@ -177,14 +196,14 @@ export function InstallQuestion({ question, installs, cancel = 'Cancel', onCance
       </div>
     </div>
   }
-  const { build, source } = question
+  const { build, source, chosen } = question
   const { cost, buildCost, installed, movedFrom, unmet, url } = question.runtime
   if (known(question.runtime)) return <div className="question" role="alertdialog"
     aria-label={source ? `Build ${runtime.name} from source?` : `Update ${runtime.name}?`}>
     <strong>{source ? `Build ${runtime.name} from source` : `${runtime.name} needs something more`}</strong>
     {source && <p>{buildCost} It replaces the version you have; saves and settings stay.</p>}
     <NeedsNote missing={missing} along={source} />
-    {answers(build && !cost ? 'Build' : 'Update')}
+    {answers(build && !cost ? 'Build' : chosen ? 'Install' : 'Update')}
   </div>
   return <TrustWarning name={runtime.name} url={url} movedFrom={installed && movedFrom} unmet={unmet} cost={source ? buildCost : cost} missing={missing}>
     {answers(build && !cost ? 'I trust it, build' : 'I trust it, install')}

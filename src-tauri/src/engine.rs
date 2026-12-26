@@ -66,6 +66,8 @@ impl Engine {
         // Interrupted mod deployments and abandoned mod imports. Never fails
         // startup.
         mods::service::ModService::new(&data).startup();
+        // An update that was stopped halfway, before the runtimes are looked for.
+        runtime_kept::repair_all(&data);
         storage::sweep_session_temp(&data);
         if mock {
             let fixture = data.join("fixture");
@@ -530,7 +532,10 @@ impl Engine {
             .join("runtimes")
             .join(format!("{}.json", entry.id));
         let data = self.data.clone();
-        self.importing(|engine| {
+        let had = runtime_install::installed(&data, &entry.id)
+            .filter(|_| staged.is_some())
+            .map(|had| self.change_from(&entry.id, &had, false));
+        let id = self.importing(|engine| {
             let previous = fs::read(&existing).ok();
             if previous.is_some() {
                 let ours = descriptor_provenance(&existing)
@@ -562,7 +567,114 @@ impl Engine {
             }
             engine.trust_runtime(&id)?;
             Ok(id)
-        })
+        })?;
+        self.version_changed(&id, had);
+        Ok(id)
+    }
+
+    /// The version `id` has now, to remember when it is exchanged.
+    pub(crate) fn change_from(
+        &self,
+        id: &str,
+        had: &runtime_install::Installed,
+        back: bool,
+    ) -> runtime_versions::Change {
+        let trusted = self
+            .adapter(id)
+            .ok()
+            .and_then(|runtime| self.registry.accepted(runtime))
+            .map(|accepted| accepted.sha256.clone());
+        runtime_versions::Change {
+            at: storage::now(),
+            from: runtime_versions::key(had),
+            trusted,
+            back,
+        }
+    }
+
+    /// After the version of a runtime was exchanged: what failed before says
+    /// nothing any more.
+    pub(crate) fn version_changed(&mut self, id: &str, change: Option<runtime_versions::Change>) {
+        self.obstacle = None;
+        self.failure.take_if(|failure| failure.runtime == id);
+        if let Some(change) = change
+            && let Err(error) = runtime_versions::changed(&self.data, id, change)
+        {
+            self.status.notice = Some(error);
+        }
+    }
+
+    /// The version a runtime can go back to: the one its last update replaced.
+    pub(crate) fn kept_version(&self, id: &str) -> Option<runtime_install::Installed> {
+        let root = &self.adapter(id).ok()?.root;
+        if *root == runtime_install::root(&self.data, id) {
+            return runtime_kept::kept(&self.data, id);
+        }
+        let homes = pengvin::Homes::of_user(&self.home);
+        (self.runtime_of_pengvin(&homes)? == id)
+            .then(|| pengvin_build::kept(&homes).map(Into::into))?
+    }
+
+    /// Exchanges a runtime's version with the one before it, and returns that
+    /// one. Saves, settings and caches stay. It is trusted without a question
+    /// only when its program is still the one the user trusted. `back` says that
+    /// the user is leaving the present version, not getting an update.
+    pub(crate) fn exchange_version(&mut self, id: &str, back: bool) -> Result<String> {
+        if self.mock {
+            return Err("Runtime installs are disabled in synthetic mode.".into());
+        }
+        if self.active.is_some() {
+            return Err("Stop the session before changing the version".into());
+        }
+        let kept = self
+            .kept_version(id)
+            .ok_or("There is no previous version of this runtime to go back to.")?;
+        let trusted = runtime_versions::trusted_before(&self.data, id, &kept);
+        let homes = pengvin::Homes::of_user(&self.home);
+        let own = self.adapter(id)?.root != runtime_install::root(&self.data, id);
+        let had = if own {
+            pengvin_build::installed(&homes).map(Into::into)
+        } else {
+            runtime_install::installed(&self.data, id)
+        };
+        let change = had.map(|had| self.change_from(id, &had, back));
+        if own {
+            {
+                let _lease = self.exclusive()?;
+                pengvin_build::go_back(&homes)?;
+            }
+            self.refresh_pengvin(&homes)?;
+            self.refresh()?;
+        } else {
+            let descriptor = self.config.join("runtimes").join(format!("{id}.json"));
+            let data = self.data.clone();
+            self.importing(|engine| {
+                let present = fs::read_to_string(&descriptor).ok();
+                let root = runtime_kept::go_back(&data, id)?;
+                if descriptor_provenance(&descriptor)
+                    .is_some_and(|text| runtime_install::ours(&text))
+                {
+                    fs::remove_file(&descriptor).map_err(err)?;
+                }
+                let imported = engine.import_runtime_locked(&root, None);
+                if imported.is_err()
+                    && runtime_kept::go_back(&data, id).is_ok()
+                    && let Some(present) = present
+                {
+                    storage::write_text(&descriptor, &present).map_err(err)?;
+                    engine.refresh()?;
+                }
+                imported
+            })?;
+        }
+        let runtime = self.adapter(id)?.clone();
+        let program = adapters::hash_file(&runtime.path(&runtime.binary)).ok();
+        self.registry.revoke(&runtime)?;
+        if program.is_some() && program == trusted {
+            self.trust_runtime(id)?;
+        }
+        self.version_changed(id, change);
+        Ok(kept.tag)
     }
 
     /// Deletes everything of an installed runtime: its folder (the package,
@@ -597,6 +709,7 @@ impl Engine {
             )?;
         }
         runtime_install::remove(&self.data, id)?;
+        runtime_versions::forget(&self.data, id);
         if ours {
             fs::remove_file(&descriptor).map_err(err)?;
         }
@@ -1166,6 +1279,7 @@ impl Engine {
                         reason: reason.clone(),
                         session: Some(active.summary.id.clone()),
                         mods: self.suspects(&active.summary),
+                        previous: self.way_out(&active.summary.runtime_id),
                     });
                 }
                 let trace = active.take_trace();
@@ -1225,6 +1339,14 @@ impl Engine {
         trace_error.map_or(Ok(()), Err)
     }
 
+    /// The version to go back to after a failed start, if the present one is
+    /// the likely reason.
+    fn way_out(&self, id: &str) -> Option<String> {
+        let kept = self.kept_version(id).filter(|_| !self.mock)?;
+        runtime_versions::is_way_out(&self.data, id, &kept, &self.status.history)
+            .then_some(kept.tag)
+    }
+
     /// The mods of a failed session, and which of them may be the reason.
     fn suspects(&self, failed: &Summary) -> Option<(LoadedMods, Suspects)> {
         let mods = failed.mods.clone()?;
@@ -1282,6 +1404,7 @@ impl Engine {
                 reason: failure.reason.clone(),
                 session: failure.session.clone(),
                 mods: failure.mods.as_ref().map(|(_, mods)| mods.clone()),
+                previous: failure.previous.clone(),
             },
             _ => PlayState::Ready,
         }
@@ -1365,10 +1488,11 @@ impl Engine {
             && kind.gameplay()
         {
             self.failure = Some(Failure {
-                runtime,
                 reason: reason.clone(),
                 session: None,
                 mods: None,
+                previous: self.way_out(&runtime),
+                runtime,
             });
         }
         result

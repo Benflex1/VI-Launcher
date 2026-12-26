@@ -7,7 +7,9 @@
 //! host answers again or the list names another page. Installed copies are not
 //! touched, and nothing looks for a mirror.
 
-use crate::runtime_install::{Release, curl, fetch_release};
+use crate::runtime_install::{
+    Published, Refused, Release, Wanted, curl, fetch_published, fetch_release,
+};
 use crate::runtime_list::Entry;
 use crate::storage;
 use crate::tools::Tools;
@@ -68,13 +70,41 @@ pub fn reason(data: &Path, entry: &Entry) -> Option<String> {
     })
 }
 
-/// The release an install of `entry` would take. When its host refuses, this
-/// finds out whether the project itself is blocked or gone, and remembers it.
-pub fn release(tools: &Tools, data: &Path, entry: &Entry) -> Result<Release, String> {
-    let refused = match fetch_release(tools, entry) {
-        Ok(release) => {
+/// The release an install of `entry` takes.
+pub fn release(
+    tools: &Tools,
+    data: &Path,
+    entry: &Entry,
+    wanted: Wanted,
+) -> Result<Release, String> {
+    let asked = fetch_release(tools, entry, wanted);
+    answered(tools, data, entry, asked).map_err(|error| {
+        let end = "Nothing was installed.";
+        if error.ends_with(end) {
+            error
+        } else {
+            format!("{error} {end}")
+        }
+    })
+}
+
+/// The versions of `entry` that can be installed, the newest first.
+pub fn published(tools: &Tools, data: &Path, entry: &Entry) -> Result<Vec<Published>, String> {
+    answered(tools, data, entry, fetch_published(tools, entry))
+}
+
+/// What a project's host answered. When it refuses, this finds out whether the
+/// project itself is blocked or gone, and remembers it.
+fn answered<T>(
+    tools: &Tools,
+    data: &Path,
+    entry: &Entry,
+    answer: Result<T, Refused>,
+) -> Result<T, String> {
+    let refused = match answer {
+        Ok(answer) => {
             remember(data, entry, None);
-            return Ok(release);
+            return Ok(answer);
         }
         Err(refused) => refused,
     };
@@ -97,10 +127,7 @@ pub fn release(tools: &Tools, data: &Path, entry: &Entry) -> Result<Release, Str
         Gone::Blocked => format!("{host} has blocked the project."),
         Gone::Missing => format!("the project is no longer on {host}."),
     };
-    Err(format!(
-        "Could not get {}: {what} Nothing was installed.",
-        entry.name
-    ))
+    Err(format!("Could not get {}: {what}", entry.name))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,6 +184,8 @@ mod tests {
     use crate::runtime_list::{List, built_in, entry};
     use std::fs;
 
+    const NEWEST: Wanted = Wanted::Newest { have: None };
+
     /// A `curl` that answers a release address with `release` and a project
     /// address with `project`: a status, then the text.
     fn host(dir: &Path, release: (u16, &str), project: (u16, &str)) -> Tools {
@@ -211,7 +240,7 @@ fi
             let tools = host(bin.path(), release_answer, project_answer);
             let bogdy = entry("victory-bogdy").unwrap();
             assert_eq!(unavailable(data.path(), built_in(), &bogdy.id), None);
-            let error = release(&tools, data.path(), bogdy).unwrap_err();
+            let error = release(&tools, data.path(), bogdy, NEWEST).unwrap_err();
             assert!(error.contains(expected), "{error}");
             assert!(error.contains("Nothing was installed"), "{error}");
             let reason = unavailable(data.path(), built_in(), &bogdy.id).unwrap();
@@ -248,7 +277,7 @@ fi
             let bin = tempfile::tempdir().unwrap();
             let tools = host(bin.path(), release_answer, project_answer);
             let larp = entry("larpcity").unwrap();
-            let error = release(&tools, data.path(), larp).unwrap_err();
+            let error = release(&tools, data.path(), larp, NEWEST).unwrap_err();
             assert!(error.contains(expected), "{error}");
             assert_eq!(unavailable(data.path(), built_in(), &larp.id), None);
         }
@@ -275,11 +304,11 @@ fi
         // install. No answer at all does not end the mark.
         let bin = tempfile::tempdir().unwrap();
         let tools = host(bin.path(), (503, ""), (503, ""));
-        release(&tools, data.path(), larp).unwrap_err();
+        release(&tools, data.path(), larp, NEWEST).unwrap_err();
         assert!(unavailable(data.path(), built_in(), "larpcity").is_some());
         let bin = tempfile::tempdir().unwrap();
         let tools = host(bin.path(), (200, "[]"), (200, "{}"));
-        release(&tools, data.path(), larp).unwrap_err();
+        release(&tools, data.path(), larp, NEWEST).unwrap_err();
         assert_eq!(unavailable(data.path(), built_in(), "larpcity"), None);
 
         // A file that cannot be read counts as nothing known.

@@ -11,8 +11,6 @@ use crate::mod_contract::{LoadedMod, LoadedMods, ModContract};
 use crate::session::Summary;
 use serde::Serialize;
 
-/// A game that was closed sooner says nothing about its mods.
-const WENT_WELL_SECONDS: u64 = 60;
 const OTHER_PROFILE: &str =
     "Another mod profile is chosen now, so there is nothing to take back. Retry plays with it.";
 const TAKEN_BACK_ALREADY: &str = "The mods can no longer be taken back. Look at the Mods page.";
@@ -53,17 +51,11 @@ pub enum Undo {
     Both,
 }
 
-fn went_well(session: &Summary) -> bool {
-    session.kind.gameplay()
-        && session.seconds >= WENT_WELL_SECONDS
-        && matches!(session.outcome.as_str(), "Completed" | "Stopped")
-}
-
 /// The newest session comes first in `history`.
 fn last_good<'a>(failed: &LoadedMods, history: &'a [Summary]) -> Option<&'a LoadedMods> {
     history
         .iter()
-        .filter(|session| went_well(session))
+        .filter(|session| session.went_well())
         .filter_map(|session| session.mods.as_ref())
         .find(|mods| mods.installation == failed.installation && mods.profile == failed.profile)
 }

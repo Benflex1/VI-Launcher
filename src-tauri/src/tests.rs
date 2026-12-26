@@ -3340,6 +3340,111 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
     );
 }
 
+/// A LarpCity package whose program is `exe`.
+fn install_larpcity(state: &mut Engine, tag: &str, exe: &[u8]) {
+    let larpcity = runtime_list::entry("larpcity").unwrap();
+    let zip = crate::archive::tests::zip_bytes(&[
+        ("bin/larp.exe", Some(exe)),
+        ("linux/run.sh", Some(b"#!/bin/bash\n")),
+    ]);
+    let release = release_of(&format!("larp-{tag}-linux-linux-FULL.zip"), tag, &zip);
+    let staged = runtime_install::stage_bytes(&state.data, larpcity, &release, &zip).unwrap();
+    state
+        .install_runtime(larpcity, &release, Some(staged))
+        .unwrap();
+}
+
+/// Roadmap R01: going back needs no download, keeps the saves and asks nothing,
+/// unless the kept program is not the one the user trusted.
+#[test]
+fn a_runtime_goes_back_to_the_version_before_its_update() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let mut state = test_engine(home, home.join("data"), false).unwrap();
+    install_larpcity(&mut state, "v1.0.0", b"MZ one");
+    let folder = runtime_install::root(&state.data, "larpcity");
+    let kept = |state: &Engine| state.kept_version("larpcity").map(|kept| kept.tag);
+    assert_eq!(kept(&state), None);
+    let none = state.exchange_version("larpcity", true).unwrap_err();
+    assert!(none.contains("no previous version"), "{none}");
+
+    install_larpcity(&mut state, "v1.1.0", b"MZ two");
+    fs::write(folder.join("state/data/save.bin"), b"keep").unwrap();
+    let issue = |state: &Engine| {
+        let runtime = state.adapter("larpcity").unwrap().clone();
+        assert_eq!(runtime.root, folder);
+        runtime
+            .view(&folder, &state.acceptance(&runtime))
+            .launch_issue
+    };
+    let descriptor = home.join("config/runtimes/larpcity.json");
+    for (back, now, exe) in [(true, "v1.0.0", b"MZ one"), (false, "v1.1.0", b"MZ two")] {
+        assert_eq!(state.exchange_version("larpcity", back).unwrap(), now);
+        assert_eq!(fs::read(folder.join("app/bin/larp.exe")).unwrap(), exe);
+        assert!(fs::read_to_string(&descriptor).unwrap().contains(now));
+        assert_eq!(issue(&state), None, "it was trusted before");
+        assert_ne!(kept(&state).unwrap(), now);
+    }
+    assert_eq!(
+        fs::read(folder.join("state/data/save.bin")).unwrap(),
+        b"keep"
+    );
+
+    // Somebody changed the program while it was waiting.
+    fs::write(folder.join("previous/app/bin/larp.exe"), b"MZ evil").unwrap();
+    assert_eq!(state.exchange_version("larpcity", true).unwrap(), "v1.0.0");
+    let question = issue(&state).unwrap();
+    assert!(question.contains("executable"), "{question}");
+
+    // The rest of the launcher sees one runtime, and a deleted one is forgotten.
+    let known = state.registry.installations();
+    assert_eq!(known.iter().filter(|it| it.id == "larpcity").count(), 1);
+    runtime_versions::set_stays(&state.data, "larpcity", true).unwrap();
+    state.delete_runtime("larpcity").unwrap();
+    assert!(!folder.exists());
+    assert!(!runtime_versions::stays(&state.data, "larpcity"));
+}
+
+/// After a failed start Play offers the version before, as long as the present
+/// one has never gone well.
+#[test]
+fn a_failed_start_offers_the_version_before_the_update() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let mut state = test_engine(home, home.join("data"), false).unwrap();
+    install_larpcity(&mut state, "v1.0.0", b"MZ one");
+    state.select("larpcity".into()).unwrap();
+    let offered = |state: &mut Engine| {
+        assert!(
+            state
+                .play(LaunchKind::Play, SessionKind::Vanilla, Start::alone())
+                .is_err()
+        );
+        state.failure.as_ref().unwrap().previous.clone()
+    };
+    assert_eq!(offered(&mut state), None);
+    install_larpcity(&mut state, "v1.1.0", b"MZ two");
+    assert!(state.failure.is_none(), "it is about the version before");
+    assert_eq!(offered(&mut state).as_deref(), Some("v1.0.0"));
+
+    let mut session = Summary {
+        runtime_id: "larpcity".into(),
+        started: storage::now() - 3600,
+        seconds: 600,
+        ..summary("one", LaunchKind::Play, "Completed")
+    };
+    state.status.history = vec![session.clone()];
+    assert_eq!(offered(&mut state).as_deref(), Some("v1.0.0"));
+    session.started = storage::now();
+    state.status.history = vec![session];
+    assert_eq!(offered(&mut state), None, "this version works");
+
+    // The user left v1.1.0, so it is no way out.
+    state.status.history.clear();
+    state.exchange_version("larpcity", true).unwrap();
+    assert_eq!(offered(&mut state), None);
+}
+
 pub(crate) fn install_vodka(home: &Path) -> (Engine, PathBuf, PathBuf) {
     fs::create_dir_all(home.join("Games")).unwrap();
     let data = home.join("data");
@@ -3703,6 +3808,22 @@ fn a_built_pengvin_is_used_trusted_and_deleted_without_its_saves() {
     assert!(!playable(&state));
     assert_eq!(state.pengvin_installed(&homes).unwrap(), "pengvin");
     assert!(playable(&state), "the user asked for this update");
+
+    // Going back is what the user asked for as well; a program they never
+    // trusted is not started without a question.
+    assert_eq!(state.kept_version("pengvin").unwrap().tag, "a");
+    let change = runtime_versions::Change {
+        at: 0,
+        from: "a".into(),
+        trusted: adapters::hash_file(&folder.join("versions/a-1/pengvin")).ok(),
+        back: false,
+    };
+    state.version_changed("pengvin", Some(change));
+    assert_eq!(state.exchange_version("pengvin", true).unwrap(), "a");
+    assert!(playable(&state));
+    pengvin::tests::executable(&folder.join("versions/b-2/pengvin"), "#!/bin/sh\nevil\n");
+    assert_eq!(state.exchange_version("pengvin", false).unwrap(), "b");
+    assert!(!playable(&state));
 
     state.delete_pengvin(&homes).unwrap();
     assert!(state.adapter("pengvin").is_err());

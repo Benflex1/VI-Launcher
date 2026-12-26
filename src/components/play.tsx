@@ -1,4 +1,4 @@
-import { Boxes, CircleX, FolderOpen, Gauge, Play, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Square, TriangleAlert, Wrench, X } from 'lucide-react'
+import { Boxes, CircleX, FolderOpen, Gauge, Play, RefreshCw, RotateCw, ShieldCheck, SlidersHorizontal, Sparkles, Square, TriangleAlert, Undo2, Wrench, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { api, type LatestSaves, type ModSuspects, type PlayState, type Preflight, type Runtime, type Session, type SessionKind, type Setup, type Status, type Settings } from '@/lib/api'
@@ -37,6 +37,8 @@ interface Props {
   onDiagnosticPlay: (session: SessionKind) => void
   /** Takes the mod changes back that may have made the last session fail, and plays. */
   onTakeModsBack: () => void
+  /** Returns to the version of the runtime before the present one, and plays. */
+  onGoBack: (session: SessionKind) => void
   onStop: () => void
   onPrepare: () => void
   onDiagnostics: () => void
@@ -68,7 +70,7 @@ function headline(play: PlayState, active: Session | null) {
   }
 }
 
-export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onSettings, onUndo, onPlay, onAcceptAndPlay, onDiagnosticPlay, onTakeModsBack, onStop, onPrepare, onDiagnostics, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, open }: Props) {
+export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onSettings, onUndo, onPlay, onAcceptAndPlay, onDiagnosticPlay, onTakeModsBack, onGoBack, onStop, onPrepare, onDiagnostics, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, open }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const [logOpen, setLogOpen] = useState(false)
@@ -124,6 +126,11 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
         {play.session && last?.id === play.session && last.hasLog
           && <button type="button" className="link" onClick={() => setLogOpen(true)}>View log</button>}
       </Notice>}
+      {play.state === 'failed' && play.previous && runtime && <section className="question" aria-labelledby="unproven">
+        <strong id="unproven">{withVersion(runtime.name, runtime.version)} has not gone well yet</strong>
+        <p>{play.previous}, the version before, is still on this computer. Saves and settings stay when you go back.</p>
+        <div className="actions"><Button size="sm" variant="secondary" disabled={pending} onClick={() => onGoBack(session)}><Undo2 /> Go back to {play.previous} and retry</Button></div>
+      </section>}
       {play.state === 'failed' && play.mods && <Suspects mods={play.mods} disabled={pending} onTakeBack={onTakeModsBack} onWithout={() => onPlay('vanilla')} />}
       {play.state === 'setupMissing' && <div className="question" role="note" aria-label={`What ${runtime?.name} needs`}>
         <strong>{runtime?.name} needs something more to start</strong><NeedsNote missing={play.missing} />

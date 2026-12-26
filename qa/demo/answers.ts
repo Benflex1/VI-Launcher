@@ -1,4 +1,4 @@
-import type { CatalogRuntime, DiskUsage, FoundRuntime, Metrics, Runtime, Session, SessionTrace, Setup } from '@/lib/api'
+import type { CatalogRuntime, DiskUsage, FoundRuntime, Metrics, Runtime, RuntimeVersion, Session, SessionTrace, Setup } from '@/lib/api'
 import type { ModsView, PreviewView, ProfileModView } from '@/lib/mods'
 import { modAnswers } from './mods'
 import { makeBackup, makeLauncherUpdate, makePreflight, makeProfile, makeSession, makeSetup, makeStatus, runtime as fixture } from '@/test/fixtures'
@@ -84,7 +84,7 @@ const listed = (id: string, name: string, url: string, summary: string, more: Pa
   ({ id, name, url, summary, note: null, installed: null, ...more })
 export const catalog: CatalogRuntime[] = [
   listed('larpcity', 'LarpCity', larp.upstream!, 'The upstream larp runtime, Linux package. Works on AMD, NVIDIA and Intel cards.', {
-    installed: { tag: 'v1.9.0', asset: 'larp-linux.tar.zst', sha256: 'a'.repeat(64), installedAt: at(20, 12) }, present: true,
+    installed: { tag: 'v1.9.0', asset: 'larp-linux.tar.zst', sha256: 'a'.repeat(64), installedAt: at(20, 12) }, present: true, previous: 'v1.8.2',
     buildCost: 'Building takes about 20 minutes and 6 GiB of space.',
   }),
   listed('victory-bogdy', 'VIctory Bogdy', 'https://git.victorybogdy.com/ByBogdy/victory-bogdy', 'VIctory-based runtime for AMD Radeon cards only, RX 6000 and newer.', {
@@ -150,6 +150,14 @@ export const answers: Record<string, unknown> = {
   launcher_update_view: makeLauncherUpdate({ installed: '0.9.5', installedPrerelease: false, channel: 'stable', status: 'upToDate', lastChecked: at(25, 9) }),
   runtime_catalog: catalog,
   refresh_runtime_catalog: false,
+  runtime_versions: [
+    { id: 'v2.0-rc.1', version: 'v2.0-rc.1', prerelease: true, released: '2026-12-23', size: 1_340_000_000, changelog: '- A new renderer for Intel cards', here: null },
+    { id: 'v1.9.1', version: 'v1.9.1', prerelease: false, released: '2026-12-22', size: 1_290_000_000, here: null,
+      changelog: '## Fixed\n\n- Radio stations keep playing after a mission\n- The map opens faster on the first start\n\n## Known\n\n- HDR needs a display that reports it' },
+    { id: 'v1.9.0', version: 'v1.9.0', prerelease: false, released: '2026-12-20', size: 1_290_000_000, changelog: '- Mods can declare their settings files', here: 'present' },
+    { id: 'v1.8.2', version: 'v1.8.2', prerelease: false, released: '2026-12-11', size: 1_270_000_000, changelog: '', here: 'previous' },
+    { id: 'v1.8.0', version: 'v1.8.0', prerelease: false, released: '2026-12-02', size: 1_260_000_000, changelog: '- First version with FSR 4', here: null },
+  ] satisfies RuntimeVersion[],
   found_runtimes: found,
   runtime_install_progress: { id: 'victory-bogdy', phase: 'Downloading', received: 181 * 1024 ** 2, total: 292 * 1024 ** 2 },
   protons: { chosen: null, found: [{ name: 'GE-Proton11-16', path: '/home/lucia/.steam/GE-Proton11-16' }] },

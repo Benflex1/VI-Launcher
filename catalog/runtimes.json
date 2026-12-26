@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 4,
+  "revision": 5,
   "runtimes": [
     {
       "id": "vodka",
@@ -20,7 +20,7 @@
       "host": "git.larpcity.xyz",
       "repo": "larpcity/larp",
       "kind": "larp-linux",
-      "package": { "prefix": "larp-", "suffix": "-linux-linux-FULL.zip" },
+      "package": { "prefix": "larp-", "suffix": "-linux-FULL.zip" },
       "buildable": true,
       "summary": "The upstream larp runtime, Linux package.",
       "note": "From LarpCity's own forge, git.larpcity.xyz, checked against the SHA-256 the project publishes with each release."

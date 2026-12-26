@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing, type RemovedRuntime } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing, type RemovedRuntime, type RuntimeVersion } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { useRuntimeInstalls } from './runtime-install'
 import { RuntimesPage } from './runtimes'
@@ -441,6 +441,118 @@ describe('Runtime installs', () => {
     expect(await actionsOf('More about LarpCity')).toEqual(['Open folder', 'Build LarpCity from source', 'Remove LarpCity from Pierhead', 'Delete LarpCity'])
     await pick('More about LarpCity', 'Delete LarpCity')
     expect(screen.getByRole('alertdialog', { name: 'Delete LarpCity?' })).toBeInTheDocument()
+  })
+})
+
+describe('Versions of an installed runtime', () => {
+  const larpcity: CatalogRuntime = {
+    id: 'larpcity', name: 'LarpCity', url: 'https://git.larpcity.xyz/larpcity/larp', summary: 'Linux package.', note: null, present: true,
+    installed: { tag: 'v1.3.1', asset: 'larp.zip', sha256: 'a'.repeat(64), installedAt: 1 }, previous: 'v1.3.0',
+  }
+  const version = (id: string, more: Partial<RuntimeVersion> = {}): RuntimeVersion =>
+    ({ id, version: id, prerelease: false, released: '2026-12-20', size: 1024 ** 3, changelog: `- Notes of ${id}`, here: null, ...more })
+  const versions = [version('v1.4-rc.1', { prerelease: true }), version('v1.3.2'), version('v1.3.1', { here: 'present' }), version('v1.3.0', { here: 'previous', changelog: '' }), version('v1.2.0')]
+  /** Opens the list and one version in it. */
+  const look = async (id: string) => {
+    await userEvent.click(screen.getByRole('button', { name: 'All versions' }))
+    const summary = await screen.findByRole('button', { name: new RegExp(`^${id}`) })
+    await userEvent.click(summary)
+    return within(summary.parentElement!)
+  }
+
+  it('goes back to the version before, without a question', async () => {
+    const back = vi.spyOn(api, 'goBackRuntime').mockResolvedValue('v1.3.0')
+    const onInstalled = vi.fn().mockResolvedValue(undefined)
+    const page = runtimesPage({ onInstalled, catalog: [larpcity] })
+    const changed = { ...larpcity, installed: { ...larpcity.installed!, tag: 'v1.3.0' }, previous: 'v1.3.1', stays: true }
+    vi.spyOn(api, 'runtimeCatalog').mockResolvedValueOnce([larpcity]).mockResolvedValue([changed])
+    render(page)
+    await show('LarpCity')
+    expect(await screen.findByText('Go back to v1.3.0')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Go back' }))
+    expect(back).toHaveBeenCalledWith('larpcity')
+    expect(await screen.findByText(/^LarpCity is back on v1\.3\.0\./)).toBeInTheDocument()
+    expect(onInstalled).toHaveBeenCalledWith({ id: 'larpcity', tag: 'v1.3.0', unchanged: false }, false)
+    expect(await screen.findByRole('checkbox', { name: 'Stay on v1.3.0' })).toBeChecked()
+    expect(screen.getByText('Go back to v1.3.1')).toBeInTheDocument()
+  })
+
+  it('stays on a version until the user wants updates again', async () => {
+    const stay = vi.spyOn(api, 'setRuntimeStays').mockResolvedValue(undefined)
+    const page = runtimesPage({ catalog: [larpcity] })
+    vi.spyOn(api, 'runtimeCatalog').mockResolvedValueOnce([larpcity]).mockResolvedValueOnce([{ ...larpcity, stays: true }]).mockResolvedValue([larpcity])
+    render(page)
+    await show('LarpCity')
+    await userEvent.click(await screen.findByRole('checkbox', { name: 'Stay on v1.3.1' }))
+    expect(stay).toHaveBeenLastCalledWith('larpcity', true)
+    expect(await screen.findByText('LarpCity stays on v1.3.1.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Stay on v1.3.1' })).toBeChecked())
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Stay on v1.3.1' }))
+    expect(stay).toHaveBeenLastCalledWith('larpcity', false)
+    expect(await screen.findByText('LarpCity gets updates again.')).toBeInTheDocument()
+  })
+
+  it('asks the project for its versions only when they are opened, and installs the chosen one', async () => {
+    const ask = vi.spyOn(api, 'runtimeVersions').mockResolvedValue(versions)
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'larpcity', tag: 'v1.2.0', unchanged: false })
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ catalog: [larpcity] }))
+    await show('LarpCity')
+    await screen.findByText('Go back to v1.3.0')
+    expect(ask).not.toHaveBeenCalled()
+
+    const old = await look('v1.2.0')
+    expect(ask).toHaveBeenCalledExactlyOnceWith('larpcity')
+    expect(old.getByText('Notes of v1.2.0')).toBeInTheDocument()
+    expect(old.getByText(/1\.00 GiB to download\. After that you stay on it/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^v1\.4-rc\.1.*pre-release$/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^v1\.3\.1.*Installed$/ })).toBeInTheDocument()
+    await userEvent.click(old.getByRole('button', { name: 'Install v1.2.0' }))
+    expect(install).toHaveBeenLastCalledWith('larpcity', larpcity.url, false, undefined, 'v1.2.0', true)
+    expect(await screen.findByText('LarpCity v1.2.0 is installed. You stay on it until you want updates again.')).toBeInTheDocument()
+  })
+
+  it('takes the newest version as an ordinary update', async () => {
+    vi.spyOn(api, 'runtimeVersions').mockResolvedValue(versions)
+    const install = vi.spyOn(api, 'installRuntime').mockResolvedValue({ id: 'larpcity', tag: 'v1.3.2', unchanged: false })
+    vi.spyOn(api, 'installProgress').mockResolvedValue(null)
+    render(runtimesPage({ catalog: [larpcity] }))
+    await show('LarpCity')
+    await screen.findByText('Go back to v1.3.0')
+    const newest = await look('v1.3.2')
+    expect(newest.getByText(/It replaces the version you have/)).toBeInTheDocument()
+    await userEvent.click(newest.getByRole('button', { name: 'Install v1.3.2' }))
+    expect(install).toHaveBeenLastCalledWith('larpcity', larpcity.url, false, undefined, 'v1.3.2', false)
+    expect(await screen.findByText('LarpCity v1.3.2 is installed.')).toBeInTheDocument()
+  })
+
+  it('says why the versions cannot be shown and tries again', async () => {
+    vi.spyOn(api, 'runtimeVersions').mockRejectedValueOnce('git.larpcity.xyz did not answer').mockResolvedValue(versions)
+    render(runtimesPage({ catalog: [larpcity] }))
+    await show('LarpCity')
+    await screen.findByText('Go back to v1.3.0')
+    await userEvent.click(screen.getByRole('button', { name: 'All versions' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('did not answer')
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('button', { name: /^v1\.2\.0/ })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('deletes the version before', async () => {
+    const remove = vi.spyOn(api, 'removePreviousVersion').mockResolvedValue(2 * 1024 ** 3)
+    render(runtimesPage({ catalog: [larpcity] }))
+    await show('LarpCity')
+    await pick('More about LarpCity', 'Delete LarpCity v1.3.0')
+    expect(remove).toHaveBeenCalledWith('larpcity')
+    expect(await screen.findByText('Deleted LarpCity v1.3.0 and freed 2.00 GiB.')).toBeInTheDocument()
+  })
+
+  it('offers only the way back for a project that ended', async () => {
+    render(runtimesPage({ catalog: [{ ...larpcity, retired: 'Its developer ended the project.' }] }))
+    await show('LarpCity')
+    expect(await screen.findByRole('button', { name: 'Go back' })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'All versions' })).toBeNull()
   })
 })
 

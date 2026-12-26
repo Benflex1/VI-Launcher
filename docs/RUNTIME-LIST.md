@@ -42,7 +42,11 @@ the source over HTTPS from public Radicle servers and refuses it unless
 - the maintainer's list of refs carries their Ed25519 signature and names this
   project;
 - the commit received is the one in that list; and
-- it follows the installed version, so a server cannot hand out an older one.
+- an update follows the installed version, so a server cannot hand out an older
+  one. A version you choose has to be in the signed history.
+
+The titles and notes that a server sends with the versions are not signed. They
+are only shown.
 
 A first install cannot tell whether a server holds back a newer release. A
 project that needs several signatures, or whose later identity document drops

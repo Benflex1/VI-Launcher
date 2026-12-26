@@ -20,6 +20,12 @@ export const formatDate = (seconds: number) => new Date(seconds * 1000).toLocale
   dateStyle: 'medium', timeStyle: 'short',
 })
 
+/** A day that somebody published something, from `2026-12-22` or a longer date. */
+export const formatDay = (date: string) => {
+  const at = new Date(`${date.slice(0, 10)}T12:00`)
+  return Number.isNaN(at.getTime()) ? date : at.toLocaleDateString(undefined, { dateStyle: 'medium' })
+}
+
 export const duration = (seconds: number) => {
   const minutes = Math.floor(seconds / 60)
   return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min`
@@ -132,9 +138,12 @@ export function Row({ title, description, children }: { title: string; descripti
 
 /** A part of a page that is folded away. WebKitGTK does not tell screen readers
  * what a summary is, so it says itself that it is a button and whether it is open. */
-export function More({ summary, open = false, children }: { summary: ReactNode; open?: boolean; children: ReactNode }) {
+export function More({ summary, open = false, onOpen, children }: { summary: ReactNode; open?: boolean; onOpen?: () => void; children: ReactNode }) {
   const [shown, setShown] = useState(open)
-  return <details className="more" open={open} onToggle={event => setShown(event.currentTarget.open)}>
+  return <details className="more" open={open} onToggle={event => {
+    setShown(event.currentTarget.open)
+    if (event.currentTarget.open) onOpen?.()
+  }}>
     <summary role="button" aria-expanded={shown}>{summary}</summary>
     {children}
   </details>

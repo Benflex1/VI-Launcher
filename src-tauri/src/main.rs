@@ -38,10 +38,12 @@ mod registry;
 mod research;
 mod runtime_build;
 mod runtime_install;
+mod runtime_kept;
 mod runtime_list;
 mod runtime_profile;
 mod runtime_remove;
 mod runtime_source;
+mod runtime_versions;
 mod screen;
 mod session;
 mod sidecar;
@@ -711,6 +713,10 @@ fn main() -> Result<()> {
             commands::runtimes::cancel_runtime_install,
             commands::runtimes::build_runtime,
             commands::runtimes::set_up_runtime,
+            commands::runtimes::runtime_versions,
+            commands::runtimes::go_back_runtime,
+            commands::runtimes::set_runtime_stays,
+            commands::runtimes::remove_previous_version,
             commands::runtimes::remove_build_files,
             commands::runtimes::select_installation,
             commands::runtimes::forget_installation,

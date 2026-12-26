@@ -373,6 +373,7 @@ export function App() {
               onDeclineSaves={saves => void run(async () => { await api.declineLatestSaves(saves.target, saves.saved); askAgain() })}
               onRuntime={chooseRuntime} onSettings={next => saveGraphics(next)} onUndo={undo} onPlay={session => launch('Play', session)} onAcceptAndPlay={acceptAndPlay} onDiagnosticPlay={session => launch('DiagnosticPlay', session)}
               onTakeModsBack={() => launch('Play', 'modded', modsApi.takeBack)}
+              onGoBack={session => { if (runtime) launch('Play', session, async () => { await api.goBackRuntime(runtime.id); await refreshSetup() }) }}
               onStop={() => void stop()} onPrepare={() => launch('PrepareShaders')}
               onDiagnostics={() => show('Diagnostics')}
               onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}

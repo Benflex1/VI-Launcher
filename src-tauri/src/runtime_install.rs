@@ -25,6 +25,7 @@ use crate::archive::{self, Format, Policy};
 use crate::cancel::CancelToken;
 use crate::gpu::Card;
 use crate::needs::Missing;
+use crate::runtime_kept;
 use crate::runtime_list::{self, Entry, Kind, List, Source, safe_name};
 use crate::runtime_source;
 use crate::staging::StagingArea;
@@ -47,7 +48,7 @@ pub const WRAPPER: &str = "vi-launch.sh";
 /// Generated descriptor, relative to the installation.
 pub const DESCRIPTOR: &str = "vi-runtime.json";
 /// Record of the installed release, relative to the installation.
-const RECORD: &str = "vi-install.json";
+pub(crate) const RECORD: &str = "vi-install.json";
 /// Every generated descriptor's provenance starts with this, in the words of
 /// the name before Pierhead, so older descriptors and launchers still match, which is how a
 /// later install recognises a descriptor it may replace.
@@ -190,6 +191,10 @@ pub struct CatalogView {
     pub build_missing: Option<Missing>,
     /// Why this is the one to take on this computer, for one runtime at most.
     pub recommended: Option<String>,
+    /// The version it can go back to.
+    pub previous: Option<String>,
+    /// The user keeps it on its version.
+    pub stays: bool,
 }
 
 pub fn root(data: &Path, id: &str) -> PathBuf {
@@ -311,6 +316,8 @@ pub fn catalog_with(
             missing: None,
             build_missing: None,
             recommended: None,
+            previous: None,
+            stays: false,
             url,
         }
     };
@@ -346,6 +353,8 @@ pub fn catalog_with(
             missing: None,
             build_missing: None,
             recommended: None,
+            previous: None,
+            stays: false,
             id,
         });
     }
@@ -513,15 +522,16 @@ pub fn download_url(entry: &Entry, release: &Release) -> String {
 fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
     let value: Value = serde_json::from_slice(body)
         .map_err(|_| format!("GitHub returned an unreadable release for {}", entry.name))?;
+    github_release(entry, &value)
+}
+
+fn github_release(entry: &Entry, value: &Value) -> Result<Release, String> {
     if value["draft"].as_bool() == Some(true) {
-        return Err(format!("The newest {} release is a draft", entry.name));
+        return Err(format!("The {} release is a draft", entry.name));
     }
     let tag = value["tag_name"].as_str().unwrap_or_default();
     if !safe_name(tag) || entry.tag.as_deref().is_some_and(|expected| expected != tag) {
-        return Err(format!(
-            "The newest {} release has an unexpected tag",
-            entry.name
-        ));
+        return Err(format!("The {} release has an unexpected tag", entry.name));
     }
     let assets = value["assets"].as_array().cloned().unwrap_or_default();
     let mut matching = assets.iter().filter(|asset| {
@@ -531,13 +541,13 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
     });
     let asset = matching.next().ok_or_else(|| {
         format!(
-            "The newest {} release ({tag}) has no package for Linux that Pierhead knows",
+            "The {} release {tag} has no package for Linux that Pierhead knows",
             entry.name
         )
     })?;
     if matching.next().is_some() {
         return Err(format!(
-            "The newest {} release ({tag}) has more than one matching package",
+            "The {} release {tag} has more than one matching package",
             entry.name
         ));
     }
@@ -582,12 +592,18 @@ fn parse_release(entry: &Entry, body: &[u8]) -> Result<Release, String> {
 /// The project's checksum file a release on a Gitea forge must carry.
 const SUMS: &str = "SHA256SUMS.txt";
 
-/// Picks the newest runtime release from a Gitea release list:
-/// not a draft or prerelease, a version tag (`v2.4.0`, not the project's
-/// `launcher-v1.7.3`), with exactly one package, complete in numbered parts
-/// for a split archive, and the project's `SHA256SUMS.txt`. The digest is
-/// left empty for [`sum_for`] to fill in from that file.
-fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
+/// Whether an entry of a Gitea release list is a runtime release that was
+/// published: a version tag (`v2.4.0`, not the project's `launcher-v1.7.3`) and
+/// not a draft.
+fn is_runtime_release(release: &Value) -> bool {
+    release["draft"].as_bool() != Some(true)
+        && release["tag_name"].as_str().is_some_and(|tag| {
+            let mut chars = tag.chars();
+            chars.next() == Some('v') && chars.next().is_some_and(|c| c.is_ascii_digit())
+        })
+}
+
+fn release_list(entry: &Entry, body: &[u8]) -> Result<Vec<Value>, String> {
     let value: Value = serde_json::from_slice(body).map_err(|_| {
         format!(
             "{} returned an unreadable release list for {}",
@@ -595,16 +611,20 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
             entry.name
         )
     })?;
-    let releases = value.as_array().cloned().unwrap_or_default();
+    Ok(value.as_array().cloned().unwrap_or_default())
+}
+
+/// Picks the newest final runtime release from a Gitea release list, which has
+/// the newest first. `have` is the installed one: a pre-release that is newer
+/// than the newest final release is not replaced by it.
+fn parse_gitea(entry: &Entry, body: &[u8], have: Option<&str>) -> Result<Release, String> {
+    let releases = release_list(entry, body)?;
     let release = releases
         .iter()
+        .filter(|release| is_runtime_release(release))
         .find(|release| {
-            release["draft"].as_bool() != Some(true)
-                && release["prerelease"].as_bool() != Some(true)
-                && release["tag_name"].as_str().is_some_and(|tag| {
-                    let mut chars = tag.chars();
-                    chars.next() == Some('v') && chars.next().is_some_and(|c| c.is_ascii_digit())
-                })
+            release["prerelease"].as_bool() != Some(true)
+                || have.is_some() && release["tag_name"].as_str() == have
         })
         .ok_or_else(|| {
             format!(
@@ -613,12 +633,16 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
                 entry.host_name()
             )
         })?;
+    gitea_release(entry, release)
+}
+
+/// Reads one release of a Gitea forge. It needs exactly one package, complete
+/// in numbered parts for a split archive, and the project's `SHA256SUMS.txt`.
+/// The digest is left empty for [`sum_for`] to fill in from that file.
+fn gitea_release(entry: &Entry, release: &Value) -> Result<Release, String> {
     let tag = release["tag_name"].as_str().unwrap_or_default();
-    if !safe_name(tag) {
-        return Err(format!(
-            "The newest {} release has an unexpected tag",
-            entry.name
-        ));
+    if !safe_name(tag) || !is_runtime_release(release) {
+        return Err(format!("The {} release has an unexpected tag", entry.name));
     }
     let assets = release["assets"].as_array().cloned().unwrap_or_default();
     let files: Vec<(String, u64)> = assets
@@ -632,7 +656,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         .collect();
     if !files.iter().any(|(name, _)| name == SUMS) {
         return Err(format!(
-            "The newest {} release ({tag}) has no {SUMS}, so it cannot be verified. Nothing was installed.",
+            "The {} release {tag} has no {SUMS}, so it cannot be verified. Nothing was installed.",
             entry.name
         ));
     }
@@ -645,7 +669,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
             };
             if joined.is_some_and(|known| known != whole) {
                 return Err(format!(
-                    "The newest {} release ({tag}) has more than one matching package",
+                    "The {} release {tag} has more than one matching package",
                     entry.name
                 ));
             }
@@ -654,7 +678,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         }
         let joined = joined.ok_or_else(|| {
             format!(
-                "The newest {} release ({tag}) has no package Pierhead knows",
+                "The {} release {tag} has no package Pierhead knows",
                 entry.name
             )
         })?;
@@ -665,7 +689,7 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
             .any(|(index, (number, _, _))| *number as usize != index + 1)
         {
             return Err(format!(
-                "The newest {} release ({tag}) is missing a part of its package",
+                "The {} release {tag} is missing a part of its package",
                 entry.name
             ));
         }
@@ -680,13 +704,13 @@ fn parse_gitea(entry: &Entry, body: &[u8]) -> Result<Release, String> {
         let mut matching = files.iter().filter(|(name, _)| entry.asset.matches(name));
         let found = matching.next().cloned().ok_or_else(|| {
             format!(
-                "The newest {} release ({tag}) has no package Pierhead knows",
+                "The {} release {tag} has no package Pierhead knows",
                 entry.name
             )
         })?;
         if matching.next().is_some() {
             return Err(format!(
-                "The newest {} release ({tag}) has more than one matching package",
+                "The {} release {tag} has more than one matching package",
                 entry.name
             ));
         }
@@ -812,21 +836,44 @@ pub(crate) fn fetch_text(
     Ok(output.stdout)
 }
 
-/// Asks the project's host for the release an install of `entry` would take.
-pub(crate) fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, Refused> {
-    match entry.source {
+/// The release of a project to take.
+#[derive(Clone, Copy, Debug)]
+pub enum Wanted<'a> {
+    /// The newest final one, or the one that is installed when that is newer.
+    Newest { have: Option<&'a str> },
+    /// The one with this tag.
+    Tag(&'a str),
+}
+
+/// Asks the project's host for a release.
+pub(crate) fn fetch_release(
+    tools: &Tools,
+    entry: &Entry,
+    wanted: Wanted,
+) -> Result<Release, Refused> {
+    if let Wanted::Tag(tag) = wanted
+        && !safe_name(tag)
+    {
+        return Err(format!("{} has no version of that name.", entry.name).into());
+    }
+    let url = match wanted {
+        Wanted::Newest { .. } => api_url(entry),
+        Wanted::Tag(tag) => format!("{}/releases/tags/{tag}", entry.api()),
+    };
+    let release = match entry.source {
         Source::GitHub => {
-            let body = fetch_text(
-                tools,
-                entry,
-                &api_url(entry),
-                "Accept: application/vnd.github+json",
-            )?;
-            Ok(parse_release(entry, &body)?)
+            let body = fetch_text(tools, entry, &url, GITHUB_JSON)?;
+            parse_release(entry, &body)?
         }
         Source::Gitea => {
-            let body = fetch_text(tools, entry, &api_url(entry), "Accept: application/json")?;
-            let mut release = parse_gitea(entry, &body)?;
+            let body = fetch_text(tools, entry, &url, "Accept: application/json")?;
+            let mut release = match wanted {
+                Wanted::Newest { have } => parse_gitea(entry, &body, have)?,
+                Wanted::Tag(_) => {
+                    let release = serde_json::from_slice(&body).unwrap_or_default();
+                    gitea_release(entry, &release)?
+                }
+            };
             let sums = fetch_text(
                 tools,
                 entry,
@@ -840,10 +887,83 @@ pub(crate) fn fetch_release(tools: &Tools, entry: &Entry) -> Result<Release, Ref
                         entry.name, release.asset
                     )
                 })?;
-            Ok(release)
+            release
         }
-        Source::Radicle => Err(no_package(entry).into()),
+        Source::Radicle => return Err(no_package(entry).into()),
+    };
+    match wanted {
+        Wanted::Tag(tag) if release.tag != tag => {
+            Err(format!("{} did not return {tag}.", entry.host_name()).into())
+        }
+        _ => Ok(release),
     }
+}
+
+const GITHUB_JSON: &str = "Accept: application/vnd.github+json";
+
+/// A version a project publishes, with what it says about it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Published {
+    /// What an install asks for: the tag, or the commit of a version that is
+    /// built from a signed history.
+    pub id: String,
+    pub version: String,
+    pub prerelease: bool,
+    /// The day, as `2026-12-26`.
+    pub released: String,
+    /// What is downloaded. 0 when that is not known before.
+    pub size: u64,
+    pub changelog: String,
+}
+
+/// The longest text of one version that is kept.
+const MAX_NOTES: usize = 64 * 1024;
+
+/// A text from a project, cut to a length the page can show.
+pub(crate) fn notes(text: &str) -> String {
+    let mut end = text.len().min(MAX_NOTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].trim().to_owned()
+}
+
+/// Asks the project's host for the versions that can be installed, the newest
+/// first. One without a package for Linux or without a checksum is left out.
+pub(crate) fn fetch_published(tools: &Tools, entry: &Entry) -> Result<Vec<Published>, Refused> {
+    let (url, accept) = match (entry.source, entry.tag.as_deref()) {
+        (Source::Radicle, _) => return Err(no_package(entry).into()),
+        (Source::GitHub, Some(_)) => (api_url(entry), GITHUB_JSON),
+        (Source::GitHub, None) => (format!("{}/releases?per_page=30", entry.api()), GITHUB_JSON),
+        (Source::Gitea, _) => (api_url(entry), "Accept: application/json"),
+    };
+    let body = fetch_text(tools, entry, &url, accept)?;
+    Ok(published(entry, &body)?)
+}
+
+fn published(entry: &Entry, body: &[u8]) -> Result<Vec<Published>, String> {
+    let releases = match entry.tag {
+        Some(_) => vec![serde_json::from_slice(body).unwrap_or_default()],
+        None => release_list(entry, body)?,
+    };
+    let view = |value: &Value| {
+        let release = match entry.source {
+            Source::GitHub => github_release(entry, value),
+            _ => gitea_release(entry, value),
+        }
+        .ok()?;
+        let day = value["published_at"].as_str().unwrap_or_default();
+        Some(Published {
+            id: release.tag.clone(),
+            version: release.tag,
+            prerelease: value["prerelease"].as_bool() == Some(true),
+            released: day.get(..10).unwrap_or_default().to_owned(),
+            size: release.size,
+            changelog: notes(value["body"].as_str().unwrap_or_default()),
+        })
+    };
+    Ok(releases.iter().filter_map(view).collect())
 }
 
 /// PengVIn is built from its source and never comes through here
@@ -854,7 +974,7 @@ fn no_package(entry: &Entry) -> String {
 
 fn network_error(stderr: &str, entry: &Entry) -> String {
     format!(
-        "Could not get {}: {} Nothing was installed.",
+        "Could not get {}: {}",
         entry.name,
         network_reason(entry.host_name(), stderr)
     )
@@ -951,7 +1071,7 @@ fn download(
             &target,
             cancel,
             |received| report(&entry.id, "Downloading", done + received, release.size),
-            |stderr| network_error(stderr, entry),
+            |stderr| format!("{} Nothing was installed.", network_error(stderr, entry)),
         )?;
         if !single {
             join_part(&target, destination)?;
@@ -1227,9 +1347,10 @@ fn linux_script(entry: &Entry) -> Option<&'static str> {
     }
 }
 
-/// Puts a staged package in place of the installed one and writes the
-/// wrapper, descriptor and install record. `state/` is never touched. The
-/// caller holds the launcher's operation lease and no session is running.
+/// Puts a staged package in place of the installed one, which is kept as the
+/// previous version ([`crate::runtime_kept`]), and writes the wrapper,
+/// descriptor and install record. `state/` is never touched. The caller holds
+/// the launcher's operation lease and no session is running.
 pub fn place(
     data: &Path,
     entry: &Entry,
@@ -1243,28 +1364,30 @@ pub fn place(
     for folder in ["state/data", "state/cache"] {
         fs::create_dir_all(root.join(folder)).map_err(|error| error.to_string())?;
     }
-    let app = root.join("app");
+    // Earlier launchers left this when they were stopped at the wrong moment.
     let old = root.join("app.old");
     if fs::symlink_metadata(&old).is_ok() {
         crate::staging::remove_tree(&old).map_err(|error| error.to_string())?;
     }
-    if fs::symlink_metadata(&app).is_ok() {
-        fs::rename(&app, &old).map_err(|error| error.to_string())?;
+    // One from before the launcher recorded it can be gone back to as well.
+    if let Some(mut had) = installed(data, &entry.id).filter(|had| had.entry.is_none()) {
+        had.entry = installed_entry(data, &entry.id);
+        storage::write_json(&root.join(RECORD), &had).map_err(|error| error.to_string())?;
     }
     let package = staged.package.clone();
-    if let Err(error) = staged.dir.commit(Some(&package), &app) {
-        if fs::symlink_metadata(&old).is_ok() {
-            let _ = fs::rename(&old, &app);
-        }
-        return Err(format!(
-            "Could not put the new {} in place: {error}",
-            entry.name
-        ));
-    }
-    let _ = crate::staging::remove_tree(&old);
-
-    write_launch_files(&root, entry, release)?;
-    write_record(&root, entry, release, storage::now())?;
+    runtime_kept::replace(
+        &root,
+        |app| {
+            staged
+                .dir
+                .commit(Some(&package), app)
+                .map_err(|error| format!("Could not put the new {} in place: {error}", entry.name))
+        },
+        || {
+            write_launch_files(&root, entry, release)?;
+            write_record(&root, entry, release, storage::now())
+        },
+    )?;
     Ok(root)
 }
 
@@ -1303,7 +1426,11 @@ fn write_record(
 }
 
 /// Writes the wrapper and descriptor this launcher generates for `release`.
-fn write_launch_files(root: &Path, entry: &Entry, release: &Release) -> Result<(), String> {
+pub(crate) fn write_launch_files(
+    root: &Path,
+    entry: &Entry,
+    release: &Release,
+) -> Result<(), String> {
     let wrapper = root.join(WRAPPER);
     storage::write_text(&wrapper, &wrapper_script(entry, release))
         .map_err(|error| error.to_string())?;
@@ -2246,7 +2373,7 @@ fn wrapper_script(entry: &Entry, release: &Release) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::archive::tests::zip_bytes;
     use crate::runtime_list::{built_in, entry};
@@ -2538,6 +2665,18 @@ mod tests {
         }
     }
 
+    /// A LarpCity release with its package, whose program holds the tag.
+    pub fn release_and_package(data: &Path, tag: &str) -> (Release, Staged) {
+        let bytes = zip_bytes(&[
+            ("Larp/bin/larp.exe", Some(tag.as_bytes())),
+            ("Larp/linux/run.sh", Some(b"#!/bin/bash\n")),
+        ]);
+        let mut release = sample(&format!("larp-{tag}-linux-linux-FULL.zip"), &bytes);
+        release.tag = tag.into();
+        let staged = stage_bytes(data, entry("larpcity").unwrap(), &release, &bytes).unwrap();
+        (release, staged)
+    }
+
     fn larpcity_zip() -> Vec<u8> {
         zip_bytes(&[
             ("Larp/", None),
@@ -2596,7 +2735,6 @@ mod tests {
         place(data.path(), larpcity, &next, staged).unwrap();
         assert_eq!(fs::read(root.join("app/bin/larp.exe")).unwrap(), b"larp 2");
         assert_eq!(fs::read(saves.join("save.bin")).unwrap(), b"keep");
-        assert!(!root.join("app.old").exists());
         assert_eq!(installed(data.path(), "larpcity").unwrap().tag, "v1.1.0");
     }
 
@@ -2791,7 +2929,7 @@ mod tests {
         let parts: Vec<String> = (1..=4).map(|n| format!("{name}.{n:03}")).collect();
         let mut listed: Vec<&str> = parts.iter().map(String::as_str).collect();
         listed.reverse();
-        let release = parse_gitea(bogdy, &bogdy_list(&listed, true)).unwrap();
+        let release = parse_gitea(bogdy, &bogdy_list(&listed, true), None).unwrap();
         assert_eq!(release.tag, "v2.4.0");
         assert_eq!(release.asset, name);
         assert_eq!(release.size, 40);
@@ -2814,21 +2952,21 @@ mod tests {
             api_url(bogdy).starts_with("https://git.victorybogdy.com/api/v1/repos/victory-bogdy/")
         );
 
-        let unverifiable = parse_gitea(bogdy, &bogdy_list(&listed, false)).unwrap_err();
+        let unverifiable = parse_gitea(bogdy, &bogdy_list(&listed, false), None).unwrap_err();
         assert!(
             unverifiable.contains("cannot be verified"),
             "{unverifiable}"
         );
         let gap = [listed[0], listed[1], listed[3]];
         assert!(
-            parse_gitea(bogdy, &bogdy_list(&gap, true))
+            parse_gitea(bogdy, &bogdy_list(&gap, true), None)
                 .unwrap_err()
                 .contains("missing a part")
         );
         let other = "victory-bogdy-v2.3.0-windows-x64-x86-64-v3.zip.001";
         let two = [parts[0].as_str(), other];
         assert!(
-            parse_gitea(bogdy, &bogdy_list(&two, true))
+            parse_gitea(bogdy, &bogdy_list(&two, true), None)
                 .unwrap_err()
                 .contains("more than one")
         );
@@ -2838,10 +2976,10 @@ mod tests {
             { "name": "SHA256SUMS.txt", "size": 1 },
         ] }]))
         .unwrap();
-        let error = parse_gitea(bogdy, &huge).unwrap_err();
+        let error = parse_gitea(bogdy, &huge, None).unwrap_err();
         assert!(error.contains("unexpected file name or size"), "{error}");
         let unsafe_name = ["victory-bogdy-../x-windows-x64-x86-64-v3.zip.001"];
-        assert!(parse_gitea(bogdy, &bogdy_list(&unsafe_name, true)).is_err());
+        assert!(parse_gitea(bogdy, &bogdy_list(&unsafe_name, true), None).is_err());
 
         let sums = "b02963f4b084e674087864ac97f774028cc7dbe97bbffaa8ea0151ea9048b840  victory-bogdy-v2.4.0-windows-x64-x86-64-v3.zip\n\
                     66268d7dfc09e19093f3befa908aad7b6cf305d33fcaf890a3e593bb47e63348  victory-amd.exe\n";
@@ -2876,7 +3014,7 @@ mod tests {
             { "tag_name": "v1.3.1", "draft": false, "prerelease": false, "assets": files("v1.3.1") },
         ]))
         .unwrap();
-        let release = parse_gitea(larpcity, &list).unwrap();
+        let release = parse_gitea(larpcity, &list, None).unwrap();
         assert_eq!(release.tag, "v1.3.1");
         assert_eq!(release.asset, "larp-v1.3.1-linux-linux-FULL.zip");
         assert_eq!(release.size, 134542175);
@@ -2891,7 +3029,7 @@ mod tests {
             Some("f290cb841ea9287383e3ba559795ff3d44477ae27f0ca99d64f7c9e738be999e")
         );
         let empty = serde_json::to_vec(&json!([])).unwrap();
-        let error = parse_gitea(larpcity, &empty).unwrap_err();
+        let error = parse_gitea(larpcity, &empty, None).unwrap_err();
         assert!(error.contains("on git.larpcity.xyz"), "{error}");
     }
 
@@ -2941,7 +3079,7 @@ mod tests {
         assert!(view.present && view.retired.is_some());
         let entry = built_in().entry("pengvin").unwrap();
         assert!(consent(data.path(), entry, &entry.web(), false).is_err());
-        assert!(fetch_release(&Tools::default(), entry).is_err());
+        assert!(fetch_release(&Tools::default(), entry, Wanted::Newest { have: None }).is_err());
     }
 
     #[test]
@@ -2990,7 +3128,9 @@ mod tests {
     }
 
     /// Installs the newest release of each runtime on offer into
-    /// `VI_TEST_INSTALL_DIR`, an empty disposable folder. Runs nothing.
+    /// `VI_TEST_INSTALL_DIR`, an empty disposable folder. Runs nothing. The
+    /// version `VI_TEST_VERSION` of one of them, `VI_TEST_RUNTIME`, is put over
+    /// it, and the newest one gone back to.
     #[test]
     #[ignore = "downloads from the runtimes' forges; set VI_TEST_INSTALL_DIR"]
     fn live_runtimes_on_offer_install() {
@@ -3005,12 +3145,24 @@ mod tests {
             if only.as_ref().is_some_and(|id| *id != entry.id) {
                 continue;
             }
-            let release = fetch_release(&tools, entry).unwrap();
-            let staged =
-                download_and_stage(&tools, &data, entry, &release, &CancelToken::new()).unwrap();
-            let root = place(&data, entry, &release, staged).unwrap();
-            assert!(root.join("app").join(binary(entry)).is_file());
-            println!("{} {} at {}", entry.name, release.tag, root.display());
+            let install = |wanted| {
+                let release = fetch_release(&tools, entry, wanted).unwrap();
+                let staged =
+                    download_and_stage(&tools, &data, entry, &release, &CancelToken::new())
+                        .unwrap();
+                let root = place(&data, entry, &release, staged).unwrap();
+                assert!(root.join("app").join(binary(entry)).is_file());
+                println!("{} {} at {}", entry.name, release.tag, root.display());
+                release.tag
+            };
+            let newest = install(Wanted::Newest { have: None });
+            if let Ok(version) = std::env::var("VI_TEST_VERSION") {
+                assert_eq!(install(Wanted::Tag(&version)), version);
+                crate::runtime_kept::go_back(&data, &entry.id).unwrap();
+                assert_eq!(installed(&data, &entry.id).unwrap().tag, newest);
+                let kept = crate::runtime_kept::kept(&data, &entry.id).unwrap();
+                assert_eq!(kept.tag, version);
+            }
         }
     }
 

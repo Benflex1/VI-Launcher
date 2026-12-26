@@ -267,7 +267,7 @@ export type PlayState =
   | { state: 'blocked'; reason: string; fix: 'accept' | 'gameFolder' | 'runtimes' | 'checkAgain' | null }
   | { state: 'setupMissing'; missing: Missing }
   /** The last start, or the last session if it has one. */
-  | { state: 'failed'; reason: string; session: string | null; mods: ModSuspects | null }
+  | { state: 'failed'; reason: string; session: string | null; mods: ModSuspects | null; /** The version to go back to when the present one may be the reason. */ previous?: string | null }
 /** The mods of a failed session, compared with the last one that went well. */
 export type ModSuspects = {
   /** There was one with the same mod profile. */
@@ -407,6 +407,10 @@ export type CatalogRuntime = {
     /** Files the launcher adds (VODKA's FSR) that the last install or update could not fetch. */
     extrasWarning?: string | null
   } | null
+  /** The version before the last change of version, still on this computer. */
+  previous?: string | null
+  /** The user keeps it on its version. */
+  stays?: boolean
   /** Something of an install is left to delete. */
   present?: boolean
   /** It can be built from source instead of downloaded: how long that takes and what it needs. LarpCity. */
@@ -429,6 +433,16 @@ export type CatalogRuntime = {
   retired?: string | null
   /** Why its host does not offer the project any more. Unlike `retired`, trying again may help. */
   unavailable?: string | null
+}
+/** A version of a runtime that its project publishes and Pierhead can install. */
+export type RuntimeVersion = {
+  id: string; version: string; prerelease: boolean
+  /** Empty when nobody said. */
+  released: string
+  /** 0 for one that is built. */
+  size: number
+  changelog: string
+  here: 'present' | 'previous' | null
 }
 /** A runtime another installer put on this computer, which the launcher can use where it is. */
 export type FoundRuntime = {
@@ -499,8 +513,15 @@ export const api = {
    * `project` is the page the user was shown; `trusted` says that they just
    * confirmed the safety warning for it. `command` is the one they were shown
    * for missing packages. */
-  installRuntime: (id: string, project: string, trusted: boolean, command?: string | null) =>
-    invoke<InstallOutcome>('install_runtime', { id, project, trusted, command }),
+  installRuntime: (id: string, project: string, trusted: boolean, command?: string | null, version?: string, stays?: boolean) =>
+    invoke<InstallOutcome>('install_runtime', { id, project, trusted, command, version, stays }),
+  /** The newest first. Asks the project's host. */
+  runtimeVersions: (id: string) => invoke<RuntimeVersion[]>('runtime_versions', { id }),
+  /** Exchanges the version with the one before it, and stays on that one. Returns it. */
+  goBackRuntime: (id: string) => invoke<string>('go_back_runtime', { id }),
+  setRuntimeStays: (id: string, stays: boolean) => invoke<void>('set_runtime_stays', { id, stays }),
+  /** Returns the bytes it freed. */
+  removePreviousVersion: (id: string) => invoke<number>('remove_previous_version', { id }),
   deleteRuntime: (id: string, name: string) => invoke<void>('delete_runtime', { id, confirmation: name }),
   /** Removes a runtime of the user's own; `trash` takes its folder too.
    * Returns the folder of another copy that is used now. */

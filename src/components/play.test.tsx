@@ -15,6 +15,7 @@ function playPage(overrides: {
   onAcceptAndPlay?: (session: 'vanilla' | 'modded') => void
   onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
   onTakeModsBack?: () => void
+  onGoBack?: () => void
   onStop?: () => void
   onPlayWithMods?: (enabled: boolean) => void
   settings?: Settings
@@ -51,6 +52,7 @@ function playPage(overrides: {
     onAcceptAndPlay={overrides.onAcceptAndPlay ?? vi.fn()}
     onDiagnosticPlay={overrides.onDiagnosticPlay ?? vi.fn()}
     onTakeModsBack={overrides.onTakeModsBack ?? vi.fn()}
+    onGoBack={overrides.onGoBack ?? vi.fn()}
     onStop={overrides.onStop ?? vi.fn()}
     onPrepare={vi.fn()}
     onDiagnostics={vi.fn()}
@@ -454,6 +456,19 @@ describe('What Play offers', () => {
     expect(open).toHaveBeenCalledWith('Settings')
     await userEvent.click(alert.getByRole('button', { name: 'View log' }))
     expect(await screen.findByText('last words')).toBeInTheDocument()
+  })
+
+  it('offers the version before when the present one has not gone well yet', async () => {
+    const onGoBack = vi.fn()
+    const failed = (previous: string | null) => show({ state: 'failed', reason: 'The game crashed.', session: null, mods: null, previous }, { onGoBack })
+    const page = failed('v1.3.0')
+    const way = within(screen.getByRole('region', { name: /has not gone well yet$/ }))
+    expect(way.getByText(/Saves and settings stay/)).toHaveTextContent(/^v1\.3\.0, the version before, is still on this computer/)
+    await userEvent.click(way.getByRole('button', { name: 'Go back to v1.3.0 and retry' }))
+    expect(onGoBack).toHaveBeenCalledWith('vanilla')
+    page.unmount()
+    failed(null)
+    expect(screen.queryByRole('region', { name: /has not gone well yet$/ })).toBeNull()
   })
 
   it('names the mods that changed since a session that went well, and takes them back', async () => {

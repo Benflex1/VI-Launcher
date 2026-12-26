@@ -7,6 +7,7 @@ import { Button } from './ui/button'
 import { Menu, Select } from './ui/menu'
 import { ListDetail } from './list-detail'
 import { InstallState } from './needs'
+import { RuntimeVersions } from './runtime-versions'
 import { foundNote, InstallQuestion, toInstall, TrustWarning, type RuntimeInstalls } from './runtime-install'
 import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, Section, State, WebLink, withVersion } from './shared'
 
@@ -175,6 +176,7 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
             listed?.buildCost != null && !over && !listed.installed?.built && { label: 'Build from source', name: `Build ${name} from source`, icon: <Hammer />, note: 'On this computer, instead of the ready-made files.', disabled: busy,
               onSelect: () => installs.ask({ kind: 'install', runtime: listed, build: true, source: true }) },
             listed?.buildFiles && { label: 'Remove build files', name: `Remove build files of ${name}`, icon: <Eraser />, note: 'Frees disk space. The runtime stays.', disabled: busy, onSelect: () => void installs.removeBuildFiles(listed) },
+            listed?.previous != null && { label: 'Delete the version before', name: `Delete ${name} ${listed.previous}`, icon: <Eraser />, note: `Frees the disk space of ${listed.previous}.`, disabled: busy, onSelect: () => void installs.removePrevious(listed) },
             runtime?.removal && { label: 'Remove from Pierhead', name: `Remove ${name} from Pierhead`, icon: <CircleMinus />, note: 'Its folder stays.', disabled: busy,
               onSelect: () => installs.ask({ kind: 'remove', runtime, trash: false }) },
             runtime?.removal && !ours && { label: 'Delete', name: `Delete ${name}`, icon: <Trash2 />, danger: true, note: runtime.removal.folderStays ?? 'Moves its folder to the trash.',
@@ -183,6 +185,7 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
           ]} />
         </div>}
 
+    {listed && <RuntimeVersions runtime={listed} installs={installs} busy={busy} />}
     <dl className="facts">
       {fact('From', project ? <><WebLink href={project} onError={setProblem}>{project.replace('https://', '')}</WebLink>{built && ', built from source here'}</> : runtime && listed && origin(runtime))}
       {fact('Release notes', project && own && runtime && <WebLink href={`${project}/releases/tag/${runtime.version}`} onError={setProblem}>What is new in {runtime.version}</WebLink>)}
