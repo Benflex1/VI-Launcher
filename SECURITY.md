@@ -70,7 +70,10 @@ launcher does not distribute runtime binaries and cannot patch them.
   is protected by HTTPS and by who can merge there; nobody signs it or reviews the
   mods, and the launcher tells the user to verify a mod first. Files come from
   GitHub with a SHA-256 in the list, sources from the commit the list was read
-  at. A mod that has to be built is built in a container that holds the system's
+  at. Its pictures come from aVIary's list or the README of the mod's project, only
+  from addresses at GitHub, and are decoded like the others. A symbol in the list
+  is an SVG file, which the window shows as a picture: nothing in it runs or loads.
+  A mod that has to be built is built in a container that holds the system's
   programs, Rust and the build's own folder, and has no network while code of the
   mod's author runs. See [how a mod is built](docs/MOD-CATALOGUE.md#how-a-mod-is-built).
 - Sandboxing is optional. When sandboxing is explicitly requested and fails,

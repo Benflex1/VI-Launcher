@@ -4,13 +4,13 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
 import { modsApi, type CatalogueCard, type CataloguePage, type CatalogueView, type ModsView, type Offer, type OfferStep, type Update } from '@/lib/mods'
-import { still, useModInstalls } from './mod-browser'
+import { useModInstalls } from './mod-browser'
 import { ModsPage } from './mods'
 import { choose, optionsOf } from '@/test/menus'
 
 const HERE = 'larpcity.1'
 const card = (id: string, name: string, more: Partial<CatalogueCard> = {}): CatalogueCard => ({
-  id, name, author: 'Halden', summary: `${name} in one sentence.`, kind: 'mod', categories: ['gameplay'], downloads: 10, version: '1.6', released: '2026-12-24', size: 2048, pictures: 0, ...more,
+  id, name, author: 'Halden', summary: `${name} in one sentence.`, kind: 'mod', categories: ['gameplay'], downloads: 10, version: '1.6', released: '2026-12-24', size: 2048, list: 'windows', pictures: 0, icon: null, ...more,
 })
 const cards = [card('storm', 'Storm Season', { downloads: 90, pictures: 2 }), card('radio', 'Dial In', { categories: ['music'], downloads: 1500 }), card('hook', 'Hookline', { categories: ['tools'] })]
 const list = (more: Partial<CatalogueView> = {}): CatalogueView => ({ list: 'windows', generated: '2026-12-24T18:00:00Z', mods: cards, unavailable: null, ...more })
@@ -18,7 +18,7 @@ const page = (id: string): CataloguePage => ({
   ...cards.find(card => card.id === id)!, description: 'Weather with a calendar.', howToUse: 'Press F7.', homepage: 'https://github.com/example/storm', license: 'MIT', hotkeys: ['F7'],
   requires: [{ id: 'hook', name: 'Hookline', min: null }], conflicts: [],
   versions: [{ version: '1.6', released: '2026-12-24', size: 2048, changelog: '- **Palms** bend' }, { version: '1.5', released: '2026-12-01', size: 1, changelog: 'First floods' }],
-  list: 'windows', code: null, upstream: null,
+  controls: '', code: null, upstream: null,
 })
 const step = (id: string, more: Partial<OfferStep> = {}): OfferStep => ({
   id, name: cards.find(card => card.id === id)!.name, author: 'Halden', homepage: '', license: 'MIT', version: '1.6', download: 2048, built: false, replaces: null, digest: null, asset: 'a', ...more,
@@ -55,10 +55,11 @@ beforeEach(() => {
   vi.spyOn(modsApi, 'state').mockResolvedValue(view())
   vi.spyOn(modsApi, 'catalogue').mockResolvedValue(list())
   vi.spyOn(modsApi, 'refreshCatalogue').mockResolvedValue(false)
+  vi.spyOn(modsApi, 'refreshPictures').mockResolvedValue(false)
   vi.spyOn(modsApi, 'catalogueEntry').mockImplementation(async (_, id) => page(id))
   vi.spyOn(modsApi, 'offer').mockResolvedValue(offer())
   vi.spyOn(modsApi, 'updates').mockResolvedValue([])
-  vi.spyOn(modsApi, 'picture').mockImplementation(async (id, index, size) => `data:image/jpeg;base64,${id}${index}${size}`)
+  vi.spyOn(modsApi, 'picture').mockImplementation(async (_, id, index, size) => `data:image/jpeg;base64,${id}${index}${size}`)
   vi.spyOn(api, 'installProgress').mockResolvedValue(null)
 })
 
@@ -143,16 +144,40 @@ describe('Browsing', () => {
     expect(await screen.findByText(/There may be newer mods: GitHub could not be reached/)).toBeInTheDocument()
   })
 
-  it('shows a still life for a mod without a picture, or when the picture cannot be read', async () => {
-    vi.mocked(modsApi.picture).mockRejectedValue('gone')
-    vi.mocked(modsApi.catalogue).mockResolvedValue(list({ mods: [cards[1], card('gone', 'Broken Link', { pictures: 1 })] }))
+  const frame = async (name: string) => (await screen.findByRole('button', { name: new RegExp(`^${name}`) })).querySelector('.picture')!
+
+  it('shows the symbol of a mod or of its kind when there is no picture of it', async () => {
+    vi.mocked(modsApi.catalogue).mockResolvedValue(list({ mods: [cards[1], card('dial', 'Speed Dial', { icon: '<svg xmlns="x"/>' }), card('odd', 'Odd One', { categories: ['unheard-of'] })] }))
     render(<Page />)
-    const picture = async (name: string) => (await screen.findByRole('button', { name: new RegExp(`^${name}`) })).querySelector('.picture img')
-    expect(await picture('Dial In')).toHaveAttribute('src', '/kinds/music.webp')
-    await waitFor(async () => expect(await picture('Broken Link')).toHaveAttribute('src', '/kinds/gameplay.webp'))
-    expect(modsApi.picture).toHaveBeenCalledOnce()
-    expect([still(['trainers']), still(['unheard-of', 'tools']), still([])]).toEqual(['/kinds/menus.webp', '/kinds/tools.webp', '/kinds/gameplay.webp'])
+    expect((await frame('Dial In')).querySelector('svg')).toHaveClass('lucide-music-2')
+    expect((await frame('Speed Dial')).querySelector('img')).toHaveAttribute('src', 'data:image/svg+xml,%3Csvg%20xmlns%3D%22x%22%2F%3E')
+    expect((await frame('Odd One')).querySelector('svg')).toHaveClass('lucide-puzzle')
+    expect(modsApi.picture).not.toHaveBeenCalled()
   })
+
+  it('takes the next picture when the first is gone, and the symbol when all are', async () => {
+    vi.mocked(modsApi.picture).mockImplementation(async (_, id, index) => { if (id === 'lost' || index === 0) throw 'gone'; return `data:${id}/${index}` })
+    vi.mocked(modsApi.catalogue).mockResolvedValue(list({ mods: [card('moved', 'Moved Link', { pictures: 3 }), card('lost', 'Broken Link', { pictures: 2 })] }))
+    render(<Page />)
+    await waitFor(async () => expect((await frame('Moved Link')).querySelector('img')).toHaveAttribute('src', 'data:moved/1'))
+    await waitFor(async () => expect((await frame('Broken Link')).querySelector('svg')).toHaveClass('lucide-gamepad-2'))
+    expect(vi.mocked(modsApi.picture).mock.calls.map(([list, id, index]) => `${list}/${id}/${index}`).sort()).toEqual(['windows/lost/0', 'windows/lost/1', 'windows/moved/0', 'windows/moved/1'])
+  })
+
+  it('shows the list at once and the pictures when they are found', async () => {
+    const mods = [card('late', 'Late Picture', { list: 'native' })]
+    vi.mocked(modsApi.catalogue).mockResolvedValue(list({ list: 'native', mods }))
+    let find = (_: boolean) => {}
+    vi.mocked(modsApi.refreshPictures).mockReturnValue(new Promise(resolve => { find = resolve }))
+    render(<Page />)
+    expect((await frame('Late Picture')).querySelector('svg')).toBeInTheDocument()
+    vi.mocked(modsApi.catalogue).mockResolvedValue(list({ list: 'native', mods: [{ ...mods[0], pictures: 1 }] }))
+    await waitFor(() => expect(modsApi.refreshPictures).toHaveBeenCalledOnce())
+    find(true)
+    await waitFor(async () => expect((await frame('Late Picture')).querySelector('img')).toBeInTheDocument())
+    expect(modsApi.picture).toHaveBeenCalledExactlyOnceWith('native', 'late', 0, 'small')
+  })
+
 })
 
 describe('A mod\'s page', () => {
@@ -169,7 +194,7 @@ describe('A mod\'s page', () => {
       'Turns off Always Sunny, which does not work with it', 'F7 is used by CineCam too',
     ])
     expect(screen.getByText(/runs inside the game's sandbox.*Pierhead does not check the code/)).toHaveTextContent('only if you trust Halden')
-    expect(screen.getByText('Palms bend')).toBeInTheDocument()
+    expect(screen.getByText('Palms')).toHaveProperty('tagName', 'STRONG')
     expect(screen.getByRole('link', { name: 'github.com/example/storm' })).toBeInTheDocument()
   })
 
@@ -177,10 +202,10 @@ describe('A mod\'s page', () => {
     const missing = { downloads: [{ name: 'Rust', size: 0 }], packages: ['git', 'gcc'], command: 'pacman -S --needed --noconfirm git gcc', help: null, optional: false }
     const built = offer({ steps: [step('hook', { digest: 'd-hook', download: 0, asset: null }), step('storm', { built: true, download: 0 })], download: 0 })
     beforeEach(() => {
-      const plain = cards.map(card => ({ ...card, downloads: 0, released: '', pictures: 0 }))
+      const plain = cards.map(card => ({ ...card, list: 'native' as const, downloads: 0, released: '', pictures: 0 }))
       vi.mocked(modsApi.catalogue).mockResolvedValue(list({ list: 'native', mods: plain }))
       vi.mocked(modsApi.catalogueEntry).mockImplementation(async (_, id) => ({
-        ...page(id), ...plain.find(card => card.id === id)!, list: 'native', license: '', code: 'https://git.example/tree/5282c03/storm', upstream: 'https://github.com/example/first-storm',
+        ...page(id), ...plain.find(card => card.id === id)!, license: '', controls: 'F7 or RB + D-Pad Up opens it; Esc goes back', howToUse: 'Needs build 1.0.2.1. Report bugs there.', code: 'https://git.example/tree/5282c03/storm', upstream: 'https://github.com/example/first-storm',
       }))
       vi.mocked(modsApi.offer).mockResolvedValue(built)
     })
@@ -206,6 +231,9 @@ describe('A mod\'s page', () => {
       expect(screen.getByText(/Nobody vouches for the mods in this list/)).toHaveTextContent('Verify it yourself')
       expect(screen.getByRole('link', { name: 'github.com/example/first-storm' })).toBeInTheDocument()
       expect(screen.queryByText('Licence')).toBeNull()
+      const items = (title: string) => within(screen.getByRole('heading', { name: title }).closest('section')!).getAllByRole('listitem').map(item => item.textContent)
+      expect(items('Controls')).toEqual(['F7 or RB + D-Pad Up opens it', 'Esc goes back'])
+      expect(items('Good to know')).toEqual(['Needs build 1.0.2.1.', 'Report bugs there.'])
       expect(screen.getByRole('button', { name: 'Install' })).toBeEnabled()
     })
 
@@ -331,6 +359,22 @@ describe('A mod\'s page', () => {
     expect(await screen.findByRole('img', { name: 'Storm Season, picture 1 of 2' })).toHaveAttribute('src', 'data:image/jpeg;base64,storm0large')
     await userEvent.click(screen.getByRole('button', { name: 'Picture 2' }))
     expect(await screen.findByRole('img', { name: 'Storm Season, picture 2 of 2' })).toHaveAttribute('src', 'data:image/jpeg;base64,storm1large')
+  })
+
+  it('leaves out a picture that is gone, and the whole frame when all are', async () => {
+    const first = vi.mocked(modsApi.picture).mockImplementation(async (_, id, index) => { if (index === 0) throw 'gone'; return `data:${id}/${index}` })
+    vi.mocked(modsApi.catalogueEntry).mockImplementation(async () => ({ ...page('storm'), id: 'half', pictures: 3 }))
+    const { unmount } = render(<Page />)
+    await open('Storm Season')
+    expect(await screen.findByRole('img', { name: 'Storm Season, picture 1 of 2' })).toHaveAttribute('src', 'data:half/1')
+    expect(within(screen.getByRole('group', { name: 'Pictures' })).getAllByRole('button')).toHaveLength(2)
+    unmount()
+    first.mockRejectedValue('gone')
+    vi.mocked(modsApi.catalogueEntry).mockImplementation(async () => ({ ...page('storm'), id: 'none', pictures: 1 }))
+    render(<Page />)
+    await open('Storm Season')
+    await waitFor(() => expect(document.querySelector('.gallery')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Install' })).toBeInTheDocument()
   })
 })
 

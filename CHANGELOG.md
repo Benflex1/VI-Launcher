@@ -20,6 +20,14 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- **Mods show their own pictures** (X15). The mods for native runtimes had none,
+  and the browser filled in drawn ones of their kind. It now finds the pictures
+  that a mod has in aVIary's list or on its own GitHub page. A mod without any
+  shows its own symbol, or a plain one of its kind; the drawn pictures are gone.
+- **The page of a mod is easier to read.** Long descriptions have paragraphs, keys
+  look like keys, and what to know about a mod is a list. *What is new* keeps the
+  headings, lists, tables and links its author wrote, also in the launcher's own
+  release notes.
 - **A calmer launcher** (X13). Every page shows first what most people need, and
   the rest is one press away.
   - **Play** has one row for the runtime, mods, preset and quick settings, with
@@ -43,6 +51,9 @@ Semantic Versioning once it reaches a public release.
 
 ### Fixed
 
+- In a long list of runtimes, a name that needs two lines stuck out of its row and
+  into the next one.
+- When the first picture of a mod is gone from its server, the next one is shown.
 - The name of a runtime no longer repeats its version, as in "CNF stable-4.2-rc1
   stable-4.2-rc1".
 - The pictures at the top of Runtimes and Saves had a faint vertical line in them.

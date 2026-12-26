@@ -15,6 +15,7 @@ use super::catalogue::{
     Asset, Catalogue, Entry, Kind, List, MAX_BYTES, MAX_ENTRIES, Requirement, Version, below,
     is_date, is_id, is_inside, named, publisher, shortened, store, unchanged,
 };
+use super::gallery::Wanted;
 use super::native::{Making, Native, Pack, Place, Source};
 use crate::build_tools;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ const API: &str = "https://git.gtahub.st/api/v1/repos/pengvin-community/pengvin-
 const BRANCH: &str = "main";
 /// The format this launcher reads.
 const SCHEMA: u64 = 1;
+
+const MAX_ICON: usize = 16 * 1024;
 
 /// Mods that are listed and would not work.
 const LEFT_OUT: [&str; 5] = [
@@ -87,6 +90,9 @@ struct Published {
     upstream: String,
     #[serde(default)]
     license: String,
+    /// Its symbol, an SVG file.
+    #[serde(default)]
+    icon: String,
     #[serde(default)]
     updated: String,
     prebuilt: Option<PublishedFile>,
@@ -320,12 +326,6 @@ impl Published {
             Hotkeys::Text(text) => text,
             Hotkeys::List(keys) => keys.join(", "),
         };
-        let keys = Some(hotkeys.trim()).filter(|keys| !keys.is_empty());
-        let how_to_use = [
-            keys.map(|keys| format!("Keys: {keys}")),
-            Some(self.notes.trim().to_owned()).filter(|notes| !notes.is_empty()),
-        ];
-        let how_to_use: Vec<String> = how_to_use.into_iter().flatten().collect();
         let day = self.updated.get(..10).filter(|day| is_date(day));
         Ok(Entry {
             kind: match self.category.as_str() {
@@ -342,9 +342,12 @@ impl Published {
             license: shortened(self.license, 200),
             summary: shortened(self.summary, 300),
             description: shortened(self.description, 4000),
-            how_to_use: shortened(how_to_use.join("\n\n"), 4000),
+            how_to_use: shortened(self.notes.trim().to_owned(), 4000),
+            controls: shortened(hotkeys.trim().to_owned(), 1000),
+            // The list has none; `gallery` looks for them.
             pictures: vec![],
-            // A text for people, which cannot be compared.
+            icon: Some(self.icon).filter(|icon| icon.starts_with("<svg") && icon.len() <= MAX_ICON),
+            // A text for people cannot be compared.
             hotkeys: vec![],
             requires: self
                 .requires
@@ -426,6 +429,33 @@ fn load(path: &Path) -> Option<Stored> {
 
 pub(super) fn stored(path: &Path) -> Option<Catalogue> {
     load(path)?.read().ok()
+}
+
+/// The mods of the stored list, for finding their pictures.
+pub(super) fn wanted(data: &Path) -> Option<Vec<Wanted>> {
+    let stored = load(&List::Native.stored_at(data))?;
+    let part = |name: &str| stored.list[name].as_array().cloned().unwrap_or_default();
+    let mods = [part("mods"), part("linked")].concat();
+    // The mod it was made from is the one that has pictures.
+    let project = |entry: &Value| {
+        let pages = ["upstream", "source"].map(|page| entry[page].as_str().unwrap_or_default());
+        pages.iter().find_map(|page| {
+            let [owner, name, ..] = below(page, "github.com")?[..] else {
+                return None;
+            };
+            Some(format!("{owner}/{name}").to_ascii_lowercase())
+        })
+    };
+    let read = |entry: &Value| {
+        let text = |name: &str| entry[name].as_str().map(str::to_owned);
+        Some(Wanted {
+            id: text("id")?,
+            name: text("name")?,
+            author: text("author")?,
+            project: project(entry),
+        })
+    };
+    Some(mods.iter().filter_map(read).collect())
 }
 
 /// Fetches the list with `get` when there is a newer one, and returns whether
@@ -589,10 +619,8 @@ mod tests {
         );
         assert_eq!(radio.homepage, format!("{PROJECT}/src/branch/main/radio"));
         assert_eq!(radio.categories, ["music"]);
-        assert_eq!(
-            radio.how_to_use,
-            "Keys: F6, RB + D-Pad Up\n\nPut songs into its folder."
-        );
+        assert_eq!(radio.how_to_use, "Put songs into its folder.");
+        assert_eq!(radio.controls, "F6, RB + D-Pad Up");
         assert_eq!(radio.newest().released, "2026-12-24");
         assert_eq!(vise.newest().released, "");
 

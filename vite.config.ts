@@ -6,4 +6,6 @@ export default defineConfig({
   plugins: [react()],
   resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   clearScreen: false,
+  // It is read from the program itself, not over a network.
+  build: { chunkSizeWarningLimit: 800 },
 })

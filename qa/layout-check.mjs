@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Shows every page of the launcher in every state of qa/demo/cases.ts in a real
 // browser, at six window sizes, and measures what a person would stumble over:
-//  - something is wider than its place, or text is cut off
+//  - something is wider than its place, or text is cut off or sticks out
 //  - texts or controls lie on top of each other
 //  - text has too little contrast
 //  - a control is too small, has no name, cannot be reached with Tab, or does
@@ -138,8 +138,13 @@ async function inspect(behind) {
     const box = frame(element, false)
     for (const rect of range.getClientRects()) {
       if (rect.width < 1) continue
+      // The lines after the last one of a text that is shortened on purpose.
+      if (getComputedStyle(element).webkitLineClamp !== 'none' && rect.top > element.getBoundingClientRect().bottom - 2) continue
       texts.push({ element, rect })
       if (element.closest(sideways)) continue
+      // A row of a list that is squeezed: its text goes on in the next one.
+      const own = element.closest('button, summary')?.getBoundingClientRect()
+      if (own && (rect.bottom > own.bottom + 1 || rect.top < own.top - 1)) problems.add(`Higher than its button: ${describe(element)}`)
       if (rect.right > box.right + 1 || rect.left < box.left - 1 || rect.bottom > box.bottom + 2 || rect.top < box.top - 2) problems.add(`Cut off: ${describe(element)}`)
     }
   }

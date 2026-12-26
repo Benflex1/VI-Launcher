@@ -147,8 +147,12 @@ export type Edit =
 export type CatalogueCard = {
   id: string; name: string; author: string; summary: string; kind: 'mod' | 'framework'; categories: string[]
   downloads: number; version: string; released: string; size: number
+  /** The list it is from. */
+  list: ListName
   /** How many pictures `picture` can show. */
   pictures: number
+  /** Its own symbol, an SVG file. */
+  icon: string | null
 }
 /** 'windows': aVIary's, whose curators review and sign it. 'native': PengVIn's
  * community's, for native Linux runtimes. Nobody vouches for what is in that. */
@@ -163,10 +167,11 @@ export type CatalogueView = {
 }
 export type CataloguePage = CatalogueCard & {
   description: string; howToUse: string; homepage: string; license: string; hotkeys: string[]
+  /** What its keys do, as a text for people. */
+  controls: string
   requires: { id: string; name: string; min: string | null }[]
   conflicts: string[]
   versions: VersionNotes[]
-  list: ListName
   /** The page with exactly the code that is installed, for a native mod. */
   code: string | null
   /** Whose mod it was made from. */
@@ -218,6 +223,9 @@ export const modsApi = {
   catalogue: (installation?: string | null) => invoke<CatalogueView>('mods_catalogue', { installation: installation ?? null }),
   /** Asks at most once an hour; true when there is a newer list. */
   refreshCatalogue: (installation?: string | null) => invoke<boolean>('mods_refresh_catalogue', { installation: installation ?? null }),
+  /** Finds out which pictures the mods of a list without any have, mostly from
+   * what is stored; true when there are other ones than before. */
+  refreshPictures: (installation?: string | null) => invoke<boolean>('mods_refresh_pictures', { installation: installation ?? null }),
   catalogueEntry: (installation: string | null, id: string) => invoke<CataloguePage>('mods_catalogue_entry', { installation, id }),
   /** What installing a mod does, or the reason why it cannot be installed. */
   offer: (installation: string, id: string) => invoke<Offer>('mods_offer', { installation, id }),
@@ -230,7 +238,7 @@ export const modsApi = {
    */
   acceptOffer: ({ installation, id, identity, missing }: Offer) => invoke<Installed>('mods_accept_offer', { installation, id, identity, command: missing?.command ?? null }),
   /** A picture as a `data:` address, fetched by the back end the first time. */
-  picture: (id: string, index: number, size: 'small' | 'large') => invoke<string>('mods_picture', { id, index, size }),
+  picture: (list: ListName, id: string, index: number, size: 'small' | 'large') => invoke<string>('mods_picture', { list, id, index, size }),
   state: (installation?: string | null) => invoke<ModsView>('mods_state', { installation: installation ?? null }),
   preview: (path: string, kind: SourceKind) => invoke<PreviewView>('mods_preview', { path, kind }),
   /** Imports a previewed package and enables it in the installation's active
@@ -380,17 +388,4 @@ export function leftOver({ profile, library }: { profile?: ProfileView; library:
     }
   }
   return mods.filter(mod => gone.has(mod.id) && mod.id !== removed)
-}
-
-/** The lines of a text written in Markdown, for release notes. The marks go,
- * the words stay; nothing in it becomes a link, a picture or code. */
-export function lines(markdown: string) {
-  let code = false
-  return markdown.split('\n').flatMap(line => {
-    if (/^\s*(```|~~~)/.test(line)) { code = !code; return [] }
-    if (code) return []
-    const [, mark = '', rest = ''] = /^\s*(#{1,6}\s|[-*+]\s|>\s?)?(.*)$/.exec(line) ?? []
-    const text = rest.replace(/<[^>]*>/g, '').replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/(\*\*|__|`)/g, '').trim()
-    return text ? [{ kind: mark.startsWith('#') ? 'heading' as const : /^[-*+]/.test(mark) ? 'item' as const : 'text' as const, text }] : []
-  })
 }

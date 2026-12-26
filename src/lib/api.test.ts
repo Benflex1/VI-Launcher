@@ -35,11 +35,11 @@ describe('Tauri IPC contract', () => {
     await modsApi.catalogue()
     await modsApi.refreshCatalogue('larpcity.1')
     await modsApi.catalogueEntry('larpcity.1', 'companion-pets')
-    await modsApi.picture('companion-pets', 0, 'small')
+    await modsApi.picture('native', 'companion-pets', 0, 'small')
     expect(invoke).toHaveBeenNthCalledWith(1, 'mods_catalogue', { installation: null })
     expect(invoke).toHaveBeenNthCalledWith(2, 'mods_refresh_catalogue', { installation: 'larpcity.1' })
     expect(invoke).toHaveBeenNthCalledWith(3, 'mods_catalogue_entry', { installation: 'larpcity.1', id: 'companion-pets' })
-    expect(invoke).toHaveBeenNthCalledWith(4, 'mods_picture', { id: 'companion-pets', index: 0, size: 'small' })
+    expect(invoke).toHaveBeenNthCalledWith(4, 'mods_picture', { list: 'native', id: 'companion-pets', index: 0, size: 'small' })
   })
 
   it('installs a mod, and what it needs, only as the offer said', async () => {

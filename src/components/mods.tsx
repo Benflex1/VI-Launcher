@@ -464,7 +464,7 @@ function ModLine({ mod, card, settings, native, open, children }: { mod: Profile
     settings && <>{native ? 'Files' : 'Settings'} in {settings}</>,
   ].filter(Boolean)
   return <div className="row mod-line">
-    <ModPicture mod={open && card ? card : { id: mod.id, pictures: 0, categories: ['tools'] }} />
+    <ModPicture mod={open && card ? card : { id: mod.id, list: native ? 'native' : 'windows', pictures: 0, icon: null, categories: [] }} />
     <div>{open ? <button type="button" className="mod-name" title={mod.plugins.join(', ')} onClick={open}>{name}</button> : <strong>{name}</strong>}
       <p>{mod.missing ? `Missing from the library (${short(mod.digest)})` : open && card ? card.summary : mod.plugins.join(', ') || 'No plugins'}</p>
       {notes.length > 0 && <p>{notes.map((note, index) => <Fragment key={index}>{index > 0 && ', '}{note}</Fragment>)}</p>}</div>

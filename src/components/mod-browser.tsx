@@ -1,14 +1,18 @@
-import { ArrowUpCircle, Download, LoaderCircle, Search, Undo2 } from 'lucide-react'
+import {
+  ArrowUpCircle, Camera, CarFront, Download, Gamepad2, LoaderCircle, Music2, PanelsTopLeft, Puzzle, Search, SlidersHorizontal, Smartphone, TreePalm, Undo2, UserRound,
+  UsersRound, Wrench, type LucideIcon,
+} from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import {
-  address, issueText, kindName, kindsOf, lines, listing, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type InstallationView, type Installed, type ListName, type Offer, type OfferStep, type Presence,
+  address, issueText, kindName, kindsOf, listing, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type InstallationView, type Installed, type ListName, type Offer, type OfferStep, type Presence,
   type ProfileModView, type Update, type VersionNotes,
 } from '@/lib/mods'
 import { Button } from './ui/button'
 import { Select } from './ui/menu'
 import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
 import { Empty, formatBytes, More, Notice, Page, Section, State, Toggle, WebLink } from './shared'
+import { Keyed, KeyList, Markdown, Prose, Remarks } from './text'
 
 // ───────── The one install that can run ─────────
 
@@ -141,7 +145,11 @@ export function useModList(installation: string | null | undefined, fresh: boole
       try {
         const { unavailable } = await read()
         // Nothing is fetched for a runtime that has no list.
-        if (fresh && !unavailable && await modsApi.refreshCatalogue(installation)) await read()
+        if (!fresh || unavailable) return
+        if (await modsApi.refreshCatalogue(installation)) await read()
+        if (current) setLooking(false)
+        // They only help, so that they cannot be had is no problem of the list.
+        if (current && await modsApi.refreshPictures(installation).catch(() => false)) await read()
       } catch (error) {
         if (current) setProblem(String(error))
       } finally {
@@ -169,34 +177,43 @@ export function useModUpdates(installation: string | null, ...after: unknown[]) 
 
 // ───────── Pictures ─────────
 
-const stills = new Set(['gameplay', 'vehicles', 'characters', 'camera', 'music', 'menus', 'tools', 'coop'])
-const alike: Record<string, string> = { trainers: 'menus', multiplayer: 'coop', 'phone apps': 'menus', world: 'gameplay' }
-/** The picture of its kind, for a mod without one of its own. */
-export const still = (kinds: string[]) =>
-  `/kinds/${kinds.map(kind => alike[kind] ?? kind).find(kind => stills.has(kind)) ?? 'gameplay'}.webp`
+type Pictured = Pick<CatalogueCard, 'list' | 'id' | 'pictures' | 'icon' | 'categories'>
 
 /** What was fetched since the launcher started. A failure may be tried again. */
 const fetched = new Map<string, Promise<string>>()
-function fetchPicture(id: string, index: number, size: 'small' | 'large') {
-  const key = `${id}/${index}/${size}`
+function fetchPicture({ list, id }: Pictured, index: number, size: 'small' | 'large') {
+  const key = `${list}/${id}/${index}/${size}`
   const known = fetched.get(key)
   if (known) return known
-  const picture = modsApi.picture(id, index, size)
+  const picture = modsApi.picture(list, id, index, size)
   fetched.set(key, picture)
   picture.catch(() => fetched.delete(key))
   return picture
 }
 
-/** The address of a picture as soon as the element comes near the window. */
-function usePicture(at: RefObject<Element | null>, mod: Pick<CatalogueCard, 'id' | 'pictures' | 'categories'>, index: number, size: 'small' | 'large') {
-  const { id, pictures } = mod
-  const [address, setAddress] = useState<string | null>(null)
-  const [failed, setFailed] = useState(false)
+/** The first one that can be had. Authors move and delete pictures. */
+async function fetchFirst(mod: Pictured) {
+  for (let index = 0; ; index++) {
+    try {
+      return await fetchPicture(mod, index, 'small')
+    } catch (error) {
+      if (index + 1 >= mod.pictures) throw error
+    }
+  }
+}
+
+/** The address of a picture as soon as the element comes near the window;
+ * `false` when there is none. Without an index it is the first one. */
+function usePicture(at: RefObject<Element | null>, mod: Pictured, size: 'small' | 'large', index?: number) {
+  const { list, id, pictures } = mod
+  const [address, setAddress] = useState<string | null | false>(null)
   useEffect(() => {
     if (!pictures || !at.current) return
     let current = true
     const fetch = () => {
-      fetchPicture(id, index, size).then(address => { if (current) { setAddress(address); setFailed(false) } }).catch(() => { if (current) setFailed(true) })
+      const what = { list, id, pictures, icon: null, categories: [] }
+      void (index === undefined ? fetchFirst(what) : fetchPicture(what, index, size))
+        .catch(() => false as const).then(address => { if (current) setAddress(address) })
     }
     if (typeof IntersectionObserver === 'undefined') fetch()
     const watch = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver(entries => {
@@ -206,15 +223,29 @@ function usePicture(at: RefObject<Element | null>, mod: Pick<CatalogueCard, 'id'
     }, { rootMargin: '400px' })
     watch?.observe(at.current)
     return () => { current = false; watch?.disconnect() }
-  }, [at, id, pictures, index, size])
-  return address ?? (!pictures || failed ? still(mod.categories) : null)
+  }, [at, list, id, pictures, index, size])
+  return pictures ? address : false
 }
 
-/** The first picture of a mod, or the one of its kind. */
-export function ModPicture({ mod }: { mod: Pick<CatalogueCard, 'id' | 'pictures' | 'categories'> }) {
+const symbols: Record<string, LucideIcon> = {
+  gameplay: Gamepad2, vehicles: CarFront, characters: UserRound, camera: Camera, music: Music2, menus: PanelsTopLeft, trainers: SlidersHorizontal,
+  tools: Wrench, coop: UsersRound, multiplayer: UsersRound, 'phone apps': Smartphone, world: TreePalm,
+}
+/** The first of its kinds that has a symbol. Each has a colour in the styles. */
+const kindOf = (kinds: string[]) => kinds.find(kind => kind in symbols)
+
+/** What stands for a mod without a picture: its own symbol, or that of its kind. */
+function Emblem({ mod: { icon, categories } }: { mod: Pick<Pictured, 'icon' | 'categories'> }) {
+  if (icon) return <img className="emblem" src={`data:image/svg+xml,${encodeURIComponent(icon)}`} alt="" />
+  const Kind = symbols[kindOf(categories) ?? ''] ?? Puzzle
+  return <Kind className="emblem" aria-hidden />
+}
+
+/** The first picture of a mod, or its symbol. */
+export function ModPicture({ mod }: { mod: Pictured }) {
   const at = useRef<HTMLSpanElement>(null)
-  const address = usePicture(at, mod, 0, 'small')
-  return <span ref={at} className="picture" aria-hidden><Shot address={address} /></span>
+  const address = usePicture(at, mod, 'small')
+  return <span ref={at} className="picture" aria-hidden data-emblem={address === false ? kindOf(mod.categories) ?? '' : undefined}>{address === false ? <Emblem mod={mod} /> : <Shot address={address} />}</span>
 }
 
 /** It fills its frame, unless too much of it would be cut off, as with a banner. */
@@ -226,22 +257,33 @@ function Shot({ address, alt = '' }: { address: string | null; alt?: string }) {
   }} />
 }
 
+/** All pictures of a mod, one of them large. Nothing for a mod without any. */
 function Gallery({ mod }: { mod: CataloguePage }) {
-  const [index, setIndex] = useState(0)
-  const at = useRef<HTMLDivElement>(null)
-  const address = usePicture(at, mod, index, 'large')
+  const [chosen, setChosen] = useState<number | null>(null)
+  const [gone, setGone] = useState<number[]>([])
+  const there = Array.from({ length: mod.pictures }, (_, index) => index).filter(index => !gone.includes(index))
+  const lost = useCallback((index: number) => { setGone(gone => [...gone, index]); setChosen(chosen => chosen === index ? null : chosen) }, [])
+  const shown = chosen ?? there[0]
+  if (shown === undefined) return null
   return <div className="gallery">
-    <div ref={at} className="picture picture-large" data-still={!mod.pictures || undefined}><Shot address={address} alt={mod.pictures ? `${mod.name}, picture ${index + 1} of ${mod.pictures}` : ''} /></div>
-    {mod.pictures > 1 && <div className="thumbs" role="group" aria-label="Pictures">
-      {Array.from({ length: mod.pictures }, (_, other) => <Thumb key={other} mod={mod} index={other} shown={other === index} show={() => setIndex(other)} />)}
+    <Large key={shown} mod={mod} index={shown} lost={lost} alt={`${mod.name}, picture ${there.indexOf(shown) + 1} of ${there.length}`} />
+    {there.length > 1 && <div className="thumbs" role="group" aria-label="Pictures">
+      {there.map((index, at) => <Thumb key={index} mod={mod} index={index} label={`Picture ${at + 1}`} shown={index === shown} show={() => setChosen(index)} />)}
     </div>}
   </div>
 }
 
-function Thumb({ mod, index, shown, show }: { mod: CataloguePage; index: number; shown: boolean; show: () => void }) {
+function Large({ mod, index, alt, lost }: { mod: CataloguePage; index: number; alt: string; lost: (index: number) => void }) {
+  const at = useRef<HTMLDivElement>(null)
+  const address = usePicture(at, mod, 'large', index)
+  useEffect(() => { if (address === false) lost(index) }, [address, index, lost])
+  return <div ref={at} className="picture picture-large"><Shot address={address || null} alt={alt} /></div>
+}
+
+function Thumb({ mod, index, label, shown, show }: { mod: CataloguePage; index: number; label: string; shown: boolean; show: () => void }) {
   const at = useRef<HTMLButtonElement>(null)
-  const address = usePicture(at, mod, index, 'small')
-  return <button ref={at} type="button" className="picture" aria-label={`Picture ${index + 1}`} aria-pressed={shown} onClick={show}><Shot address={address} /></button>
+  const address = usePicture(at, mod, 'small', index)
+  return <button ref={at} type="button" className="picture" aria-label={label} aria-pressed={shown} onClick={show}><Shot address={address || null} /></button>
 }
 
 // ───────── Browse ─────────
@@ -324,8 +366,7 @@ export function Browse({ mods, filter, change, presence, installing, place, open
     </div>
     {problem && <Notice>There may be newer mods: {problem} <button type="button" className="link" onClick={again}>Try again</button></Notice>}
     <p className="sr-only" role="status">{shown.length} mod{shown.length === 1 ? '' : 's'}</p>
-    {/* The pictures of the kinds are few, so without others they stay small. */}
-    {shown.length ? <ul className="mods" data-compact={!list.mods.some(mod => mod.pictures) || undefined}>
+    {shown.length ? <ul className="mods">
       {shown.map(mod => <li key={mod.id}>
         <button type="button" className="mod" data-mod={mod.id} onClick={() => {
           place.current = { id: mod.id, top: root.current?.closest('.page')?.scrollTop ?? 0 }
@@ -469,7 +510,7 @@ export function ModDetails({ id, card, installation, powers, presence, installed
           <dt>By</dt><dd>{mod.author}</dd>
           <dt>Version</dt><dd>{mod.version}{mod.released && `, ${day(mod.released)}`}</dd>
           <dt>Kind</dt><dd>{mod.categories.map(kindName).join(', ')}{mod.kind === 'framework' ? ', used by other mods' : ''}</dd>
-          {mod.hotkeys.length > 0 && <><dt>Keys</dt><dd>{mod.hotkeys.join(', ')}</dd></>}
+          {mod.hotkeys.length > 0 && <><dt>Keys</dt><dd className="chords">{mod.hotkeys.map(key => <span key={key}><Keyed text={key} about /></span>)}</dd></>}
           {installed && mod.list === 'native' && <><dt>Settings</dt><dd>If it has any, in the game: Pause, Settings, PengVIn, Mods</dd></>}
           {settings && <><dt>{mod.list === 'native' ? 'Files' : 'Settings'}</dt><dd>{mod.list === 'native' && 'In '}{settings}</dd></>}
           {mod.requires.length > 0 && <><dt>Needs</dt><dd>{mod.requires.map(need => need.name).join(', ')}</dd></>}
@@ -484,15 +525,20 @@ export function ModDetails({ id, card, installation, powers, presence, installed
       <div className="mod-main">
         <Gallery key={mod.id} mod={mod} />
         <div className="mod-text">
-        <p className="lead">{mod.summary}</p>
-        {mod.description && <p className="text lined">{mod.description}</p>}
-        {mod.howToUse && <Section title="How to use it"><p className="text lined">{mod.howToUse}</p></Section>}
+        <div className="mod-lead">
+          {!mod.pictures && <span className="picture" data-emblem={kindOf(mod.categories) ?? ''} aria-hidden><Emblem mod={mod} /></span>}
+          <p className="lead">{mod.summary}</p>
+        </div>
+        {mod.description && mod.description !== mod.summary && <Prose text={mod.description} />}
+        {mod.controls && <Section title="Controls"><KeyList text={mod.controls} /></Section>}
+        {mod.howToUse && (mod.list === 'native' ? <Section title="Good to know"><Remarks text={mod.howToUse} /></Section>
+          : <Section title="How to use it"><Prose text={mod.howToUse} /></Section>)}
         {fresh.map(version => <Section key={version.version} title={`What is new in ${version.version}`} aside={fresh.length > 1 && <p>{day(version.released)}</p>}>
-          <Notes text={version.changelog} />
+          <Markdown text={version.changelog} />
         </Section>)}
         {older.length > 0 && <More summary="Earlier versions">
           {older.map(version => <Section key={version.version} title={version.version} aside={<p>{day(version.released)}</p>}>
-            <Notes text={version.changelog} />
+            <Markdown text={version.changelog} />
           </Section>)}
         </More>}
         </div>
@@ -506,12 +552,6 @@ export function UpdateNotes({ updates }: { updates: Update[] }) {
   const noted = updates.flatMap(({ offer, notes }) => notes.filter(note => note.changelog).map(note => ({ name: offer.name, id: offer.id, ...note })))
   return noted.length > 0 && <More summary="What is new">
     {noted.map(({ id, name, version, released, changelog }: VersionNotes & { id: string; name: string }) =>
-      <Section key={`${id}/${version}`} title={`${name} ${version}`} aside={<p>{day(released)}</p>}><Notes text={changelog} /></Section>)}
+      <Section key={`${id}/${version}`} title={`${name} ${version}`} aside={<p>{day(released)}</p>}><Markdown text={changelog} /></Section>)}
   </More>
-}
-
-export function Notes({ text }: { text: string }) {
-  return <div className="notes">
-    {lines(text).map(({ kind, text }, index) => kind === 'heading' ? <h3 key={index}>{text}</h3> : <p key={index} className={kind === 'item' ? 'point' : undefined}>{text}</p>)}
-  </div>
 }
