@@ -46,6 +46,16 @@ or publish anything.
   the program. The files in the packages, `scripts/install-files.sh`, are the same
   as in the Arch package. They run no script at installation.
 
+- `scripts/appimage-tools.sh` downloads what an AppImage is made with (linuxdeploy,
+  its AppImage plugin, AppRun and the AppImage runtime) in fixed versions with
+  checksums, before Tauri would download the newest ones. After the build it fails
+  if Tauri used anything else. The build then needs no network.
+- On a tag, the workflow also refuses a commit that is not on `master`, a changelog
+  without a dated section and release notes with a link that leads nowhere.
+- The files are installed as they were built, on the five distribution families and on the
+  oldest Debian and Ubuntu that are supported, over the version before
+  (`qa/install-check.py`). Play has to work, and the user's data has to stay.
+
 The last step before publishing is `scripts/sign-release.sh <folder> <private key>`.
 It checks the downloaded artifacts against `SHA256SUMS` and writes
 `SHA256SUMS.sig`, an Ed25519 signature that the launcher and `install.sh` require.
@@ -62,10 +72,28 @@ signed file cannot be passed off as an update. For a package, the
 administrator's part copies the file to a folder only root can write to and checks
 it again before the package manager gets it.
 
-Publication remains an owner-approved manual step. Publish the exact CI-built
-artifacts if you want the attestations to match the published bytes. AppImage
-builds are not bit-for-bit reproducible, so a separately built AppImage will not
-match a CI attestation. The source tarball is deterministic for a commit.
+Publication remains an owner-approved manual step with the exact files of the
+workflow. AppImage builds are not bit-for-bit reproducible, so a separately built
+AppImage matches no attestation. The source tarball is deterministic for a commit.
+
+## Making a release
+
+1. Write `docs/RELEASE-NOTES-v<version>.md` on a branch, and look at what
+   `CHANGELOG.md` has under *Unreleased*.
+2. `scripts/prepare-release.sh <version>` makes the two commits: the version in every
+   manifest, the changelog and the pages that lead to the release, and then the
+   checksum of that source for the Arch package.
+3. Merge the pull request and tag its merge commit `v<version>`. The tag starts the
+   release workflow, which builds, tests and attests the files.
+4. `scripts/publish-release.sh <private key>` on the tagged commit waits for the
+   workflow, downloads its files and checks the list, the attestations (this
+   workflow, this tag, this commit) and the pinned source. With `--publish` it signs
+   the list, creates the release and compares what people download with what was
+   signed.
+5. `scripts/publish-aur.sh --push` puts it into the AUR.
+
+The workflow can also be started by hand on any branch, to try a change of the
+packages. Such a candidate has no tag, and `publish-release.sh` does not take it.
 
 ## The AUR
 
@@ -123,11 +151,8 @@ pre-release on 10 December 2026.
   attestations when the release workflow builds the published artifact.
 - The release candidate workflow retains each attested artifact (AppImage,
   DEB, RPM and Arch package, source tarball and the aggregate `SHA256SUMS`) as a GitHub
-  Actions artifact for 90 days. To publish attested bytes, the owner downloads
-  the artifacts of the approved run, re-verifies the checksums and runs
-  `gh attestation verify` against them, and only then attaches those exact
-  files to the release. Locally rebuilt artifacts are checksum-only and must
-  not be published in their place.
+  Actions artifact for 90 days. After that, a release that was not published has
+  to be built again.
 - `chrono` remains an unmaintained transitive warning where applicable; track
   it through dependency updates.
 - Dependency audits detect published advisories, not newly introduced unsafe

@@ -1,8 +1,15 @@
 name: Release candidate
 
-# Builds, retains and verifies release candidate artifacts. It does not create
-# a GitHub release, upload release assets or publish anything. Publication
-# remains a separate owner-approved step.
+# Builds, tests, retains and verifies release candidate artifacts. It does not
+# create a GitHub release, upload release assets or publish anything.
+# Publication remains a separate owner-approved step:
+#
+#   scripts/prepare-release.sh   version, changelog and pinned source checksum
+#   a pull request, and the tag on its merge commit
+#   this workflow                started by the tag; or by hand on any branch, as
+#                                a candidate that nobody can publish
+#   scripts/publish-release.sh   checks what this workflow made, signs it with a
+#                                key that GitHub does not have, and publishes it
 #
 # Every artifact job retains the exact bytes it built and attested as a
 # downloadable GitHub Actions artifact, and a final job downloads those exact
@@ -34,12 +41,17 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - name: Validate release tag and version
+      - name: Validate release tag, version, changelog and notes
         run: scripts/verify-release-tag.sh
+      - name: Only what was merged is released
+        if: github.ref_type == 'tag'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/master
       - name: Install Tauri build dependencies
         run: |
           scripts/ci-apt-install.sh \
@@ -74,7 +86,8 @@ jobs:
         id: meta
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Build and verify source tarball
-        run: scripts/pin-arch-checksum.sh --check
+        # A tag has the pinned checksum of its source; a candidate gets one here.
+        run: scripts/pin-arch-checksum.sh ${{ github.ref_type == 'tag' && '--check' || '--candidate' }}
       - name: Print source checksum
         run: sha256sum release-artifacts/pierhead-*.tar.gz
       - name: Reject development artifacts in the source tarball
@@ -226,7 +239,7 @@ jobs:
         run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Build and verify the source tarball
         run: |
-          scripts/pin-arch-checksum.sh --check
+          scripts/pin-arch-checksum.sh ${{ github.ref_type == 'tag' && '--check' || '--candidate' }}
           version=$(node -p "require('./package.json').version")
           name="pierhead-${version//-/_}.tar.gz"
           cp "release-artifacts/$name" packaging/arch/
@@ -252,6 +265,48 @@ jobs:
           path: release-artifacts/pierhead-*.pkg.tar.zst
           if-no-files-found: error
           retention-days: 90
+
+  install:
+    name: Install on ${{ matrix.family }}
+    # The files as they were built, installed over the version before in a fresh
+    # container, played with and removed again.
+    needs: [appimage, arch]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [arch, debian, debian-12, fedora, opensuse, ubuntu, ubuntu-22.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download the retained artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pierhead-*
+          path: release-artifacts
+          merge-multiple: true
+      # Fedora's GTK loads pictures in a sandbox, which needs a user namespace.
+      # Ubuntu, unlike Fedora, refuses that to programs it does not know, and
+      # the container has the kernel of this computer.
+      - name: Allow the sandboxes of other distributions
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: AppImage, or the Arch package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 qa/install-check.py "${{ matrix.family }}" --files release-artifacts --pictures pictures/file
+      - name: DEB or RPM package
+        if: matrix.family != 'arch' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 qa/install-check.py "${{ matrix.family }}" --package --files release-artifacts --pictures pictures/package
+      - name: Keep what was on the screen
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screen-${{ matrix.family }}
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 14
 
   checksums:
     name: Checksums and provenance of the final artifacts
