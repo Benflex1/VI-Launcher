@@ -18,15 +18,16 @@ import { ModsPage } from '@/components/mods'
 import { OnboardingView } from '@/components/onboarding'
 import { duration, Empty, fixFor, Mark, Notice, Page } from '@/components/shared'
 import { picture, sceneOf } from '@/lib/scenes'
+import { plural, t } from '@/lib/language'
 
 const pages = [
-  { title: 'Play', icon: Gamepad2 },
-  { title: 'Graphics', icon: SlidersHorizontal },
-  { title: 'Runtimes', icon: Boxes },
-  { title: 'Mods', icon: Puzzle },
-  { title: 'Saves', icon: HardDrive },
-  { title: 'Diagnostics', icon: Activity },
-  { title: 'Settings', icon: Settings2 },
+  { title: 'Play', label: t('Play'), icon: Gamepad2 },
+  { title: 'Graphics', label: t('Graphics'), icon: SlidersHorizontal },
+  { title: 'Runtimes', label: t('Runtimes'), icon: Boxes },
+  { title: 'Mods', label: t('Mods'), icon: Puzzle },
+  { title: 'Saves', label: t('Saves'), icon: HardDrive },
+  { title: 'Diagnostics', label: t('Diagnostics'), icon: Activity },
+  { title: 'Settings', label: t('Settings'), icon: Settings2 },
 ] as const
 /** Updates opens from Settings and from the rail. */
 type PageName = typeof pages[number]['title'] | SettingsTarget
@@ -36,7 +37,7 @@ const isHandle = (target: EventTarget) => target instanceof Element && Boolean(t
 const windowAction = (action: Parameters<typeof api.window>[0]) => void api.window(action).catch(() => undefined)
 
 /** What the page shows from the click until the back end reports the same. */
-const begun = (task: 'start' | 'setUp'): PlayState => ({ state: 'preparing', task, phase: 'Getting ready', received: 0, total: 0 })
+const begun = (task: 'start' | 'setUp'): PlayState => ({ state: 'preparing', task, phase: t('Getting ready'), received: 0, total: 0 })
 const under = (play: PlayState | null) => play !== null && ['preparing', 'running', 'stopping'].includes(play.state)
 const initialStatus: Status = { play: null, gamePid: null, active: null, history: [], logs: [], external: null, notice: null }
 
@@ -214,8 +215,8 @@ export function App() {
     try {
       const { copied } = await api.migrateSaves(saves.source, saves.target)
       setMessage({ error: false, text: copied
-        ? `Saves from ${saves.name} added. ${runtime?.name} was backed up first.`
-        : `${runtime?.name} has the latest saves already.` })
+        ? t('Saves from {other} added. {runtime} was backed up first.', { other: saves.name, runtime: runtime?.name })
+        : t('{runtime} has the latest saves already.', { runtime: runtime?.name }) })
     } finally {
       askAgain()
     }
@@ -224,14 +225,14 @@ export function App() {
   const findGame = () => void run(async () => {
     const copies = await api.findGame()
     const folder = copies.length === 1 ? copies[0]
-      : await pickPath({ kind: 'directory', current: copies[0] ?? setup?.gameDirectory, title: 'Choose the folder with your game files' })
+      : await pickPath({ kind: 'directory', current: copies[0] ?? setup?.gameDirectory, title: t('Choose the folder with your game files') })
     // Without a dialog, the path can be typed in the settings.
     if (folder === undefined) show('Settings')
     if (!folder) return
     const result = await api.firstRun(folder)
     await refreshSetup()
-    setMessage(result.gameFilesFound ? { error: false, text: `The game is in ${result.gameDirectory}.` }
-      : { error: true, text: `The game was not found in ${folder}. Choose the folder that contains game_scarlett_master.exe.` })
+    setMessage(result.gameFilesFound ? { error: false, text: t('The game is in {folder}.', { folder: result.gameDirectory }) }
+      : { error: true, text: t('The game was not found in {folder}. Choose the folder that contains game_scarlett_master.exe.', { folder }) })
   })
   /** Stop and Cancel. It has to work while a start is under way, so it does not wait its turn. */
   const stop = async () => {
@@ -323,8 +324,8 @@ export function App() {
     setWanted(null)
     if (welcome) return
     show('Play')
-    if (is && is.runtimeId !== wanted) setMessage({ error: true, text: `${is.runtime} is still running. Stop it first.` })
-    if (!is) setMessage({ error: true, text: 'The runtime of this shortcut is no longer here. Choose another one.' })
+    if (is && is.runtimeId !== wanted) setMessage({ error: true, text: t('{runtime} is still running. Stop it first.', { runtime: is.runtime }) })
+    if (!is) setMessage({ error: true, text: t('The runtime of this shortcut is no longer here. Choose another one.') })
   }, [wanted, setup, status, pending, welcome])
   const updates = useUpdates({
     on: setup !== null && !setup.mock && !welcome, atMods: page === 'Mods', installs, modInstalls,
@@ -338,7 +339,7 @@ export function App() {
 
   const fix = message?.error ? fixFor(message.text) : undefined
   const ready = !setup?.health.some(check => !check.available && runtime?.requires.includes(check.id))
-  const system = setup?.mock ? 'Test mode' : ready ? 'System ready' : 'System needs a look'
+  const system = setup?.mock ? t('Test mode') : ready ? t('System ready') : t('System needs a look')
   /** The place of the runtime. The other pages lie on it as a sheet. */
   const scene = setup && sceneOf(welcome ? null : runtime?.id)
   const open = welcome || page === 'Play'
@@ -348,20 +349,20 @@ export function App() {
     {scene && <div className="scene" key={scene} data-place={scene} aria-hidden style={{ backgroundImage: picture(scene) }} />}
     <aside className="rail" data-drag>
       <div className="brand"><Mark /><p>Pierhead</p></div>
-      {!welcome && <nav aria-label="Launcher pages">
-        {pages.map(({ title, icon: Icon }, index) => <button key={title} type="button" onClick={() => show(title)}
-          title={`${title} (Alt+${index + 1})`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={section(page) === title ? 'page' : undefined}>
-          <Icon size={18} /><span>{title}</span>
+      {!welcome && <nav aria-label={t('Launcher pages')}>
+        {pages.map(({ title, label, icon: Icon }, index) => <button key={title} type="button" onClick={() => show(title)}
+          title={`${label} (Alt+${index + 1})`} aria-keyshortcuts={`Alt+${index + 1}`} aria-current={section(page) === title ? 'page' : undefined}>
+          <Icon size={18} /><span>{label}</span>
         </button>)}
       </nav>}
       <div className="rail-end">
         {status.active && <button type="button" className="good" title={status.active.runtime} onClick={() => show(page === 'Play' ? 'Diagnostics' : 'Play')}
-          aria-label={`Session active: ${status.active.runtime}, ${status.active.outcome}. Open ${page === 'Play' ? 'Diagnostics' : 'Play'}`}>
-          <Activity size={17} /><span>Playing, {duration(status.active.seconds)}</span>
+          aria-label={page === 'Play' ? t('Session active: {runtime}. Open Diagnostics', { runtime: status.active.runtime }) : t('Session active: {runtime}. Open Play', { runtime: status.active.runtime })}>
+          <Activity size={17} /><span>{t('Playing, {time}', { time: duration(status.active.seconds) })}</span>
         </button>}
         {count > 0 && !welcome && <button type="button" onClick={() => show('Updates')}
-          title={restart ? `Pierhead ${launcher.available?.version} is installed and waits for a restart` : 'Open Updates'}>
-          <ArrowUpCircle size={17} /><span>{restart ? 'Restart to update' : `${count} update${count === 1 ? '' : 's'}`}</span>
+          title={restart ? t('Pierhead {version} is installed and waits for a restart', { version: launcher.available?.version }) : t('Open Updates')}>
+          <ArrowUpCircle size={17} /><span>{restart ? t('Restart to update') : plural(count, '{count} update', '{count} updates')}</span>
         </button>}
         {setup && !welcome && <button type="button" className={ready ? 'good' : 'warn'} title={system} onClick={() => show('Settings', { system: true })}>
           {ready ? <ShieldCheck size={17} /> : <ShieldAlert size={17} />}<span>{system}</span>
@@ -372,7 +373,7 @@ export function App() {
       {setup && welcome
         ? <OnboardingView setup={setup} installs={installs} refresh={refreshSetup} update={launcher} onUpdate={updates.setLauncher} onClose={() => show('Play')} />
         : !setup || (page === 'Play' && !play)
-          ? <Page title={page}>{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading your settings…" />}</Page>
+          ? <Page title={pages.find(({ title }) => title === section(page))?.label ?? ''}>{loadError ? <Notice error>{loadError}</Notice> : <Empty title={t('Reading your settings…')} />}</Page>
           : <>
             {page === 'Play' && play && <PlayPage setup={setup} runtime={runtime} settings={draft ?? settings} status={status} play={play} preflight={preflight} saves={saves} pending={pending} ending={ending}
               onContinue={continueWith} onCompareSaves={saves => { setComparing(saves); show('Saves') }}
@@ -395,16 +396,16 @@ export function App() {
             {page === 'Runtimes' && <RuntimesPage setup={setup} installs={installs} pending={pending} active={Boolean(status.active)} run={run}
               select={id => void run(async () => { await api.select(id); await refreshSetup(); show('Play') })}
               refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
-              installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
+              installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, t('Installation selected'))}
               importRuntime={(folder, descriptor, trusted) => void run(async () => {
                 const id = await api.importRuntime(folder, descriptor, trusted)
                 await api.select(id)
                 await refreshSetup()
-              }, 'Runtime imported and selected')}
+              }, t('Runtime imported and selected'))}
               restore={({ runtimeId, root, name }) => void run(async () => {
                 await api.restoreRuntime(runtimeId, root)
                 await refreshSetup()
-              }, `${name} is back`)}
+              }, t('{name} is back', { name }))}
               open={show} />}
             {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} installs={modInstalls} run={run} at={atMod} say={text => setMessage({ text, error: true })} />}
             {page === 'Updates' && <UpdatesPage updates={updates} installs={installs} modInstalls={modInstalls} run={run} pending={pending} playing={Boolean(status.active || status.external)}
@@ -419,14 +420,14 @@ export function App() {
           </>}
       {message && <div className="toast"><Notice error={message.error}>{message.text}</Notice>
         {fix && fix.page !== page && <Button size="sm" variant="secondary" onClick={() => { show(fix.page); setMessage(undefined) }}>{fix.label}</Button>}
-        <Button aria-label="Dismiss message" variant="quiet" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
+        <Button aria-label={t('Dismiss message')} variant="quiet" size="icon" onClick={() => setMessage(undefined)}><X /></Button>
       </div>}
     </main>
     <div className="window-controls">
-      <button type="button" onClick={() => void run(async () => { await api.minimize() })} aria-label="Minimize launcher" title="Hide in the tray"><PanelTopClose size={16} /></button>
-      <button type="button" onClick={() => windowAction('minimize')} aria-label="Minimize window" title="Minimize"><Minus size={16} /></button>
-      <button type="button" onClick={() => windowAction('maximize')} aria-label="Maximize window" title="Maximize"><Square size={13} /></button>
-      <button type="button" className="window-close" onClick={() => windowAction('close')} aria-label="Close window" title="Close"><X size={17} /></button>
+      <button type="button" onClick={() => void run(async () => { await api.minimize() })} aria-label={t('Minimize launcher')} title={t('Hide in the tray')}><PanelTopClose size={16} /></button>
+      <button type="button" onClick={() => windowAction('minimize')} aria-label={t('Minimize window')} title={t('Minimize')}><Minus size={16} /></button>
+      <button type="button" onClick={() => windowAction('maximize')} aria-label={t('Maximize window')} title={t('Maximize')}><Square size={13} /></button>
+      <button type="button" className="window-close" onClick={() => windowAction('close')} aria-label={t('Close window')} title={t('Close')}><X size={17} /></button>
     </div>
   </div>
 }

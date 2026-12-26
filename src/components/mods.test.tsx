@@ -256,7 +256,7 @@ describe('A supported installation', () => {
     expect(within(mods).getByText('Ready for Play')).toBeInTheDocument()
     expect(within(mods).getByText(/Profile Default, for .*\. Play loads the ones that are on, with their own saves\./)).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Needs attention' })).not.toBeInTheDocument()
-    expect(screen.getByText(/1 files, .*Rebuilt automatically when the enabled mods change/)).toBeInTheDocument()
+    expect(screen.getByText(/1 file, .*Rebuilt automatically when the enabled mods change/)).toBeInTheDocument()
     const edit = vi.spyOn(modsApi, 'edit').mockResolvedValue(undefined)
     await choose(screen.getByLabelText('Mod profile'), 'Night')
     expect(edit).toHaveBeenCalledWith(INSTALLATION, { action: 'select', profile: 'night' })

@@ -9,6 +9,7 @@ import { OfferEffects, Trust, type ModInstalls } from './mod-browser'
 import { byHand, NeedsNote } from './needs'
 import { formatBytes, Notice, Row, State, withVersion } from './shared'
 import { isNative, modsApi, powers, type InstallationView, type SetMod, type SetOffer } from '@/lib/mods'
+import { listing, plural, rich, said, t } from '@/lib/language'
 
 /** Brings a panel that just opened into view. */
 function usePanel() {
@@ -31,15 +32,15 @@ export function ShareSet({ line, own, close }: {
     if (!navigator.clipboard) return setCopied(false)
     void navigator.clipboard.writeText(line).then(() => setCopied(true)).catch(() => setCopied(false))
   }
-  return <section ref={panel} className="section question" aria-label="Share your mods">
-    <h2>Share your mods</h2>
-    <p>Send this line to somebody. They choose <strong>Add a list…</strong> under their own mods and get the same ones. It holds their names and versions, and nothing about you.</p>
-    <textarea ref={text} className="text-input mono" aria-label="Your list of mods" readOnly rows={3} value={line} onFocus={event => event.target.select()} />
-    {own.length > 0 && <p>{own.join(' and ')} {own.length === 1 ? 'is' : 'are'} from your own files, so others need the file from you.</p>}
-    {copied === false && <Notice>It could not be copied. The line is selected; press Ctrl+C.</Notice>}
+  return <section ref={panel} className="section question" aria-label={t('Share your mods')}>
+    <h2>{t('Share your mods')}</h2>
+    <p>{rich('Send this line to somebody. They choose {name} under their own mods and get the same ones. It holds their names and versions, and nothing about you.', { name: <strong>{t('Add a list…')}</strong> })}</p>
+    <textarea ref={text} className="text-input mono" aria-label={t('Your list of mods')} readOnly rows={3} value={line} onFocus={event => event.target.select()} />
+    {own.length > 0 && <p>{plural(own.length, '{own} is from your own files, so others need the file from you.', '{own} are from your own files, so others need the file from you.', { own: listing(own) })}</p>}
+    {copied === false && <Notice>{t('It could not be copied. The line is selected; press Ctrl+C.')}</Notice>}
     <div className="actions">
-      <Button onClick={copy}><Copy /> {copied ? 'Copied' : 'Copy'}</Button>
-      <Button variant="quiet" onClick={close}>Close</Button>
+      <Button onClick={copy}><Copy /> {copied ? t('Copied') : t('Copy')}</Button>
+      <Button variant="quiet" onClick={close}>{t('Close')}</Button>
     </div>
   </section>
 }
@@ -80,45 +81,48 @@ export function AddSet({ given, targets, disabled, installs, close }: {
   const step = (id: string) => offer?.steps.find(step => step.id === id)
   const fate = (mod: SetMod) => {
     switch (mod.fate) {
-      case 'on': return mod.has ? `You have version ${mod.has}` : 'You have it'
-      case 'own': return 'From your own files. It stays off until you allow its code there.'
-      case 'missing': return mod.reason
+      case 'on': return mod.has ? t('You have version {version}', { version: mod.has }) : t('You have it')
+      case 'own': return t('From your own files. It stays off until you allow its code there.')
+      case 'missing': return said(mod.reason)
       case 'install': {
         const { author, download, digest } = step(mod.id) ?? {}
-        const other = mod.version && mod.version !== mod.gets ? `, the list was made with ${mod.version}` : ''
-        return `Version ${mod.gets}${author ? ` by ${author}` : ''}${download ? `, ${formatBytes(download)}` : digest ? ', already on this computer' : ''}${other}`
+        return [
+          author ? t('Version {version} by {author}', { version: mod.gets, author }) : t('Version {version}', { version: mod.gets }),
+          download ? formatBytes(download) : digest && t('already on this computer'),
+          mod.version && mod.version !== mod.gets && t('the list was made with {version}', { version: mod.version }),
+        ].filter(Boolean).join(', ')
       }
     }
   }
   const coming = set?.mods.filter(mod => mod.fate === 'install' || mod.fate === 'own').length ?? 0
   const listed = set?.mods.some(mod => mod.fate === 'install')
-  return <section ref={panel} className="section question" aria-label={given ? 'Use these mods on another runtime' : 'Add a list of mods'}>
-    <h2>{given ? 'Use these mods on another runtime' : 'Add a list of mods'}</h2>
-    {!given && <label className="field"><span>The line somebody shared with you</span>
+  return <section ref={panel} className="section question" aria-label={given ? t('Use these mods on another runtime') : t('Add a list of mods')}>
+    <h2>{given ? t('Use these mods on another runtime') : t('Add a list of mods')}</h2>
+    {!given && <label className="field"><span>{t('The line somebody shared with you')}</span>
       <textarea className="text-input mono" rows={3} autoFocus spellCheck={false} placeholder="vi-mods/1 …" value={text} onChange={event => setText(event.target.value)} />
     </label>}
-    {targets.length > 1 && <Row title="Runtime" description="Saves and settings of the mods stay where they are.">
-      <Select label="Runtime for these mods" value={to} onChange={setTo} options={targets.map(item => ({ value: item.installationId, label: withVersion(item.name, item.version) }))} />
+    {targets.length > 1 && <Row title={t('Runtime')} description={t('Saves and settings of the mods stay where they are.')}>
+      <Select label={t('Runtime for these mods')} value={to} onChange={setTo} options={targets.map(item => ({ value: item.installationId, label: withVersion(item.name, item.version) }))} />
     </Row>}
     {problem && <Notice error>{problem}</Notice>}
-    {wanted && !set && !problem && <p role="status">Looking for these mods…</p>}
+    {wanted && !set && !problem && <p role="status">{t('Looking for these mods…')}</p>}
     {set && <>
-      <div className="rows" role="group" aria-label="Mods in this list">
+      <div className="rows" role="group" aria-label={t('Mods in this list')}>
         {set.mods.map(mod => <Row key={mod.id} title={mod.name} description={fate(mod)}>
-          {mod.fate === 'on' ? <State tone="good">On</State> : mod.fate === 'missing' ? <State tone="warn">Left out</State> : null}
+          {mod.fate === 'on' ? <State tone="good">{t('On')}</State> : mod.fate === 'missing' ? <State tone="warn">{t('Left out')}</State> : null}
         </Row>)}
       </div>
       {offer ? <>
         <OfferEffects offer={offer} along={offer.steps.filter(step => !set.mods.some(mod => mod.id === step.id))} />
         <NeedsNote missing={offer.missing} along />
-        <p>They are added to {set.profile}, the mod profile Play uses for {target.name}.</p>
+        <p>{t('They are added to {profile}, the mod profile Play uses for {target}.', { profile: set.profile, target: target.name })}</p>
         {listed && <Trust list={isNative(target.availability) ? 'native' : 'windows'} powers={powers(target.availability)} />}
-      </> : <p>There is nothing to install for {target.name}.</p>}
+      </> : <p>{t('There is nothing to install for {target}.', { target: target.name })}</p>}
     </>}
     <div className="actions">
-      {offer && byHand(offer.missing) ? <Button onClick={() => setRound(round => round + 1)}>Look again</Button> : offer && <Button disabled={disabled || installs.installing !== null} onClick={() => { close(); void installs.installSet(target, wanted, offer) }}>
-        <Download /> {coming === 1 ? 'Install it' : `Install ${coming} mods`}</Button>}
-      <Button variant="quiet" onClick={close}>{set && !offer ? 'Close' : 'Cancel'}</Button>
+      {offer && byHand(offer.missing) ? <Button onClick={() => setRound(round => round + 1)}>{t('Look again')}</Button> : offer && <Button disabled={disabled || installs.installing !== null} onClick={() => { close(); void installs.installSet(target, wanted, offer) }}>
+        <Download /> {plural(coming, 'Install it', 'Install {count} mods')}</Button>}
+      <Button variant="quiet" onClick={close}>{set && !offer ? t('Close') : t('Cancel')}</Button>
     </div>
   </section>
 }

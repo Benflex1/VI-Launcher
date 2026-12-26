@@ -1,6 +1,7 @@
 import { clsx } from 'clsx'
 import { Check, ChevronDown, Ellipsis } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { t } from '@/lib/language'
 
 /** Between a button and what it opens, and between that and the window's edge. */
 const GAP = 6
@@ -19,13 +20,15 @@ function usePopup(open: boolean, close: () => void) {
     const below = innerHeight - from.bottom - GAP - EDGE
     const above = from.top - GAP - EDGE
     const up = popup.current.scrollHeight > below && above > below
-    setStyle({
+    const next = {
       left: Math.max(EDGE, Math.min(from.left, innerWidth - width - EDGE)),
       minWidth: from.width,
       maxHeight: Math.min(up ? above : below, 440),
       ...(up ? { bottom: innerHeight - from.top + GAP } : { top: from.bottom + GAP }),
-    })
-  }, [open])
+    }
+    // What it holds can change while it is open, so this looks each time.
+    setStyle(last => JSON.stringify(last) === JSON.stringify(next) ? last : next)
+  })
   useEffect(() => {
     if (!open) return
     const inside = (part: HTMLElement | null, event: Event) => event.target instanceof Node && Boolean(part?.contains(event.target))
@@ -81,7 +84,7 @@ interface SelectProps<T> {
 
 /** One of several values. The window's toolkit would open a menu of its own
  * look here, without room for pictures and explanations. */
-export function Select<T extends string | number>({ label, value, options, onChange, disabled, placeholder = 'Choose…', title, className, tile }: SelectProps<T>) {
+export function Select<T extends string | number>({ label, value, options, onChange, disabled, placeholder = t('Choose…'), title, className, tile }: SelectProps<T>) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const [at, setAt] = useState(0)

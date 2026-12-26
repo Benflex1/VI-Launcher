@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { api } from '@/lib/api'
+import { chooseLanguage } from '@/lib/language'
 import { pickPath } from '@/lib/picker'
 import { SettingsPage } from './settings'
 import { makeSetup } from '@/test/fixtures'
@@ -10,6 +11,16 @@ import { choose } from '@/test/menus'
 const run = async (action: () => Promise<void>) => { await action() }
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
+vi.mock('@/lib/language', async original => ({ ...await original<typeof import('@/lib/language')>(), languages: ['de', 'en'], chooseLanguage: vi.fn() }))
+
+describe('The language', () => {
+  it('is the one of the system until the user chooses another', async () => {
+    render(<SettingsPage setup={makeSetup()} pending={false} run={run} refresh={vi.fn()} open={vi.fn()} />)
+    expect(screen.getByRole('combobox', { name: 'Language' })).toHaveTextContent('As your system')
+    await choose(screen.getByRole('combobox', { name: 'Language' }), 'Deutsch')
+    expect(chooseLanguage).toHaveBeenLastCalledWith('de')
+  })
+})
 
 describe('Settings folders', () => {
   it('saves a chosen game folder at once', async () => {

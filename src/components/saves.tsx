@@ -6,25 +6,29 @@ import { Button } from './ui/button'
 import { Menu, Select } from './ui/menu'
 import { ListDetail } from './list-detail'
 import { Banner, BusyButton, Cover, Empty, formatBytes, formatDate, Notice, Page, Row, Section, Toggle, type Run } from './shared'
+import { plural, said, t } from '@/lib/language'
 
 type SaveAction =
   | { kind: 'restore' | 'delete' | 'name'; backup: Backup }
   | { kind: 'create'; profile: string }
   | { kind: 'migrate' | 'import'; target: string }
 
-const count = (number: number, one: string, more = `${one}s`) => `${number} ${number === 1 ? one : more}`
+/** How large the saves in a folder or a backup are. */
+const extent = ({ bytes, files }: { bytes: number; files: number }) =>
+  plural(files, '{size} in {count} file', '{size} in {count} files', { size: formatBytes(bytes) })
 /** The entry of the list that is no save profile. */
 const DISK = '+disk'
 
 /** A backup in the middle of a sentence. */
-const called = (backup: Backup) => backup.name ? `“${backup.name}”` : `the backup of ${formatDate(backup.created)}`
+const called = (backup: Backup) => backup.name ? `“${backup.name}”` : t('the backup of {date}', { date: formatDate(backup.created) })
 
 /** What happens to one save, in the words of the plan's list. */
 function outcome({ action, fromVersion, writeVersion }: MigrationItem) {
-  if (action === 'Identical') return 'already present'
-  if (action !== 'Add') return 'kept'
-  if (fromVersion === 0) return `add as v${writeVersion}`
-  return `add v${fromVersion}${writeVersion !== null && writeVersion !== fromVersion ? ` as v${writeVersion}` : ''}`
+  if (action === 'Identical') return t('already present')
+  if (action !== 'Add') return t('kept')
+  if (fromVersion === 0) return t('add as v{version}', { version: writeVersion })
+  return writeVersion !== null && writeVersion !== fromVersion
+    ? t('add v{from} as v{version}', { from: fromVersion, version: writeVersion }) : t('add v{version}', { version: fromVersion })
 }
 
 export function SavesPage({ setup, pending, running, run, onSetup, compare = null, onCompared }: {
@@ -100,16 +104,16 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
     setAction({ kind: 'import', target })
   }
   const choose = async (kind: 'directory' | 'file') => {
-    const path = await pickPath({ kind, current: picked || undefined, title: kind === 'directory' ? 'Choose a saves folder' : 'Choose a save file' })
+    const path = await pickPath({ kind, current: picked || undefined, title: kind === 'directory' ? t('Choose a saves folder') : t('Choose a save file') })
     if (path) { setAnyway(false); setPicked(path) }
   }
   // Installations of one runtime share a save profile name; the folder tells
   // their backups apart.
   const owner = (backup: Backup) => {
     const present = setup.installations.find(item => item.installationId === backup.installationId)
-    if (present) return present.active ? `${present.root}, active` : present.root
+    if (present) return present.active ? `${present.root}, ${t('active')}` : present.root
     const missing = setup.detached.find(item => item.installationId === backup.installationId)
-    return missing ? `${missing.root}, missing` : null
+    return missing ? `${missing.root}, ${t('missing')}` : null
   }
 
   // Backups outlive their profile, so one that is gone keeps its entry.
@@ -119,7 +123,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
   const valid = chosen !== null && entries.includes(chosen)
   const shown = valid ? chosen : own && entries.includes(own) ? own : entries[0]
   const profileOf = (id: string) => profiles.find(profile => profile.id === id)
-  const nameOf = (id: string) => profileOf(id)?.runtime.join(', ') || id
+  const nameOf = (id: string) => profileOf(id)?.runtime.map(said).join(', ') || id
   /** Saves show the picture of the runtime they belong to. */
   const runtimeOf = (id: string) => setup.runtimes.find(runtime => runtime.profile === id || profileOf(id)?.runtime.some(name => `${name} `.startsWith(`${runtime.name} `)))?.id ?? id
   const profile = profileOf(shown)
@@ -128,86 +132,84 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
   const several = new Set(kept.map(backup => backup.installationId)).size > 1
   const locked = pending || running
 
-  return <Page title="Saves" layout="fixed" actions={
-    <BusyButton variant="quiet" busy={pending} onClick={() => void run(refresh)}><RefreshCw /> Refresh</BusyButton>
-  }>
-    <ListDetail label="All saves" shown={shown} chosen={valid} open={setChosen} detail={shown === DISK ? 'Disk usage' : nameOf(shown)}
-      items={entries.map(id => ({ id, content: id === DISK ? <><strong>Disk usage</strong><small>What the launcher and your games take up</small></> : <>
+  return <Page title={t('Saves')} layout="fixed" actions={<BusyButton variant="quiet" busy={pending} onClick={() => void run(refresh)}><RefreshCw /> {t('Refresh')}</BusyButton>}>
+    <ListDetail label={t('All saves')} shown={shown} chosen={valid} open={setChosen} detail={shown === DISK ? t('Disk usage') : nameOf(shown)}
+      items={entries.map(id => ({ id, content: id === DISK ? <><strong>{t('Disk usage')}</strong><small>{t('What the launcher and your games take up')}</small></> : <>
         <Cover runtime={runtimeOf(id)} />
         <strong>{nameOf(id)}</strong>
-        <small>{!profileOf(id) ? 'Only backups are left'
-          : profileOf(id)?.newestSave ? `Last saved ${formatDate(profileOf(id)?.newestSave ?? 0)}`
-            : profileOf(id)?.available ? 'No saves yet' : 'Not started yet'}</small>
+        <small>{!profileOf(id) ? t('Only backups are left')
+          : profileOf(id)?.newestSave ? t('Last saved {date}', { date: formatDate(profileOf(id)?.newestSave ?? 0) })
+            : profileOf(id)?.available ? t('No saves yet') : t('Not started yet')}</small>
       </> }))}>
       {!action && problem && <Notice error>{problem}</Notice>}
       {shown === DISK ? <>
-        {!ready && !problem && <p className="text">Reading your saves…</p>}
+        {!ready && !problem && <p className="text">{t('Reading your saves…')}</p>}
         <DiskUsagePanel />
       </> : <>
         <Banner low runtime={runtimeOf(shown)}><h2>{nameOf(shown)}</h2></Banner>
-        {profile?.modded && <p className="text">Saves made with mods. They are kept apart from the others and may not load without the same mods.</p>}
+        {profile?.modded && <p className="text">{t('Saves made with mods. They are kept apart from the others and may not load without the same mods.')}</p>}
         {profile && <div className="actions">
-          {profile.acceptsSaves && profiles.length > 1 && <Button disabled={locked} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
-          {profile.acceptsSaves && <Button variant="secondary" disabled={locked} onClick={() => startImport(profile.id)}><FileInput /> Import saves</Button>}
-          <Button variant="secondary" disabled={locked || !profile.available} onClick={() => { setName(''); setAction({ kind: 'create', profile: profile.id }) }}><Archive /> Create backup</Button>
+          {profile.acceptsSaves && profiles.length > 1 && <Button disabled={locked} onClick={() => startMigration(profile.id)}><GitMerge /> {t('Add latest saves')}</Button>}
+          {profile.acceptsSaves && <Button variant="secondary" disabled={locked} onClick={() => startImport(profile.id)}><FileInput /> {t('Import saves')}</Button>}
+          <Button variant="secondary" disabled={locked || !profile.available} onClick={() => { setName(''); setAction({ kind: 'create', profile: profile.id }) }}><Archive /> {t('Create backup')}</Button>
         </div>}
         {profile && <dl className="facts">
-          <dt>Last saved</dt><dd>{profile.newestSave ? formatDate(profile.newestSave) : 'Never'}</dd>
-          <dt>Size</dt><dd>{profile.inventory ? `${formatBytes(profile.inventory.bytes)} in ${count(profile.inventory.files, 'file')}` : profile.available ? 'Could not be read' : 'Nothing yet'}</dd>
-          <dt>Profile</dt><dd>{profile.id}{profile.isolated && ', only for this runtime'}</dd>
+          <dt>{t('Last saved')}</dt><dd>{profile.newestSave ? formatDate(profile.newestSave) : t('Never')}</dd>
+          <dt>{t('Size')}</dt><dd>{profile.inventory ? extent(profile.inventory) : profile.available ? t('Could not be read') : t('Nothing yet')}</dd>
+          <dt>{t('Profile')}</dt><dd>{profile.id}{profile.isolated && `, ${t('only for this runtime')}`}</dd>
         </dl>}
-        <Section title="Backups">
+        <Section title={t('Backups')}>
           {kept.length > 0 && <div className="rows">{kept.map(backup => {
             const when = formatDate(backup.created)
             const open = files[backup.id]
             return <Fragment key={backup.id}>
-              <Row title={backup.name ?? when} description={[backup.name && when, backup.reason, `${formatBytes(backup.inventory.bytes)} in ${count(backup.inventory.files, 'file')}`, several && owner(backup)].filter(Boolean).join(', ')}>
+              <Row title={backup.name ?? when} description={[backup.name && when, said(backup.reason), extent(backup.inventory), several && owner(backup)].filter(Boolean).join(', ')}>
                 <div className="actions">
-                  <Button size="sm" variant="secondary" aria-label={`Restore ${called(backup)}`} disabled={locked || !profile?.available} onClick={() => setAction({ kind: 'restore', backup })}><RotateCcw /> Restore</Button>
-                  <Menu label={`More about ${called(backup)}`} size="sm" actions={[
-                    { label: open ? 'Hide its files' : 'Show its files', icon: <Files />, disabled: pending, onSelect: () => {
+                  <Button size="sm" variant="secondary" aria-label={t('Restore {backup}', { backup: called(backup) })} disabled={locked || !profile?.available} onClick={() => setAction({ kind: 'restore', backup })}><RotateCcw /> {t('Restore')}</Button>
+                  <Menu label={t('More about {backup}', { backup: called(backup) })} size="sm" actions={[
+                    { label: open ? t('Hide its files') : t('Show its files'), icon: <Files />, disabled: pending, onSelect: () => {
                       if (open) setFiles(({ [backup.id]: _, ...others }) => others)
                       else void run(async () => {
                         const contents = await api.inspect(backup.id)
                         setFiles(current => ({ ...current, [backup.id]: contents }))
                       })
                     } },
-                    { label: backup.name ? 'Rename' : 'Give it a name', icon: <Pencil />, disabled: locked, onSelect: () => { setName(backup.name ?? ''); setAction({ kind: 'name', backup }) } },
-                    { label: 'Delete', icon: <Trash2 />, danger: true, disabled: locked, onSelect: () => setAction({ kind: 'delete', backup }) },
+                    { label: backup.name ? t('Rename') : t('Give it a name'), icon: <Pencil />, disabled: locked, onSelect: () => { setName(backup.name ?? ''); setAction({ kind: 'name', backup }) } },
+                    { label: t('Delete'), icon: <Trash2 />, danger: true, disabled: locked, onSelect: () => setAction({ kind: 'delete', backup }) },
                   ]} />
                 </div>
               </Row>
               {open && <FileList files={open} total={backup.inventory.files} />}
             </Fragment>
           })}</div>}
-          {!kept.length && <p className="text">No backups yet. Pierhead makes one before each session.</p>}
-          <div className="rows"><Row title="Back up after each session too" description="Pierhead always makes a backup before a session. This one keeps what you just played, even if something changes the saves before you play again.">
-            <Toggle aria-label="Back up after each session too" checked={setup.backupAfter} disabled={pending} onChange={event => {
+          {!kept.length && <p className="text">{t('No backups yet. Pierhead makes one before each session.')}</p>}
+          <div className="rows"><Row title={t('Back up after each session too')} description={t('Pierhead always makes a backup before a session. This one keeps what you just played, even if something changes the saves before you play again.')}>
+            <Toggle aria-label={t('Back up after each session too')} checked={setup.backupAfter} disabled={pending} onChange={event => {
               const enabled = event.target.checked
               void run(async () => {
                 await api.setBackupAfter(enabled)
                 await onSetup()
-              }, enabled ? 'Your saves are backed up after each session' : 'Your saves are backed up only before each session')
-            }}>{setup.backupAfter ? 'On' : 'Off'}</Toggle>
+              }, enabled ? t('Your saves are backed up after each session') : t('Your saves are backed up only before each session'))
+            }}>{setup.backupAfter ? t('On') : t('Off')}</Toggle>
           </Row>
-          <Row title="Automatic backups" description="How many are kept for each profile. Backups that have a name, that you made yourself or that were made before a restore are never removed for you.">
-            <Select label="Automatic backups to keep" value={setup.snapshotLimit} disabled={pending}
+          <Row title={t('Automatic backups')} description={t('How many are kept for each profile. Backups that have a name, that you made yourself or that were made before a restore are never removed for you.')}>
+            <Select label={t('Automatic backups to keep')} value={setup.snapshotLimit} disabled={pending}
               onChange={limit => void run(async () => {
                 await api.snapshotLimit(limit)
                 await onSetup()
                 await refresh()
               }, running
-                ? `Keeping the last ${limit}. Older ones are removed when the next session starts.`
-                : `Keeping the last ${limit} automatic backups`)}
-              options={setup.snapshotLimits.map(limit => ({ value: limit, label: `Keep last ${limit}` }))} />
+                ? t('Keeping the last {limit}. Older ones are removed when the next session starts.', { limit })
+                : t('Keeping the last {limit} automatic backups', { limit }))}
+              options={setup.snapshotLimits.map(limit => ({ value: limit, label: t('Keep last {limit}', { limit }) }))} />
           </Row></div>
         </Section>
       </>}
     </ListDetail>
-    <dialog ref={dialog} onClose={() => setAction(null)} className="dialog" aria-label="Change saves">
+    <dialog ref={dialog} onClose={() => setAction(null)} className="dialog" aria-label={t('Change saves')}>
       {naming && <>
-        <h2>{naming.kind === 'create' ? `Back up ${nameOf(naming.profile)}` : naming.backup.name ? 'Rename this backup' : 'Name this backup'}</h2>
-        <p>{naming.kind === 'create' ? 'A name helps you find it again. You can leave it empty.' : 'A backup with a name is never removed for you. Leave it empty to take the name away.'}</p>
+        <h2>{naming.kind === 'create' ? t('Back up {runtime}', { runtime: nameOf(naming.profile) }) : naming.backup.name ? t('Rename this backup') : t('Name this backup')}</h2>
+        <p>{naming.kind === 'create' ? t('A name helps you find it again. You can leave it empty.') : t('A backup with a name is never removed for you. Leave it empty to take the name away.')}</p>
         <form onSubmit={event => {
           event.preventDefault()
           void run(async () => {
@@ -215,59 +217,60 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
             else await api.nameBackup(naming.backup.id, name.trim())
             close()
             await refresh()
-          }, naming.kind === 'create' ? 'Backup created' : name.trim() ? 'Backup named' : 'Name removed')
+          }, naming.kind === 'create' ? t('Backup created') : name.trim() ? t('Backup named') : t('Name removed'))
         }}>
-          <input className="text-input" aria-label="Name of the backup" placeholder="Before the last mission" maxLength={80} autoFocus value={name} onChange={event => setName(event.target.value)} />
+          <input className="text-input" aria-label={t('Name of the backup')} placeholder={t('Before the last mission')} maxLength={80} autoFocus value={name} onChange={event => setName(event.target.value)} />
           <div className="actions">
-            <Button type="button" variant="quiet" onClick={close}>Cancel</Button>
-            <Button type="submit" disabled={locked}>{naming.kind === 'create' ? 'Create backup' : 'Save name'}</Button>
+            <Button type="button" variant="quiet" onClick={close}>{t('Cancel')}</Button>
+            <Button type="submit" disabled={locked}>{naming.kind === 'create' ? t('Create backup') : t('Save name')}</Button>
           </div>
         </form>
       </>}
       {action?.kind === 'restore' && <>
-        <h2>Restore {nameOf(action.backup.profile)}?</h2>
-        <p>This brings back {action.backup.name && `${called(action.backup)}, `}the saves from {formatDate(action.backup.created)}. Pierhead backs up the current ones before it replaces them.</p>
+        <h2>{t('Restore {runtime}?', { runtime: nameOf(action.backup.profile) })}</h2>
+        <p>{action.backup.name ? t('This brings back {backup}, the saves from {date}.', { backup: called(action.backup), date: formatDate(action.backup.created) })
+          : t('This brings back the saves from {date}.', { date: formatDate(action.backup.created) })} {t('Pierhead backs up the current ones before it replaces them.')}</p>
         <div className="actions">
-          <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>
+          <Button variant="quiet" onClick={close} autoFocus>{t('Cancel')}</Button>
           <Button disabled={locked} onClick={() => void run(async () => {
             await api.restore(action.backup.profile, action.backup.id)
             close()
             await refresh()
-          }, 'Saves restored')}>Restore these saves</Button>
+          }, t('Saves restored'))}>{t('Restore these saves')}</Button>
         </div>
       </>}
       {adding && <>
-        <h2>{adding.kind === 'import' ? `Import saves into ${nameOf(adding.target)}` : `Add latest saves to ${nameOf(adding.target)}`}</h2>
-        <p>Copies newer saves. Saves, settings and caches that are there already are never replaced or deleted, and Pierhead makes a backup first.</p>
+        <h2>{adding.kind === 'import' ? t('Import saves into {runtime}', { runtime: nameOf(adding.target) }) : t('Add latest saves to {runtime}', { runtime: nameOf(adding.target) })}</h2>
+        <p>{t('Copies newer saves. Saves, settings and caches that are there already are never replaced or deleted, and Pierhead makes a backup first.')}</p>
         {adding.kind === 'migrate'
-          ? <Row title="Copy from">
-            <Select label="Source profile" value={source} onChange={source => { setAnyway(false); setSource(source) }}
+          ? <Row title={t('Copy from')}>
+            <Select label={t('Source profile')} value={source} onChange={source => { setAnyway(false); setSource(source) }}
               options={sources.map(profile => ({ value: profile.id, label: nameOf(profile.id), picture: <Cover runtime={runtimeOf(profile.id)} />,
-                note: [profile.newestSave ? `Last saved ${formatDate(profile.newestSave)}` : 'No saves yet', profile.modded && 'with mods'].filter(Boolean).join(', ') }))} />
+                note: [profile.newestSave ? t('Last saved {date}', { date: formatDate(profile.newestSave) }) : t('No saves yet'), profile.modded && t('with mods')].filter(Boolean).join(', ') }))} />
           </Row>
-          : <Row title="Import from" description={picked || 'A saves or profile folder, one save folder, or a file inside one.'}>
+          : <Row title={t('Import from')} description={picked || t('A saves or profile folder, one save folder, or a file inside one.')}>
             <div className="actions">
-              <Button size="sm" variant="secondary" disabled={pending} onClick={() => void choose('directory')}><FolderOpen /> Choose folder…</Button>
-              <Button size="sm" variant="secondary" disabled={pending} onClick={() => void choose('file')}><FileInput /> Choose save file…</Button>
+              <Button size="sm" variant="secondary" disabled={pending} onClick={() => void choose('directory')}><FolderOpen /> {t('Choose folder…')}</Button>
+              <Button size="sm" variant="secondary" disabled={pending} onClick={() => void choose('file')}><FileInput /> {t('Choose save file…')}</Button>
             </div>
           </Row>}
         {problem && <Notice error>{problem}</Notice>}
-        {moddedSource && <Notice>These saves were made with mods. Without the same mods they may not load, or the game may behave differently.</Notice>}
-        {!plan && !problem && (adding.kind === 'import' ? picked : source) && <Empty title="Comparing saves…" />}
-        {plan && <ul className="files" aria-label="Planned changes">
+        {moddedSource && <Notice>{t('These saves were made with mods. Without the same mods they may not load, or the game may behave differently.')}</Notice>}
+        {!plan && !problem && (adding.kind === 'import' ? picked : source) && <Empty title={t('Comparing saves…')} />}
+        {plan && <ul className="files" aria-label={t('Planned changes')}>
           {plan.items.map(item => <li key={item.container}>
-            <span>{item.container.split('/').pop()}, {outcome(item)}</span><span>{item.reason}</span>
+            <span>{item.container.split('/').pop()}, {outcome(item)}</span><span>{said(item.reason)}</span>
           </li>)}
-          {!plan.items.length && <li>No saves found there</li>}
+          {!plan.items.length && <li>{t('No saves found there')}</li>}
         </ul>}
         {plan && (plan.overridable > 0 || anyway) && <>
-          <label className="check"><input type="checkbox" checked={anyway} disabled={locked} onChange={event => setAnyway(event.target.checked)} /> Use these saves anyway</label>
+          <label className="check"><input type="checkbox" checked={anyway} disabled={locked} onChange={event => setAnyway(event.target.checked)} /> {t('Use these saves anyway')}</label>
           {anyway
-            ? <Notice error>The game will load the copied saves instead of the ones that are there, so that progress stops loading and the game may delete it later. Pierhead makes a backup first: restore that backup on this page to get it back.</Notice>
-            : <Notice>{nameOf(adding.target)} went on from another point, or a new game was started there. Its own saves are kept unless you choose otherwise.</Notice>}
+            ? <Notice error>{t('The game will load the copied saves instead of the ones that are there, so that progress stops loading and the game may delete it later. Pierhead makes a backup first: restore that backup on this page to get it back.')}</Notice>
+            : <Notice>{t('{runtime} went on from another point, or a new game was started there. Its own saves are kept unless you choose otherwise.', { runtime: nameOf(adding.target) })}</Notice>}
         </>}
         <div className="actions">
-          <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>
+          <Button variant="quiet" onClick={close} autoFocus>{t('Cancel')}</Button>
           <Button disabled={locked || !plan?.additions} onClick={() => void run(async () => {
             const outcome = adding.kind === 'import'
               ? await api.importSaves(picked, adding.target, anyway)
@@ -275,20 +278,20 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
             close()
             await refresh()
             setProblem('')
-            if (!outcome.copied) setProblem('Nothing needed to be added.')
-          }, adding.kind === 'import' ? 'Saves imported' : 'Saves added')}>{plan?.additions ? `Add ${count(plan.additions, 'save')}` : 'Nothing to add'}</Button>
+            if (!outcome.copied) setProblem(t('Nothing needed to be added.'))
+          }, adding.kind === 'import' ? t('Saves imported') : t('Saves added'))}>{plan?.additions ? plural(plan.additions, 'Add {count} save', 'Add {count} saves') : t('Nothing to add')}</Button>
         </div>
       </>}
       {action?.kind === 'delete' && <>
-        <h2>{action.backup.name ? `Delete ${called(action.backup)}?` : 'Delete this backup?'}</h2>
-        <p>{nameOf(action.backup.profile)}, {action.backup.reason}, {formatDate(action.backup.created)}, {formatBytes(action.backup.inventory.bytes)}. It cannot be brought back. The saves you play with are not changed.</p>
+        <h2>{action.backup.name ? t('Delete {backup}?', { backup: called(action.backup) }) : t('Delete this backup?')}</h2>
+        <p>{[nameOf(action.backup.profile), said(action.backup.reason), formatDate(action.backup.created), formatBytes(action.backup.inventory.bytes)].join(', ')}. {t('It cannot be brought back. The saves you play with are not changed.')}</p>
         <div className="actions">
-          <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>
+          <Button variant="quiet" onClick={close} autoFocus>{t('Cancel')}</Button>
           <Button variant="danger" disabled={locked} onClick={() => void run(async () => {
             await api.deleteBackup(action.backup.id)
             close()
             await refresh()
-          }, 'Backup deleted')}>Delete backup</Button>
+          }, t('Backup deleted'))}>{t('Delete backup')}</Button>
         </div>
       </>}
     </dialog>
@@ -296,10 +299,10 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
 }
 
 function FileList({ files, total }: { files: BackupFile[]; total: number }) {
-  return <ul className="files" aria-label="Backup contents">
+  return <ul className="files" aria-label={t('Backup contents')}>
     {files.map(file => <li key={file.name}><span>{file.name}</span><span>{formatBytes(file.bytes)}</span></li>)}
-    {!files.length && <li>This backup has no files</li>}
-    {total > files.length && <li>These are the first {files.length} of {total}</li>}
+    {!files.length && <li>{t('This backup has no files')}</li>}
+    {total > files.length && <li>{t('These are the first {number} of {total}', { number: files.length, total })}</li>}
   </ul>
 }
 
@@ -317,23 +320,23 @@ function DiskUsagePanel() {
   const sum = (items: { bytes: number }[]) => formatBytes(items.reduce((sum, item) => sum + item.bytes, 0))
 
   return <>
-    <h2>Disk usage</h2>
-    <p className="text">Measures the launcher's data and every folder next to your game. Nothing is changed.{usage && ` Scanned ${formatDate(usage.scanned)}.`}</p>
+    <h2>{t('Disk usage')}</h2>
+    <p className="text">{t("Measures the launcher's data and every folder next to your game. Nothing is changed.")} {usage && t('Scanned {date}.', { date: formatDate(usage.scanned) })}</p>
     {problem && <Notice error>{problem}</Notice>}
-    <BusyButton variant={usage ? 'secondary' : 'primary'} busy={scanning} onClick={() => void scan()}>{scanning ? 'Scanning…' : usage ? <><RefreshCw /> Scan again</> : 'Scan disk usage'}</BusyButton>
+    <BusyButton variant={usage ? 'secondary' : 'primary'} busy={scanning} onClick={() => void scan()}>{scanning ? t('Scanning…') : usage ? <><RefreshCw /> {t('Scan again')}</> : t('Scan disk usage')}</BusyButton>
     {usage && <>
-      <Section title="Launcher data" aside={<p>{sum(usage.launcher)}</p>}>
+      <Section title={t('Launcher data')} aside={<p>{sum(usage.launcher)}</p>}>
         <p className="text mono">{usage.dataPath}</p>
-        <div className="rows">{usage.launcher.map(item => <Row key={item.id} title={item.label}><div className="value">{formatBytes(item.bytes)}</div></Row>)}</div>
+        <div className="rows">{usage.launcher.map(item => <Row key={item.id} title={said(item.label)}><div className="value">{formatBytes(item.bytes)}</div></Row>)}</div>
       </Section>
-      <Section title="Games folder" aside={<p>{sum(usage.games)}</p>}>
-        <p className="text">A folder nothing uses may still hold your own files. Look into it before you delete it yourself.</p>
+      <Section title={t('Games folder')} aside={<p>{sum(usage.games)}</p>}>
+        <p className="text">{t('A folder nothing uses may still hold your own files. Look into it before you delete it yourself.')}</p>
         <div className="rows">{usage.games.map(folder => <Row key={folder.name} title={folder.name} description={<>
-          {folder.uses.length ? `Used by ${folder.uses.join(', ')}` : 'Nothing in the launcher uses it'}<br />
+          {folder.uses.length ? t('Used by {names}', { names: folder.uses.join(', ') }) : t('Nothing in the launcher uses it')}<br />
           <span className="mono">{folder.path}</span>
           <span className="usage" aria-hidden><span style={{ width: `${Math.max(0.5, folder.bytes / largest * 100)}%` }} /></span>
-        </>}><div className="value">{!folder.complete && 'More than '}{formatBytes(folder.bytes)}</div></Row>)}</div>
-        {!usage.games.length && <Empty title="No folders found" />}
+        </>}><div className="value">{folder.complete ? formatBytes(folder.bytes) : t('More than {size}', { size: formatBytes(folder.bytes) })}</div></Row>)}</div>
+        {!usage.games.length && <Empty title={t('No folders found')} />}
       </Section>
     </>}
   </>

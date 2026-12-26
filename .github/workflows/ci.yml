@@ -43,6 +43,7 @@ jobs:
           cache: npm
       - run: npm ci --include=dev
       - run: npm run version:check
+      - run: npm run texts:check
       - run: npm run build
       - run: npm run test
       # The hosted image ships Google Chrome; the check drives it headless.
@@ -50,6 +51,10 @@ jobs:
         env:
           CHROMIUM: /usr/bin/google-chrome
         run: npm run test:layout
+      - name: The same in a language with longer words
+        env:
+          CHROMIUM: /usr/bin/google-chrome
+        run: npm run test:layout -- --made-up
 
   rust:
     name: Rust checks and tests

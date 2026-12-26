@@ -4,6 +4,7 @@ import { api, type FirstRun, type LauncherUpdate, type LegacyReport, type Setup 
 import { Button } from './ui/button'
 import { FirstRuntime, type RuntimeInstalls } from './runtime-install'
 import { More, Notice, PathField, Section } from './shared'
+import { rich, said, t } from '@/lib/language'
 
 interface Props {
   setup: Setup
@@ -115,53 +116,53 @@ export function OnboardingView({ setup, installs, refresh, update, onUpdate, onC
 
   return <div className="stage welcome">
     <div className="stage-main">
-      <h1 className="headline">Welcome to Pierhead</h1>
+      <h1 className="headline">{t('Welcome to Pierhead')}</h1>
       <div className="steps">
         {error && <Notice error>{error}</Notice>}
         {setup.unsupportedHost && <Notice error>{setup.unsupportedHost}</Notice>}
 
-        {setup.legacyData && !report && <Section title="Existing setup found">
-          <p className="text">Data from a previous installation was found at <code>{setup.legacyData}</code>. Import its settings, saves, backups and history without changing the original.</p>
-          <div className="actions"><Button disabled={busy} onClick={importLegacy}><Import /> Import existing setup</Button></div>
+        {setup.legacyData && !report && <Section title={t('Existing setup found')}>
+          <p className="text">{rich('Data from a previous installation was found at {path}. Import its settings, saves, backups and history without changing the original.', { path: <code>{setup.legacyData}</code> })}</p>
+          <div className="actions"><Button disabled={busy} onClick={importLegacy}><Import /> {t('Import existing setup')}</Button></div>
         </Section>}
-        {report && <Notice>Imported {report.backups} backups, {report.traces} session traces and {report.logs} logs. The original folder was not modified.</Notice>}
+        {report && <Notice>{t('Imported {backups} backups, {traces} session traces and {logs} logs. The original folder was not modified.', { backups: report.backups, traces: report.traces, logs: report.logs })}</Notice>}
 
-        <Section title="Your game">
-          {looking && <p className="state" role="status"><LoaderCircle className="spin" aria-hidden /> Looking for your game on this computer…</p>}
-          {result && <dl className="facts" aria-label="Setup result">
-            <dt>Folder</dt><dd>{result.gameFilesFound ? result.gameDirectory
-              : `The game was not found in ${result.gameDirectory}. Choose the folder that contains game_scarlett_master.exe.`}
-              {result.gameFilesFound && !choosing && <Button size="sm" variant="quiet" disabled={busy || installing} onClick={() => setChoosing(true)}>Choose another folder</Button>}</dd>
-            {selected && <><dt>Runtime</dt><dd>{selected.name}{result.imported ? `, found in ${selected.root}` : ''}</dd></>}
-            {selected && recommendation.preset && <><dt>Graphics</dt><dd>{recommendation.preset}. {recommendation.reason}</dd></>}
+        <Section title={t('Your game')}>
+          {looking && <p className="state" role="status"><LoaderCircle className="spin" aria-hidden /> {t('Looking for your game on this computer…')}</p>}
+          {result && <dl className="facts" aria-label={t('Setup result')}>
+            <dt>{t('Folder')}</dt><dd>{result.gameFilesFound ? result.gameDirectory
+              : t('The game was not found in {folder}. Choose the folder that contains game_scarlett_master.exe.', { folder: result.gameDirectory })}
+              {result.gameFilesFound && !choosing && <Button size="sm" variant="quiet" disabled={busy || installing} onClick={() => setChoosing(true)}>{t('Choose another folder')}</Button>}</dd>
+            {selected && <><dt>{t('Runtime')}</dt><dd>{result.imported ? t('{runtime}, found in {folder}', { runtime: selected.name, folder: selected.root }) : selected.name}</dd></>}
+            {selected && recommendation.preset && <><dt>{t('Graphics')}</dt><dd>{said(recommendation.preset)}. {said(recommendation.reason)}</dd></>}
           </dl>}
 
           {several && <>
-            <p>Which copy of the game do you want to play?</p>
-            <ul className="files" aria-label="Copies of the game">
+            <p>{t('Which copy of the game do you want to play?')}</p>
+            <ul className="files" aria-label={t('Copies of the game')}>
               {copies?.map(path => <li key={path}><span>{path}</span>
-                <Button size="sm" variant="secondary" disabled={busy} aria-label={`Use ${path}`} onClick={() => choose(path)}>Use this one</Button></li>)}
+                <Button size="sm" variant="secondary" disabled={busy} aria-label={t('Use {name}', { name: path })} onClick={() => choose(path)}>{t('Use this one')}</Button></li>)}
             </ul>
           </>}
 
           {(looking || several || choosing || !result?.gameFilesFound) && <>
-            <p className="text">{looking || several || choosing ? 'Or choose the folder yourself.' : result ? 'Choose the folder with your game files.' : 'Your game was not found on this computer. Choose the folder with your game files.'} Nothing in it is run or changed.</p>
+            <p className="text">{looking || several || choosing ? t('Or choose the folder yourself.') : result ? t('Choose the folder with your game files.') : t('Your game was not found on this computer. Choose the folder with your game files.')} {t('Nothing in it is run or changed.')}</p>
             <form onSubmit={event => { event.preventDefault(); choose(folder) }}>
-              <PathField ariaLabel="Game folder" placeholder="/path/to/game" value={folder} onChange={setFolder} onPick={choose}
-                disabled={busy || installing} title="Choose the folder with your game files" />
-              <Button type="submit" variant="secondary" disabled={busy || installing || !folder.trim()}>Use folder</Button>
+              <PathField ariaLabel={t('Game folder')} placeholder="/path/to/game" value={folder} onChange={setFolder} onPick={choose}
+                disabled={busy || installing} title={t('Choose the folder with your game files')} />
+              <Button type="submit" variant="secondary" disabled={busy || installing || !folder.trim()}>{t('Use folder')}</Button>
             </form>
           </>}
         </Section>
 
         {(installing || (!selected && !looking)) && !setup.mock && <>
           <FirstRuntime installs={installs} disabled={busy} />
-          {!installing && <More summary="I already have a runtime">
-            <p className="text">Choose its folder. Pierhead looks for a supported runtime in it and in the folders above.</p>
+          {!installing && <More summary={t('I already have a runtime')}>
+            <p className="text">{t('Choose its folder. Pierhead looks for a supported runtime in it and in the folders above.')}</p>
             <form onSubmit={event => { event.preventDefault(); void importRuntime(runtimeFolder) }}>
-              <PathField ariaLabel="Runtime folder" placeholder="/path/to/runtime" value={runtimeFolder}
-                onChange={setRuntimeFolder} onPick={path => void importRuntime(path)} disabled={busy} title="Choose the folder of a runtime" />
-              <Button type="submit" variant="secondary" disabled={busy || !runtimeFolder.trim()}>Add runtime</Button>
+              <PathField ariaLabel={t('Runtime folder')} placeholder="/path/to/runtime" value={runtimeFolder}
+                onChange={setRuntimeFolder} onPick={path => void importRuntime(path)} disabled={busy} title={t('Choose the folder of a runtime')} />
+              <Button type="submit" variant="secondary" disabled={busy || !runtimeFolder.trim()}>{t('Add runtime')}</Button>
             </form>
           </More>}
         </>}
@@ -172,12 +173,11 @@ export function OnboardingView({ setup, installs, refresh, update, onUpdate, onC
               const agreed = event.target.checked
               void api.launcherUpdateSettings(agreed, agreed, update.autoInstall, update.channel).then(onUpdate).catch(e => setError(String(e)))
             }} />
-            <span>Tell me about new versions of Pierhead, runtimes and mods
-              <small>It asks their projects once a day while it is open and sends nothing about you.</small></span>
+            <span>{t('Tell me about new versions of Pierhead, runtimes and mods')}<small>{t('It asks their projects once a day while it is open and sends nothing about you.')}</small></span>
           </label>}
           <div className="actions">
-            {selected && !installing && <Button disabled={busy} onClick={() => void finish()}><Play fill="currentColor" /> Continue to Play</Button>}
-            <Button variant="quiet" disabled={busy || installing} onClick={() => void finish()}>Skip setup</Button>
+            {selected && !installing && <Button disabled={busy} onClick={() => void finish()}><Play fill="currentColor" /> {t('Continue to Play')}</Button>}
+            <Button variant="quiet" disabled={busy || installing} onClick={() => void finish()}>{t('Skip setup')}</Button>
           </div>
         </div>
       </div>

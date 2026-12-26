@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight, BellOff, Clock, Copy, Download, RefreshCw, RotateCw, SquareTerminal } from 'lucide-react'
 import { api, type CatalogRuntime, type LauncherUpdate, type UpdateChannel, type UpdateProblem } from '@/lib/api'
-import { address, listing, modsApi, newAbout, type RuntimeUpdates, type Update } from '@/lib/mods'
+import { address, modsApi, newAbout, type RuntimeUpdates, type Update } from '@/lib/mods'
 import { Button } from './ui/button'
 import { Menu, Select } from './ui/menu'
 import { ModPicture, type ModInstalls } from './mod-browser'
@@ -9,6 +9,7 @@ import { InstallState, useInstallProgress } from './needs'
 import { InstallQuestion, toUpdate, type RuntimeInstalls } from './runtime-install'
 import { Markdown } from './text'
 import { BusyButton, Cover, Empty, formatBytes, formatDate, formatDay, Mark, More, Notice, Page, Row, Section, Toggle, type Run } from './shared'
+import { listing, plural, rich, said, t } from '@/lib/language'
 
 const REMIND_DAYS = 3
 /** How often the back end is asked whether the daily check is due. */
@@ -46,9 +47,9 @@ function useLauncherInstaller(onUpdate: (update: LauncherUpdate) => void) {
 
 /** Why the update of a runtime asks the user something first. */
 function question(runtime: CatalogRuntime) {
-  if (runtime.movedFrom) return `Its updates now come from ${address(runtime.url)}, no longer from ${address(runtime.movedFrom)}.`
+  if (runtime.movedFrom) return t('Its updates now come from {url}, no longer from {before}.', { url: address(runtime.url), before: address(runtime.movedFrom) })
   const missing = toUpdate(runtime).build && !runtime.cost ? runtime.buildMissing : runtime.missing
-  return missing ? `It needs ${listing([...missing.packages, ...missing.downloads.map(download => download.name)]) || 'something more'} first.` : null
+  return missing ? t('It needs {what} first.', { what: listing([...missing.packages, ...missing.downloads.map(download => download.name)]) || t('something more') }) : null
 }
 
 export type Updates = ReturnType<typeof useUpdates>
@@ -140,7 +141,7 @@ export function useUpdates({ on, atMods, installs, modInstalls, say }: {
       if (plain.launcher && !cancelled.current) {
         // The user has to be able to read what went wrong.
         const problem = await installer.install(!failed)
-        tell(problem ?? `Pierhead ${plain.launcher.version} is installed and starts the next time you open it.`, problem !== undefined)
+        tell(problem ?? t('Pierhead {version} is installed and starts the next time you open it.', { version: plain.launcher.version }), problem !== undefined)
       }
       setAll(false)
       say(told.join(' '), failed)
@@ -168,8 +169,8 @@ export function UpdatesPage({ updates, installs, modInstalls, run, pending, play
   openMod: (installation: string, id: string) => void
 }) {
   const { launcher, runtimes, mods, all, working, total } = updates
-  const toSettings = { label: 'Back to Settings', open: back }
-  if (!launcher) return <Page title="Updates" back={toSettings}><p className="text">Reading update settings…</p></Page>
+  const toSettings = { label: t('Back to Settings'), open: back }
+  if (!launcher) return <Page title={t('Updates')} back={toSettings}><p className="text">{t('Reading update settings…')}</p></Page>
 
   const locked = pending || playing || mock || working
   const problems = [...launcher.error ? [{ name: 'Pierhead', reason: launcher.error }] : [], ...updates.problems]
@@ -177,24 +178,20 @@ export function UpdatesPage({ updates, installs, modInstalls, run, pending, play
   const change = (settings: Partial<Pick<LauncherUpdate, 'autoCheck' | 'everything' | 'autoInstall' | 'channel'>>) => void run(async () => {
     const { autoCheck, everything, autoInstall, channel } = { ...launcher, ...settings }
     updates.setLauncher(await api.launcherUpdateSettings(autoCheck, everything, autoInstall, channel))
-  }, 'Saved')
-  return <Page title="Updates" back={toSettings} actions={
-    <BusyButton variant="secondary" busy={pending} disabled={mock || working} onClick={() => void run(async () => { await updates.check(false) })}><RefreshCw /> Check for updates</BusyButton>
-  }>
-    {mock && <Notice>Update checks are disabled in synthetic mode.</Notice>}
+  }, t('Saved'))
+  return <Page title={t('Updates')} back={toSettings} actions={<BusyButton variant="secondary" busy={pending} disabled={mock || working} onClick={() => void run(async () => { await updates.check(false) })}><RefreshCw /> {t('Check for updates')}</BusyButton>}>
+    {mock && <Notice>{t('Update checks are disabled in synthetic mode.')}</Notice>}
     {problems.length > 0 && <Notice error>
-      {problems.map(({ name, reason }) => <p key={`${name} ${reason}`}><strong>{name}</strong>: {reason}</p>)}
-      {launcher.lastChecked !== null && <p>What is shown is from the last check that worked.</p>}
+      {problems.map(({ name, reason }) => <p key={`${name} ${reason}`}><strong>{name}</strong>: {said(reason)}</p>)}
+      {launcher.lastChecked !== null && <p>{t('What is shown is from the last check that worked.')}</p>}
     </Notice>}
 
-    {total > 0 ? <Section label="Updates" title={all && updates.current ? `Updating ${updates.current}` : `${total} update${total === 1 ? '' : 's'}`} aside={
-      all ? <Button variant="quiet" onClick={updates.cancel}>Cancel</Button>
-        : total > 1 && updates.plain > 0 && <Button disabled={locked} onClick={() => void updates.updateAll()}><Download /> {updates.plain === total ? 'Update all' : `Update ${updates.plain} of ${total}`}</Button>
-    }>
+    {total > 0 ? <Section label={t('Updates')} title={all && updates.current ? t('Updating {name}', { name: updates.current }) : plural(total, '{count} update', '{count} updates')} aside={all ? <Button variant="quiet" onClick={updates.cancel}>{t('Cancel')}</Button>
+        : total > 1 && updates.plain > 0 && <Button disabled={locked} onClick={() => void updates.updateAll()}><Download /> {updates.plain === total ? t('Update all') : t('Update {some} of {total}', { some: updates.plain, total })}</Button>}>
       <p className="text">
-        {playing ? 'You can update when the game has ended.' : [
-          total > Number(launcher.available !== null) ? 'Saves and settings stay, and runtimes and mods can go back to the version before.' : 'Your saves and settings stay.',
-          total > 1 && updates.restarts && 'Pierhead restarts at the end.',
+        {playing ? t('You can update when the game has ended.') : [
+          total > Number(launcher.available !== null) ? t('Saves and settings stay, and runtimes and mods can go back to the version before.') : t('Your saves and settings stay.'),
+          total > 1 && updates.restarts && t('Pierhead restarts at the end.'),
         ].filter(Boolean).join(' ')}
       </p>
       <div className="rows">
@@ -204,40 +201,36 @@ export function UpdatesPage({ updates, installs, modInstalls, run, pending, play
           update={update} runtime={name} installs={modInstalls} locked={locked} all={all} look={() => openMod(installation, update.offer.id)} />))}
       </div>
     </Section>
-      : <Empty title={!launcher.lastChecked ? 'Not checked yet' : launcher.othersChecked ? 'Everything is up to date' : 'Pierhead is up to date'}>
-        {!launcher.lastChecked ? 'Check for new versions of Pierhead, your runtimes and your mods.'
-          : launcher.othersChecked ? 'Pierhead, your runtimes and your mods have their newest versions.' : 'Your runtimes and mods were not checked yet. Check for updates to look for them too.'}
+      : <Empty title={!launcher.lastChecked ? t('Not checked yet') : launcher.othersChecked ? t('Everything is up to date') : t('Pierhead is up to date')}>
+        {!launcher.lastChecked ? t('Check for new versions of Pierhead, your runtimes and your mods.')
+          : launcher.othersChecked ? t('Pierhead, your runtimes and your mods have their newest versions.') : t('Your runtimes and mods were not checked yet. Check for updates to look for them too.')}
       </Empty>}
-    {staying.map(({ id, name, installed }) => <p className="text" key={id}>{name} stays on {installed?.tag}, as you chose on the Runtimes page.</p>)}
+    {staying.map(({ id, name, installed }) => <p className="text" key={id}>{t('{name} stays on {tag}, as you chose on the Runtimes page.', { name, tag: installed?.tag })}</p>)}
 
-    <Section title="New versions" aside={<p>You have Pierhead {launcher.installed}{launcher.lastChecked ? `, last checked ${formatDate(launcher.lastChecked)}` : ''}</p>}>
+    <Section title={t('New versions')} aside={<p>{launcher.lastChecked ? t('You have Pierhead {version}, last checked {date}', { version: launcher.installed, date: formatDate(launcher.lastChecked) }) : t('You have Pierhead {version}', { version: launcher.installed })}</p>}>
       <div className="rows">
-        <Row title="Look once a day" description="While Pierhead is open, never during a session. You decide what is installed.">
-          <Select<Daily> label="Look once a day" value={!launcher.autoCheck ? 'never' : launcher.everything ? 'everything' : 'launcher'} disabled={pending || mock}
+        <Row title={t('Look once a day')} description={t('While Pierhead is open, never during a session. You decide what is installed.')}>
+          <Select<Daily> label={t('Look once a day')} value={!launcher.autoCheck ? 'never' : launcher.everything ? 'everything' : 'launcher'} disabled={pending || mock}
             onChange={daily => change({ autoCheck: daily !== 'never', everything: daily === 'everything', ...daily === 'never' && { autoInstall: false } })} options={[
-              { value: 'never', label: 'Never, only when I ask' },
-              { value: 'launcher', label: 'For Pierhead' },
-              { value: 'everything', label: 'For everything', note: 'Pierhead, runtimes and mods.' },
+              { value: 'never', label: t('Never, only when I ask') },
+              { value: 'launcher', label: t('For Pierhead') },
+              { value: 'everything', label: t('For everything'), note: t('Pierhead, runtimes and mods.') },
             ]} />
         </Row>
-        {launcher.install.kind === 'appImage' && <Row title="Install new versions of Pierhead" description="After the daily check. The next start has it.">
-          <Toggle aria-label="Install new versions of Pierhead" checked={launcher.autoCheck && launcher.autoInstall} disabled={pending || mock || !launcher.autoCheck}
+        {launcher.install.kind === 'appImage' && <Row title={t('Install new versions of Pierhead')} description={t('After the daily check. The next start has it.')}>
+          <Toggle aria-label={t('Install new versions of Pierhead')} checked={launcher.autoCheck && launcher.autoInstall} disabled={pending || mock || !launcher.autoCheck}
             onChange={event => change({ autoInstall: event.target.checked })} />
         </Row>}
-        <Row title="Versions of Pierhead" description="Pre-releases are alpha, beta and release-candidate builds.">
-          <Select<UpdateChannel> label="Versions of Pierhead" value={launcher.channel} disabled={pending || mock} onChange={channel => change({ channel })} options={[
-            { value: 'stable', label: 'Stable releases' },
-            { value: 'prerelease', label: 'Pre-releases', note: 'Newer, and less tried.' },
+        <Row title={t('Versions of Pierhead')} description={t('Pre-releases are alpha, beta and release-candidate builds.')}>
+          <Select<UpdateChannel> label={t('Versions of Pierhead')} value={launcher.channel} disabled={pending || mock} onChange={channel => change({ channel })} options={[
+            { value: 'stable', label: t('Stable releases') },
+            { value: 'prerelease', label: t('Pre-releases'), note: t('Newer, and less tried.') },
           ]} />
         </Row>
       </div>
-      {launcher.install.previous && <p className="text">The version of Pierhead before the last update is kept at <code>{launcher.install.previous}</code>.</p>}
+      {launcher.install.previous && <p className="text">{rich('The version of Pierhead before the last update is kept at {path}.', { path: <code>{launcher.install.previous}</code> })}</p>}
       <p className="text">
-        <strong>Network use.</strong> A check asks <code>{launcher.endpoint.replace('https://', '').split('?')[0]}</code> for the releases
-        of Pierhead. When it is for everything, it also asks the projects of your runtimes for their releases and the publishers of your
-        mods for their lists. They see your IP address and a generic client name; Pierhead sends no identifiers, versions, usage data or
-        paths, and there is no telemetry. Only Pierhead can update without a click, when you turned that on, and only a file with
-        Pierhead's signature is installed.
+        {rich("{title} A check asks {address} for the releases of Pierhead. When it is for everything, it also asks the projects of your runtimes for their releases and the publishers of your mods for their lists. They see your IP address and a generic client name; Pierhead sends no identifiers, versions, usage data or paths, and there is no telemetry. Only Pierhead can update without a click, when you turned that on, and only a file with Pierhead's signature is installed.", { title: <strong>{t('Network use.')}</strong>, address: <code>{launcher.endpoint.replace('https://', '').split('?')[0]}</code> })}
       </p>
     </Section>
   </Page>
@@ -252,14 +245,14 @@ function Line({ picture, name, change, notes, below, children }: {
   return <div className="update" role="group" aria-label={name}>
     <div className="row mod-line">{picture}<div><strong>{name}</strong>{change}</div>{children}</div>
     {below}
-    {notes.length > 0 && <More summary="What is new">
+    {notes.length > 0 && <More summary={t('What is new')}>
       {notes.map(({ version, released, changelog }) => notes.length === 1 ? <Notes key={version} text={changelog} />
         : <Section key={version} title={version} label={`${name} ${version}`} aside={released && <p>{formatDay(released)}</p>}><Notes text={changelog} /></Section>)}
     </More>}
   </div>
 }
 
-const Notes = ({ text }: { text: string }) => text ? <Markdown text={text} /> : <p className="text">Nothing was written about this version.</p>
+const Notes = ({ text }: { text: string }) => text ? <Markdown text={text} /> : <p className="text">{t('Nothing was written about this version.')}</p>
 
 function RuntimeUpdate({ runtime, installs, locked, all }: { runtime: CatalogRuntime; installs: RuntimeInstalls; locked: boolean; all: boolean }) {
   const { id, name, installed, newer = [] } = runtime
@@ -268,11 +261,11 @@ function RuntimeUpdate({ runtime, installs, locked, all }: { runtime: CatalogRun
   const working = installs.installing === id
   const built = runtime.cost ?? installed?.built
   return <Line picture={<Cover runtime={id} />} name={name} notes={newer} change={<>
-    <p>{installed?.tag} to {newer[0].version}{built ? ', built on this computer' : newer[0].size > 0 && `, ${formatBytes(newer[0].size)} to download`}</p>
+    <p>{[t('{from} to {to}', { from: installed?.tag, to: newer[0].version }), built ? t('built on this computer') : newer[0].size > 0 && t('{size} to download', { size: formatBytes(newer[0].size) })].filter(Boolean).join(', ')}</p>
     {why && <p>{why}</p>}
   </>} below={asked ? <InstallQuestion question={asked} installs={installs} onCancel={installs.dismiss} />
     : working && <InstallState progress={installs.progress} onCancel={all ? undefined : installs.cancel} />}>
-    {!asked && !working && <Button variant="secondary" disabled={locked} aria-label={`Update ${name}`} onClick={() => installs.ask(toUpdate(runtime))}>Update{why && '…'}</Button>}
+    {!asked && !working && <Button variant="secondary" disabled={locked} aria-label={t('Update {name}', { name })} onClick={() => installs.ask(toUpdate(runtime))}>{why ? t('Update…') : t('Update')}</Button>}
   </Line>
 }
 
@@ -283,11 +276,11 @@ function ModUpdate({ update, runtime, installs, locked, all, look }: { update: U
   return <Line name={offer.name} notes={notes}
     picture={<ModPicture mod={card ?? { id: offer.id, list: 'windows', pictures: 0, icon: null, categories: [] }} />}
     change={<>
-      <p>Mod for {runtime}, {replaces?.version} to {version}{offer.download > 0 && `, ${formatBytes(offer.download)} to download`}</p>
-      {!plain && <p>{newAbout(update).join(' ') || 'It needs a look first.'}</p>}
+      <p>{[t('Mod for {runtime}', { runtime }), t('{from} to {to}', { from: replaces?.version, to: version }), offer.download > 0 && t('{size} to download', { size: formatBytes(offer.download) })].filter(Boolean).join(', ')}</p>
+      {!plain && <p>{newAbout(update).join(' ') || t('It needs a look first.')}</p>}
     </>} below={working && <InstallState progress={installs.progress} onCancel={all ? undefined : installs.cancel} />}>
-    {!working && (plain ? <Button variant="secondary" disabled={locked} aria-label={`Update ${offer.name}`} onClick={() => void installs.install(offer)}>Update</Button>
-      : <Button variant="secondary" aria-label={`Look at ${offer.name}`} onClick={look}>Look at it</Button>)}
+    {!working && (plain ? <Button variant="secondary" disabled={locked} aria-label={t('Update {name}', { name: offer.name })} onClick={() => void installs.install(offer)}>{t('Update')}</Button>
+      : <Button variant="secondary" aria-label={t('Look at {name}', { name: offer.name })} onClick={look}>{t('Look at it')}</Button>)}
   </Line>
 }
 
@@ -298,31 +291,31 @@ function OwnUpdate({ launcher, updates: { installer, setLauncher, all }, locked,
   const { kind, command, ready } = launcher.install
   /** The new version is in place and starts next time. */
   const waiting = ready === release.version
-  const copy = () => void run(() => navigator.clipboard.writeText(command), 'Command copied')
+  const copy = () => void run(() => navigator.clipboard.writeText(command), t('Command copied'))
   const dismiss = (remindLater: boolean) => void run(async () => {
     setLauncher(await api.dismissLauncherUpdate(release.version, remindLater))
-  }, remindLater ? `Reminder set for ${REMIND_DAYS} days` : `Version ${release.version} is not announced any more`)
+  }, remindLater ? t('Reminder set for {days} days', { days: REMIND_DAYS }) : t('Version {version} is not announced any more', { version: release.version }))
   return <Line picture={<span className="picture own" aria-hidden><Mark /></span>} name="Pierhead"
     notes={[{ version: release.version, released: release.publishedAt ?? '', changelog: release.notes }]} change={<>
-      <p>{launcher.installed} to {release.version}{release.prerelease && ', a pre-release'}</p>
-      {waiting ? <p>It is installed and starts the next time you open Pierhead.</p>
-        : kind === 'package' ? <p>Your system asks for your password to install the package.</p>
-          : kind === 'other' && <p>This copy did not come from a release, so it cannot update itself. The command installs the newest release.</p>}
-      {launcher.hidden && <p>{launcher.hidden === 'dismissed' ? 'You dismissed this version, so it is not announced.' : 'A reminder is set, so it is not announced for now.'} A newer one is.</p>}
+      <p>{[t('{from} to {to}', { from: launcher.installed, to: release.version }), release.prerelease && t('a pre-release')].filter(Boolean).join(', ')}</p>
+      {waiting ? <p>{t('It is installed and starts the next time you open Pierhead.')}</p>
+        : kind === 'package' ? <p>{t('Your system asks for your password to install the package.')}</p>
+          : kind === 'other' && <p>{t('This copy did not come from a release, so it cannot update itself. The command installs the newest release.')}</p>}
+      {launcher.hidden && <p>{launcher.hidden === 'dismissed' ? t('You dismissed this version, so it is not announced. A newer one is.') : t('A reminder is set, so it is not announced for now. A newer one is.')}</p>}
     </>} below={<>
       {kind === 'other' && !waiting && <div className="terminal"><code>{command}</code>
-        <Button variant="secondary" onClick={copy}><Copy /> Copy command</Button></div>}
+        <Button variant="secondary" onClick={copy}><Copy /> {t('Copy command')}</Button></div>}
       {installer.busy && !waiting && <InstallState progress={progress} onCancel={all ? undefined : () => void api.cancelRuntimeInstall()} />}
       {installer.error && <Notice error>{installer.error}</Notice>}
     </>}>
     <div className="actions">
-      {waiting ? <Button variant="secondary" disabled={locked} onClick={() => void installer.restart()}><RotateCw /> Restart now</Button>
-        : kind !== 'other' && !installer.busy && <Button variant="secondary" disabled={locked} onClick={() => void installer.install(true)}>Update and restart</Button>}
-      <Menu label={`More about Pierhead ${release.version}`} actions={[
-        { label: 'View release', icon: <ArrowUpRight />, onSelect: () => void run(() => api.openReleaseLink(release.pageUrl)) },
-        kind !== 'other' && !waiting && { label: 'Copy the terminal command', icon: <SquareTerminal />, note: 'Updates Pierhead without this page.', onSelect: copy },
-        !launcher.hidden && !waiting && { label: `Remind me in ${REMIND_DAYS} days`, icon: <Clock />, disabled: pending, onSelect: () => dismiss(true) },
-        !launcher.hidden && !waiting && { label: 'Dismiss this version', icon: <BellOff />, note: 'It is not announced any more.', disabled: pending, onSelect: () => dismiss(false) },
+      {waiting ? <Button variant="secondary" disabled={locked} onClick={() => void installer.restart()}><RotateCw /> {t('Restart now')}</Button>
+        : kind !== 'other' && !installer.busy && <Button variant="secondary" disabled={locked} onClick={() => void installer.install(true)}>{t('Update and restart')}</Button>}
+      <Menu label={t('More about Pierhead {version}', { version: release.version })} actions={[
+        { label: t('View release'), icon: <ArrowUpRight />, onSelect: () => void run(() => api.openReleaseLink(release.pageUrl)) },
+        kind !== 'other' && !waiting && { label: t('Copy the terminal command'), icon: <SquareTerminal />, note: t('Updates Pierhead without this page.'), onSelect: copy },
+        !launcher.hidden && !waiting && { label: t('Remind me in {days} days', { days: REMIND_DAYS }), icon: <Clock />, disabled: pending, onSelect: () => dismiss(true) },
+        !launcher.hidden && !waiting && { label: t('Dismiss this version'), icon: <BellOff />, note: t('It is not announced any more.'), disabled: pending, onSelect: () => dismiss(false) },
       ]} />
     </div>
   </Line>

@@ -40,6 +40,9 @@ Semantic Versioning once it reaches a public release.
   and an RPM, each a tenth of the size of the AppImage. The install command takes
   them with `--package`, and **Update and restart** updates them like any other
   installation.
+- **Pierhead can be translated** (X07). All of its texts are in one file, and a language
+  is another file beside it. There is none yet: [here is how to add
+  yours](docs/TRANSLATING.md).
 - *Back up after each session too* on the Saves page keeps what you just played. It
   is off until you turn it on.
 

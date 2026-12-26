@@ -179,7 +179,7 @@ export const answers: Record<string, unknown> = {
     [
       makeBackup({ id: '1-larpcity', profile: 'larpcity', created: at(24, 20, 28), inventory: { files: 14, bytes: 6_100_000 }, installationId: 'larpcity.1' }),
       makeBackup({ id: '2-larpcity', profile: 'larpcity', created: at(23, 19, 2), inventory: { files: 14, bytes: 6_000_000 }, installationId: 'larpcity.1' }),
-      makeBackup({ id: '3-larpcity', profile: 'larpcity', created: at(20, 12, 4), reason: 'Manual backup', name: 'Before the last mission', inventory: { files: 12, bytes: 5_200_000 }, installationId: 'larpcity.1' }),
+      makeBackup({ id: '3-larpcity', profile: 'larpcity', created: at(20, 12, 4), reason: 'Manual backup', name: 'Before the heist', inventory: { files: 12, bytes: 5_200_000 }, installationId: 'larpcity.1' }),
     ],
   ],
   plan_save_migration: { additions: 1, overridable: 0, items: [
