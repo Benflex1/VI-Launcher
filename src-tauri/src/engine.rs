@@ -131,6 +131,8 @@ impl Engine {
             operation: Arc::new(AtomicBool::new(false)),
             ahead: Ahead::default(),
             after: After::default(),
+            asked: None,
+            leave: Leave::default(),
             cache_details: BTreeMap::new(),
             obstacle: None,
             failure: None,
@@ -1278,6 +1280,9 @@ impl Engine {
                         ));
                     }
                 }
+                self.leave = self
+                    .leave
+                    .after(active.summary.kind, &active.summary.outcome);
                 if active.summary.kind.gameplay()
                     && let Some(reason) = &active.summary.explanation
                 {
@@ -1309,6 +1314,42 @@ impl Engine {
             && self.prefs.backup_after.unwrap_or(false)
         {
             self.back_up_after(saves);
+        }
+    }
+
+    /// True once, when a launcher that a shortcut started is done.
+    pub(crate) fn leaves(&mut self) -> bool {
+        let done = self.leave == Leave::Now && !self.operation.load(Ordering::Acquire);
+        if done {
+            self.leave = Leave::No;
+        }
+        done
+    }
+
+    pub(crate) fn shortcuts(&self) -> Shortcuts {
+        Shortcuts::new(
+            &self.home,
+            &pengvin::Homes::of_user(&self.home),
+            launcher_install::program(&self.tools),
+        )
+    }
+
+    /// Brings the shortcuts in line with the runtimes there are now. It reads
+    /// files only, so it can run on its own.
+    pub(crate) fn refresh_shortcuts(&self) -> impl FnOnce() + Send + use<> {
+        let shortcuts = self.shortcuts();
+        let mut states: BTreeMap<_, _> = self
+            .registry
+            .detached()
+            .into_iter()
+            .map(|gone| (gone.runtime_id, shortcuts::State::Away))
+            .collect();
+        for runtime in &self.adapters {
+            let here = shortcuts::State::Here(runtime.name.clone());
+            states.insert(runtime.id.clone(), here);
+        }
+        move || {
+            shortcuts.refresh(|id| states.get(id).cloned().unwrap_or(shortcuts::State::Gone));
         }
     }
 

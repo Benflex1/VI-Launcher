@@ -55,6 +55,8 @@ remove() {
     if uses_pacman && pacman -Q "$id" >/dev/null 2>&1; then packages -R "$id"; fi
     rm -f "$bin" "$entry" "$icon"
   done
+  # The menu entries of single runtimes.
+  grep -ls '^X-Pierhead-Runtime=' "$share/applications"/pierhead-*.desktop | while read -r shortcut; do rm -f "$shortcut"; done
   menu
   say 'Pierhead is removed. Its settings, saves and runtimes are still there.'
 }

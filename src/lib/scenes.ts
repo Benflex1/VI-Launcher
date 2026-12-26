@@ -13,5 +13,6 @@ export function sceneOf(id?: string | null) {
   if (!id) return 'pier'
   return places[id] ?? others[[...id].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % others.length]
 }
-export const picture = (scene: string) => `url(/scenes/${scene}.webp)`
+export const scenePath = (scene: string) => `/scenes/${scene}.webp`
+export const picture = (scene: string) => `url(${scenePath(scene)})`
 export const cover = (scene: string) => `url(/scenes/${scene}-cover.webp)`

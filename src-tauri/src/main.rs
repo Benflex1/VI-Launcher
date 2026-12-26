@@ -19,6 +19,7 @@ mod host;
 mod host_config;
 mod importer;
 mod installations;
+mod instance;
 mod known;
 mod launcher_install;
 mod launcher_update;
@@ -49,8 +50,10 @@ mod runtime_source;
 mod runtime_versions;
 mod screen;
 mod session;
+mod shortcuts;
 mod sidecar;
 mod staging;
+mod steam;
 mod storage;
 mod telemetry;
 mod tools;
@@ -64,6 +67,7 @@ use capabilities::{Capability, HostCapabilities};
 use execution::ExecutionMode;
 use gpu::GpuDevice;
 use host_config::HostConfig;
+use instance::Request;
 use mod_contract::LoadedMods;
 use mods::suspects::Suspects;
 use paths::AppPaths;
@@ -72,6 +76,7 @@ use registry::{Registry, Runtime, Trust};
 use runtime_install::Progress;
 use serde::{Deserialize, Serialize};
 use session::{Active, LaunchContext, LaunchKind, Summary};
+use shortcuts::Shortcuts;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -80,7 +85,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 use tools::Tools;
 
 pub(crate) type App = Arc<Mutex<Engine>>;
@@ -250,7 +255,31 @@ pub(crate) struct Engine {
     /// which are empty and unverified.
     #[cfg(test)]
     mod_support: Option<mod_contract::ModSupport>,
+    /// The runtime a shortcut asked for, until the page takes it.
+    asked: Option<String>,
+    leave: Leave,
     _instance: storage::Lock,
+}
+
+/// A launcher that a shortcut started ends with the game, so that Steam sees
+/// the end of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Leave {
+    #[default]
+    No,
+    AfterSession,
+    Now,
+}
+
+impl Leave {
+    fn after(self, kind: LaunchKind, outcome: &str) -> Self {
+        match self {
+            Self::AfterSession if !kind.gameplay() => self,
+            Self::AfterSession if outcome == "Completed" => Self::Now,
+            // The page has something to say, or the user is on it.
+            _ => Self::No,
+        }
+    }
 }
 
 /// Which mutable state a gameplay session uses.
@@ -585,9 +614,25 @@ fn main() -> Result<()> {
             host::hold_until_exit(&args.next().unwrap_or_default());
             return Ok(());
         }
+        Some(instance::PLAY) => return open(Request::play(args.next())?),
         _ => {}
     }
+    open(Request::Show)
+}
+
+/// Opens the launcher, or asks the one that is open.
+fn open(request: Request) -> Result<()> {
+    steam::step_out();
     let mock = std::env::var("VI_LAUNCHER_MOCK").as_deref() == Ok("1");
+    if let Some(home) = platform::home_dir()
+        && instance::hand_over(
+            &session::runtime_dir(),
+            &AppPaths::resolve(&home, mock).data,
+            &request,
+        )
+    {
+        return Ok(());
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -595,7 +640,7 @@ fn main() -> Result<()> {
             let paths = AppPaths::resolve(&home, mock);
             let data_root = paths.data.clone();
             known::open(data_root.join(known::FILE));
-            let engine = match Engine::new(home, paths, mock) {
+            let mut engine = match Engine::new(home, paths, mock) {
                 Ok(mut engine) => {
                     let (_, problems) = engine.refresh_installed_runtimes();
                     for problem in problems {
@@ -629,17 +674,39 @@ fn main() -> Result<()> {
                     return Ok(());
                 }
             };
+            if let Request::Play(id) = request {
+                engine.asked = Some(id);
+                engine.leave = Leave::AfterSession;
+            }
+            if !mock {
+                std::thread::spawn(engine.refresh_shortcuts());
+            }
             let ahead = engine.ahead.clone();
             ahead.soon();
             let app_state = Arc::new(Mutex::new(engine));
             let prepares = Arc::downgrade(&app_state);
             std::thread::spawn(move || ahead.run(prepares));
+            match instance::listen(&session::runtime_dir(), &data_root) {
+                Ok(listener) => {
+                    let asked = Arc::downgrade(&app_state);
+                    let handle = app.handle().clone();
+                    std::thread::spawn(move || {
+                        instance::serve(&listener, &asked, move || {
+                            tray::show(&handle);
+                            let _ = handle.emit(instance::EVENT, ());
+                        });
+                    });
+                }
+                Err(error) => eprintln!("Other launchers cannot reach this one: {error}"),
+            }
             let monitor = Arc::downgrade(&app_state);
             let handle = app.handle().clone();
             std::thread::spawn(move || {
                 while let Some(app_state) = monitor.upgrade() {
+                    let mut leave = false;
                     let (delay, notifications, tools) = if let Ok(mut state) = app_state.lock() {
                         state.tick();
+                        leave = state.leaves();
                         let delay = if state.active.is_some() { 250 } else { 1000 };
                         (
                             delay,
@@ -651,6 +718,9 @@ fn main() -> Result<()> {
                     };
                     drop(app_state);
                     known::save();
+                    if leave && let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.close();
+                    }
                     // The in-app message already covers a launcher the player is looking at.
                     let focused = handle
                         .get_webview_window("main")
@@ -730,6 +800,11 @@ fn main() -> Result<()> {
             commands::runtimes::install_runtime,
             commands::runtimes::delete_runtime,
             commands::runtimes::remove_runtime,
+            commands::runtimes::asked_runtime,
+            commands::runtimes::runtime_shortcuts,
+            commands::runtimes::set_menu_entry,
+            commands::runtimes::add_to_steam,
+            commands::runtimes::remove_from_steam,
             commands::runtimes::restore_runtime,
             commands::runtimes::cancel_runtime_install,
             commands::runtimes::build_runtime,

@@ -65,11 +65,7 @@ pub fn setup(app: &App) {
                 return;
             };
             match event.id().as_ref() {
-                "vi-open" => {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                "vi-open" => show(app),
                 "vi-quit" => {
                     let _ = window.show();
                     let _ = window.close();
@@ -81,6 +77,15 @@ pub fn setup(app: &App) {
         tray = tray.icon(icon.clone());
     }
     let _ = tray.build(app);
+}
+
+/// Brings the window to the front.
+pub fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
 }
 
 fn watcher(tools: &Tools) -> bool {

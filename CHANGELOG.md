@@ -33,6 +33,9 @@ Semantic Versioning once it reaches a public release.
   which now starts with the same numbers and uses plainer names.
 - **Backups with a name** (D08). Name a save backup when you make it, or later. A
   backup with a name is never removed for you.
+- **Start a runtime from the desktop menu or from Steam** (D09). The menu of a
+  runtime adds it to either one and removes it again. The entry does what Play
+  does, with the same checks, and Pierhead closes when the game ends.
 - *Back up after each session too* on the Saves page keeps what you just played. It
   is off until you turn it on.
 
@@ -42,6 +45,7 @@ Semantic Versioning once it reaches a public release.
   them, in the background. If you press Play sooner, it waits only for what is left.
 - The launcher starts faster with a large runtime: it does not read a program or a
   mod again that did not change. What Play starts is still checked every time.
+- Starting Pierhead while it is open brings its window to the front. It was an error.
 - A minimised launcher does nothing at all until something happens.
 - A version of a mod that no profile uses can be deleted from the library at once,
   also when it was in the last session.

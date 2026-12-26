@@ -1,4 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
+import type { SteamArt } from './steam-art'
 
 export type Preset = 'Recommended' | 'Quality' | 'Balanced' | 'Performance' | 'Custom'
 export type Kind = 'Play' | 'DiagnosticPlay' | 'Record' | 'Capture' | 'Benchmark' | 'PrepareShaders'
@@ -281,6 +283,13 @@ export type Status = {
   /** Null until it was read for the first time. */
   play: PlayState | null
   gamePid: number | null; active: Session | null; history: Session[]; logs: string[]; external: string | null; notice: string | null
+}
+/** Where a runtime can be started from without opening the launcher first. */
+export type Shortcuts = {
+  menu: boolean
+  /** Null without a Steam that can start the launcher; `steamNote` says why. */
+  steam: boolean | null
+  steamNote: string | null
 }
 export type Inventory = { files: number; bytes: number }
 /** `modded`: the saves of one mod profile, kept apart from vanilla saves. */
@@ -574,6 +583,18 @@ export const api = {
   nameBackup: (id: string, name: string) => invoke<Backup>('name_backup', { id, name }),
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),
   deleteBackup: (id: string) => invoke<Backup>('delete_backup', { id, confirmation: id }),
+  /** The runtime that a shortcut asked for, once. */
+  askedRuntime: () => invoke<string | null>('asked_runtime'),
+  /** Calls `look` whenever a shortcut asks an open launcher for something. */
+  onAsked: (look: () => void) => {
+    const listening = listen('asked', look)
+    listening.catch(() => undefined)
+    return () => { listening.then(end => end(), () => undefined) }
+  },
+  shortcuts: (id: string) => invoke<Shortcuts>('runtime_shortcuts', { id }),
+  setMenuEntry: (id: string, wanted: boolean) => invoke<void>('set_menu_entry', { id, wanted }),
+  addToSteam: (id: string, art: SteamArt) => invoke<void>('add_to_steam', { id, art }),
+  removeFromSteam: (id: string) => invoke<void>('remove_from_steam', { id }),
   setBackupAfter: (enabled: boolean) => invoke<void>('set_backup_after', { enabled }),
   snapshotLimit: (limit: number) => invoke<number>('set_snapshot_limit', { limit }),
   sessionOptions: (keepAwake: boolean, performanceProfile: boolean) => invoke<void>('set_session_options', { keepAwake, performanceProfile }),

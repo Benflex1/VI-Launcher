@@ -46,6 +46,48 @@ describe('Application shell', () => {
     await waitFor(() => expect(place()).toBe(sceneOf(alternateRuntime.id)))
   })
 
+  it('chooses the runtime of a shortcut and presses Play for it', async () => {
+    prepare()
+    let selected = runtime.id
+    vi.spyOn(api, 'askedRuntime').mockResolvedValueOnce(alternateRuntime.id).mockResolvedValue(null)
+    vi.spyOn(api, 'setup').mockImplementation(async () => makeSetup({ runtimes: [runtime, alternateRuntime], prefs: { selected, settings: { [selected]: makeSetup().prefs.settings[runtime.id] } } }))
+    const select = vi.spyOn(api, 'select').mockImplementation(async id => { selected = id })
+    const launch = vi.spyOn(api, 'launch').mockResolvedValue()
+    render(<App />)
+    await waitFor(() => expect(launch).toHaveBeenCalledExactlyOnceWith('Play'))
+    expect(select).toHaveBeenCalledExactlyOnceWith(alternateRuntime.id)
+    expect(select.mock.invocationCallOrder[0]).toBeLessThan(launch.mock.invocationCallOrder[0])
+  })
+
+  it('plays for a shortcut that is used while another page is open, and only when Play could', async () => {
+    prepare()
+    let look = () => {}
+    vi.spyOn(api, 'onAsked').mockImplementation(tell => { look = tell; return () => undefined })
+    const asked = vi.spyOn(api, 'askedRuntime').mockResolvedValue(null)
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    const status = vi.spyOn(api, 'status').mockResolvedValue(makeStatus({ play: { state: 'blocked', reason: 'The game files are missing.', fix: 'gameFolder' } }))
+    const launch = vi.spyOn(api, 'launch').mockResolvedValue()
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Settings' }))
+    asked.mockResolvedValueOnce(runtime.id)
+    look()
+    expect(await screen.findByText('The game files are missing.')).toBeInTheDocument()
+    expect(launch).not.toHaveBeenCalled()
+
+    asked.mockResolvedValueOnce('gone')
+    look()
+    expect(await screen.findByText(/The runtime of this shortcut is no longer here/)).toBeInTheDocument()
+
+    const session = makeSession({ outcome: 'Running' })
+    status.mockResolvedValue(makeStatus({ active: session, play: { state: 'running' } }))
+    await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    await screen.findByRole('button', { name: /^Session active/ }, { timeout: 4000 })
+    asked.mockResolvedValueOnce('another')
+    look()
+    expect(await screen.findByText(/is still running. Stop it first./)).toBeInTheDocument()
+    expect(launch).not.toHaveBeenCalled()
+  })
+
   it('renders first-time onboarding and allows it to be completed', async () => {
     prepare()
     const complete = vi.spyOn(api, 'completeSetup').mockResolvedValue(undefined)

@@ -659,6 +659,26 @@ pub fn runtime_dir() -> PathBuf {
     crate::platform::runtime_dir(crate::platform::current_uid())
 }
 
+/// Steam replaces the controllers it handles with one of its own. When it
+/// started the launcher, it said here which ones a game must not read as well,
+/// or every button would count twice.
+fn steam_input(
+    variable: impl Fn(&str) -> Option<String>,
+) -> impl Iterator<Item = (&'static str, String)> {
+    [
+        "SDL_GAMECONTROLLER_IGNORE_DEVICES",
+        "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT",
+        "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+    ]
+    .into_iter()
+    .filter_map(move |name| Some((name, variable(name)?)))
+    // Numbers of makers and products, like 0x28de/0x11ff.
+    .filter(|(_, value)| {
+        let allowed = |b: u8| b.is_ascii_hexdigit() || matches!(b, b'x' | b'X' | b'/' | b',');
+        value.len() <= 16 * 1024 && value.bytes().all(allowed)
+    })
+}
+
 fn wayland() -> Option<String> {
     let display = std::env::var("WAYLAND_DISPLAY").ok()?;
     (!display.is_empty()
@@ -1828,6 +1848,7 @@ impl Active {
             if let Some(authority) = std::env::var_os("XAUTHORITY") {
                 command.env("XAUTHORITY", authority);
             }
+            command.envs(steam_input(|name| std::env::var(name).ok()));
             apply_launch_settings(&mut command, adapter, settings, mode, kind)?;
             if victory_record {
                 command
@@ -2598,6 +2619,30 @@ pub fn mock_worker(generated: bool) {
 mod tests {
     use super::*;
     use crate::play_state::{PlayState, Task};
+
+    #[test]
+    fn only_the_controller_lists_of_steam_reach_the_game() {
+        let steam = |name: &str| match name {
+            "SDL_GAMECONTROLLER_IGNORE_DEVICES" => Some("0x28de/0x1142,0x045e/0x028e".to_owned()),
+            "SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT" => Some("@/tmp/list".to_owned()),
+            "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD" => Some("1".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            steam_input(steam).collect::<Vec<_>>(),
+            [
+                (
+                    "SDL_GAMECONTROLLER_IGNORE_DEVICES",
+                    "0x28de/0x1142,0x045e/0x028e".to_owned()
+                ),
+                (
+                    "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD",
+                    "1".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(steam_input(|_| None).count(), 0);
+    }
 
     #[test]
     fn a_declared_launch_root_is_enforced_by_folder_not_by_wrapper_text() {

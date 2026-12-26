@@ -1,15 +1,16 @@
-import { CircleMinus, Download, Eraser, FolderOpen, Hammer, RefreshCw, Trash2 } from 'lucide-react'
+import { AppWindow, CircleMinus, Download, Eraser, FolderOpen, Hammer, Library, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, type CatalogRuntime, type FoundRuntime, type RemovedRuntime, type Runtime, type Setup } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type RemovedRuntime, type Runtime, type Setup, type Shortcuts } from '@/lib/api'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { pickPath } from '@/lib/picker'
+import { steamArt } from '@/lib/steam-art'
 import { Button } from './ui/button'
 import { Menu, Select } from './ui/menu'
 import { ListDetail } from './list-detail'
 import { InstallState } from './needs'
 import { RuntimeVersions } from './runtime-versions'
 import { foundNote, InstallQuestion, toInstall, toUpdate, TrustWarning, type RuntimeInstalls } from './runtime-install'
-import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, Section, State, WebLink, withVersion } from './shared'
+import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, Section, State, WebLink, withVersion, type Run } from './shared'
 
 /** The prefix of every descriptor a one-click install wrote. */
 const INSTALLED = 'Installed by VI Launcher from '
@@ -39,8 +40,8 @@ const versionOf = ({ runtime, listed }: Entry) => runtime?.version || listed?.in
 const FOLDER = '+folder'
 const MISSING = '+missing'
 
-export function RuntimesPage({ setup, installs, pending, active, select, refresh, installation, importRuntime, restore, open }: {
-  setup: Setup; installs: RuntimeInstalls; pending: boolean; active: boolean
+export function RuntimesPage({ setup, installs, pending, active, run, select, refresh, installation, importRuntime, restore, open }: {
+  setup: Setup; installs: RuntimeInstalls; pending: boolean; active: boolean; run: Run
   select: (id: string) => void; refresh: () => void
   installation: (id: string, root: string) => void
   importRuntime: (folder: string, descriptor?: string, trusted?: boolean) => void
@@ -70,7 +71,7 @@ export function RuntimesPage({ setup, installs, pending, active, select, refresh
         ...missing ? [{ id: MISSING, content: <><strong>Missing installations</strong>
           {setup.detached.length > 0 && <State tone="warn">{setup.detached.length}</State>}<small>Their folders were not found</small></> }] : [],
       ]}>
-      {entry ? <Details key={entry.id} entry={entry} setup={setup} installs={installs} locked={locked} select={select} installation={installation} open={open} />
+      {entry ? <Details key={entry.id} entry={entry} setup={setup} installs={installs} locked={locked} run={run} select={select} installation={installation} open={open} />
         : shown === MISSING ? <MissingInstallations setup={setup} pending={locked} refresh={refresh} message={relocation} setMessage={setRelocation} />
           : <FromFolder locked={locked} pending={pending} importRuntime={(...choice) => { importRuntime(...choice); setChosen(null) }}
             removed={setup.removed ?? []} restore={restore} />}
@@ -124,8 +125,8 @@ function readiness(runtime: Runtime, selected: boolean): { tone: 'good' | 'warn'
   return { tone: 'good', text: `${selected ? 'In use and ready' : 'Ready'}. ${why}` }
 }
 
-function Details({ entry, setup, installs, locked, select, installation, open }: {
-  entry: Entry; setup: Setup; installs: RuntimeInstalls; locked: boolean
+function Details({ entry, setup, installs, locked, run, select, installation, open }: {
+  entry: Entry; setup: Setup; installs: RuntimeInstalls; locked: boolean; run: Run
   select: (id: string) => void; installation: (id: string, root: string) => void
   open: (page: 'Graphics' | 'Saves') => void
 }) {
@@ -147,6 +148,11 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
   const ours = Boolean(listed?.installed || listed?.present)
   const built = Boolean(listed?.installed?.built ?? runtime?.provenance.startsWith(BUILT))
   const project = over ? null : listed?.url ?? runtime?.upstream
+  const [shortcuts, setShortcuts] = useState<Shortcuts | null>(null)
+  const real = runtime && runtime.family !== 'Mock' ? runtime.id : null
+  const readShortcuts = async () => { if (real) setShortcuts(await api.shortcuts(real)) }
+  useEffect(() => { void readShortcuts().catch(() => undefined) }, [real])
+  const change = (action: () => Promise<void>, label: string) => void run(async () => { await action(); await readShortcuts() }, label)
   const fact = (label: string, value: ReactNode) => value && <><dt>{label}</dt><dd>{value}</dd></>
 
   return <article aria-label={name}>
@@ -177,6 +183,13 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
           {selected && <Button variant="secondary" onClick={() => open('Saves')}>Saves</Button>}
           <Menu label={`More about ${name}`} actions={[
             runtime && runtime.family !== 'Mock' && { label: 'Open folder', icon: <FolderOpen />, onSelect: () => void api.openRuntimeFolder(runtime.id).catch(error => setProblem(String(error))) },
+            runtime && shortcuts && (shortcuts.menu
+              ? { label: 'Remove from the desktop menu', name: `Remove ${name} from the desktop menu`, icon: <AppWindow />, disabled: locked, onSelect: () => change(() => api.setMenuEntry(runtime.id, false), `${name} is no longer in your desktop menu`) }
+              : { label: 'Add to the desktop menu', name: `Add ${name} to the desktop menu`, icon: <AppWindow />, note: 'Plays it with one click.', disabled: locked, onSelect: () => change(() => api.setMenuEntry(runtime.id, true), `${name} is in your desktop menu`) }),
+            runtime && shortcuts?.steam === true && { label: 'Remove from Steam', name: `Remove ${name} from Steam`, icon: <Library />, note: 'Steam has to be closed.', disabled: locked, onSelect: () => change(() => api.removeFromSteam(runtime.id), `${name} is no longer in your Steam library`) },
+            runtime && shortcuts?.steam === false && { label: 'Add to Steam', name: `Add ${name} to Steam`, icon: <Library />, note: 'Steam has to be closed.', disabled: locked,
+              onSelect: () => change(async () => api.addToSteam(runtime.id, await steamArt(runtime.id, runtime.name)), `${name} is in your Steam library`) },
+            shortcuts?.steamNote != null && { label: 'Add to Steam', icon: <Library />, note: shortcuts.steamNote, disabled: true, onSelect: () => undefined },
             listed?.buildCost != null && !over && !listed.installed?.built && { label: 'Build from source', name: `Build ${name} from source`, icon: <Hammer />, note: 'On this computer, instead of the ready-made files.', disabled: busy,
               onSelect: () => installs.ask({ kind: 'install', runtime: listed, build: true, source: true }) },
             listed?.buildFiles && { label: 'Remove build files', name: `Remove build files of ${name}`, icon: <Eraser />, note: 'Frees disk space. The runtime stays.', disabled: busy, onSelect: () => void installs.removeBuildFiles(listed) },

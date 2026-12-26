@@ -51,6 +51,11 @@ impl Homes {
         Self::new(home, |name| std::env::var_os(name))
     }
 
+    /// The user's own entries of the desktop menu.
+    pub fn applications(&self) -> PathBuf {
+        self.data.join("applications")
+    }
+
     /// PengVIn's data folder, which also holds its program.
     pub fn folder(&self) -> PathBuf {
         self.data.join(NAME)

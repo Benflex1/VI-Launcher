@@ -787,6 +787,7 @@ pub(crate) fn delete_runtime(app: State<'_, App>, id: String, confirmation: Stri
     } else {
         state.delete_runtime(&id)?;
     }
+    state.refresh_shortcuts()();
     state.sweep_tools();
     Ok(())
 }
@@ -808,6 +809,9 @@ pub(crate) fn remove_runtime(
         &root,
         trash.then_some(&runtime_remove::to_trash as runtime_remove::Trash),
     )?;
+    if !state.mock {
+        state.refresh_shortcuts()();
+    }
     state.sweep_tools();
     Ok(used)
 }
@@ -816,4 +820,93 @@ pub(crate) fn remove_runtime(
 #[tauri::command]
 pub(crate) fn restore_runtime(app: State<'_, App>, id: String, root: PathBuf) -> Result<()> {
     engine(&app)?.restore_runtime(&id, &root)
+}
+
+/// The runtime a shortcut asked for, once.
+#[tauri::command]
+pub(crate) fn asked_runtime(app: State<'_, App>) -> Result<Option<String>> {
+    Ok(engine(&app)?.asked.take())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShortcutView {
+    menu: bool,
+    /// `None` without a Steam that could start the launcher.
+    steam: Option<bool>,
+    /// Why that Steam cannot.
+    steam_note: Option<&'static str>,
+}
+
+/// The shortcuts of a runtime, with its name.
+fn shortcuts_of(app: &App, id: &str) -> Result<(Shortcuts, String)> {
+    let state = engine(app)?;
+    if state.mock {
+        return Err("Shortcuts are disabled in test mode.".into());
+    }
+    let name = state.adapter(id)?.name.clone();
+    Ok((state.shortcuts(), name))
+}
+
+#[tauri::command(async)]
+pub(crate) fn runtime_shortcuts(app: State<'_, App>, id: String) -> Result<ShortcutView> {
+    let (shortcuts, _) = shortcuts_of(app.inner(), &id)?;
+    Ok(ShortcutView {
+        menu: shortcuts.in_menu(&id),
+        steam: shortcuts.steam.as_ref().ok().map(|steam| steam.has(&id)),
+        steam_note: shortcuts.steam.err().filter(|note| !note.is_empty()),
+    })
+}
+
+#[tauri::command(async)]
+pub(crate) fn set_menu_entry(app: State<'_, App>, id: String, wanted: bool) -> Result<()> {
+    let (shortcuts, name) = shortcuts_of(app.inner(), &id)?;
+    if wanted {
+        shortcuts.add_to_menu(&id, &name)
+    } else {
+        shortcuts.remove_from_menu(&id)
+    }
+}
+
+/// The page draws the pictures, as JPEG in base64.
+#[derive(Deserialize)]
+pub(crate) struct DrawnArt {
+    portrait: String,
+    wide: String,
+    hero: String,
+}
+
+#[tauri::command(async)]
+pub(crate) fn add_to_steam(app: State<'_, App>, id: String, art: DrawnArt) -> Result<()> {
+    let art = steam::Art {
+        portrait: drawn(&art.portrait)?,
+        wide: drawn(&art.wide)?,
+        hero: drawn(&art.hero)?,
+    };
+    let (shortcuts, name) = shortcuts_of(app.inner(), &id)?;
+    shortcuts.add_to_steam(&id, &name, &art)
+}
+
+fn drawn(picture: &str) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    const MOST: usize = 8 * 1024 * 1024;
+    let bytes = (picture.len() <= MOST)
+        .then(|| {
+            base64::engine::general_purpose::STANDARD
+                .decode(picture)
+                .ok()
+        })
+        .flatten()
+        .ok_or("The picture could not be read")?;
+    // Nothing there: the entry goes without it.
+    if !bytes.is_empty() && image::guess_format(&bytes).ok() != Some(image::ImageFormat::Jpeg) {
+        return Err("The picture is no JPEG".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command(async)]
+pub(crate) fn remove_from_steam(app: State<'_, App>, id: String) -> Result<()> {
+    let (shortcuts, _) = shortcuts_of(app.inner(), &id)?;
+    shortcuts.steam.map_err(str::to_owned)?.remove(&id)
 }

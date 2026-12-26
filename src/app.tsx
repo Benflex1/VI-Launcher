@@ -74,6 +74,13 @@ export function App() {
     setAtMod(at.mod ?? null)
     setPage(page)
   }, [])
+  /** The runtime that a shortcut asked for, until Play is pressed for it. */
+  const [wanted, setWanted] = useState<string | null>(null)
+  useEffect(() => {
+    const look = () => void api.askedRuntime().then(id => { if (id) setWanted(id) }).catch(() => undefined)
+    look()
+    return api.onAsked(look)
+  }, [])
   const shown = useRef<PageName>(page)
   shown.current = page
   const wasPreparing = useRef(false)
@@ -295,6 +302,30 @@ export function App() {
   })
   /** The first run takes the place of every page. */
   const welcome = Boolean(setup?.needsSetup && !setup.mock)
+  // A shortcut does what the user would do: choose the runtime and press Play.
+  useEffect(() => {
+    if (!wanted || !setup || !status.play || pending) return
+    const is = status.active ?? (under(status.play) ? { runtimeId: setup.prefs.selected, runtime: runtime?.name } : null)
+    if (!welcome && !is && setup.runtimes.some(({ id }) => id === wanted)) {
+      show('Play')
+      // Play is pressed on its page, which knows about the mods.
+      if (setup.prefs.selected !== wanted) void run(async () => {
+        try {
+          await api.select(wanted)
+          await refreshSetup()
+        } catch (error) {
+          setWanted(null)
+          throw error
+        }
+      })
+      return
+    }
+    setWanted(null)
+    if (welcome) return
+    show('Play')
+    if (is && is.runtimeId !== wanted) setMessage({ error: true, text: `${is.runtime} is still running. Stop it first.` })
+    if (!is) setMessage({ error: true, text: 'The runtime of this shortcut is no longer here. Choose another one.' })
+  }, [wanted, setup, status, pending, welcome])
   const updates = useUpdates({
     on: setup !== null && !setup.mock && !welcome, atMods: page === 'Mods', installs, modInstalls,
     say: (text, error = false) => setMessage({ text, error }),
@@ -354,13 +385,14 @@ export function App() {
               onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}
               onCheckAgain={() => void run(async () => { await api.rescan(); await refreshSetup() })}
               onFindGame={findGame}
+              wanted={wanted !== null && wanted === runtime?.id} onWanted={() => setWanted(null)}
               open={show}
               onPlayWithMods={enabled => void run(async () => {
                 await api.setPlayWithMods(enabled)
                 await refreshSetup()
               })} />}
             {page === 'Graphics' && <GraphicsPage runtime={runtime} running={Boolean(status.active)} draft={draft} change={next => saveGraphics(next)} undo={undo} pending={pending} />}
-            {page === 'Runtimes' && <RuntimesPage setup={setup} installs={installs} pending={pending} active={Boolean(status.active)}
+            {page === 'Runtimes' && <RuntimesPage setup={setup} installs={installs} pending={pending} active={Boolean(status.active)} run={run}
               select={id => void run(async () => { await api.select(id); await refreshSetup(); show('Play') })}
               refresh={() => void run(async () => { await api.rescan(); await refreshSetup() })}
               installation={(id, root) => void run(async () => { await api.selectInstallation(id, root); await refreshSetup() }, 'Installation selected')}
