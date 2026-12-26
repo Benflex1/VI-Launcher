@@ -17,7 +17,7 @@ const HUD = 'b'.repeat(64)
 
 const version = (digest: string, overrides: Partial<VersionView> = {}): VersionView => ({
   digest, name: 'Overlay', version: '1.0', source: { kind: 'folder', name: 'overlay' }, importedAt: 1_765_000_000,
-  totalBytes: 4096, files: 2, plugins: ['overlay.asi'], dataFiles: 1, manifest: null, usedBy: [], deployed: false, ...overrides,
+  totalBytes: 4096, files: 2, plugins: ['overlay.asi'], dataFiles: 1, manifest: null, usedBy: [], ...overrides,
 })
 
 const profile = (overrides: Partial<ProfileView> = {}): ProfileView => ({

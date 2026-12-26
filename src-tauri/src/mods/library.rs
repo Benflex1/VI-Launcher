@@ -32,6 +32,7 @@
 
 use super::domain::{
     self, FileClass, ModManifest, PackageProblem, PackageScan, ScannedFile, scan_package,
+    scan_package_until,
 };
 use crate::archive::{self, Format, Policy};
 use crate::cancel::CancelToken;
@@ -471,8 +472,13 @@ impl Library {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(io)?;
             }
-            let sha = isolated_copy(&source_root.join(&file.path), &target, file.size)
-                .map_err(|error| format!("Cannot copy {}: {error}", file.path))?;
+            let sha = isolated_copy(
+                &source_root.join(&file.path),
+                &target,
+                file.size,
+                &CancelToken::new(),
+            )
+            .map_err(|error| format!("Cannot copy {}: {error}", file.path))?;
             if sha != file.sha256 {
                 return Err(format!(
                     "{} changed during the import. Nothing was added.",
@@ -545,8 +551,12 @@ impl Library {
     /// Re-hashes a version's content against its record. Detects edited,
     /// added, removed or linked files.
     pub fn verify(&self, digest: &str) -> Result<(), String> {
+        self.verify_until(digest, &CancelToken::new())
+    }
+
+    pub fn verify_until(&self, digest: &str, cancel: &CancelToken) -> Result<(), String> {
         let record = self.record(digest)?;
-        let scan = scan_package(&self.content_dir(digest)?)
+        let scan = scan_package_until(&self.content_dir(digest)?, cancel)
             .map_err(|error| format!("Mod content {digest} cannot be read: {error}"))?;
         if scan.digest != record.digest || scan.files != record.files {
             return Err(format!(
@@ -557,15 +567,14 @@ impl Library {
         Ok(())
     }
 
-    /// Removes one version. Refused while a profile or deployment refers to
-    /// it: `referenced` is the union of `ModProfiles::referenced_digests` and
-    /// `Deployments::referenced_digests`. The folder is renamed aside first, so a crash never leaves a
-    /// half-deleted version that still looks valid.
+    /// Removes one version. Refused while a profile refers to it: `referenced`
+    /// is `ModProfiles::referenced_digests`. The folder is renamed aside first,
+    /// so a crash never leaves a half-deleted version that still looks valid.
     pub fn remove(&self, digest: &str, referenced: &BTreeSet<String>) -> Result<(), String> {
         let object = self.object(digest)?;
         if referenced.contains(digest) {
             return Err(
-                "A mod profile or deployment still uses this version. Remove it from every profile and deployment first.".into(),
+                "A mod profile still uses this version. Remove it from every profile first.".into(),
             );
         }
         if !fs::symlink_metadata(&object).is_ok_and(|meta| meta.is_dir()) {
@@ -651,6 +660,7 @@ pub(super) fn isolated_copy(
     source: &Path,
     target: &Path,
     expected_size: u64,
+    cancel: &CancelToken,
 ) -> io::Result<String> {
     let mut input = crate::storage::regular_file(source)?;
     if input.metadata()?.len() != expected_size {
@@ -666,12 +676,13 @@ pub(super) fn isolated_copy(
     let cloned = unsafe { libc::ioctl(output.as_raw_fd(), libc::FICLONE, input.as_raw_fd()) } == 0;
     let mut sha = Sha256::new();
     if cloned {
-        let mut reader = File::open(target)?;
-        io::copy(&mut (&mut reader).take(expected_size + 1), &mut sha)?;
+        let reader = File::open(target)?;
+        io::copy(&mut cancel.watch(reader.take(expected_size + 1)), &mut sha)?;
     } else {
         let mut buffer = vec![0u8; 256 * 1024];
         let mut total = 0u64;
         loop {
+            cancel.check().map_err(io::Error::other)?;
             let read = input.read(&mut buffer)?;
             if read == 0 {
                 break;

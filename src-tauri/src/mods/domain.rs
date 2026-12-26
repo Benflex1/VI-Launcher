@@ -8,6 +8,7 @@
 //! availability only from the shared [`crate::mod_contract::ModSupport`].
 
 use crate::adapters::{Adapter, Family};
+use crate::cancel::CancelToken;
 use crate::mod_contract::{ModContract, ModSupport};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -765,7 +766,13 @@ struct Walk {
     hidden: Vec<String>,
 }
 
-fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<(), ScanError> {
+fn walk(
+    root: &Path,
+    relative: &Path,
+    depth: usize,
+    state: &mut Walk,
+    cancel: &CancelToken,
+) -> Result<(), ScanError> {
     if depth > MAX_PACKAGE_DEPTH {
         return Err(ScanError::Limit(format!(
             "The mod package is nested deeper than {MAX_PACKAGE_DEPTH} folders"
@@ -803,7 +810,7 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
             )));
         }
         if kind.is_dir() {
-            walk(root, &child, depth + 1, state)?;
+            walk(root, &child, depth + 1, state, cancel)?;
             continue;
         }
         if kind.is_fifo() || kind.is_socket() || kind.is_block_device() || kind.is_char_device() {
@@ -849,7 +856,7 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
         };
         file.seek(SeekFrom::Start(0))?;
         let mut hash = Sha256::new();
-        if io::copy(&mut (&mut file).take(size + 1), &mut hash)? != size {
+        if io::copy(&mut cancel.watch((&mut file).take(size + 1)), &mut hash)? != size {
             return Err(ScanError::UnsafeEntry(format!(
                 "{display} changed while it was read"
             )));
@@ -870,6 +877,10 @@ fn walk(root: &Path, relative: &Path, depth: usize, state: &mut Walk) -> Result<
 /// executes anything and reads plugin bytes only to hash them and inspect
 /// their PE header.
 pub fn scan_package(root: &Path) -> Result<PackageScan, ScanError> {
+    scan_package_until(root, &CancelToken::new())
+}
+
+pub fn scan_package_until(root: &Path, cancel: &CancelToken) -> Result<PackageScan, ScanError> {
     if !fs::symlink_metadata(root)?.is_dir() {
         return Err(ScanError::UnsafeEntry(
             "The mod package root must be a real folder".into(),
@@ -880,7 +891,7 @@ pub fn scan_package(root: &Path) -> Result<PackageScan, ScanError> {
         total: 0,
         hidden: Vec::new(),
     };
-    walk(root, Path::new(""), 0, &mut state)?;
+    walk(root, Path::new(""), 0, &mut state, cancel)?;
     let mut problems: Vec<PackageProblem> = state
         .hidden
         .iter()

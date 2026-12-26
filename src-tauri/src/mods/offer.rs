@@ -911,7 +911,8 @@ mod tests {
 
         fn prepare(&self) -> Result<(), String> {
             let contract = self.target.availability.contract().unwrap();
-            self.service.prepare(&self.target.installation, contract, 9)
+            self.service
+                .prepare(&self.target.installation, contract, 9, &CancelToken::new())
         }
     }
 
@@ -1726,7 +1727,7 @@ mod tests {
                 return Err(serde_json::to_string(&done.issues).unwrap());
             }
             let contract = self.target.availability.contract().unwrap();
-            service.prepare(&self.target.installation, contract, 2)
+            service.prepare(&self.target.installation, contract, 2, &CancelToken::new())
         }
     }
 
@@ -1868,7 +1869,12 @@ mod tests {
             service.edit(targets, HERE, serde_json::from_value(back).unwrap(), 3)?;
             assert_ne!(has(), entry.newest().version);
             let contract = published.target.availability.contract().unwrap();
-            service.prepare(&published.target.installation, contract, 4)
+            service.prepare(
+                &published.target.installation,
+                contract,
+                4,
+                &CancelToken::new(),
+            )
         });
         println!("{} tried, went wrong: {problems:#?}", sample.len());
         assert!(problems.len() * 5 < sample.len());
@@ -1954,7 +1960,12 @@ mod tests {
         }
         let contract = published.target.availability.contract().unwrap();
         service
-            .prepare(&published.target.installation, contract, 2)
+            .prepare(
+                &published.target.installation,
+                contract,
+                2,
+                &CancelToken::new(),
+            )
             .unwrap();
         assert!(problems.is_empty(), "{problems:#?}");
         let ready = service.library.records().len();

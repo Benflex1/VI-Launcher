@@ -252,6 +252,11 @@ impl Start {
         }
     }
 
+    /// For work that takes a while within one part.
+    pub fn token(&self) -> &CancelToken {
+        &self.cancel
+    }
+
     /// Goes on with the next part, unless the start was cancelled.
     pub fn phase(&self, phase: &'static str) -> Result<(), String> {
         if let Ok(mut begun) = self.starting.0.lock()

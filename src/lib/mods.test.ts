@@ -35,7 +35,7 @@ describe('Finding a mod', () => {
 function has(mods: Record<string, { needs?: string[]; own?: boolean; version?: string; enabled?: boolean }>) {
   const library: LibraryModView[] = Object.entries(mods).map(([id, { needs = [], own, version = '1.0' }]) => ({ id, name: id, versions: [{
     digest: `d-${id}`, name: id, version, source: { kind: 'archive', name: `${id}.zip`, ...own ? {} : { asset: 'a' } }, importedAt: 0, totalBytes: 1, files: 1, plugins: [], dataFiles: 0,
-    manifest: { schema: 1, id, name: id, version, authors: [], license: null, description: null, homepage: null, runtimes: [], requires: needs, conflicts: [] }, usedBy: [], deployed: false,
+    manifest: { schema: 1, id, name: id, version, authors: [], license: null, description: null, homepage: null, runtimes: [], requires: needs, conflicts: [] }, usedBy: [],
   }] }))
   const profile = { mods: Object.entries(mods).map(([id, { version = '1.0', enabled = true }]) => ({
     id, digest: `d-${id}`, enabled, name: id, version, consent: 'granted', declaration: null, plugins: [], missing: false, newer: null, previous: null, locked: false,

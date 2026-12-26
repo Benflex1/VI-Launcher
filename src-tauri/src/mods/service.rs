@@ -24,7 +24,7 @@ use super::deploy::{Deployments, Pointer};
 use super::domain::{Availability, Declaration, FileClass, ManifestFamily, ModManifest};
 use super::files;
 use super::library::{ImportOutcome, ImportPreview, Library, ModRecord, Source, SourceKind};
-use super::plan::{Issue, LoadEntry, Severity};
+use super::plan::{Issue, LoadEntry, Plan, Severity};
 use super::profiles::{self, ModProfiles};
 use crate::cancel::CancelToken;
 use crate::contract::InstallationId;
@@ -109,7 +109,6 @@ pub struct VersionView {
     pub data_files: usize,
     pub manifest: Option<ModManifest>,
     pub used_by: Vec<UsedBy>,
-    pub deployed: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -498,7 +497,6 @@ impl ModService {
             Err(error) => (None, Some(error)),
         };
         let attached: BTreeSet<&str> = targets.iter().map(|t| t.installation.as_str()).collect();
-        let deployed = self.deployments.referenced_digests().unwrap_or_default();
 
         let installations = targets
             .iter()
@@ -578,7 +576,6 @@ impl ModService {
                     .count(),
                 manifest: record.manifest.clone(),
                 used_by: used.remove(record.digest.as_str()).unwrap_or_default(),
-                deployed: deployed.contains(&record.digest),
             };
             match library.iter_mut().find(|item| item.id == record.id) {
                 Some(item) => {
@@ -785,11 +782,16 @@ impl ModService {
     }
 
     /// Removes one library version. Refused while any profile (attached or
-    /// detached) or kept deployment uses it. Grants for it are dropped.
+    /// detached) uses it. A prepared copy that still has it is out of date and
+    /// goes too; Play prepares a new one. Grants for it are dropped.
     pub fn remove_version(&self, digest: &str) -> Result<(), String> {
         let mut document = self.profiles()?;
-        let mut referenced = document.referenced_digests();
-        referenced.extend(self.deployments.referenced_digests()?);
+        let referenced = document.referenced_digests();
+        if !referenced.contains(digest) {
+            for (installation, profile) in self.deployments.with(digest)? {
+                self.deployments.undeploy(&installation, &profile)?;
+            }
+        }
         self.library.remove(digest, &referenced)?;
         let records = self.library.records();
         let mut pruned = 0;
@@ -1181,16 +1183,12 @@ impl ModService {
         Ok(())
     }
 
-    /// Makes the active profile's deployment match its current plan, right
-    /// before a modded session. Deploys only when the profile changed since
-    /// the live generation was built or that generation is damaged. Every
-    /// failure is an error: a modded Play never starts without its mods.
-    pub fn prepare(
+    /// The active profile and what Play has to load for it.
+    fn wanted(
         &self,
         installation: &InstallationId,
         contract: &ModContract,
-        now: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(String, Plan), String> {
         let document = self.profiles()?;
         let entry = document
             .installations
@@ -1220,16 +1218,44 @@ impl ModService {
                 if count == 1 { "it" } else { "them" },
             ));
         }
+        Ok((profile.to_owned(), plan))
+    }
+
+    /// Whether the active profile changed since its mods were prepared. Looks
+    /// at no mod file; Play finds a damaged copy.
+    pub fn behind(&self, installation: &InstallationId, contract: &ModContract) -> bool {
+        let Ok((profile, plan)) = self.wanted(installation, contract) else {
+            return false;
+        };
+        let pointer = self.deployments.pointer(installation, &profile);
+        !pointer.is_ok_and(|pointer| {
+            pointer.is_some_and(|pointer| pointer.current.plan == Some(plan.fingerprint()))
+        })
+    }
+
+    /// Makes the active profile's deployment match its current plan, ahead of
+    /// a modded session or right before it. Deploys only when the profile
+    /// changed since the live generation was built or that generation is
+    /// damaged. Every failure is an error: a modded Play never starts without
+    /// its mods.
+    pub fn prepare(
+        &self,
+        installation: &InstallationId,
+        contract: &ModContract,
+        now: u64,
+        cancel: &CancelToken,
+    ) -> Result<(), String> {
+        let (profile, plan) = self.wanted(installation, contract)?;
         let fingerprint = plan.fingerprint();
         let current = self
             .deployments
-            .verify(installation, profile)
+            .verify(installation, &profile)
             .is_ok_and(|(pointer, _)| {
                 pointer.current.plan.as_deref() == Some(fingerprint.as_str())
             });
         if !current {
             self.deployments
-                .deploy(installation, profile, &plan, &self.library, now)?;
+                .deploy(installation, &profile, &plan, &self.library, now, cancel)?;
         }
         Ok(())
     }
@@ -1375,8 +1401,9 @@ impl LaunchContribution for ModService {
         installation: &InstallationId,
         contract: &ModContract,
         now: u64,
+        cancel: &CancelToken,
     ) -> Result<(), String> {
-        ModService::prepare(self, installation, contract, now)
+        ModService::prepare(self, installation, contract, now, cancel)
     }
 
     fn for_launch(&self, installation: &InstallationId) -> Result<ModLaunch, String> {

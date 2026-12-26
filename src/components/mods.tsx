@@ -510,7 +510,7 @@ function Library({ library, profile, inProfile, locked, edit, ask }: {
     {library.map(mod => <More key={mod.id} summary={<><strong>{mod.name}</strong> <span>{mod.versions.length} version{mod.versions.length === 1 ? '' : 's'}, {mod.id}</span></>}>
       <div className="rows">
         {mod.versions.map((version, index) => {
-          const used = version.usedBy.length > 0 || version.deployed
+          const used = version.usedBy.length > 0
           const current = inProfile.get(mod.id)
           return <Row key={version.digest} title={`${version.version ?? 'No version label'}${index === 0 ? ', newest' : ''}`}
             description={`${formatBytes(version.totalBytes)}, ${version.plugins.length} plugin${version.plugins.length === 1 ? '' : 's'}, ${version.dataFiles} data file${version.dataFiles === 1 ? '' : 's'}, from ${version.source.kind} ${version.source.name}, ${formatDate(version.importedAt)}, ${short(version.digest)}${version.usedBy.length ? `, used by ${version.usedBy.map(use => `${use.profile}${use.detached ? ' (missing installation)' : ''}`).join(', ')}` : ''}`}>

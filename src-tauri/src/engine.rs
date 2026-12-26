@@ -129,6 +129,7 @@ impl Engine {
             active: None,
             external_at: Instant::now(),
             operation: Arc::new(AtomicBool::new(false)),
+            ahead: Ahead::default(),
             cache_details: BTreeMap::new(),
             obstacle: None,
             failure: None,
@@ -1524,7 +1525,11 @@ impl Engine {
     /// a verified contract is refused whatever mod management reports. The
     /// active profile is then prepared under the operation lease; a failure
     /// stops the launch rather than starting vanilla.
-    fn authorize_modded(&self, runtime: &Runtime) -> Result<mod_contract::AuthorizedModLaunch> {
+    fn authorize_modded(
+        &self,
+        runtime: &Runtime,
+        start: &Start,
+    ) -> Result<mod_contract::AuthorizedModLaunch> {
         let support = self.mod_support(runtime);
         let Some(contract) = support.contract() else {
             return Err(mod_contract::MODDED_LAUNCH_UNAVAILABLE.into());
@@ -1533,8 +1538,9 @@ impl Engine {
         let contribution = self
             .launch_contribution()
             .ok_or(mod_contract::MODDED_LAUNCH_UNAVAILABLE)?;
+        self.ahead.finish(start.token())?;
         let _lease = self.exclusive()?;
-        contribution.prepare(&installation, contract, storage::now())?;
+        contribution.prepare(&installation, contract, storage::now(), start.token())?;
         let launch = contribution.for_launch(&installation)?;
         let mut authorized = launch
             .authorize(
@@ -1581,7 +1587,7 @@ impl Engine {
                     return Err("Only Play and Diagnostic Play can start a modded session".into());
                 }
                 start.phase("Preparing your mods")?;
-                Some(self.authorize_modded(adapter)?)
+                Some(self.authorize_modded(adapter, start)?)
             }
         };
         let profile = modded
@@ -1693,15 +1699,36 @@ impl Engine {
         self.detect_capabilities();
     }
 
+    /// What to prepare for the next Play, if anything ([`Ahead`]).
+    pub(crate) fn mods_ahead(&self) -> Option<ahead::Job> {
+        let busy = self.active.is_some() || self.operation.load(Ordering::Acquire);
+        if busy || !self.prefs.play_with_mods.unwrap_or(true) {
+            return None;
+        }
+        let runtime = self.adapter(&self.prefs.selected).ok()?;
+        let support = self.mod_support(runtime);
+        let contract = support.contract()?;
+        let installation = runtime.installation_id();
+        let service = mods::service::ModService::new(&self.data);
+        service.behind(&installation, contract).then(|| ahead::Job {
+            service,
+            installation,
+            contract: contract.clone(),
+            work: self.ahead.begin(),
+        })
+    }
+
     pub(crate) fn exclusive(&self) -> Result<OperationLease> {
         if self.active.is_some() {
             return Err("Stop the active session before a runtime operation".into());
         }
+        self.ahead.stop();
         let rules = self.process_rules();
         let locks = session::idle_locks(&self.data, self.mock, &rules)?;
         self.operation.store(true, Ordering::Release);
         Ok(OperationLease {
             flag: self.operation.clone(),
+            ahead: self.ahead.clone(),
             _locks: locks,
         })
     }
@@ -1862,7 +1889,9 @@ impl Engine {
         }
         let previous = self.prefs.clone();
         self.prefs.selected = id;
-        self.save_preferences(previous)
+        self.save_preferences(previous)?;
+        self.ahead.soon();
+        Ok(())
     }
 
     /// Saves the preferences. If the write fails, memory returns to

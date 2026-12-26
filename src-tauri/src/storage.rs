@@ -1,3 +1,4 @@
+use crate::cancel::CancelToken;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
@@ -342,8 +343,12 @@ pub fn backups(app: &Path) -> Vec<Backup> {
 }
 
 pub(crate) fn tree_digest(path: &Path) -> io::Result<String> {
+    tree_digest_until(path, &CancelToken::new())
+}
+
+pub(crate) fn tree_digest_until(path: &Path, cancel: &CancelToken) -> io::Result<String> {
     use sha2::{Digest, Sha256};
-    fn feed(path: &Path, hash: &mut Sha256, depth: u8) -> io::Result<()> {
+    fn feed(path: &Path, hash: &mut Sha256, depth: u8, cancel: &CancelToken) -> io::Result<()> {
         if depth > 24 || !fs::symlink_metadata(path)?.is_dir() {
             return Err(io::Error::other("Unsafe save snapshot directory"));
         }
@@ -356,13 +361,13 @@ pub(crate) fn tree_digest(path: &Path) -> io::Result<String> {
             hash.update(bytes);
             if entry.file_type()?.is_dir() {
                 hash.update([0]);
-                feed(&entry.path(), hash, depth + 1)?;
+                feed(&entry.path(), hash, depth + 1, cancel)?;
             } else {
                 hash.update([1]);
-                let mut file = regular_file(&entry.path())?;
+                let file = regular_file(&entry.path())?;
                 let size = file.metadata()?.len();
                 hash.update(size.to_le_bytes());
-                if io::copy(&mut (&mut file).take(size + 1), hash)? != size {
+                if io::copy(&mut cancel.watch(file.take(size + 1)), hash)? != size {
                     return Err(io::Error::other("Snapshot changed while hashing"));
                 }
             }
@@ -371,7 +376,7 @@ pub(crate) fn tree_digest(path: &Path) -> io::Result<String> {
         Ok(())
     }
     let mut hash = Sha256::new();
-    feed(path, &mut hash, 0)?;
+    feed(path, &mut hash, 0, cancel)?;
     Ok(format!("{:x}", hash.finalize()))
 }
 

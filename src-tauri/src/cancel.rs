@@ -3,6 +3,7 @@
 //! clone observes the same flag. Operations call [`CancelToken::check`] between
 //! bounded units of work and abandon cleanly when it fails.
 
+use std::io::{self, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -35,6 +36,27 @@ impl CancelToken {
             Ok(())
         }
     }
+
+    /// Reads from `inner` until cancellation is requested, for hashing and
+    /// copying large files.
+    pub fn watch<R: Read>(&self, inner: R) -> Watched<'_, R> {
+        Watched {
+            cancel: self,
+            inner,
+        }
+    }
+}
+
+pub struct Watched<'a, R> {
+    cancel: &'a CancelToken,
+    inner: R,
+}
+
+impl<R: Read> Read for Watched<'_, R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.cancel.check().map_err(io::Error::other)?;
+        self.inner.read(buffer)
+    }
 }
 
 #[cfg(test)]
@@ -48,5 +70,16 @@ mod tests {
         assert!(clone.check().is_ok());
         token.cancel();
         assert_eq!(clone.check().unwrap_err(), CANCELLED);
+    }
+
+    #[test]
+    fn a_watched_reader_stops_between_two_reads() {
+        let token = CancelToken::new();
+        let mut reader = token.watch(io::repeat(1));
+        let mut buffer = [0; 8];
+        assert_eq!(reader.read(&mut buffer).unwrap(), 8);
+        token.cancel();
+        let error = reader.read(&mut buffer).unwrap_err();
+        assert_eq!(error.to_string(), CANCELLED);
     }
 }

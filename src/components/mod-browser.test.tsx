@@ -33,7 +33,7 @@ function view(have: Have[] = [], supported = true): ModsView {
       availability: supported ? { state: 'available', contract: { adapterId: 'larpcity', release: 'v1.9.0', asiHosts: [], requiresConsent: true } } : { state: 'noLoader', reason: 'This build has no mod loader.' } }],
     library: have.map(({ id, version = '1.6', needs = [] }) => ({ id, name: cards.find(card => card.id === id)!.name, versions: [{
       digest: `d-${id}`, name: id, version, source: { kind: 'archive', name: `${id}.zip`, asset: 'a' }, importedAt: 0, totalBytes: 1, files: 1, plugins: [`${id}.asi`], dataFiles: 0,
-      manifest: { schema: 1, id, name: id, version, authors: [], license: null, description: null, homepage: null, runtimes: [], requires: needs, conflicts: [] }, usedBy: [], deployed: false,
+      manifest: { schema: 1, id, name: id, version, authors: [], license: null, description: null, homepage: null, runtimes: [], requires: needs, conflicts: [] }, usedBy: [],
     }] })),
     profiles: { installationId: HERE, supported, selected: null, profiles: [{ id: 'default', name: 'Default', created: 0, updated: 0,
       mods: have.map(({ id, version = '1.6', enabled = true, previous, locked = false }) => ({ id, digest: `d-${id}`, enabled, name: cards.find(card => card.id === id)!.name, version, consent: 'granted', declaration: null, plugins: [`${id}.asi`], missing: false, newer: null, settings: [], previous: previous ? { version: previous } : null, locked })),

@@ -21,6 +21,7 @@
 
 use super::domain::{FileClass, classify};
 use super::library::{ModRecord, isolated_copy};
+use crate::cancel::CancelToken;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -149,7 +150,8 @@ pub fn refresh(state_root: &Path, deployment: &Path, named: &[String]) -> Result
 
     let mut brought: BTreeMap<String, (PathBuf, String)> = BTreeMap::new();
     for path in contents(deployment).map_err(failed)? {
-        let sha = sha256(&deployment.join(&path))?;
+        // Read in full right before the session starts.
+        let sha = crate::known::file(&deployment.join(&path)).map_err(failed)?;
         brought.insert(key(&path), (path, sha));
     }
 
@@ -213,7 +215,7 @@ pub fn refresh(state_root: &Path, deployment: &Path, named: &[String]) -> Result
         // The folder may be there in another spelling.
         let at = spelled(&folder, &text);
         fs::create_dir_all(at.parent().unwrap_or(&folder)).map_err(failed)?;
-        if isolated_copy(&source, &at, size).map_err(failed)? != *sha {
+        if isolated_copy(&source, &at, size, &CancelToken::new()).map_err(failed)? != *sha {
             return Err("The prepared mods changed. Press Play again.".into());
         }
     }
@@ -290,7 +292,13 @@ pub fn open(
         if covers(path, &file.path.to_ascii_lowercase()) && !is_program(&file.path) {
             let to = spelled(&folder, &file.path);
             fs::create_dir_all(to.parent().unwrap_or(&folder)).map_err(failed)?;
-            isolated_copy(&content.join(&file.path), &to, file.size).map_err(failed)?;
+            isolated_copy(
+                &content.join(&file.path),
+                &to,
+                file.size,
+                &CancelToken::new(),
+            )
+            .map_err(failed)?;
         }
     }
     Ok(spelled(&folder, path.trim_end_matches('/')))

@@ -210,9 +210,16 @@ After `v0.9.5` the background picture stands still, which takes the idle figure
 to 2.5 % of one core. Since X01 the last checks before launch stay for the next
 visit instead of arriving after the page, so going back to Play takes 0.08 s.
 
+Since `0.12` the size of a runtime's program does not matter any more: with
+600 MB, a start takes 0.8 s instead of 1.05 s. An unchanged mod of 800 MB is read
+once when Play is pressed, not four times, and preparing a changed one, 1.6 s,
+happens before that. Processors without SHA instructions take about four times
+as long to read either.
+
 How: an executable whose identity, size and change time are the same is not
-hashed again; mods are prepared when they change, not when Play is pressed;
-downloads run side by side; long work never blocks a page.
+hashed again, also not after the launcher was started again; mods are prepared
+when they change, not when Play is pressed; a minimised window has no timer
+running; downloads run side by side; long work never blocks a page.
 
 ## 8. Performance numbers
 

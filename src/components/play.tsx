@@ -10,6 +10,7 @@ import { Cover, duration, fixFor, formatDate, metric, Notice, SessionLogDialog, 
 import { fallbackNotice } from '@/lib/catalogue'
 import { availablePresets, presetNote, quickControls, resolution, resolvePreset } from '@/lib/graphics'
 import { modsApi, type ProfileView } from '@/lib/mods'
+import { repeat } from '@/lib/repeat'
 
 interface Props {
   setup: Setup
@@ -282,21 +283,16 @@ export function usePreflight(runtime: string | undefined, wanted: boolean) {
   useEffect(() => {
     if (!runtime || !wanted) return
     let canceled = false
-    let timer: ReturnType<typeof setTimeout>
-    const poll = async () => {
+    const end = repeat(async () => {
       try {
-        if (document.visibilityState === 'visible') {
-          const next = await api.preflight()
-          if (!canceled) setPreflight(next)
-        }
+        const next = await api.preflight()
+        if (!canceled) setPreflight(next)
       } catch {
         // Keep the last result. A failed probe never blocks Play on its own.
-      } finally {
-        if (!canceled) timer = setTimeout(poll, PREFLIGHT_INTERVAL)
       }
-    }
-    void poll()
-    return () => { canceled = true; clearTimeout(timer) }
+      return PREFLIGHT_INTERVAL
+    })
+    return () => { canceled = true; end() }
   }, [runtime, wanted])
   return preflight?.runtime === runtime ? preflight : null
 }
