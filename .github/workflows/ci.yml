@@ -1,8 +1,14 @@
 name: CI
 
+# A pull request is checked once, the way it would be merged; a push to its
+# branch does not start a second round. A branch without a pull request can be
+# checked by hand. A release tag names a commit of master that was checked
+# there, and the release workflow runs its own checks on the tag.
 on:
   push:
+    branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read

@@ -2,9 +2,10 @@
 
 ## What CI checks
 
-- Every push and pull request runs the frontend build and Vitest suite, Rust
-  formatting, Clippy with warnings denied, the Rust test suite and the synthetic
-  runtime smoke test.
+- Every pull request and every push to `master` runs the frontend build and
+  Vitest suite, Rust formatting, Clippy with warnings denied, the Rust test suite
+  and the synthetic runtime smoke test. A branch without a pull request can be
+  checked by running the CI workflow on it by hand.
 - A dependency audit job runs `npm audit --audit-level=high` and
   `cargo audit --file src-tauri/Cargo.lock`. It is also scheduled weekly and can
   be run manually.
