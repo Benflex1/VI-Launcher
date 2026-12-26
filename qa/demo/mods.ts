@@ -1,4 +1,3 @@
-/// <reference types="vite/client" />
 import type { CatalogueCard, CataloguePage, CatalogueView, Offer, SetOffer, Update } from '@/lib/mods'
 
 /** Mods that do not exist, with pictures made for this check. */
