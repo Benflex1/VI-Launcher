@@ -45,6 +45,9 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- A runtime whose start script always starts another folder says so on its card and
+  on Play, with the folder that works. Before, you learned it when you pressed Play
+  (R08).
 - **Play does not wait for your mods.** They are prepared as soon as you change
   them, in the background. If you press Play sooner, it waits only for what is left.
 - The launcher starts faster with a large runtime: it does not read a program or a

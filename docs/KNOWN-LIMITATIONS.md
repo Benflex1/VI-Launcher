@@ -196,9 +196,8 @@ items are recorded in the [changelog](../CHANGELOG.md).
   **Runtimes → Missing installations → Relocate**.
 - **0.7:** a reviewed runtime declares the folder its pinned wrapper starts
   (`launchRoot`). A second installation of it in another folder, for example
-  a library root on another drive, still shows Play, and Play is then refused
-  before the wrapper runs because the wrapper names a different folder. The
-  card does not yet show this in advance.
+  a library root on another drive, cannot start. Its card and Play say so and
+  name the folder that does.
 - **beta:** a restore request requires an integrity digest in the backup
   metadata. Backups written by very old launchers that never recorded one cannot
   be verified and are refused rather than replacing live saves.

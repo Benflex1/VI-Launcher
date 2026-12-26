@@ -196,7 +196,7 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | D04 | P1 | Hardware recommendation checked on AMD, NVIDIA and Intel graphics. |
 | D08 | P1 | **Done** ([how it works](docs/ARCHITECTURE.md#save-recovery)). Named save backups, and an optional backup after each session. |
 | X07 | P1 | User-facing strings kept in one place, so the community can translate the launcher. The leading launchers ship 12 to 16 languages. |
-| R08 | P2 | A reviewed runtime installed in a folder its wrapper cannot start shows this on its card, not only when Play is refused. |
+| R08 | P2 | **Done.** A runtime in a folder its wrapper cannot start says so on its card and on Play, with the folder that works, before Play is pressed. |
 
 Gate: a runtime update and its rollback, and no update with the setting off; package
 tests on the five distribution families; the speed targets met.
