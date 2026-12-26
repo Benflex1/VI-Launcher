@@ -91,14 +91,28 @@ touched, and you can choose folders again in Settings.
 - A descriptor with `..`, absolute paths or a reserved environment variable
   (for example `LD_PRELOAD`, `PATH` or `HOME`) is rejected. This is intentional:
   runtime descriptors are data, not a way to change the launcher's environment.
-- If a different descriptor with the same runtime id already exists, remove the
-  old one from the configuration directory after confirming it is obsolete.
+- If a runtime with the same ID and a different descriptor is already there,
+  choose **Remove from Pierhead** in its menu on the Runtimes page first. A
+  descriptor without any runtime is named in the message; move it away yourself.
   Re-importing the *same* descriptor is supported and adds a second
   installation without duplicating settings.
 - An import is saved in one write of the launcher state. A failed or
   interrupted import leaves nothing behind except, at most, the descriptor
   copy in the configuration directory, which the next import of the same
   folder reuses. Importing never changes the configured runtime folders.
+
+## A removed runtime should come back
+
+- After **Remove from Pierhead** its folder is where it was. Choose *Use one from
+  a folder* on the Runtimes page: a build that Pierhead knows is listed there with
+  **Add again**, any other is imported from its folder as before. If you imported
+  it with a descriptor from another place, that is in
+  `${XDG_CONFIG_HOME:-~/.config}/vi-launcher/runtimes/removed/`.
+- After **Delete** its folder is in the trash. Restore it in your file manager,
+  then import it. Disk space is freed when you empty the trash.
+- If a folder cannot be moved to the trash, its disk has none that your desktop
+  can use, or the folder is not yours. Nothing is changed then. Remove the runtime
+  from Pierhead, and delete the folder yourself.
 
 ## An interrupted operation could not be recovered
 

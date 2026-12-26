@@ -267,7 +267,13 @@ impl Engine {
         importing: Option<(&str, &Path)>,
     ) -> Result<(Vec<Runtime>, Registry)> {
         let path = data.join(registry::STATE);
-        let state = registry::State::load(&path)?;
+        let mut state = registry::State::load(&path)?;
+        // Importing a runtime that was removed takes that back.
+        if let Some((id, folder)) = importing {
+            state.removed.retain(|removed| {
+                (removed.runtime_id.as_str(), removed.root.as_path()) != (id, folder)
+            });
+        }
         let found = if mock {
             let root = data.join("fixture");
             adapters::roster(true)
@@ -442,7 +448,7 @@ impl Engine {
     ///
     /// `created` is a descriptor copy this import wrote, as its path and
     /// bytes. It is removed again when the import fails.
-    fn register_import(
+    pub(crate) fn register_import(
         &mut self,
         id: &str,
         folder: &Path,
@@ -531,9 +537,8 @@ impl Engine {
                     .is_some_and(|text| runtime_install::ours(&text));
                 if !ours {
                     return Err(format!(
-                        "A runtime named {} that Pierhead did not install was imported earlier. Remove {} first. Nothing was installed.",
-                        entry.id,
-                        existing.display()
+                        "You already use a {} from a folder of your own. Remove it on the Runtimes page first. Nothing was installed.",
+                        entry.name
                     ));
                 }
             }
@@ -562,7 +567,7 @@ impl Engine {
 
     /// Deletes everything of an installed runtime: its folder (the package,
     /// saves, settings, Proton prefix, caches and logs), the descriptor an
-    /// install wrote, its trust and its installation records.
+    /// install wrote, its trust, its installation records and its mod profiles.
     /// Save backups stay on the Saves page. A descriptor with the same ID that
     /// the user imported is left alone.
     pub(crate) fn delete_runtime(&mut self, id: &str) -> Result<()> {
@@ -578,6 +583,19 @@ impl Engine {
                 Some(runtime_install::ours(provenance) || pengvin::ours(provenance))
             })
             .unwrap_or(false);
+        let here: Vec<_> = self
+            .registry
+            .installations()
+            .iter()
+            .filter(|runtime| runtime.id == id)
+            .map(Runtime::installation_id)
+            .collect();
+        for installation in &here {
+            self.before_installation_change(
+                installation,
+                mod_contract::InstallationChange::Remove,
+            )?;
+        }
         runtime_install::remove(&self.data, id)?;
         if ours {
             fs::remove_file(&descriptor).map_err(err)?;
@@ -592,9 +610,17 @@ impl Engine {
             .map(|item| item.installation_id)
             .collect();
         for id in records {
-            self.before_installation_change(&id, mod_contract::InstallationChange::Forget)?;
-            self.registry.forget_installation(&id)?;
-            self.after_installation_change(&id, &id, mod_contract::InstallationChange::Forget);
+            // Another copy that was missing before keeps its mod profiles, and
+            // then its record too.
+            let change = if here.contains(&id) {
+                mod_contract::InstallationChange::Remove
+            } else {
+                mod_contract::InstallationChange::Forget
+            };
+            if self.before_installation_change(&id, change).is_ok() {
+                self.registry.forget_installation(&id)?;
+                self.after_installation_change(&id, &id, change);
+            }
         }
         self.refresh()
     }
@@ -875,9 +901,9 @@ impl Engine {
                 let existing = fs::read(&destination).map_err(err)?;
                 if existing != bytes {
                     return Err(format!(
-                        "A different descriptor named {} already exists. Remove it from {} before importing a conflicting runtime.",
+                        "Another runtime with the ID {} is already in Pierhead, with a different descriptor. Remove it on the Runtimes page first. Its descriptor is {}.",
                         adapter.id,
-                        descriptors.display()
+                        destination.display()
                     ));
                 }
                 true
@@ -1574,7 +1600,7 @@ impl Engine {
 
     /// Asks every subscriber before an installation changes. A refusal stops
     /// the operation before anything is written.
-    fn before_installation_change(
+    pub(crate) fn before_installation_change(
         &self,
         id: &contract::InstallationId,
         change: mod_contract::InstallationChange,
@@ -1586,7 +1612,7 @@ impl Engine {
     }
 
     /// Tells every subscriber about a change that has been saved.
-    fn after_installation_change(
+    pub(crate) fn after_installation_change(
         &self,
         old: &contract::InstallationId,
         new: &contract::InstallationId,
@@ -1690,10 +1716,16 @@ impl Engine {
             return Err("Only a missing installation can be forgotten".into());
         }
         self.before_installation_change(id, mod_contract::InstallationChange::Forget)?;
+        let runtime = self
+            .registry
+            .record(id)
+            .map(|record| record.runtime_id.clone())
+            .ok_or("That installation is not recorded")?;
         self.registry.forget_installation(id)?;
         self.refresh()?;
         self.after_installation_change(id, id, mod_contract::InstallationChange::Forget);
-        Ok(())
+        // Another folder may have been found with it meanwhile.
+        self.retire_descriptor(&runtime)
     }
 
     pub(crate) fn select(&mut self, id: String) -> Result<()> {
@@ -1855,11 +1887,13 @@ impl Engine {
                     version: &a.version,
                     root: a.root.display().to_string(),
                     contract: contract::RuntimeContract::of(a),
+                    removal: state.removal(a),
                 })
                 .collect(),
             installations: state.registry.installation_views(&state.adapters),
             detached: state.registry.detached(),
             missing_active: state.registry.missing_active(),
+            removed: state.registry.removed_views(),
             health: state.capabilities.items().to_vec(),
             gpu_name: state.gpu.as_ref().map(|gpu| gpu.name.clone()),
             recommendation: {

@@ -6,6 +6,18 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- **Remove or delete a runtime of your own.** The menu of a runtime that you
+  imported, or that was found in your games folder, has two new entries.
+  - **Remove from Pierhead** takes it off the list. Its folder stays as it is.
+  - **Delete** moves its folder to the trash of your desktop, from where you can
+    bring it back. It is not offered when the folder also holds the game, another
+    runtime or anything else that Pierhead uses; the menu then says which.
+  - Both delete its mod profiles. Your mods and the backups of its saves stay.
+  - A reviewed build that lies beside others in your games folder stays removed.
+    *Use one from a folder* lists such builds and adds them again.
+
 ### Changed
 
 - **A calmer launcher** (X13). Every page shows first what most people need, and
@@ -34,6 +46,12 @@ Semantic Versioning once it reaches a public release.
 - The name of a runtime no longer repeats its version, as in "CNF stable-4.2-rc1
   stable-4.2-rc1".
 - The pictures at the top of Runtimes and Saves had a faint vertical line in them.
+- Deleting an installed runtime that had mod profiles reported an error after its
+  files were gone, and left it under *Missing installations*. PengVIn was not
+  deleted at all then. Its mod profiles are now deleted with it, and the question
+  says so.
+- A runtime that you forget under *Missing installations* no longer stands in the
+  way of importing a newer build with the same ID.
 
 ## [0.11.0] - 2026-12-26
 

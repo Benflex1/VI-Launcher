@@ -1283,6 +1283,21 @@ impl ModService {
         Ok(())
     }
 
+    /// Deletes everything kept for an installation the user removed: profiles,
+    /// code consent and deployments. Mods stay in the library, and the saves of
+    /// modded sessions stay where they are.
+    pub fn forget_removed(&self, installation: &InstallationId) -> Result<(), String> {
+        let mut document = self.profiles()?;
+        if document
+            .installations
+            .remove(installation.as_str())
+            .is_some()
+        {
+            self.save(&document)?;
+        }
+        self.deployments.undeploy_installation(installation)
+    }
+
     /// The installation's runtime changed in place (for example a relocation
     /// to a different executable): disable every mod, clear consent and
     /// remove its deployments. Profiles and their contents are kept.
@@ -1446,21 +1461,28 @@ impl InstallationEvents for ModEvents {
     /// apply to a copy nobody has accepted. So Forget is refused while
     /// profiles remain, and the user deletes them on the Mods page first.
     /// An unreadable profile document refuses too: it may hold them.
+    ///
+    /// Remove was confirmed knowing that the profiles go, so it is refused only
+    /// when they could not be deleted.
     fn before_change(
         &self,
         installation: &InstallationId,
         change: InstallationChange,
     ) -> Result<(), String> {
-        if change != InstallationChange::Forget {
+        if !matches!(
+            change,
+            InstallationChange::Forget | InstallationChange::Remove
+        ) {
             return Ok(());
         }
         let document = self.service.profiles().map_err(|error| {
             format!("Mod profiles could not be read, so this installation is kept: {error}")
         })?;
-        if document
-            .installations
-            .get(installation.as_str())
-            .is_some_and(keeps_state)
+        if change == InstallationChange::Forget
+            && document
+                .installations
+                .get(installation.as_str())
+                .is_some_and(keeps_state)
         {
             return Err(FORGET_HAS_PROFILES.into());
         }
@@ -1473,9 +1495,8 @@ impl InstallationEvents for ModEvents {
         new: &InstallationId,
         change: InstallationChange,
     ) {
-        // Activation switches which installation's profiles apply; removal
-        // leaves the profiles detached; repair keeps the reviewed contract.
-        // Nothing is transferred in any of them. A relocation whose
+        // Activation switches which installation's profiles apply. Nothing is
+        // transferred. A relocation whose
         // executable is not known to be identical disarms the installation:
         // its mods are disabled and code consent is cleared.
         match change {
@@ -1489,6 +1510,9 @@ impl InstallationEvents for ModEvents {
             // Modded state is kept without an owner, like vanilla backups.
             InstallationChange::Forget => {
                 let _ = self.service.deployments.undeploy_installation(new);
+            }
+            InstallationChange::Remove => {
+                let _ = self.service.forget_removed(new);
             }
             _ => {}
         }

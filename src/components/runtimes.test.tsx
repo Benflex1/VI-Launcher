@@ -2,7 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing, type RemovedRuntime } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { useRuntimeInstalls } from './runtime-install'
 import { RuntimesPage } from './runtimes'
@@ -17,16 +17,17 @@ type Overrides = {
   select?: (id: string) => void
   refresh?: () => void
   importRuntime?: (folder: string, descriptor?: string) => void
+  restore?: (runtime: RemovedRuntime) => void
   open?: (page: 'Graphics' | 'Saves') => void
   onInstalled?: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
 }
 
 /** The app holds the installs and tells how they ended. */
-function Page({ setup = makeSetup(), select = vi.fn(), refresh = vi.fn(), importRuntime = vi.fn(), open = vi.fn(), onInstalled = async () => undefined }: Overrides) {
+function Page({ setup = makeSetup(), select = vi.fn(), refresh = vi.fn(), importRuntime = vi.fn(), restore = vi.fn(), open = vi.fn(), onInstalled = async () => undefined }: Overrides) {
   const [said, setSaid] = useState('')
   const installs = useRuntimeInstalls({ say: setSaid, onInstalled, onDeleted: refresh })
   return <><RuntimesPage setup={setup} installs={installs} pending={false} active={false} select={select} refresh={refresh}
-    installation={vi.fn()} importRuntime={importRuntime} open={open} /><p>{said}</p></>
+    installation={vi.fn()} importRuntime={importRuntime} restore={restore} open={open} /><p>{said}</p></>
 }
 
 function runtimesPage({ catalog = [], found = [], ...overrides }: Overrides & { catalog?: CatalogRuntime[]; found?: FoundRuntime[] } = {}) {
@@ -196,7 +197,7 @@ describe('Runtime installs', () => {
     finish({ id: 'pengvin', tag: '0.3.2', unchanged: true })
     await waitFor(() => expect(screen.getByRole('button', { name: 'More about PengVIn' })).toBeEnabled())
     await pick('More about PengVIn', 'Delete PengVIn')
-    expect(screen.getByRole('alertdialog')).toHaveTextContent(/saves, settings and mods stay/)
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(/saves, settings and mods stay; its mod profiles are deleted/)
   })
 
   it('says which runtime to take on this computer, and why', async () => {
@@ -425,12 +426,72 @@ describe('Runtime installs', () => {
     await show('LarpCity')
     await pick('More about LarpCity', 'Delete LarpCity')
     const warning = screen.getByRole('alertdialog', { name: 'Delete LarpCity?' })
-    expect(warning).toHaveTextContent(/saves, settings, Proton prefix and caches/)
+    expect(warning).toHaveTextContent(/saves, settings, mod profiles, Proton prefix and caches/)
     expect(remove).not.toHaveBeenCalled()
     await userEvent.click(within(warning).getByRole('button', { name: 'Delete LarpCity' }))
     await waitFor(() => expect(remove).toHaveBeenCalledWith('larpcity', 'LarpCity'))
     expect(refresh).toHaveBeenCalled()
     expect(await screen.findByText('LarpCity was deleted.')).toBeInTheDocument()
+  })
+
+  it('offers one way to delete a runtime that Pierhead can delete itself', async () => {
+    const own = { ...runtime, id: 'larpcity', name: 'LarpCity', trust: 'user' as const, removal: { folderStays: null } }
+    render(runtimesPage({ catalog: [larpcity], setup: makeSetup({ runtimes: [own] }) }))
+    await screen.findByRole('button', { name: 'Update LarpCity' })
+    expect(await actionsOf('More about LarpCity')).toEqual(['Open folder', 'Build LarpCity from source', 'Remove LarpCity from Pierhead', 'Delete LarpCity'])
+    await pick('More about LarpCity', 'Delete LarpCity')
+    expect(screen.getByRole('alertdialog', { name: 'Delete LarpCity?' })).toBeInTheDocument()
+  })
+})
+
+describe('Removing a runtime of your own', () => {
+  const mine = { ...runtime, id: 'mine', name: 'My build', trust: 'user' as const, root: '/srv/My build', removal: { folderStays: null } }
+  const page = (own: Partial<typeof mine> | { removal: { folderStays: string } } = {}, more: Overrides & { catalog?: CatalogRuntime[] } = {}) =>
+    runtimesPage({ ...more, setup: makeSetup({ runtimes: [{ ...mine, ...own }], prefs: { selected: 'mine', settings: {} } }) })
+
+  it('forgets it and leaves its folder alone after asking', async () => {
+    const refresh = vi.fn()
+    const remove = vi.spyOn(api, 'removeRuntime').mockResolvedValue(null)
+    render(page({}, { refresh }))
+    await pick('More about My build', 'Remove My build from Pierhead')
+    const question = screen.getByRole('alertdialog', { name: 'Remove My build from Pierhead?' })
+    expect(question).toHaveTextContent(/Its folder stays as it is, with its saves: \/srv\/My build/)
+    expect(question).toHaveTextContent(/deletes its mod profiles/)
+    expect(remove).not.toHaveBeenCalled()
+    await userEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+    expect(remove).toHaveBeenCalledWith('mine', '/srv/My build', false)
+    expect(await screen.findByText('My build was removed from Pierhead.')).toBeInTheDocument()
+    expect(refresh).toHaveBeenCalled()
+  })
+
+  it('moves its folder to the trash, and names the copy that is used now', async () => {
+    const remove = vi.spyOn(api, 'removeRuntime').mockResolvedValue('/srv/Other copy')
+    render(page())
+    await pick('More about My build', 'Delete My build')
+    const question = screen.getByRole('alertdialog', { name: 'Move My build to the trash?' })
+    expect(question).toHaveTextContent(/whole folder goes to the trash, with the saves and settings in it: \/srv\/My build/)
+    await userEvent.click(within(question).getByRole('button', { name: 'Move to the trash' }))
+    expect(remove).toHaveBeenCalledWith('mine', '/srv/My build', true)
+    expect(await screen.findByText('My build was moved to the trash. Your copy in /srv/Other copy is used now.')).toBeInTheDocument()
+  })
+
+  it('says why a folder with the game in it can only be left there', async () => {
+    render(page({ removal: { folderStays: 'Its folder also holds the game, so it stays.' } }))
+    await userEvent.click(screen.getByRole('button', { name: 'More about My build' }))
+    const entry = screen.getByRole('menuitem', { name: 'Delete My build' })
+    expect(entry).toBeDisabled()
+    expect(entry).toHaveAccessibleDescription('Its folder also holds the game, so it stays.')
+    expect(screen.getByRole('menuitem', { name: 'Remove My build from Pierhead' })).toBeEnabled()
+  })
+
+  it('adds a removed one again', async () => {
+    const restore = vi.fn()
+    const removed = { runtimeId: 'cnf-v118', name: 'CNF v118', root: '/srv/Games' }
+    render(runtimesPage({ restore, setup: makeSetup({ removed: [removed] }) }))
+    await userEvent.click(screen.getByRole('button', { name: 'Use one from a folder' }))
+    expect(screen.getByText('/srv/Games')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Add CNF v118 again' }))
+    expect(restore).toHaveBeenCalledWith(removed)
   })
 })
 

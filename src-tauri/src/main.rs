@@ -40,6 +40,7 @@ mod runtime_build;
 mod runtime_install;
 mod runtime_list;
 mod runtime_profile;
+mod runtime_remove;
 mod runtime_source;
 mod screen;
 mod session;
@@ -134,6 +135,8 @@ struct Setup<'a> {
     /// Installation records whose folder was not found. Kept, never deleted.
     detached: Vec<registry::DetachedView>,
     missing_active: Vec<registry::MissingActive>,
+    /// Removed by the user and still in their folders.
+    removed: Vec<registry::RemovedView>,
     health: Vec<Capability>,
     gpu_name: Option<String>,
     recommendation: recommend::Recommendation,
@@ -703,6 +706,8 @@ fn main() -> Result<()> {
             commands::runtimes::runtime_install_progress,
             commands::runtimes::install_runtime,
             commands::runtimes::delete_runtime,
+            commands::runtimes::remove_runtime,
+            commands::runtimes::restore_runtime,
             commands::runtimes::cancel_runtime_install,
             commands::runtimes::build_runtime,
             commands::runtimes::set_up_runtime,

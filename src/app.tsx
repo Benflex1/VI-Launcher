@@ -390,6 +390,10 @@ export function App() {
                 await api.select(id)
                 await refreshSetup()
               }, 'Runtime imported and selected')}
+              restore={({ runtimeId, root, name }) => void run(async () => {
+                await api.restoreRuntime(runtimeId, root)
+                await refreshSetup()
+              }, `${name} is back`)}
               open={show} />}
             {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} installs={modInstalls} run={run} say={text => setMessage({ text, error: true })} />}
             {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run} back={() => show('Settings')} update={launcherUpdate} onUpdate={setLauncherUpdate} installer={installer} />}

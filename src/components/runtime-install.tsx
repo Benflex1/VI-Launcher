@@ -1,6 +1,6 @@
 import { Download } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing, type Runtime } from '@/lib/api'
 import { Button } from './ui/button'
 import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
 import { formatBytes, State, WebLink } from './shared'
@@ -11,6 +11,7 @@ export type Question =
   | { kind: 'install'; runtime: CatalogRuntime; build: boolean; source: boolean }
   | { kind: 'use'; runtime: FoundRuntime }
   | { kind: 'delete'; runtime: CatalogRuntime }
+  | { kind: 'remove'; runtime: Runtime; trash: boolean }
 
 export type RuntimeInstalls = ReturnType<typeof useRuntimeInstalls>
 
@@ -103,6 +104,11 @@ export function useRuntimeInstalls({ say, onInstalled, onDeleted }: {
         await onInstalled({ id, tag: '', unchanged: false }, true)
         return `${runtime.name} is ready and selected, with its saves. Press Play to start it.`
       })
+      else if (question.kind === 'remove') void work(runtime.id, async () => {
+        const other = await api.removeRuntime(runtime.id, question.runtime.root, question.trash)
+        await onDeleted()
+        return `${runtime.name} was ${question.trash ? 'moved to the trash' : 'removed from Pierhead'}.${other ? ` Your copy in ${other} is used now.` : ''}`
+      })
       else void work(runtime.id, async () => {
         await api.deleteRuntime(runtime.id, runtime.name)
         await onDeleted()
@@ -149,13 +155,28 @@ export function InstallQuestion({ question, installs, cancel = 'Cancel', onCance
   if (question.kind === 'delete') return <div className="question" role="alertdialog" aria-label={`Delete ${runtime.name}?`}>
     <strong>Delete {runtime.name}{question.runtime.cost ? '' : ' and everything in its folder'}?</strong>
     <p>{question.runtime.cost
-      ? 'This removes the program, its build files and its menu entries. Its saves, settings and mods stay.'
-      : 'This removes the runtime with its saves, settings, Proton prefix and caches. It cannot be undone. Backups of its saves stay on the Saves page until you delete them there.'}</p>
+      ? 'This removes the program, its build files and its menu entries. Its saves, settings and mods stay; its mod profiles are deleted.'
+      : 'This removes the runtime with its saves, settings, mod profiles, Proton prefix and caches. It cannot be undone. Backups of its saves stay on the Saves page until you delete them there.'}</p>
     <div className="actions">
       <Button variant="danger" onClick={yes}>Delete {runtime.name}</Button>
       <Button variant="quiet" onClick={onCancel}>{cancel}</Button>
     </div>
   </div>
+  if (question.kind === 'remove') {
+    const { runtime, trash } = question
+    const title = trash ? `Move ${runtime.name} to the trash?` : `Remove ${runtime.name} from Pierhead?`
+    return <div className="question" role="alertdialog" aria-label={title}>
+      <strong>{title}</strong>
+      {trash
+        ? <p>Its whole folder goes to the trash, with the saves and settings in it: <span className="mono">{runtime.root}</span></p>
+        : <p>Its folder stays as it is, with its saves: <span className="mono">{runtime.root}</span></p>}
+      <p>Pierhead forgets its graphics settings and deletes its mod profiles. Your mods and the backups of its saves stay.</p>
+      <div className="actions">
+        <Button variant="danger" onClick={yes}>{trash ? 'Move to the trash' : 'Remove'}</Button>
+        <Button variant="quiet" onClick={onCancel}>{cancel}</Button>
+      </div>
+    </div>
+  }
   const { build, source } = question
   const { cost, buildCost, installed, movedFrom, unmet, url } = question.runtime
   if (known(question.runtime)) return <div className="question" role="alertdialog"

@@ -28,8 +28,8 @@ items are recorded in the [changelog](../CHANGELOG.md).
   - an installed runtime is user-supplied: the safety warning is the only
     confirmation, and mods are organize-only on it;
   - there is no version choice or rollback. **Delete** on the Runtimes page
-    removes an install with its saves, settings, Proton prefix and caches;
-    backups of its saves stay on the Saves page;
+    removes an install with its saves, settings, mod profiles, Proton prefix and
+    caches; backups of its saves stay on the Saves page;
   - what the launcher downloads for a runtime (umu-launcher, GE-Proton, Rust's
     installer) is one fixed version of each. A newer one comes with a launcher
     release;

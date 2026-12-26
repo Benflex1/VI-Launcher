@@ -2624,6 +2624,7 @@ dependencies = [
  "base64 0.23.1",
  "ed25519-dalek",
  "flate2",
+ "gio",
  "image",
  "libc",
  "serde",

@@ -1,6 +1,6 @@
 import type { LauncherUpdate, PlayState, Setup } from '@/lib/api'
 import { makeLatestSaves, makeLauncherUpdate, makePreflight, makeStatus, newerRelease } from '@/test/fixtures'
-import { active, catalog, found, history, larp, logs, mods, setup } from './answers'
+import { active, catalog, cnf, found, history, larp, logs, mods, setup } from './answers'
 import { native, updates } from './mods'
 import type { Hand } from './main'
 
@@ -15,6 +15,8 @@ const newVersion = (install: Partial<LauncherUpdate['install']> = {}) => ({ laun
   installed: '0.11.0', status: 'available', available: { ...newerRelease, version: '0.12.0', name: 'Pierhead v0.12.0', prerelease: false },
   installedPrerelease: false, channel: 'stable', lastChecked: 1_798_190_000, install: { ...makeLauncherUpdate().install, ...install },
 }) })
+/** A runtime of the user's own, which can be removed. */
+const own = (folderStays: string | null) => withSetup({ runtimes: setup.runtimes.map(runtime => runtime.id === cnf.id ? { ...runtime, trust: 'user', removal: { folderStays } } : runtime) })
 const firstRun = { ...withSetup({ needsSetup: true, runtimes: [], installations: [], prefs: { selected: '', settings: {} } }), runtime_catalog: catalog.map(runtime => ({ ...runtime, installed: null })) }
 const missing = { downloads: [{ name: 'umu-launcher', size: 0 }], packages: ['bubblewrap', 'zstd'], command: 'pkexec pacman -S --needed --noconfirm bubblewrap zstd', help: null, optional: false }
 
@@ -59,7 +61,11 @@ export const cases: Record<string, Case> = {
     await hand.see('Downloading')
   }, { install_runtime: never }),
   'runtimes-ended': on('Runtimes', hand => hand.press('VODKA')),
-  'runtimes-folder': on('Runtimes', async hand => { await hand.press('Use one from a folder'); await hand.press('Type the path') }),
+  'runtimes-folder': on('Runtimes', async hand => { await hand.press('Use one from a folder'); await hand.press('Type the path') },
+    withSetup({ removed: [{ runtimeId: 'cnf-v118', name: 'CNF v118', root: '/home/lucia/Games' }] })),
+  'runtimes-own': on('Runtimes', async hand => { await hand.press(cnf.name); await hand.press(`More about ${cnf.name}`) }, own(null)),
+  'runtimes-own-stays': on('Runtimes', async hand => { await hand.press(cnf.name); await hand.press(`More about ${cnf.name}`) }, own('Its folder also holds the game, so it stays.')),
+  'runtimes-delete-own': on('Runtimes', async hand => { await hand.press(cnf.name); await hand.press(`More about ${cnf.name}`); await hand.press(`Delete ${cnf.name}`) }, own(null)),
   'runtimes-missing': on('Runtimes', hand => hand.press('Missing installations'), withSetup({ detached: [{ installationId: 'larpcity.0', runtimeId: larp.id, root: '/mnt/old-disk/Games/larpcity', backups: 3, accepted: true }] })),
   mods: on('Mods', hand => hand.see('CineCam')),
   'mods-attention': on('Mods', hand => hand.press('Advanced'), { mods_state: { ...mods, profiles: { ...mods.profiles!, profiles: mods.profiles!.profiles.map(profile => ({ ...profile, plan: {

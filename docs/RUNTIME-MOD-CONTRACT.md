@@ -103,9 +103,9 @@ running-session check:
 | Select an installation, managed activation, rollback | `(new, Activate)` when the selection changes | `(previous active, new, Activate)` after the registry is saved |
 | Runtime import that changes the selection | none (no identity before discovery) | `(previous active or new, new, Activate)` |
 | Managed repair | `(id, Repair)` | `(id, id, Repair)` after the new generation is committed |
-| Managed removal | `(id, Remove)`, after the launcher's own checks | `(id, id, Remove)`; the record stays and shows as detached |
 | Relocation | none | `(detached, detached, Relocate { executable_identical })` |
 | Forget a missing installation | `(id, Forget)` | `(id, id, Forget)`; the record is gone, its backups stay without an owner |
+| Remove or delete a runtime | `(id, Remove)`, before its folder is touched | `(id, id, Remove)`; the record is gone, its backups stay without an owner |
 
 - A `before_change` refusal stops the operation before anything is written.
 - The launcher's own checks (session running, active version, missing

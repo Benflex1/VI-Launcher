@@ -3,7 +3,7 @@ use adapters::Preset;
 use commands::diagnostics::{diagnostic_context, top_folder, wrapper_references};
 use engine::session_notification;
 
-fn test_engine(home: &Path, data: PathBuf, mock: bool) -> Result<Engine> {
+pub(crate) fn test_engine(home: &Path, data: PathBuf, mock: bool) -> Result<Engine> {
     Engine::new(
         home.to_owned(),
         AppPaths::from_roots(home.join("config"), data),
@@ -1554,7 +1554,7 @@ fn a_modded_play_prepares_the_installed_mods_and_never_starts_vanilla() {
     assert!(!modded_env.exists() && !vanilla_ran.exists());
 }
 
-fn write_import_fixture(dir: &std::path::Path, id: &str, name: &str) -> Vec<u8> {
+pub(crate) fn write_import_fixture(dir: &std::path::Path, id: &str, name: &str) -> Vec<u8> {
     fs::create_dir_all(dir).unwrap();
     fs::write(dir.join("wrap.sh"), b"#!/bin/bash\nexit 0\n").unwrap();
     fs::write(dir.join("game.exe"), b"MZ fixture").unwrap();
@@ -1575,7 +1575,7 @@ fn write_import_fixture(dir: &std::path::Path, id: &str, name: &str) -> Vec<u8> 
     bytes
 }
 
-fn install_layout(root: &std::path::Path, adapter: &Adapter) {
+pub(crate) fn install_layout(root: &std::path::Path, adapter: &Adapter) {
     for relative in [&adapter.wrapper, &adapter.binary] {
         let path = root.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -2085,7 +2085,7 @@ pub(crate) struct EventRecorder {
 }
 
 impl EventRecorder {
-    fn take(&self) -> Vec<String> {
+    pub(crate) fn take(&self) -> Vec<String> {
         std::mem::take(&mut *self.log.lock().unwrap())
     }
 }
@@ -2120,7 +2120,7 @@ impl mod_contract::InstallationEvents for EventRecorder {
 }
 
 /// Two installations of one imported runtime, with the second active.
-fn two_installations(home: &Path) -> (Engine, Runtime, Runtime) {
+pub(crate) fn two_installations(home: &Path) -> (Engine, Runtime, Runtime) {
     let first = home.join("Games");
     let second = home.join("second-install");
     write_import_fixture(&first, "multi-runtime", "Multi");
@@ -3332,7 +3332,7 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
     let error = state
         .install_runtime(vodka, &release, Some(staged))
         .unwrap_err();
-    assert!(error.contains("did not install"), "{error}");
+    assert!(error.contains("from a folder of your own"), "{error}");
     assert!(!runtime_install::root(&data, "vodka").exists());
     assert_eq!(
         storage::json::<serde_json::Value>(&foreign).unwrap(),
@@ -3340,7 +3340,7 @@ fn an_installed_runtime_is_imported_and_an_update_replaces_only_its_own_descript
     );
 }
 
-fn install_vodka(home: &Path) -> (Engine, PathBuf, PathBuf) {
+pub(crate) fn install_vodka(home: &Path) -> (Engine, PathBuf, PathBuf) {
     fs::create_dir_all(home.join("Games")).unwrap();
     let data = home.join("data");
     let mut state = test_engine(home, data.clone(), false).unwrap();
@@ -3780,7 +3780,7 @@ fn a_descriptor_the_user_wrote_for_pengvin_is_left_alone() {
 
     let error = state.use_pengvin(&homes).unwrap_err();
     assert!(
-        error.contains("A different descriptor named pengvin"),
+        error.contains("Another runtime with the ID pengvin"),
         "{error}"
     );
     assert!(!state.refresh_pengvin(&homes).unwrap());

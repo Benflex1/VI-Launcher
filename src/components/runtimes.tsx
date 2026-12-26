@@ -1,6 +1,6 @@
-import { Download, Eraser, FolderOpen, Hammer, RefreshCw, Trash2 } from 'lucide-react'
+import { CircleMinus, Download, Eraser, FolderOpen, Hammer, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { api, type CatalogRuntime, type FoundRuntime, type Runtime, type Setup } from '@/lib/api'
+import { api, type CatalogRuntime, type FoundRuntime, type RemovedRuntime, type Runtime, type Setup } from '@/lib/api'
 import { catalogue, fallbackNotice } from '@/lib/catalogue'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
@@ -8,7 +8,7 @@ import { Menu, Select } from './ui/menu'
 import { ListDetail } from './list-detail'
 import { InstallState } from './needs'
 import { foundNote, InstallQuestion, toInstall, TrustWarning, type RuntimeInstalls } from './runtime-install'
-import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, State, WebLink, withVersion } from './shared'
+import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, Section, State, WebLink, withVersion } from './shared'
 
 /** The prefix of every descriptor a one-click install wrote. */
 const INSTALLED = 'Installed by VI Launcher from '
@@ -36,11 +36,12 @@ const versionOf = ({ runtime, listed }: Entry) => runtime?.version || listed?.in
 const FOLDER = '+folder'
 const MISSING = '+missing'
 
-export function RuntimesPage({ setup, installs, pending, active, select, refresh, installation, importRuntime, open }: {
+export function RuntimesPage({ setup, installs, pending, active, select, refresh, installation, importRuntime, restore, open }: {
   setup: Setup; installs: RuntimeInstalls; pending: boolean; active: boolean
   select: (id: string) => void; refresh: () => void
   installation: (id: string, root: string) => void
   importRuntime: (folder: string, descriptor?: string, trusted?: boolean) => void
+  restore: (runtime: RemovedRuntime) => void
   open: (page: 'Graphics' | 'Saves') => void
 }) {
   const [chosen, setChosen] = useState<string | null>(null)
@@ -68,7 +69,8 @@ export function RuntimesPage({ setup, installs, pending, active, select, refresh
       ]}>
       {entry ? <Details key={entry.id} entry={entry} setup={setup} installs={installs} locked={locked} select={select} installation={installation} open={open} />
         : shown === MISSING ? <MissingInstallations setup={setup} pending={locked} refresh={refresh} message={relocation} setMessage={setRelocation} />
-          : <FromFolder locked={locked} pending={pending} importRuntime={(...choice) => { importRuntime(...choice); setChosen(null) }} />}
+          : <FromFolder locked={locked} pending={pending} importRuntime={(...choice) => { importRuntime(...choice); setChosen(null) }}
+            removed={setup.removed ?? []} restore={restore} />}
     </ListDetail>
   </Page>
 }
@@ -136,6 +138,8 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
   const question = installs.question?.runtime.id === entry.id ? installs.question : null
   const busy = locked || installs.installing !== null
   const own = runtime && (runtime.provenance.startsWith(INSTALLED) || runtime.provenance.startsWith(BUILT))
+  /** Pierhead put it here, so deleting it is deleting all of it. */
+  const ours = Boolean(listed?.installed || listed?.present)
   const built = Boolean(listed?.installed?.built ?? runtime?.provenance.startsWith(BUILT))
   const project = over ? null : listed?.url ?? runtime?.upstream
   const fact = (label: string, value: ReactNode) => value && <><dt>{label}</dt><dd>{value}</dd></>
@@ -171,7 +175,11 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
             listed?.buildCost != null && !over && !listed.installed?.built && { label: 'Build from source', name: `Build ${name} from source`, icon: <Hammer />, note: 'On this computer, instead of the ready-made files.', disabled: busy,
               onSelect: () => installs.ask({ kind: 'install', runtime: listed, build: true, source: true }) },
             listed?.buildFiles && { label: 'Remove build files', name: `Remove build files of ${name}`, icon: <Eraser />, note: 'Frees disk space. The runtime stays.', disabled: busy, onSelect: () => void installs.removeBuildFiles(listed) },
-            (listed?.installed || listed?.present) && { label: 'Delete', name: `Delete ${name}`, icon: <Trash2 />, danger: true, disabled: busy, onSelect: () => installs.ask({ kind: 'delete', runtime: listed! }) },
+            runtime?.removal && { label: 'Remove from Pierhead', name: `Remove ${name} from Pierhead`, icon: <CircleMinus />, note: 'Its folder stays.', disabled: busy,
+              onSelect: () => installs.ask({ kind: 'remove', runtime, trash: false }) },
+            runtime?.removal && !ours && { label: 'Delete', name: `Delete ${name}`, icon: <Trash2 />, danger: true, note: runtime.removal.folderStays ?? 'Moves its folder to the trash.',
+              disabled: busy || runtime.removal.folderStays !== null, onSelect: () => installs.ask({ kind: 'remove', runtime, trash: true }) },
+            ours && { label: 'Delete', name: `Delete ${name}`, icon: <Trash2 />, danger: true, disabled: busy, onSelect: () => installs.ask({ kind: 'delete', runtime: listed! }) },
           ]} />
         </div>}
 
@@ -197,8 +205,9 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
 }
 
 /** A runtime the user has, which stays where it is. */
-function FromFolder({ locked, pending, importRuntime }: {
+function FromFolder({ locked, pending, removed, restore, importRuntime }: {
   locked: boolean; pending: boolean
+  removed: RemovedRuntime[]; restore: (runtime: RemovedRuntime) => void
   importRuntime: (folder: string, descriptor?: string, trusted?: boolean) => void
 }) {
   const [folder, setFolder] = useState('')
@@ -229,6 +238,14 @@ function FromFolder({ locked, pending, importRuntime }: {
       <p><Button variant="secondary" disabled={locked || !folder.trim()}
         onClick={() => setImporting({ folder: folder.trim(), descriptor: descriptor.trim() || undefined })}>Import runtime</Button></p>
     </More>
+    {removed.length > 0 && <Section title="Removed from Pierhead">
+      <p className="text">These are still in their folders.</p>
+      <div className="rows">
+        {removed.map(runtime => <Row key={`${runtime.runtimeId} ${runtime.root}`} title={runtime.name} description={runtime.root}>
+          <Button size="sm" variant="secondary" disabled={locked} aria-label={`Add ${runtime.name} again`} onClick={() => restore(runtime)}>Add again</Button>
+        </Row>)}
+      </div>
+    </Section>}
   </>
 }
 

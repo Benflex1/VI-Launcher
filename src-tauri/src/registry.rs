@@ -37,6 +37,8 @@ pub struct RuntimeSummary<'a> {
     /// Launcher-derived contract: installation identity, contract source,
     /// declared capabilities and protected paths.
     pub contract: crate::contract::RuntimeContract,
+    /// How the user can remove it, when it is their own.
+    pub removal: Option<crate::runtime_remove::Removal>,
 }
 
 #[derive(Serialize)]
@@ -133,6 +135,15 @@ pub struct Accepted {
     pub at: u64,
 }
 
+/// An installation the user removed, whose files are still in a folder that is
+/// searched for runtimes. Discovery passes over it until it is added again.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Removed {
+    pub runtime_id: String,
+    pub root: PathBuf,
+}
+
 /// `state.json`: preferences, the active installation of each runtime and
 /// the installation records. Graphics settings are kept per installation in
 /// the records only.
@@ -144,6 +155,8 @@ pub struct State {
     /// Active installation per runtime ID.
     pub active: BTreeMap<String, InstallationId>,
     pub installations: Installations,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Removed>,
     /// Unknown top-level fields written by a newer launcher are preserved.
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
@@ -156,6 +169,7 @@ impl Default for State {
             preferences: crate::Preferences::default(),
             active: BTreeMap::new(),
             installations: Installations::default(),
+            removed: vec![],
             extra: BTreeMap::new(),
         }
     }
@@ -239,6 +253,23 @@ pub fn user_descriptors(config: &Path) -> Vec<Descriptor> {
     descriptors
 }
 
+/// The files in the configuration that describe a runtime ID. They need not be
+/// named after it.
+pub fn descriptor_files(config: &Path, id: &str) -> Vec<PathBuf> {
+    [config.join("runtimes"), config.join("runtimes/legacy")]
+        .iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
+        .flat_map(|entries| entries.flatten().take(100))
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+                && storage::json::<serde_json::Value>(path).is_ok_and(|value| value["id"] == id)
+        })
+        .collect()
+}
+
 /// Finds installations of every descriptor.
 ///
 /// Each descriptor is looked for in the configured runtime roots and in the
@@ -309,6 +340,8 @@ pub fn find(
 
 pub struct Registry {
     installations: Vec<Runtime>,
+    /// Found, but the user removed them.
+    hidden: Vec<Runtime>,
     state: State,
     path: PathBuf,
     /// Discovery added records or resolved legacy ownership.
@@ -324,6 +357,15 @@ pub struct MissingActive {
     pub root: String,
     /// The installation launches use instead.
     pub using: String,
+}
+
+/// A runtime the user removed that could be added again as it is.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemovedView {
+    pub runtime_id: String,
+    pub name: String,
+    pub root: String,
 }
 
 /// Installation details for one that is no longer found where its record
@@ -347,7 +389,13 @@ impl Registry {
         backups: &[crate::installations::BackupSource],
         path: PathBuf,
     ) -> Self {
-        let mut installations = installations;
+        let (hidden, mut installations): (Vec<_>, Vec<_>) =
+            installations.into_iter().partition(|runtime| {
+                state
+                    .removed
+                    .iter()
+                    .any(|removed| runtime.same_installation(&removed.runtime_id, &removed.root))
+            });
         let digests: Vec<Box<dyn Fn() -> Option<String>>> = installations
             .iter()
             .map(|runtime| {
@@ -373,6 +421,7 @@ impl Registry {
         }
         Self {
             installations,
+            hidden,
             state,
             path,
             dirty,
@@ -498,6 +547,31 @@ impl Registry {
 
     pub fn installations(&self) -> &[Runtime] {
         &self.installations
+    }
+
+    /// Runtimes that are there and that the user removed.
+    pub fn hidden(&self) -> &[Runtime] {
+        &self.hidden
+    }
+
+    pub fn removed_views(&self) -> Vec<RemovedView> {
+        self.hidden
+            .iter()
+            .map(|runtime| RemovedView {
+                runtime_id: runtime.id.clone(),
+                name: runtime.name.clone(),
+                root: runtime.root.display().to_string(),
+            })
+            .collect()
+    }
+
+    /// Whether any installation of a runtime is recorded, found or not.
+    pub fn recorded(&self, runtime_id: &str) -> bool {
+        self.state
+            .installations
+            .records
+            .values()
+            .any(|record| record.runtime_id == runtime_id)
     }
 
     /// One row per installation for the UI, marking the active ones.
@@ -662,6 +736,13 @@ impl Registry {
         if self.find(id).is_some() {
             return Err("Only a missing installation can be forgotten".into());
         }
+        self.remove_installation(id, false)
+    }
+
+    /// Removes the record of an installation, found or not, as
+    /// [`Registry::forget_installation`] describes. With `hide`, discovery
+    /// passes over its folder from now on.
+    pub fn remove_installation(&mut self, id: &InstallationId, hide: bool) -> Result<(), String> {
         let mut state = self.state.clone();
         let record = state
             .installations
@@ -674,6 +755,12 @@ impl Registry {
             .backups
             .extend(record.backups);
         state.active.retain(|_, active| active != id);
+        if hide {
+            state.removed.push(Removed {
+                runtime_id: record.runtime_id,
+                root: record.root,
+            });
+        }
         self.commit(state)
     }
 

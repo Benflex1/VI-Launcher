@@ -556,3 +556,30 @@ pub(crate) fn delete_runtime(app: State<'_, App>, id: String, confirmation: Stri
     state.sweep_tools();
     Ok(())
 }
+
+/// Removes a runtime the user brought along. Its folder in `root` stays, or
+/// goes to the trash with `trash`. Returns the folder of the copy that is used
+/// from now on, when the runtime has another one.
+#[tauri::command]
+pub(crate) fn remove_runtime(
+    app: State<'_, App>,
+    id: String,
+    root: PathBuf,
+    trash: bool,
+) -> Result<Option<PathBuf>> {
+    let _slot = runtime_install::Slot::claim(&id)?;
+    let mut state = engine(&app)?;
+    let used = state.remove_runtime(
+        &id,
+        &root,
+        trash.then_some(&runtime_remove::to_trash as runtime_remove::Trash),
+    )?;
+    state.sweep_tools();
+    Ok(used)
+}
+
+/// Adds a removed runtime again that is still in its folder.
+#[tauri::command]
+pub(crate) fn restore_runtime(app: State<'_, App>, id: String, root: PathBuf) -> Result<()> {
+    engine(&app)?.restore_runtime(&id, &root)
+}
