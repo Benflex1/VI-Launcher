@@ -240,7 +240,7 @@ pub(crate) async fn preflight(app: State<'_, App>) -> Result<Preflight> {
                 .flatten()
         });
         let status = adapter.cache_status(&adapter.root);
-        let devices = fs::read_to_string("/proc/bus/input/devices").ok();
+        let devices = fs::read_to_string(crate::controller::LIST).ok();
         let meminfo = fs::read_to_string("/proc/meminfo").ok();
         let checks = vec![
             preflight::controller(devices.as_deref()),

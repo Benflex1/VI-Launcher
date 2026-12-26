@@ -1,6 +1,7 @@
-//! Keeps the window on the screen it opens on.
+//! Keeps the window on the screen it opens on, and fills a handheld's or a TV's.
 
-use tauri::{LogicalSize, Window};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{LogicalSize, Manager, WebviewWindow, Window};
 
 type Size = LogicalSize<f64>;
 
@@ -24,7 +25,7 @@ fn smaller(size: Size, screens: &[Size]) -> Option<Size> {
 /// Fills the screen when the window is too large for it. Before the window is
 /// shown, Wayland does not know which screen that is. Then all of them count.
 pub fn fit(window: &Window) -> tauri::Result<()> {
-    if window.is_maximized()? || window.is_fullscreen()? {
+    if is_large() || window.is_maximized()? || window.is_fullscreen()? {
         return Ok(());
     }
     let screens = match window.current_monitor()? {
@@ -44,9 +45,88 @@ pub fn fit(window: &Window) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The whole screen with large text, for a screen that is small or far away.
+static LARGE: AtomicBool = AtomicBool::new(false);
+/// It was turned off, and the window has not got its own size back yet.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+/// Whether that is on by itself: in Steam's gaming mode, which shows one program
+/// at a time and is used with a controller.
+pub fn is_gaming_mode(variable: impl Fn(&str) -> Option<String>) -> bool {
+    variable("SteamGamepadUI").as_deref() == Some("1")
+        || variable("XDG_CURRENT_DESKTOP").as_deref() == Some("gamescope")
+}
+
+/// How much larger everything is, so that a page has the room of a window of
+/// about 1060 × 660 on any screen.
+fn zoom(size: Size) -> f64 {
+    let larger = (size.height / 660.0).min(size.width / 900.0);
+    if larger.is_finite() {
+        larger.clamp(1.0, 4.0)
+    } else {
+        1.0
+    }
+}
+
+/// Turns the large view on or off.
+pub fn set_large(window: &WebviewWindow, large: bool) -> tauri::Result<()> {
+    LEAVING.store(is_large() && !large, Ordering::Release);
+    LARGE.store(large, Ordering::Release);
+    window.set_fullscreen(large)?;
+    if !large {
+        window.set_zoom(1.0)?;
+    }
+    resized(&window.as_ref().window())
+}
+
+pub fn is_large() -> bool {
+    LARGE.load(Ordering::Acquire)
+}
+
+/// The desktop gives the window its size a moment after it was asked to.
+pub fn resized(window: &Window) -> tauri::Result<()> {
+    if is_large()
+        && let Some(page) = window.get_webview_window(window.label())
+    {
+        let size = window.inner_size()?.to_logical(window.scale_factor()?);
+        page.set_zoom(zoom(size))?;
+    }
+    if LEAVING.load(Ordering::Acquire) && !window.is_fullscreen()? {
+        LEAVING.store(false, Ordering::Release);
+        fit(window)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_has_the_same_room_on_a_handheld_and_on_a_tv() {
+        let room = |width: f64, height: f64| {
+            let zoom = zoom(Size::new(width, height));
+            ((width / zoom).round(), (height / zoom).round())
+        };
+        assert_eq!(room(1280.0, 800.0), (1056.0, 660.0));
+        assert_eq!(room(1920.0, 1080.0), (1173.0, 660.0));
+        assert_eq!(room(3840.0, 2160.0), (1173.0, 660.0));
+        // A narrow one keeps the width that the pages need.
+        assert_eq!(room(1080.0, 1920.0), (900.0, 1600.0));
+        assert_eq!(room(800.0, 600.0), (800.0, 600.0));
+        assert!((zoom(Size::new(0.0, 0.0)) - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn gaming_mode_is_known_by_what_it_sets() {
+        let with = |name: &'static str, value: &'static str| {
+            is_gaming_mode(|asked| (asked == name).then(|| value.to_owned()))
+        };
+        assert!(with("SteamGamepadUI", "1"));
+        assert!(with("XDG_CURRENT_DESKTOP", "gamescope"));
+        assert!(!with("XDG_CURRENT_DESKTOP", "KDE"));
+        assert!(!with("PATH", "1"));
+    }
 
     #[test]
     fn only_a_window_that_fits_on_no_screen_gets_smaller() {

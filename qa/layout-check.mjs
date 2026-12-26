@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Shows every page of the launcher in every state of qa/demo/cases.ts in a real
-// browser, at six window sizes, and measures what a person would stumble over:
+// browser, at seven window sizes, and measures what a person would stumble over:
 //  - something is wider than its place, or text is cut off or sticks out
 //  - texts or controls lie on top of each other
 //  - text has too little contrast
 //  - a control is too small, has no name, cannot be reached with Tab, or does
 //    not show that it has the focus
+//  - the directions of a controller do not lead to a control
 //  - a text does not reach a screen reader
 //  - a headline of Play does not fit
 //
@@ -29,7 +30,9 @@ import { parseArgs } from 'node:util'
 import { build } from 'vite'
 
 const { values: options } = parseArgs({ options: { only: { type: 'string', default: '' }, pictures: { type: 'string' }, 'made-up': { type: 'boolean', default: false } } })
-const sizes = [[640, 440], [740, 580], [900, 700], [1024, 720], [1360, 900], [1920, 1080]]
+const sizes = [[640, 440], [740, 580], [900, 700], [1024, 720], [1360, 900], [1920, 1080], [1056, 660]]
+/** The whole screen of a Steam Deck, where everything is a little larger. */
+const handheld = sizes[6]
 const work = mkdtempSync(join(tmpdir(), 'vi-layout-'))
 const site = join(work, 'site')
 const sleep = ms => new Promise(done => setTimeout(done, ms))
@@ -295,7 +298,7 @@ try {
     await tab('Emulation.setFocusEmulationEnabled', { enabled: true })
     const visit = async (name, [width, height]) => {
       await tab('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-      await tab('Page.navigate', { url: `${address}?case=${name}${options['made-up'] ? '&language=made-up' : ''}` })
+      await tab('Page.navigate', { url: `${address}?case=${name}${options['made-up'] ? '&language=made-up' : ''}${width === handheld[0] ? '&handheld' : ''}` })
       for (const end = Date.now() + 20_000; !(await run(() => window.demo?.ready).catch(() => false)); await sleep(20)) {
         if (Date.now() > end) throw new Error('The page did not get ready')
       }
@@ -351,6 +354,7 @@ try {
           }
           problems.push(...await run(missed))
         }
+        if ([sizes[0], sizes[4], handheld].includes(size)) problems.push(...(await run(() => window.demo.outOfReach())).map(name => `A controller does not reach "${name.slice(0, 48)}"`))
       } catch (error) {
         problems.push(String(error))
       }

@@ -110,6 +110,7 @@ export function makeSetup(overrides: Partial<Setup> = {}): Setup {
     snapshotLimit: 10,
     snapshotLimits: [3, 5, 10, 20, 50],
     backupAfter: false,
+    fullScreen: false,
     keepAwake: true,
     keepAwakeAvailable: true,
     performanceProfile: false,

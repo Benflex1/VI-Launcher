@@ -151,8 +151,9 @@ pub fn window_control(app: AppHandle, action: &str) -> Result<(), String> {
 /// The page has no rounded corners then.
 #[tauri::command]
 pub fn window_maximized(app: AppHandle) -> bool {
-    app.get_webview_window("main")
-        .is_some_and(|window| window.is_maximized().unwrap_or_default())
+    app.get_webview_window("main").is_some_and(|window| {
+        window.is_maximized().unwrap_or_default() || window.is_fullscreen().unwrap_or_default()
+    })
 }
 
 /// Sends a desktop notification through the freedesktop notification service.

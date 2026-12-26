@@ -15,8 +15,6 @@ const GIB: u64 = 1024 * 1024 * 1024;
 const VRAM_IN_USE_WARNING: u64 = 4 * GIB;
 /// The same session used about 4 GiB of scope memory plus 3 GiB of GTT, which is system RAM.
 const RAM_AVAILABLE_WARNING: u64 = 8 * GIB;
-const BTN_JOYSTICK: usize = 0x120;
-const BTN_GAMEPAD: usize = 0x130;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 pub enum State {
@@ -75,36 +73,12 @@ pub fn cache_details(root: &Path) -> Option<CacheDetails> {
     Some(details)
 }
 
-/// Names of input devices that report gamepad or joystick buttons in `/proc/bus/input/devices`.
-/// Joystick handlers (`js*`) need the optional joydev module, so the key bitmap is the source.
+/// The names of the controllers in the kernel's list of input devices.
 pub fn controllers(devices: &str) -> Vec<String> {
     let mut found = vec![];
-    for block in devices.split("\n\n") {
-        let mut name = None;
-        let mut keys = None;
-        for line in block.lines() {
-            if let Some(value) = line.strip_prefix("N: Name=") {
-                name = Some(value.trim_matches('"').to_owned());
-            } else if let Some(value) = line.strip_prefix("B: KEY=") {
-                keys = Some(value.to_owned());
-            }
-        }
-        let (Some(name), Some(keys)) = (name, keys) else {
-            continue;
-        };
-        // Words are printed most significant first, one per kernel `long`.
-        let words: Vec<u64> = keys
-            .split_whitespace()
-            .rev()
-            .filter_map(|word| u64::from_str_radix(word, 16).ok())
-            .collect();
-        let has = |bit: usize| {
-            words
-                .get(bit / 64)
-                .is_some_and(|word| word & (1 << (bit % 64)) != 0)
-        };
-        if (has(BTN_GAMEPAD) || has(BTN_JOYSTICK)) && !found.contains(&name) {
-            found.push(name);
+    for device in crate::controller::devices(devices) {
+        if !found.contains(&device.name) {
+            found.push(device.name);
         }
     }
     found

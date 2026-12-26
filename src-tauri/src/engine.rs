@@ -2193,6 +2193,7 @@ impl Engine {
             performance_available: host::performance_available(&state.tools),
             watchdog_enabled: state.prefs.watchdog_enabled.unwrap_or(true),
             play_with_mods: state.prefs.play_with_mods.unwrap_or(true),
+            full_screen: state.prefs.is_full_screen(),
             unsupported_host: platform::unsupported_reason(),
         })
         .map_err(err)

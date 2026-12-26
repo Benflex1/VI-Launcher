@@ -1,5 +1,7 @@
+import { emit } from '@tauri-apps/api/event'
 import { mockIPC } from '@tauri-apps/api/mocks'
 import { createRoot } from 'react-dom/client'
+import { aim, controls, type Direction, type Signal } from '@/lib/controller'
 import { loadLanguage, said, speak } from '@/lib/language'
 import '@fontsource-variable/archivo/wdth.css'
 import '@/index.css'
@@ -12,14 +14,17 @@ const asked = new URLSearchParams(location.search)
 const invented = asked.get('language') === 'made-up'
 if (invented) speak('en-GB', madeUp)
 else await loadLanguage(asked.get('language'))
+/** The whole screen of a handheld, used with a controller. */
+const handheld = asked.has('handheld')
 const [{ App }, { headlines }] = await Promise.all([import('@/app'), import('@/components/play')])
 
 /** What qa/layout-check.mjs reads. */
-const demo = { cases: Object.keys(cases), headlines: Object.values(headlines), ready: false, problem: '', untranslated }
+const demo = { cases: Object.keys(cases), headlines: Object.values(headlines), ready: false, problem: '', untranslated, outOfReach }
 Object.assign(window, { demo })
 
 const { [asked.get('case') ?? 'play']: chosen = {} } = cases
 const replies: Record<string, unknown> = { ...answers, ...chosen.answers }
+if (handheld) replies.setup_data = { ...replies.setup_data as object, fullScreen: true }
 /** What was answered: names, paths and what somebody else wrote. */
 const given = new Set<string>()
 const noted = (reply: unknown) => {
@@ -34,7 +39,7 @@ mockIPC(async (command, payload) => {
   } catch (error) {
     throw noted(error)
   }
-})
+}, { shouldMockEvents: true })
 
 const within = async <T,>(what: string, look: () => T | undefined | null) => {
   for (const end = Date.now() + 5000; Date.now() < end;) {
@@ -76,11 +81,36 @@ function untranslated() {
     .filter(text => !spelled(text) && (said(text) !== text || /[a-z][aeiou]|[aeiou][a-z]/i.test(own(text))))
 }
 
+/** The controls that the four directions of a controller do not lead to. */
+function outOfReach() {
+  // The keys lead through what a button opened.
+  if (document.querySelector('.popup')) return []
+  const all = controls([...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body)
+  const reached = new Set(all.slice(0, 1))
+  for (const from of reached) for (const to of ['up', 'down', 'left', 'right'] satisfies Direction[]) {
+    from.focus({ preventScroll: true })
+    from.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    for (let presses = 0; presses < 50; presses++) {
+      const next = aim(from, to)
+      if (next && 'to' in next) reached.add(next.to)
+      if (!next || 'to' in next) break
+      next.scroll.scrollBy({ top: to === 'up' ? -next.by : next.by, behavior: 'instant' })
+    }
+  }
+  return all.filter(element => !reached.has(element)).map(named)
+}
+
 createRoot(document.getElementById('root')!).render(<App />)
 
 try {
   await within('The launcher', () => document.querySelector('main h1'))
+  if (handheld) {
+    await emit('controller', { press: 'up', held: false, pad: 'xbox' } satisfies Signal)
+    await within('The focus', () => document.activeElement !== document.body)
+  }
   await chosen.show?.(hand)
+  // It scrolls to what is nearest when that is gone.
+  if (handheld) await within('The focus after that', () => document.activeElement !== document.body)
   await document.fonts.ready
   // Lists and pictures that were asked for meanwhile.
   await new Promise(done => setTimeout(done, 60))

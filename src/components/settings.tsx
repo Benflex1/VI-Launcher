@@ -72,7 +72,10 @@ export function SettingsPage({ setup, pending, playing = false, atSystem = false
           { value: '', label: t('As your system') },
           ...languages.map(code => ({ value: code, label: nameOf(code) })),
         ]} />
-      </Row>}</div>
+      </Row>}
+      <Switch label={t('Full screen')} value={setup.fullScreen} disabled={pending}
+        description={t("With larger text, for a handheld or a TV. It is on by itself in Steam's gaming mode.")}
+        change={value => save(() => api.setFullScreen(value))} /></div>
     </Section>
 
     <Section title={t('Folders')}>

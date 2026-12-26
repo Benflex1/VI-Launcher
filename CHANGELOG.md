@@ -40,6 +40,14 @@ Semantic Versioning once it reaches a public release.
   and an RPM, each a tenth of the size of the AppImage. The install command takes
   them with `--package`, and **Update and restart** updates them like any other
   installation.
+- **Use Pierhead with a controller** (D11), without a keyboard or a mouse. The cross
+  or the left stick moves, A selects, B goes back, the shoulder buttons change the
+  page and the right stick scrolls. The names of the buttons stand in the lower left
+  corner while you use one. It works with every controller that Linux knows, and
+  with the one that Steam makes of yours.
+- **Full screen for handhelds and TVs** (D11), with larger text. It is on by itself
+  in Steam's gaming mode, for example on a Steam Deck, and can be turned on
+  anywhere under *Settings*.
 - **Pierhead can be translated** (X07). All of its texts are in one file, and a language
   is another file beside it. There is none yet: [here is how to add
   yours](docs/TRANSLATING.md).

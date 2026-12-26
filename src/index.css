@@ -35,6 +35,8 @@
   --bar: 66px;
   --rail: 212px;
   --side: 36px;
+  /* The room of the window's buttons beside a title. */
+  --controls: 166px;
   --quick: 140ms;
   --ease: cubic-bezier(.2, .8, .2, 1);
 
@@ -62,6 +64,17 @@ svg { flex: none; }
 a { color: inherit; text-underline-offset: 3px; }
 code, pre, .mono { font-family: ui-monospace, "JetBrains Mono", monospace; font-size: .92em; }
 code { overflow-wrap: anywhere; }
+/* While a controller is used, the focus is what one looks at, and the pointer
+   is out of the way. */
+[data-pad] { cursor: none; }
+[data-pad] body { pointer-events: none; }
+[data-pad] :is(button, input, summary, a, textarea, [tabindex="0"]):focus { outline: 3px solid var(--text); outline-offset: 2px; }
+/* Around words in a text there is no room for a frame. */
+[data-pad] :is(a:not(.btn), .link, .mod-name):focus { outline: 0; background: var(--text); color: var(--ink); border-radius: 3px; }
+[data-pad] .tiles button:focus { outline-offset: -4px; }
+[data-pad] .btn-quiet:focus { outline-offset: 0; }
+[data-pad] .popup .entry:focus { outline: 0; }
+[data-pad] :is(button, input, summary, a, textarea) { scroll-margin-block: 84px; }
 ::selection { background: var(--lamp); color: var(--on-lamp); }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -83,7 +96,8 @@ h3 { font-size: 15px; }
   border: 1px solid rgb(255 255 255 / .12);
   border-radius: var(--window-radius);
 }
-.shell[data-maximized] { border: 0; border-radius: 0; }
+.shell:is([data-maximized], [data-full]) { border: 0; border-radius: 0; }
+.shell[data-full] { --controls: 66px; }
 
 .scene { position: absolute; inset: 0; z-index: -1; background-position: 72% 50%; background-size: cover; animation: arrive .45s ease-out; }
 .scene::after { content: ""; position: absolute; inset: 0; background: rgb(10 12 17 / .7); }
@@ -117,7 +131,15 @@ h3 { font-size: 15px; }
 .rail [aria-current] { color: var(--text); background: rgb(255 255 255 / .12); font-weight: 600; }
 .rail [aria-current]:hover { background: rgb(255 255 255 / .12); }
 .rail [aria-current] svg { color: var(--lamp); }
+/* What the buttons of a controller do. */
+.pad-keys { display: grid; gap: 8px; margin: auto 12px 14px; color: var(--muted); font-size: 13px; }
+.pad-keys li { display: flex; align-items: center; gap: 4px; }
+.pad-keys p { margin-left: 6px; }
+.pad-keys kbd { display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0; background: rgb(255 255 255 / .12); border-radius: 12px; color: var(--text); font-size: 12px; line-height: 1; }
+.pad-keys kbd.wide { min-width: 30px; border-radius: 7px; }
+.pad-keys svg { width: 14px; height: 14px; }
 .rail-end { margin-top: auto; font-size: 13px; }
+.pad-keys + .rail-end { margin-top: 0; }
 .rail-end button { height: 36px; }
 .rail-end .good svg { color: var(--good); }
 .rail-end .warn svg { color: var(--warn); }
@@ -133,7 +155,7 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 
 /* ───────── A page ───────── */
 
-.bar { flex: none; display: flex; align-items: center; gap: 8px; height: var(--bar); padding: 0 166px 0 var(--side); }
+.bar { flex: none; display: flex; align-items: center; gap: 8px; height: var(--bar); padding: 0 var(--controls) 0 var(--side); }
 .bar h1 { margin-right: auto; font-size: 27px; font-weight: 660; letter-spacing: -.025em; white-space: nowrap; }
 .bar .btn { flex-shrink: 1; }
 .bar .btn-icon { flex-shrink: 0; }
@@ -314,7 +336,7 @@ progress::-webkit-progress-value { background: var(--lamp); border-radius: 3px; 
 .facts:empty { display: none; }
 .facts dt, .facts dd { padding: 10px 0; overflow-wrap: anywhere; }
 .facts dt:not(:first-of-type), .facts dd:not(:first-of-type) { border-top: 1px solid var(--line); }
-.facts dd .btn { margin-block: -7px; }
+.facts dd .btn { margin-block: -7px; margin-left: 6px; }
 .facts dt { padding-right: 32px; color: var(--muted); }
 
 .more { padding: 0 18px; }
@@ -753,6 +775,7 @@ kbd { padding: 4px 10px; background: var(--raised); border-radius: var(--small);
   .mods { grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 12px; }
 }
 
+@media (max-width: 1000px), (max-height: 600px) { .pad-keys { display: none; } }
 @media (max-width: 860px) {
   .tiles { flex-wrap: wrap; }
   .tiles > :not(.tile-all) { flex: 1 1 30%; }
@@ -761,7 +784,7 @@ kbd { padding: 4px 10px; background: var(--raised); border-radius: var(--small);
   .tile > button, .tile-open, .tile-all { height: 54px; }
 }
 @media (max-width: 720px) {
-  .bar { gap: 6px; padding-right: 160px; }
+  .bar { gap: 6px; }
   .bar h1 { font-size: 22px; }
   .bar .btn { padding: 0 10px; font-size: 13px; }
 }

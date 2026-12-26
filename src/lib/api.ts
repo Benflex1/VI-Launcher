@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
+import type { Signal } from './controller'
 import type { SteamArt } from './steam-art'
 
 export type Preset = 'Recommended' | 'Quality' | 'Balanced' | 'Performance' | 'Custom'
@@ -147,6 +148,8 @@ export type Setup = {
   snapshotLimit: number
   snapshotLimits: number[]
   backupAfter: boolean
+  /** The whole screen with larger text, for a handheld or a TV. */
+  fullScreen: boolean
   keepAwake: boolean
   keepAwakeAvailable: boolean
   performanceProfile: boolean
@@ -591,10 +594,18 @@ export const api = {
     listening.catch(() => undefined)
     return () => { listening.then(end => end(), () => undefined) }
   },
+  /** Hears what is pressed on a controller while the window is in front. */
+  onController: (take: (signal: Signal) => void) => {
+    const listening = listen<Signal>('controller', event => take(event.payload))
+    listening.catch(() => undefined)
+    return () => { listening.then(end => end(), () => undefined) }
+  },
   shortcuts: (id: string) => invoke<Shortcuts>('runtime_shortcuts', { id }),
   setMenuEntry: (id: string, wanted: boolean) => invoke<void>('set_menu_entry', { id, wanted }),
   addToSteam: (id: string, art: SteamArt) => invoke<void>('add_to_steam', { id, art }),
   removeFromSteam: (id: string) => invoke<void>('remove_from_steam', { id }),
+  /** Fills the screen, with larger text. */
+  setFullScreen: (enabled: boolean) => invoke<void>('set_full_screen', { enabled }),
   setBackupAfter: (enabled: boolean) => invoke<void>('set_backup_after', { enabled }),
   snapshotLimit: (limit: number) => invoke<number>('set_snapshot_limit', { limit }),
   sessionOptions: (keepAwake: boolean, performanceProfile: boolean) => invoke<void>('set_session_options', { keepAwake, performanceProfile }),
