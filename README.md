@@ -66,19 +66,19 @@
 - Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.
 - Start a runtime straight from the desktop menu or your Steam library, with the same checks as Play.
-- Portable AppImage, Arch package and deterministic source tarball.
+- Portable AppImage, packages for Arch, Debian, Ubuntu, Fedora and openSUSE, and a deterministic source tarball.
 - One page for everything that has a newer version: Pierhead, runtimes and mods, with what is new in each and **Update all**. An opt-in daily check looks for them.
 - Launcher updates in one click, with stable and pre-release channels. Only files with the project's signature are installed, and an AppImage can keep itself current if you choose that.
 
 ## Getting started
 
-1. **Install** it with one command. It takes the pacman package on Arch and its relatives and the AppImage everywhere else, and checks the signature first:
+1. **Install** it with one command. It takes the pacman package on Arch and its relatives and the AppImage everywhere else, and checks the signature first. Add `-s -- --package` at the end for a DEB or RPM package:
 
    ```bash
    curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install.sh | sh
    ```
 
-   Or download the [AppImage or Arch package](https://github.com/Benflex1/VI-Launcher/releases/latest) yourself and verify `SHA256SUMS`.
+   Or download the [file for your system](https://github.com/Benflex1/VI-Launcher/releases/latest) yourself and verify `SHA256SUMS`.
 2. Have the game files on a disk of this computer. A **runtime** comes from its own project: the launcher installs one for you, or uses one you have.
 3. Finish the first-run setup: the launcher finds your game and offers the runtime for your computer. You can also open the **Runtimes** tab later to install another community runtime in one click or to use a runtime folder you already have. Nothing is moved or executed during import.
 4. Review **Graphics**; changes are saved automatically.

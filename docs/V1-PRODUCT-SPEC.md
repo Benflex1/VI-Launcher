@@ -107,7 +107,7 @@ What is still asked on these journeys, and why (X09):
 | Diagnostics | Live graphs, timelines, FPS, 1 % and 0.1 % lows, percentiles, session comparison, redacted report. Play sums up the last session and opens its report. | Nothing. | X06 |
 | Look and feel | One visual system on every page; layout, contrast, keyboard access and what a screen reader gets are checked in CI. | — | — |
 | Updates | One page lists new versions of the launcher, runtimes and mods, with *Update all* and an optional daily check. | Nothing. | R02 |
-| Platform | AppImage and Arch package, checked on five distribution families before a release. Runtimes start from the desktop menu and from Steam. | DEB, RPM and AUR; controller; community testing. | D10, D11, E02 |
+| Platform | AppImage and packages for Arch, Debian, Ubuntu, Fedora and openSUSE, checked on these families before a release. Runtimes start from the desktop menu and from Steam. | Controller; community testing. | D11, E02 |
 
 ## 5. Core journeys
 

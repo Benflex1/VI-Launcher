@@ -60,7 +60,8 @@ Before a release, two scripts check what no single computer shows:
 - `qa/install-check.py --files <folder>` installs the version before in fresh
   containers of the five distribution families, updates it to the files in the
   folder, presses Play with both and removes the launcher. The user's data has to
-  stay. Without `--files` it checks the published release.
+  stay. With `--package` it does that with the DEB and RPM packages. Without
+  `--files` it checks the published release.
 - `qa/speed.py --check <program>` measures the
   [speed targets](V1-PRODUCT-SPEC.md#7-speed).
 

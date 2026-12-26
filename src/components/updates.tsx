@@ -306,7 +306,7 @@ function OwnUpdate({ launcher, updates: { installer, setLauncher, all }, locked,
     notes={[{ version: release.version, released: release.publishedAt ?? '', changelog: release.notes }]} change={<>
       <p>{launcher.installed} to {release.version}{release.prerelease && ', a pre-release'}</p>
       {waiting ? <p>It is installed and starts the next time you open Pierhead.</p>
-        : kind === 'pacman' ? <p>Your system asks for your password to install the package.</p>
+        : kind === 'package' ? <p>Your system asks for your password to install the package.</p>
           : kind === 'other' && <p>This copy did not come from a release, so it cannot update itself. The command installs the newest release.</p>}
       {launcher.hidden && <p>{launcher.hidden === 'dismissed' ? 'You dismissed this version, so it is not announced.' : 'A reminder is set, so it is not announced for now.'} A newer one is.</p>}
     </>} below={<>

@@ -33,14 +33,18 @@ or publish anything.
   with `scripts/pin-arch-checksum.sh --check`. `scripts/pin-arch-checksum.sh`
   regenerates the pin from a clean tagged commit; `packaging/arch` is excluded
   from the tarball, so the pin does not depend on itself.
-- AppImage, Arch and source jobs create GitHub build-provenance attestations for
-  the artifacts they build.
+- Every job that makes a file for the release creates GitHub build-provenance attestations for
+  it.
 - The AppImage job builds inside a pinned `ubuntu:22.04` container (digest in
   the workflow) on a current runner, keeping the glibc 2.35 baseline without the
   retiring `ubuntu-22.04` runner image. `scripts/glibc-baseline.sh` then scans
   every bundled ELF file of the AppDir with `objdump` (nothing is executed) and
   fails the job if any file needs a newer glibc than 2.35 or if no ELF file was
   found. `scripts/test-glibc-baseline.sh` and `shellcheck` run in CI.
+- `scripts/package-deb-rpm.sh` packs the program of that job as DEB and RPM. Both
+  name the libraries they need as `dpkg-shlibdeps` and `rpmbuild` read them from
+  the program. The files in the packages, `scripts/install-files.sh`, are the same
+  as in the Arch package. They run no script at installation.
 
 The last step before publishing is `scripts/sign-release.sh <folder> <private key>`.
 It checks the downloaded artifacts against `SHA256SUMS` and writes
@@ -54,14 +58,22 @@ because the launchers they have do not know a new key.
 
 The launcher takes a file only if the signed list names it, its name says the
 version of the release, and that version is newer than its own, so an older
-signed file cannot be passed off as an update. For the Arch package, the
+signed file cannot be passed off as an update. For a package, the
 administrator's part copies the file to a folder only root can write to and checks
-it again before pacman gets it.
+it again before the package manager gets it.
 
 Publication remains an owner-approved manual step. Publish the exact CI-built
 artifacts if you want the attestations to match the published bytes. AppImage
 builds are not bit-for-bit reproducible, so a separately built AppImage will not
 match a CI attestation. The source tarball is deterministic for a commit.
+
+## The AUR
+
+`packaging/arch/PKGBUILD` is also the one for the AUR: it takes the published source
+tarball and compares it with the pinned checksum. After a release is published,
+`scripts/publish-aur.sh` shows what would change there, and with `--push` it
+publishes that. It needs an AUR account with an SSH key of this computer, and it
+refuses when the published tarball is not the pinned one.
 
 ## Verifying a published artifact
 
@@ -75,6 +87,10 @@ For releases built by the release workflow, also verify provenance:
 
 ```bash
 gh attestation verify pierhead-<version>-x86_64.AppImage \
+  --repo Benflex1/VI-Launcher
+gh attestation verify pierhead_<version>_amd64.deb \
+  --repo Benflex1/VI-Launcher
+gh attestation verify pierhead-<version>-1.x86_64.rpm \
   --repo Benflex1/VI-Launcher
 gh attestation verify pierhead-<version>_<channel>-1-x86_64.pkg.tar.zst \
   --repo Benflex1/VI-Launcher
@@ -106,7 +122,7 @@ pre-release on 10 December 2026.
 - There is no repository signing key. Provenance relies on GitHub OIDC
   attestations when the release workflow builds the published artifact.
 - The release candidate workflow retains each attested artifact (AppImage,
-  Arch package, source tarball and the aggregate `SHA256SUMS`) as a GitHub
+  DEB, RPM and Arch package, source tarball and the aggregate `SHA256SUMS`) as a GitHub
   Actions artifact for 90 days. To publish attested bytes, the owner downloads
   the artifacts of the approved run, re-verifies the checksums and runs
   `gh attestation verify` against them, and only then attaches those exact

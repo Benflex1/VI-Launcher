@@ -30,7 +30,7 @@ const older = { ...mods, profiles: { ...mods.profiles!, profiles: mods.profiles!
   ...mod, enabled: true, version: updates.find(update => update.offer.id === mod.id)?.offer.steps[0].replaces?.version ?? mod.version })) })) } }
 /** Runtimes, mods and Pierhead have newer versions. */
 const newVersions = {
-  ...newVersion({ kind: 'pacman' }), mods_updates: updates, mods_state: older, mods_all_updates: [{ installation: 'larpcity.1', name: 'LarpCity', updates }],
+  ...newVersion({ kind: 'package' }), mods_updates: updates, mods_state: older, mods_all_updates: [{ installation: 'larpcity.1', name: 'LarpCity', updates }],
   runtime_catalog: catalog.map(runtime => runtime.id === 'larpcity' ? { ...runtime, newer } : runtime.id === 'pengvin' ? { ...runtime, stays: true } : runtime),
 }
 const needing = { ...mods, library: [

@@ -105,8 +105,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
   it: VIctory Bogdy and PengVIn. LarpCity has none, so the game makes them. The
   preparation keeps the processor busy for minutes, and the driver's own cache can
   grow to 10 GB.
-- The launcher updates itself only as the published AppImage or Arch package. A
-  copy you built shows a command instead. Going back to the version before needs
+- The launcher updates itself only as the published AppImage or package. A
+  copy you built shows a command instead, and so does a package on a system that
+  takes none while it runs (Silverblue, Bazzite). Going back to the version before needs
   the kept AppImage by hand, and only works while its data format is the same.
 - Linux x86_64 only. Windows, macOS and ARM are out of scope.
 - Runtime and game stability is outside the launcher's control. A launcher
@@ -148,6 +149,9 @@ items are recorded in the [changelog](../CHANGELOG.md).
   `v0.5.0-alpha.5`, `v0.7.0` and `v0.8.0` artifacts are likewise the exact
   attested bytes of their release workflow runs.
 - Commits and tags are not signed.
+- The DEB and RPM packages have no signature of their own and come from no package
+  repository, so `apt upgrade` and the like do not update Pierhead; the launcher
+  does. Its signed `SHA256SUMS` covers them.
 - The AppImage is not bit-reproducible. The source tarball is deterministic
   (`git archive` with normalized metadata), so its checksum can be reproduced
   from the tag.

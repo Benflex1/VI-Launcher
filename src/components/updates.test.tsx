@@ -273,7 +273,7 @@ describe('A new version of Pierhead', () => {
   })
 
   it('says why it failed and leaves the command for a terminal', async () => {
-    const { own, restart } = await mount({ update: installedBy({ kind: 'pacman' }) })
+    const { own, restart } = await mount({ update: installedBy({ kind: 'package' }) })
     own.mockRejectedValue('The release is not signed. Nothing was changed.')
     const writeText = vi.fn().mockResolvedValue(undefined)
     expect(screen.getByText(/asks for your password/)).toBeInTheDocument()

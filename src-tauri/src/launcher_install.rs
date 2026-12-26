@@ -7,14 +7,16 @@
 //! GitHub, so a file that somebody else puts into a release is refused.
 //!
 //! An AppImage is replaced where it is, after the new one started once, and the
-//! old one is kept. A package goes through pacman, behind the system's password
-//! prompt. Any other installation gets the command for a terminal.
+//! old one is kept. A package goes through the package manager that installed it,
+//! behind the system's password prompt. Any other installation gets the command
+//! for a terminal.
 
 use crate::cancel::CancelToken;
 use crate::launcher_update::{Asset, OFFICIAL_REPO, Release};
+use crate::packages::{self, Manager};
 use crate::runtime_install::{curl, fetch_file, network_reason, report, sha256_file, sum_for};
+use crate::storage;
 use crate::tools::Tools;
-use crate::{packages, storage};
 use ed25519_dalek::{Signature, VerifyingKey};
 use serde::Serialize;
 use std::ffi::{OsStr, OsString};
@@ -43,8 +45,8 @@ const RELEASE_KEY: [u8; 32] = [
 pub enum Kind {
     /// The one file it runs from.
     AppImage(PathBuf),
-    /// The package from the release page, installed by pacman.
-    Pacman,
+    /// The package from the release page.
+    Package(Manager),
     /// Built from source, or installed by something else.
     Other,
 }
@@ -60,7 +62,7 @@ impl Kind {
                 std::env::var_os("APPIMAGE").as_deref(),
                 std::env::var_os("APPDIR").as_deref(),
                 &program,
-                || pacman_owner(tools, &program).as_deref() == Some(env!("CARGO_PKG_NAME")),
+                || Manager::owning(tools, &program, env!("CARGO_PKG_NAME")),
             )
         })
     }
@@ -71,7 +73,7 @@ impl Kind {
         image: Option<&OsStr>,
         mounted: Option<&OsStr>,
         program: &Path,
-        packaged: impl Fn() -> bool,
+        packaged: impl Fn() -> Option<Manager>,
     ) -> Self {
         if !cfg!(target_arch = "x86_64") {
             return Self::Other;
@@ -84,30 +86,16 @@ impl Kind {
         {
             return Self::AppImage(image);
         }
-        if packaged() {
-            Self::Pacman
-        } else {
-            Self::Other
-        }
+        packaged().map_or(Self::Other, Self::Package)
     }
 
     /// The release's file for this installation. The name has to say the
     /// release's own version, so that no older file passes for it.
     fn asset<'a>(&self, release: &'a Release) -> Option<&'a Asset> {
+        let version = &release.version;
         release.assets.iter().find(|asset| match self {
-            Self::AppImage(_) => asset
-                .name
-                .strip_suffix("-x86_64.AppImage")
-                .is_some_and(|rest| rest.ends_with(&format!("-{}", release.version))),
-            // makepkg allows no hyphen in a version.
-            Self::Pacman => asset
-                .name
-                .strip_suffix("-x86_64.pkg.tar.zst")
-                .and_then(|rest| rest.rsplit_once('-'))
-                .is_some_and(|(rest, build)| {
-                    build.bytes().all(|byte| byte.is_ascii_digit())
-                        && rest.ends_with(&format!("-{}", release.version.replace('-', "_")))
-                }),
+            Self::AppImage(_) => asset.name.ends_with(&format!("-{version}-x86_64.AppImage")),
+            Self::Package(manager) => manager.takes(&asset.name, version),
             Self::Other => false,
         })
     }
@@ -141,20 +129,6 @@ pub fn program(tools: &Tools) -> PathBuf {
     }
 }
 
-/// The package that `program` belongs to.
-fn pacman_owner(tools: &Tools, program: &Path) -> Option<String> {
-    let output = Command::new(tools.find("pacman")?)
-        .arg("-Qqo")
-        .arg(program)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
-}
-
 /// The version that is in place and waits for a restart.
 static READY: Mutex<Option<String>> = Mutex::new(None);
 
@@ -162,7 +136,7 @@ static READY: Mutex<Option<String>> = Mutex::new(None);
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
-    /// `appImage`, `pacman` or `other`.
+    /// `appImage`, `package` or `other`.
     pub kind: &'static str,
     /// The command for a terminal.
     pub command: String,
@@ -178,7 +152,7 @@ pub fn view(tools: &Tools, data: &Path) -> View {
     View {
         kind: match kind {
             Kind::AppImage(_) => "appImage",
-            Kind::Pacman => "pacman",
+            Kind::Package(_) => "package",
             Kind::Other => "other",
         },
         command: kind.command(),
@@ -257,7 +231,9 @@ fn install_signed(
         Kind::AppImage(image) => {
             replace(&file, image, &folder.join(PREVIOUS), &release.version)?;
         }
-        Kind::Pacman => packages::install_file(tools, &file, &asset.name, &digest)?,
+        Kind::Package(manager) => {
+            packages::install_file(tools, *manager, &file, &asset.name, &digest)?;
+        }
         Kind::Other => unreachable!("no file was found for it"),
     }
     let _ = fs::remove_file(&file);
@@ -424,7 +400,7 @@ fn starts(program: &Path, version: &str) -> Result<(), String> {
 pub fn restart(kind: &Kind) -> Result<(), String> {
     let program = match kind {
         Kind::AppImage(image) => image.clone(),
-        Kind::Pacman => Path::new("/usr/bin").join(env!("CARGO_PKG_NAME")),
+        Kind::Package(_) => Path::new("/usr/bin").join(env!("CARGO_PKG_NAME")),
         Kind::Other => return Err("Close Pierhead and start it again.".into()),
     };
     after_exit(&program, std::process::id())
@@ -687,52 +663,68 @@ exec cat "$file"
     }
 
     #[test]
-    fn a_package_goes_to_pacman_with_its_checked_digest() {
-        let world = World::new();
-        world.publish(PACKAGE, "package");
-        world.update(&Kind::Pacman, PACKAGE).unwrap();
-        let asked = fs::read_to_string(world.at("asked")).unwrap();
-        let file = world.at("data/launcher-update").join(PACKAGE);
-        assert!(asked.starts_with("/bin/sh\n-c\n"), "{asked}");
-        assert!(asked.contains("pacman -U --noconfirm"), "{asked}");
-        let arguments = format!(
-            "\nsh\n{}\n{PACKAGE}\n{:x}\n",
-            file.display(),
-            Sha256::digest("package")
-        );
-        assert!(asked.ends_with(&arguments), "{asked}");
-        assert!(world.names("data/launcher-update").is_empty());
+    fn a_package_goes_to_its_manager_with_its_checked_digest() {
+        for (manager, name, command) in [
+            (Manager::Pacman, PACKAGE, "pacman -U --noconfirm --ask 4"),
+            (
+                Manager::Apt,
+                "pierhead_1.1.0_amd64.deb",
+                "install -y --allow-downgrades",
+            ),
+            (
+                Manager::Dnf,
+                "pierhead-1.1.0-1.x86_64.rpm",
+                "dnf install -y",
+            ),
+            (
+                Manager::Zypper,
+                "pierhead-1.1.0-1.x86_64.rpm",
+                "install --allow-unsigned-rpm",
+            ),
+        ] {
+            let world = World::new();
+            world.publish(name, "package");
+            world.update(&Kind::Package(manager), name).unwrap();
+            let asked = fs::read_to_string(world.at("asked")).unwrap();
+            let file = world.at("data/launcher-update").join(name);
+            assert!(asked.starts_with("/bin/sh\n-c\n"), "{asked}");
+            let checked = asked.find("sha256sum --check").unwrap();
+            let installed = asked
+                .find(&format!("{command} \"$folder/$2\"\nsh\n"))
+                .unwrap();
+            assert!(checked < installed, "{asked}");
+            let arguments = format!(
+                "\nsh\n{}\n{name}\n{:x}\n",
+                file.display(),
+                Sha256::digest("package")
+            );
+            assert!(asked.ends_with(&arguments), "{asked}");
+            assert!(world.names("data/launcher-update").is_empty());
+        }
     }
 
     #[test]
     fn the_file_has_to_be_for_this_installation_and_this_version() {
         let image = Kind::AppImage("/x".into());
+        let package = Kind::Package(Manager::Pacman);
         let names = [
             "SHA256SUMS",
             "pierhead-1.1.0.tar.gz",
             "pierhead-1.0.0-x86_64.AppImage",
             "pierhead-11.1.0-x86_64.AppImage",
+            "pierhead_1.1.0_amd64.deb",
             PACKAGE,
             IMAGE,
         ];
-        let found = |kind: &Kind, version: &str, names: &[&str]| {
-            kind.asset(&release(version, names))
+        let found = |kind: &Kind, version: &str| {
+            kind.asset(&release(version, &names))
                 .map(|asset| asset.name.clone())
         };
-        assert_eq!(found(&image, "1.1.0", &names).as_deref(), Some(IMAGE));
-        assert_eq!(
-            found(&Kind::Pacman, "1.1.0", &names).as_deref(),
-            Some(PACKAGE)
-        );
-        assert_eq!(found(&Kind::Other, "1.1.0", &names), None);
-        assert_eq!(found(&image, "1.2.0", &names), None);
-        assert_eq!(found(&Kind::Pacman, "1.2.0", &names), None);
-        let test = "vi-launcher-1.2.0_rc1-2-x86_64.pkg.tar.zst";
-        assert_eq!(
-            found(&Kind::Pacman, "1.2.0-rc1", &[test]).as_deref(),
-            Some(test)
-        );
-        assert_eq!(found(&Kind::Pacman, "1.2.0", &[test]), None);
+        assert_eq!(found(&image, "1.1.0").as_deref(), Some(IMAGE));
+        assert_eq!(found(&package, "1.1.0").as_deref(), Some(PACKAGE));
+        assert_eq!(found(&Kind::Other, "1.1.0"), None);
+        assert_eq!(found(&image, "1.2.0"), None);
+        assert_eq!(found(&package, "1.2.0"), None);
     }
 
     #[test]
@@ -741,7 +733,7 @@ exec cat "$file"
         let image = folder.path().join("it's.AppImage");
         fs::write(&image, "").unwrap();
         let image = image.canonicalize().unwrap();
-        let of = |mounted: &str, program: &str, packaged: bool| {
+        let of = |mounted: &str, program: &str, packaged: Option<Manager>| {
             Kind::of(
                 Some(image.as_os_str()),
                 Some(OsStr::new(mounted)),
@@ -749,7 +741,7 @@ exec cat "$file"
                 || packaged,
             )
         };
-        let own = of("/tmp/.mount_x", "/tmp/.mount_x/usr/bin/vi-launcher", false);
+        let own = of("/tmp/.mount_x", "/tmp/.mount_x/usr/bin/vi-launcher", None);
         assert_eq!(own, Kind::AppImage(image.clone()));
         assert!(
             own.command().ends_with(r"it'\''s.AppImage'"),
@@ -758,10 +750,10 @@ exec cat "$file"
         );
         // Started by a program that is itself an AppImage.
         assert_eq!(
-            of("/tmp/.mount_x", "/usr/bin/vi-launcher", true),
-            Kind::Pacman
+            of("/tmp/.mount_x", "/usr/bin/vi-launcher", Some(Manager::Apt)),
+            Kind::Package(Manager::Apt)
         );
-        assert_eq!(of("", "/home/me/target/vi-launcher", false), Kind::Other);
+        assert_eq!(of("", "/home/me/target/vi-launcher", None), Kind::Other);
         assert!(Kind::Other.command().ends_with("/install.sh | sh"));
     }
 

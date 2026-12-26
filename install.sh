@@ -4,12 +4,15 @@
 #   curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install.sh | sh
 #
 # Arch and its relatives get the pacman package, everything else the AppImage
-# in ~/.local/bin with an entry in the application menu. With the path of an
-# AppImage, that file is updated instead:
+# in ~/.local/bin with an entry in the application menu. Three things are
+# different when you ask for them:
 #
-#   curl -fsSL … | sh -s -- ~/Applications/Pierhead.AppImage
+#   … | sh -s -- --package     the DEB or RPM package on Debian, Ubuntu, Fedora
+#                              and openSUSE. It is updated without asking again.
+#   … | sh -s -- ~/Applications/Pierhead.AppImage     updates that file.
+#   … | sh -s -- --remove      uninstalls Pierhead.
 #
-# "--remove" uninstalls it. Settings, saves and runtimes stay either way.
+# Settings, saves and runtimes stay either way.
 #
 # Every file is checked against the release's signed SHA256SUMS first.
 set -eu
@@ -39,21 +42,55 @@ names() {
 # The release decides by the name of its files.
 names_of() { case ${1##*/} in vi-launcher-*) names vi-launcher ;; *) names pierhead ;; esac; }
 
-# Lets pacman ask. The terminal is there even when this script comes through a
-# pipe; without one, the user who started this wants it done.
-packages() {
-  if [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; then root pacman "$@" </dev/tty
-  else root pacman --noconfirm --ask 4 "$@"; fi
+# Prints what installs packages here. SteamOS has pacman and Fedora's images
+# have dnf, but their systems take no packages.
+manager_of() {
+  if [ -e /run/ostree-booted ]; then return; fi
+  # shellcheck source=/dev/null
+  case $(. /etc/os-release && say " ${ID:-} ${ID_LIKE:-} ") in
+    *' steamos '*) ;;
+    *' debian '* | *' ubuntu '*) say apt-get ;;
+    *' fedora '*) say dnf ;;
+    *' suse '* | *' opensuse '*) say zypper ;;
+    *) ! has pacman || say pacman ;;
+  esac
 }
 
-# SteamOS has pacman, but its system takes no packages.
-uses_pacman() { has pacman && ! grep -qs '^ID=.*steamos' /etc/os-release; }
+# Whether the package $1 is installed.
+installed() {
+  case $manager in
+    pacman) pacman -Q "$1" ;;
+    apt-get) dpkg-query -W -f '=${db:Status-Status}=' "$1" | grep '=installed=' ;;
+    dnf | zypper) rpm -q "$1" ;;
+    *) false ;;
+  esac >/dev/null 2>&1
+}
+
+# Lets the package manager ask. The terminal is there even when this script
+# comes through a pipe; without one, the user who started this wants it done.
+manage() {
+  if [ -r /dev/tty ] && (: </dev/tty) 2>/dev/null; then root "$manager" "$@" </dev/tty
+  else
+    case $manager in
+      pacman) root pacman "$@" --noconfirm --ask 4 ;;
+      zypper) root zypper --non-interactive "$@" ;;
+      *) root "$manager" "$@" -y ;;
+    esac
+  fi
+}
+
+# Takes away what this script put into the home for the launcher called $1.
+remove_files() {
+  names "$1"
+  rm -f "$bin" "$entry" "$icon"
+}
 
 remove() {
   for name in vi-launcher pierhead; do
-    names "$name"
-    if uses_pacman && pacman -Q "$id" >/dev/null 2>&1; then packages -R "$id"; fi
-    rm -f "$bin" "$entry" "$icon"
+    if ! installed "$name"; then :
+    elif [ "$manager" = pacman ]; then manage -R "$name"
+    else manage remove "$name"; fi
+    remove_files "$name"
   done
   # The menu entries of single runtimes.
   grep -ls '^X-Pierhead-Runtime=' "$share/applications"/pierhead-*.desktop | while read -r shortcut; do rm -f "$shortcut"; done
@@ -78,7 +115,7 @@ signed_list() {
 # Downloads the release file that ends in $1 and prints its path.
 download() {
   name=$(sed -n "s/^[0-9a-f]\{64\} [ *]\([A-Za-z0-9._+-]*$1\)\$/\1/p" "$work/SHA256SUMS" | head -n 1)
-  case $name in *-"$2"-*) ;; *) fail "The release has no file for this computer. Look at $repo/releases." ;; esac
+  case $name in *[-_]"$2"[-_]*) ;; *) fail "The release has no file for this computer. Look at $repo/releases." ;; esac
   say "Downloading $name" >&2
   get --output "$work/$name" "$from/$name"
   (cd "$work" && grep -F "$name" SHA256SUMS | sha256sum --check --quiet >&2) ||
@@ -87,9 +124,33 @@ download() {
 }
 
 install_package() {
-  file=$(download '-x86_64\.pkg\.tar\.zst' "$(say "$version" | tr - _)")
+  case $manager in
+    pacman)
+      file=$(download '-x86_64\.pkg\.tar\.zst' "$(say "$version" | tr - _)")
+      manage -U "$file" ;;
+    apt-get)
+      file=$(download '_amd64\.deb' "$version")
+      # apt reads the file as a user of its own.
+      chmod 755 "$work"
+      manage install --allow-downgrades "$file" ;;
+    dnf)
+      file=$(download '\.x86_64\.rpm' "$version")
+      manage install "$file" ;;
+    zypper)
+      file=$(download '\.x86_64\.rpm' "$version")
+      # It knows no key for this file, which is checked already.
+      manage install --allow-unsigned-rpm "$file" ;;
+    *) fail 'This system takes no packages. Leave out --package.' ;;
+  esac
+  # The AppImage that this script installed before makes way for the package.
+  for name in vi-launcher pierhead; do
+    names "$name"
+    ! grep -qsF "Exec=\"$bin\"" "$entry" || remove_files "$name"
+  done
+  old=$HOME/.local/bin/vi-launcher
+  [ -e "$old" ] || [ "$(readlink "$old")" != pierhead ] || rm -f "$old"
+  menu
   names_of "$file"
-  packages -U "$file"
 }
 
 # Puts the AppImage at $1, or in ~/.local/bin.
@@ -133,7 +194,12 @@ END
 }
 
 main() {
-  [ "${1:-}" != --remove ] || { remove; return; }
+  manager=$(manager_of)
+  package=
+  case ${1:-} in
+    --remove) remove; return ;;
+    --package) package=yes; shift ;;
+  esac
   [ "$(uname -s) $(uname -m)" = 'Linux x86_64' ] || fail 'Pierhead needs Linux on an x86-64 processor.'
   for program in curl openssl sha256sum; do has "$program" || fail "Install $program first."; done
   work=$(mktemp -d)
@@ -147,7 +213,7 @@ main() {
     install_image "$1"
     say "$title $version is installed at $1."
     return
-  elif uses_pacman; then
+  elif [ -n "$package" ] || [ "$manager" = pacman ] || installed pierhead; then
     install_package
   else
     install_image
