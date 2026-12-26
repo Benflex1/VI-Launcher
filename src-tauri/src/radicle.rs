@@ -13,8 +13,10 @@
 
 use crate::cancel::CancelToken;
 use crate::runtime_build::{git, git_quiet, run, tail};
+use crate::runtime_install::curl;
 use crate::tools::Tools;
 use ed25519_dalek::{Signature, VerifyingKey};
+use serde::Deserialize;
 use serde_json::Value;
 use std::path::Path;
 use std::process::Stdio;
@@ -71,7 +73,7 @@ pub fn is_project(id: &str) -> bool {
     identity(id).is_some()
 }
 
-fn is_commit(text: &str) -> bool {
+pub fn is_commit(text: &str) -> bool {
     text.len() == 40
         && text
             .bytes()
@@ -253,6 +255,44 @@ fn signed_at(
         reference: format!("{own}/heads/{}", maintainer.branch),
         commit: commit.to_owned(),
     })
+}
+
+/// What a server says about a commit.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Told {
+    pub id: String,
+    pub summary: String,
+    pub description: String,
+    pub parents: Vec<String>,
+    pub committer: Committer,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Committer {
+    pub time: u64,
+}
+
+/// The newest commits of the signed branch, the newest first, from the server
+/// that supplied it. Nothing here is signed: it is for people to read.
+pub fn history(tools: &Tools, signed: &Signed, project: &str) -> Result<Vec<Told>, String> {
+    let seed = signed
+        .address
+        .strip_suffix(&format!("/{project}.git"))
+        .ok_or("The server has no address.")?;
+    let output = curl(tools, "Reading what is new")?
+        .args(["--max-time", "15", "--max-filesize", "1048576"])
+        .arg(format!(
+            "{seed}/api/v1/repos/rad:{project}/commits?parent={}&perPage=50",
+            signed.commit
+        ))
+        .output()
+        .map_err(|error| format!("The HTTPS client could not start: {error}"))?;
+    if !output.status.success() {
+        return Err("The server did not say what is new.".into());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
 }
 
 /// Fetches the signed commit with its history into the repository `repo`,

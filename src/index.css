@@ -327,7 +327,8 @@ progress::-webkit-progress-value { background: var(--lamp); border-radius: 3px; 
 }
 .more[open] > summary::after { transform: rotate(180deg); }
 .more > summary:hover { background: rgb(255 255 255 / .03); }
-.more > summary > span { color: var(--muted); font-weight: 400; }
+.more > summary > :is(span, small) { color: var(--muted); font-size: 13px; font-weight: 400; }
+.more > summary > .state { font-size: 13px; font-weight: 400; }
 .more > * + * { margin-top: 10px; }
 .more > :last-child:not(summary) { margin-bottom: 18px; }
 /* A card in a card keeps only its lines. */

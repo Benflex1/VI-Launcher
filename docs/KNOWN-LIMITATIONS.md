@@ -8,9 +8,15 @@ items are recorded in the [changelog](../CHANGELOG.md).
 
 ## Product scope
 
-- **Runtime installs: three projects, newest release only.** The Runtimes
-  page installs the newest release of LarpCity, VIctory Bogdy or PengVIn in one
+- **Runtime installs: three projects.** The Runtimes
+  page installs LarpCity, VIctory Bogdy or PengVIn in one
   click, or imports a runtime folder you already have. Accepted limitations:
+  - one previous version is kept to go back to. An older one is downloaded or
+    built again, and only while its project still publishes it with a package for
+    Linux and a checksum. Of LarpCity that is `v1.3.1` and later, of PengVIn
+    0.3.1 and later;
+  - all versions of a runtime share its saves, settings and Proton prefix. A
+    save that a newer version wrote may not load in an older one;
   - VODKA is no longer offered: GitHub blocked its repository on 22 December
     2026 and its developer ended the project two days later. An installed copy
     keeps working without updates and can be deleted on the Runtimes page;

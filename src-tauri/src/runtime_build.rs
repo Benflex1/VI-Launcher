@@ -1520,8 +1520,9 @@ mod tests {
         let begun = Instant::now();
         let build = || {
             computer.get(entry.kind, Step::Build, &entry.id, None, &cancel)?;
-            let release = crate::runtime_source::release(&computer.tools, &data, &entry)?;
             let installed = runtime_install::installed(&data, &entry.id);
+            let wanted = runtime_install::Wanted::Newest { have: None };
+            let release = crate::runtime_source::release(&computer.tools, &data, &entry, wanted)?;
             let search = computer.search();
             let had = installed.as_ref();
             build_and_stage(

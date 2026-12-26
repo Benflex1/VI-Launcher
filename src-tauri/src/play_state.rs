@@ -49,6 +49,9 @@ pub enum PlayState {
         session: Option<String>,
         /// The session had mods on.
         mods: Option<Suspects>,
+        /// The version to go back to: the present one replaced it and has not
+        /// gone well yet.
+        previous: Option<String>,
     },
     Ready,
 }
@@ -183,6 +186,7 @@ pub struct Failure {
     pub reason: String,
     pub session: Option<String>,
     pub mods: Option<(LoadedMods, Suspects)>,
+    pub previous: Option<String>,
 }
 
 #[derive(Debug)]

@@ -49,6 +49,7 @@ export const cases: Record<string, Case> = {
   'play-accept': { answers: { ...play({ state: 'blocked', fix: 'accept', reason: 'Its files changed.' }), ...withSetup({ runtimes: [{ ...larp, needsAcceptance: true }] }) } },
   'play-no-game': { answers: play({ state: 'blocked', fix: 'gameFolder', reason: 'The game was not found in /home/lucia/Games/vi. Choose the folder that contains game_scarlett_master.exe.' }) },
   'play-failed': { answers: play({ state: 'failed', session: history[2].id, reason: 'The game stopped by itself. Its log ends with a segmentation fault.', mods: null }, { history: history.slice(2) }) },
+  'play-failed-version': { answers: play({ state: 'failed', session: history[2].id, reason: 'The game stopped by itself. Its log ends with a segmentation fault.', mods: null, previous: 'v1.8.2' }, { history: history.slice(2) }) },
   'play-failed-mods': { answers: play({ state: 'failed', session: history[2].id, reason: 'The game stopped by itself. Its log ends with a segmentation fault.', mods: { compared: true, undo: 'both', changed: [
     { name: 'Storm Season', version: '1.6', updated: true, versionBefore: '1.5' }, { name: 'Neon Nights', version: '0.9', updated: false, versionBefore: null },
   ] } }, { history: history.slice(2) }) },
@@ -57,6 +58,7 @@ export const cases: Record<string, Case> = {
   runtimes: on('Runtimes', hand => hand.see('VIctory Bogdy')),
   'runtimes-many': on('Runtimes', hand => hand.see('CNF v1.1.7-amd + PR #595'), many),
   'runtimes-one': on('Runtimes', async hand => { await hand.press('LarpCity'); await hand.press('Technical details'); await hand.press('More about LarpCity') }),
+  'runtimes-versions': on('Runtimes', async hand => { await hand.press('LarpCity'); await hand.press('All versions'); await hand.press('v1.9.1') }),
   'runtimes-trust': on('Runtimes', async hand => { await hand.press('VIctory Bogdy'); await hand.press('Install VIctory Bogdy') }),
   'runtimes-installing': on('Runtimes', async hand => {
     await hand.press('VIctory Bogdy')

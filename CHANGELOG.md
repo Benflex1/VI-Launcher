@@ -6,6 +6,24 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+### Added
+
+- **Choose the version of a runtime, and go back** (R01).
+  - *All versions* on the Runtimes page lists what the project publishes, with
+    its notes, pre-releases included. Any of them is installed in one click.
+  - The version that an update replaces stays on your computer. **Go back**
+    returns to it without a download; saves, settings and the Proton prefix stay.
+  - **Stay on** a version, and no update is offered. It is switched on when you go
+    back or choose an older version.
+  - When a new version does not start or crashes, Play offers *Go back and retry*.
+- LarpCity's pre-releases of v1.4 can be chosen. Updates still take final releases.
+
+### Changed
+
+- A runtime update that is interrupted, for example by a power cut, is undone the
+  next time Pierhead starts.
+- A new PengVIn that does not start no longer leaves its build behind.
+
 ## [0.11.1] - 2026-12-26
 
 Tagged at `f1b0f0f`; the published artifacts are the attested bytes of

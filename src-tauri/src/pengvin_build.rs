@@ -12,14 +12,18 @@ use crate::build_tools::{self, Parts, Search, jobs};
 use crate::cancel::CancelToken;
 use crate::pengvin::{self, Homes};
 use crate::runtime_build::{git_quiet, run, scrub, tail};
-use crate::runtime_install::report;
+use crate::runtime_install::{self, report};
 use crate::tools::Tools;
 use crate::{radicle, staging, storage};
+use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const SCRIPT: &str = "scripts/install-release.sh";
+/// The first version with that script.
+pub const FIRST: &str = "0.3.1";
 /// What its script builds, for cargo.
 const WHAT: [&str; 7] = [
     "-p",
@@ -43,9 +47,67 @@ pub struct Installed {
     pub version: String,
 }
 
+impl From<Installed> for runtime_install::Installed {
+    fn from(build: Installed) -> Self {
+        Self {
+            tag: build.version,
+            built: Some(runtime_install::Built {
+                git_ref: "main".into(),
+                commit: build.commit,
+            }),
+            ..Default::default()
+        }
+    }
+}
+
 /// The version `current` leads to. Nothing is started to find out.
 pub fn installed(homes: &Homes) -> Option<Installed> {
-    let folder = fs::canonicalize(homes.folder().join("current")).ok()?;
+    build_in(&fs::canonicalize(homes.folder().join("current")).ok()?)
+}
+
+/// The version that can be gone back to: of the builds PengVIn keeps beside the
+/// present one, the last that was put there.
+pub fn kept(homes: &Homes) -> Option<Installed> {
+    kept_build(homes).map(|(_, build)| build)
+}
+
+fn kept_build(homes: &Homes) -> Option<(PathBuf, Installed)> {
+    let current = fs::canonicalize(homes.folder().join("current")).ok()?;
+    let builds = fs::read_dir(current.parent()?).ok()?.flatten();
+    builds
+        .map(|item| item.path())
+        .filter(|folder| *folder != current)
+        .filter_map(|folder| {
+            let at = fs::metadata(folder.join("pengvin")).ok()?.modified().ok()?;
+            let build = build_in(&folder)?;
+            Some((at, folder, build))
+        })
+        .max_by_key(|(at, ..)| *at)
+        .map(|(_, folder, build)| (folder, build))
+}
+
+/// Makes the kept version the present one, and the other way round.
+pub fn go_back(homes: &Homes) -> Result<(), String> {
+    let _lock = lock(homes)?;
+    let (folder, _) = kept_build(homes)
+        .ok_or("Its previous version is not here any more. Nothing was changed.")?;
+    let name = folder.file_name().ok_or("The build has no name.")?;
+    restore(
+        &homes.folder().join("current"),
+        Some(&Path::new("versions").join(name)),
+    )
+    .map_err(|error| format!("The previous PengVIn could not be put in place: {error}"))
+}
+
+/// Deletes the kept version and returns the bytes freed.
+pub fn remove_kept(homes: &Homes) -> Result<u64, String> {
+    let _lock = lock(homes)?;
+    kept_build(homes).map_or(Ok(0), |(folder, _)| {
+        crate::runtime_build::remove_folder(&folder)
+    })
+}
+
+fn build_in(folder: &Path) -> Option<Installed> {
     let name = folder.file_name()?.to_str()?;
     let commit = name.split('-').next()?.to_owned();
     if !folder.join("pengvin").is_file() {
@@ -115,6 +177,8 @@ pub struct Build<'a> {
     pub homes: &'a Homes,
     /// PengVIn's Radicle ID, from the runtime list.
     pub project: &'a str,
+    /// The commit to build, from the signed history. Otherwise the newest.
+    pub wanted: Option<&'a str>,
     pub seeds: &'a [&'a str],
     pub search: Search,
     /// Gets what [`Search`] does not find, once there is something to build.
@@ -138,9 +202,10 @@ impl Build<'_> {
         let signed =
             radicle::signed_branch(self.tools, self.project, self.seeds, &staging, self.cancel)?;
         let had = installed(self.homes);
+        let commit = self.wanted.unwrap_or(&signed.commit);
         if had
             .as_ref()
-            .is_some_and(|had| signed.commit.starts_with(&had.commit))
+            .is_some_and(|had| commit.starts_with(&had.commit))
         {
             return Ok(false);
         }
@@ -207,9 +272,18 @@ impl Build<'_> {
                 report(pengvin::ID, "Downloading the source", percent, 100);
             }
         })?;
-        // A server may hold back the newest release, but not go behind the one
-        // that is installed.
-        if let Some(had) = had {
+        // The version the user chose has to be one the maintainer signed for.
+        if let Some(wanted) = self.wanted {
+            let signed_for = ["merge-base", "--is-ancestor", wanted, &signed.commit];
+            if !radicle::is_commit(wanted) || git_quiet(self.tools, source, &signed_for).is_err() {
+                return Err(
+                    "That version is not in the history PengVIn's maintainer signed. Nothing was changed."
+                        .into(),
+                );
+            }
+        } else if let Some(had) = had {
+            // A server may hold back the newest release, but not go behind the
+            // one that is installed.
             let follows = ["merge-base", "--is-ancestor", &had.commit, &signed.commit];
             if git_quiet(self.tools, source, &follows).is_err() {
                 return Err(format!(
@@ -218,11 +292,12 @@ impl Build<'_> {
                 ));
             }
         }
-        let checkout = ["checkout", "-q", "--detach", &signed.commit];
+        let commit = self.wanted.unwrap_or(&signed.commit);
+        let checkout = ["checkout", "-q", "--detach", commit];
         git_quiet(self.tools, source, &checkout)?;
         if !source.join(SCRIPT).is_file() {
             return Err(
-                "PengVIn is built in a new way that this version of Pierhead does not know. Nothing was changed."
+                "This version of PengVIn is built in a way that Pierhead does not know. Nothing was changed."
                     .into(),
             );
         }
@@ -250,6 +325,8 @@ impl Build<'_> {
         let parts = Parts::count(cargo, &WHAT, &self.log, self.cancel)?;
         let current = self.homes.folder().join("current");
         let kept = fs::read_link(&current).ok();
+        let builds = self.homes.folder().join("versions");
+        let before = names(&builds);
         report(pengvin::ID, "Building", 0, parts);
         let mut command = self.command("bash")?;
         command
@@ -278,6 +355,12 @@ impl Build<'_> {
             restore(&current, kept.as_deref())
                 .map_err(|error| format!("The previous PengVIn could not be restored: {error}"))?;
         }
+        // One that does not work is not a version to go back to.
+        if result.is_err() {
+            for new in names(&builds).difference(&before) {
+                let _ = clear(&builds.join(new));
+            }
+        }
         result
     }
 
@@ -291,6 +374,11 @@ impl Build<'_> {
         }
         Err("The new PengVIn does not start, so the previous one was kept.".into())
     }
+}
+
+fn names(folder: &Path) -> BTreeSet<OsString> {
+    let items = fs::read_dir(folder).into_iter().flatten().flatten();
+    items.map(|item| item.file_name()).collect()
 }
 
 fn clear(folder: &Path) -> Result<(), String> {
@@ -376,12 +464,17 @@ ln -sfT "$build" "$data/current"
         }
 
         fn install(&self) -> Result<bool, String> {
+            self.build(None)
+        }
+
+        fn build(&self, wanted: Option<&str>) -> Result<bool, String> {
             let bin = self.folder.path().join("bin");
             let path = vec![bin, "/usr/bin".into(), "/bin".into()];
             Build {
                 tools: &Tools::default(),
                 homes: &self.homes,
                 project: &self.project.id,
+                wanted,
                 seeds: &[&self.project.seed],
                 search: Search::in_path(path, Path::new("/nonexistent")),
                 prepare: &|| Ok(()),
@@ -422,6 +515,43 @@ ln -sfT "$build" "$data/current"
     }
 
     #[test]
+    fn a_chosen_version_is_built_and_the_one_before_is_a_way_back() {
+        let world = World::new();
+        let versions = || {
+            (
+                world.version().unwrap(),
+                kept(&world.homes).map(|kept| kept.version),
+            )
+        };
+        let first = world.release("0.1.0", WORKS, &[]);
+        let second = world.release("0.2.0", WORKS, &[]);
+        assert!(go_back(&world.homes).is_err(), "nothing is installed");
+        world.install().unwrap();
+        assert_eq!(versions(), ("0.2.0".into(), None));
+        assert!(go_back(&world.homes).unwrap_err().contains("not here"));
+
+        assert_eq!(world.build(Some(&first)), Ok(true));
+        assert_eq!(versions(), ("0.1.0".into(), Some("0.2.0".into())));
+        assert_eq!(world.build(Some(&first)), Ok(false), "it is there");
+        go_back(&world.homes).unwrap();
+        assert_eq!(versions(), ("0.2.0".into(), Some("0.1.0".into())));
+        assert!(second.starts_with(&installed(&world.homes).unwrap().commit));
+
+        // Pushed to the server, but not what the maintainer signed.
+        let manifest = "[workspace.package]\nversion = \"6.6.6\"\n";
+        let stranger = world.project.push(&[("Cargo.toml", manifest)]);
+        for wanted in [stranger.as_str(), "--orphan", &"0".repeat(40)] {
+            let error = world.build(Some(wanted)).unwrap_err();
+            assert!(error.contains("signed"), "{error}");
+        }
+        assert_eq!(versions(), ("0.2.0".into(), Some("0.1.0".into())));
+
+        assert!(remove_kept(&world.homes).unwrap() > 0);
+        assert_eq!(versions(), ("0.2.0".into(), None));
+        assert_eq!(remove_kept(&world.homes), Ok(0));
+    }
+
+    #[test]
     fn a_release_that_fails_leaves_the_installed_one() {
         let world = World::new();
         world.release("0.1.0", WORKS, &[]);
@@ -430,6 +560,7 @@ ln -sfT "$build" "$data/current"
         world.release("0.2.0", "#!/bin/sh\nexit 1\n", &[]);
         assert!(world.install().unwrap_err().contains("does not start"));
         assert_eq!(world.version().unwrap(), "0.1.0");
+        assert_eq!(kept(&world.homes), None, "it is no version to go back to");
 
         world.release(
             "0.3.0",
@@ -470,6 +601,7 @@ ln -sfT "$build" "$data/current"
             tools: &Tools::default(),
             homes: &Homes::new(source.path(), |_| None),
             project: "",
+            wanted: None,
             seeds: &[],
             search: Search::in_path(vec![], &crate::needs::rust(&data)),
             prepare: &|| Ok(()),
@@ -502,6 +634,7 @@ ln -sfT "$build" "$data/current"
             tools: &tools,
             homes: &homes,
             project: &list.entry(pengvin::ID).unwrap().repo,
+            wanted: None,
             seeds: &radicle::SEEDS,
             search: Search::of(&home.join(".cargo"), &tools, &home.join("rust")),
             prepare: &|| Ok(()),
@@ -573,6 +706,7 @@ ln -sfT "$build" "$data/current"
             tools: &Tools::default(),
             homes: &world.homes,
             project: &world.project.id,
+            wanted: None,
             seeds: &[],
             search: Search::in_path(vec![world.folder.path().join("bin")], &rust),
             prepare: &|| Ok(()),

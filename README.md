@@ -102,20 +102,20 @@ Pierhead is an import-first launcher. It does not include or download game files
 | **Supported reviewed layout without a descriptor** | The folder or its installation root is recognised on import; nothing is executed and reviewed pins still apply |
 | **Other builds** | Import in place with a `vi-runtime.json` descriptor. The build remains user-supplied; launch only code you trust. |
 | **VIctory Flatpak layouts** | Import-only |
-| **LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, checked against the SHA-256 the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on git.victorybogdy.com). `umu-run` and a Proton come along when they are missing. LarpCity can instead be built from source on your computer (missing build tools come along; about 4 GB). User-supplied: make sure you trust the project first |
-| **PengVIn** (native Linux, no Proton) | One already on this computer is used in one click, with its saves and settings. Otherwise one click builds the newest release from the source its maintainer signed, without a Radicle client (missing build tools come along; about 6 GB). User-supplied: make sure you trust the project first |
+| **LarpCity, VIctory Bogdy** | One-click install of the newest release from the Runtimes tab, or of another version, checked against the SHA-256 the project publishes on its forge (LarpCity on git.larpcity.xyz, VIctory Bogdy on git.victorybogdy.com). `umu-run` and a Proton come along when they are missing. LarpCity can instead be built from source on your computer (missing build tools come along; about 4 GB). User-supplied: make sure you trust the project first |
+| **PengVIn** (native Linux, no Proton) | One already on this computer is used in one click, with its saves and settings. Otherwise one click builds the newest release, or a version you choose, from the source its maintainer signed, without a Radicle client (missing build tools come along; about 6 GB). User-supplied: make sure you trust the project first |
 
 A checksum proves transport integrity, not that a runtime is safe. Installed and imported runtimes are user-supplied code.
 
 ## Release status and limitations
 
 - Linux x86_64 only. Windows is not planned.
-- Runtime installs cover three community projects and always take the newest release. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
+- Runtime installs cover three community projects. Nobody reviews them: the launcher warns you to make sure a project is safe before it installs it, and that confirmation is the only one.
 - Imported runtimes are user-supplied code. Importing does not sandbox them; sandboxing is optional and never silently downgraded.
 - VIctory Flatpak layouts are import-only.
 - The AppImage is portable but not self-contained: it needs the host GTK 3, X11/Wayland, OpenGL/EGL/GBM and graphics stack.
 - Artifacts from v0.7.0 on are built by the release workflow and carry GitHub build-provenance attestations; verify them with `gh attestation verify`. The v0.5.0-alpha.1 artifacts are unsigned; verify their published SHA-256 checksums. See [release security](docs/RELEASE-SECURITY.md).
-- Runtimes always update to their newest release. Choosing a version, pinning it and going back are planned; see the roadmap.
+- One previous version of each runtime is kept to go back to. Older ones are downloaded or built again.
 
 See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/RELEASE-NOTES-v0.11.1.md) for this build.
 

@@ -160,6 +160,14 @@ as `app/` and writes `vi-launch.sh`, `vi-runtime.json` and `vi-install.json`;
 the operation lease like a user import. One install runs at a time; the
 download does not hold the engine lock.
 
+`runtime_kept.rs` does the exchange inside `place`. It keeps the replaced package
+in `previous/` and puts everything back when a step fails or the launcher dies in
+between. `runtime_versions.rs` lists what a project publishes and remembers, in
+`runtime-versions.json`, which runtimes stay on their version and what the last
+change replaced. `Engine::exchange_version` goes back, for a PengVIn by its
+`current` link, and decides about trust; `Engine::way_out` decides whether Play
+offers it after a failed start.
+
 ## What Play shows
 
 `play_state.rs` turns what the engine knows into one state, and `session_status`,

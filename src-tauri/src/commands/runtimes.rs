@@ -148,14 +148,7 @@ pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install
     };
     let installed = pengvin_build::installed(&homes)
         .filter(|_| used)
-        .map(|pengvin| runtime_install::Installed {
-            tag: pengvin.version,
-            built: Some(runtime_install::Built {
-                git_ref: "main".into(),
-                commit: pengvin.commit,
-            }),
-            ..Default::default()
-        });
+        .map(Into::into);
     let list = runtime_list::current(&computer.data);
     let mut runtimes = runtime_install::catalog_with(&computer.data, &list, card, installed);
     for runtime in &mut runtimes {
@@ -173,6 +166,14 @@ pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install
                 runtime.build_missing = computer.missing(entry.kind, needs::Step::Build);
             }
         }
+    }
+    for runtime in runtimes.iter_mut().filter(|it| it.installed.is_some()) {
+        runtime.stays = runtime_versions::stays(&computer.data, &runtime.id);
+        runtime.previous = if runtime.id == pengvin::ID {
+            pengvin_build::kept(&homes).map(|kept| kept.version)
+        } else {
+            runtime_kept::kept(&computer.data, &runtime.id).map(|kept| kept.tag)
+        };
     }
     // One that is there and not used yet is offered as such (`found_runtimes`),
     // before all others.
@@ -273,7 +274,9 @@ pub(crate) struct InstallOutcome {
 /// built from source is built again, so Update keeps its mode. `project` is
 /// the page the user was shown, and `trusted` whether they confirmed the
 /// safety warning for it now (see [`runtime_install::consent`]). `command` is
-/// the one they were shown for missing packages, if any.
+/// the one they were shown for missing packages, if any. `version` is the ID of
+/// one from [`runtime_versions`], instead of the newest; with `stays` no updates
+/// are offered after it.
 #[tauri::command]
 pub(crate) async fn install_runtime(
     app: State<'_, App>,
@@ -281,8 +284,26 @@ pub(crate) async fn install_runtime(
     project: String,
     trusted: bool,
     command: Option<String>,
+    version: Option<String>,
+    stays: Option<bool>,
 ) -> Result<InstallOutcome> {
-    install_or_build(&app, &id, &project, trusted, command, false).await
+    let agreed = Agreed {
+        project,
+        trusted,
+        command,
+        version,
+        stays: stays.unwrap_or_default(),
+    };
+    install_or_build(&app, &id, agreed, false).await
+}
+
+/// What the user said yes to.
+struct Agreed {
+    project: String,
+    trusted: bool,
+    command: Option<String>,
+    version: Option<String>,
+    stays: bool,
 }
 
 /// Builds a listed runtime's newest release from its source and installs it.
@@ -295,17 +316,46 @@ pub(crate) async fn build_runtime(
     trusted: bool,
     command: Option<String>,
 ) -> Result<InstallOutcome> {
-    install_or_build(&app, &id, &project, trusted, command, true).await
+    let agreed = Agreed {
+        project,
+        trusted,
+        command,
+        version: None,
+        stays: false,
+    };
+    install_or_build(&app, &id, agreed, true).await
+}
+
+/// What becomes of the installed package.
+enum Next {
+    /// It is the version already.
+    Stays,
+    New(runtime_install::Staged),
+    /// The version before it is the wanted one.
+    Previous,
+}
+
+/// Installs, updates or builds, and remembers whether the user stays on that
+/// version.
+async fn install_or_build(
+    app: &State<'_, App>,
+    id: &str,
+    agreed: Agreed,
+    build: bool,
+) -> Result<InstallOutcome> {
+    let stays = agreed.stays;
+    let outcome = install_version(app, id, agreed, build).await?;
+    let data = engine(app)?.data.clone();
+    runtime_versions::set_stays(&data, id, stays)?;
+    Ok(outcome)
 }
 
 /// The download or build runs without holding the launcher state; only
 /// putting the package in place and importing it does.
-async fn install_or_build(
+async fn install_version(
     app: &State<'_, App>,
     id: &str,
-    project: &str,
-    trusted: bool,
-    command: Option<String>,
+    agreed: Agreed,
     build: bool,
 ) -> Result<InstallOutcome> {
     let computer = {
@@ -320,24 +370,44 @@ async fn install_or_build(
     };
     let entry = runtime_list::current(&computer.data).offered(id)?.clone();
     if entry.kind == runtime_list::Kind::Pengvin {
-        return build_pengvin(app, computer, entry, project, trusted, command).await;
+        return build_pengvin(app, computer, entry, agreed).await;
     }
-    runtime_install::consent(&computer.data, &entry, project, trusted)?;
+    runtime_install::consent(&computer.data, &entry, &agreed.project, agreed.trusted)?;
     let _slot = runtime_install::Slot::claim(&entry.id)?;
     let cancel = runtime_install::install_token();
-    let (entry, release, staged) = tauri::async_runtime::spawn_blocking(move || {
+    let (entry, release, next) = tauri::async_runtime::spawn_blocking(move || {
         let (tools, data) = (&computer.tools, &computer.data);
-        let release = runtime_source::release(tools, data, &entry)?;
         let root = runtime_install::root(data, &entry.id);
         let installed = runtime_install::installed(data, &entry.id);
+        let wanted = match &agreed.version {
+            Some(version) => runtime_install::Wanted::Tag(version),
+            None => runtime_install::Wanted::Newest {
+                have: installed.as_ref().map(|had| had.tag.as_str()),
+            },
+        };
+        let release = runtime_source::release(tools, data, &entry, wanted)?;
         let build = build || installed.as_ref().is_some_and(|had| had.built.is_some());
+        // The version before the present one needs no download, and no build.
+        if let Some(kept) = runtime_kept::kept(data, &entry.id)
+            && kept.tag == release.tag
+            && kept.built.is_some() == build
+            && (build || runtime_install::current(Some(&kept), &release))
+        {
+            return Ok((entry, release, Next::Previous));
+        }
         // First what the runtime needs: without it the package is no use.
         let step = match installed {
             _ if build => needs::Step::Build,
             Some(_) => needs::Step::Update,
             None => needs::Step::Install,
         };
-        computer.get(entry.kind, step, &entry.id, command.as_deref(), &cancel)?;
+        computer.get(
+            entry.kind,
+            step,
+            &entry.id,
+            agreed.command.as_deref(),
+            &cancel,
+        )?;
         let (mut release, staged) = if build {
             runtime_build::build_and_stage(
                 tools,
@@ -382,12 +452,23 @@ async fn install_or_build(
         release.source_warning = runtime_install::check_source(&entry, &release, &package, |tag| {
             runtime_install::tag_commit(tools, &entry, tag)
         });
-        Ok::<_, String>((entry, release, staged))
+        let next = staged.map_or(Next::Stays, Next::New);
+        Ok::<_, String>((entry, release, next))
     })
     .await
     .map_err(err)??;
-    let unchanged = staged.is_none();
     let mut state = engine(app)?;
+    let (unchanged, staged) = match next {
+        Next::Stays => (true, None),
+        Next::New(staged) => (false, Some(staged)),
+        Next::Previous => {
+            return Ok(InstallOutcome {
+                tag: state.exchange_version(&entry.id, false)?,
+                id: entry.id,
+                unchanged: false,
+            });
+        }
+    };
     if unchanged {
         // The installed package itself changes only while no game runs.
         if state.active.is_some() {
@@ -418,30 +499,51 @@ async fn build_pengvin(
     app: &State<'_, App>,
     computer: needs::Computer,
     entry: runtime_list::Entry,
-    project: &str,
-    trusted: bool,
-    command: Option<String>,
+    agreed: Agreed,
 ) -> Result<InstallOutcome> {
-    let (homes, known) = {
+    let (homes, known, had) = {
         let state = engine(app)?;
         let homes = pengvin::Homes::of_user(&state.home);
         state.ready_for_pengvin(&homes)?;
-        let known = state.runtime_of_pengvin(&homes).is_some();
-        (homes, known)
+        let known = state.runtime_of_pengvin(&homes);
+        let had = known.as_deref().zip(pengvin_build::installed(&homes));
+        let had = had.map(|(id, had)| state.change_from(id, &had.into(), false));
+        (homes, known.is_some(), had)
     };
-    runtime_install::consent_to(&entry, project, trusted || known)?;
+    runtime_install::consent_to(&entry, &agreed.project, agreed.trusted || known)?;
     let _slot = runtime_install::Slot::claim(&entry.id)?;
+    if let Some(version) = &agreed.version
+        && known
+        && pengvin_build::kept(&homes).is_some_and(|kept| version.starts_with(&kept.commit))
+    {
+        let mut state = engine(app)?;
+        let id = state
+            .runtime_of_pengvin(&homes)
+            .ok_or("PengVIn is not used any more. Try again.")?;
+        return Ok(InstallOutcome {
+            tag: state.exchange_version(&id, false)?,
+            id,
+            unchanged: false,
+        });
+    }
     let cancel = runtime_install::install_token();
     let (changed, version, homes) = tauri::async_runtime::spawn_blocking(move || {
         let build = pengvin_build::Build {
             tools: &computer.tools,
             homes: &homes,
             project: &entry.repo,
+            wanted: agreed.version.as_deref(),
             seeds: &radicle::SEEDS,
             search: computer.search(),
             prepare: &|| {
                 let step = needs::Step::Update;
-                computer.get(entry.kind, step, &entry.id, command.as_deref(), &cancel)
+                computer.get(
+                    entry.kind,
+                    step,
+                    &entry.id,
+                    agreed.command.as_deref(),
+                    &cancel,
+                )
             },
             log: computer.data.join("pengvin-build.log"),
             cancel: &cancel,
@@ -454,12 +556,114 @@ async fn build_pengvin(
     .map_err(err)??;
     let mut state = engine(app)?;
     let id = state.pengvin_installed(&homes)?;
+    if changed {
+        state.version_changed(&id, had);
+    }
     state.detect_capabilities();
     Ok(InstallOutcome {
         id,
         tag: version,
         unchanged: !changed,
     })
+}
+
+/// A version of a runtime for the user to choose from.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct VersionView {
+    #[serde(flatten)]
+    version: runtime_install::Published,
+    here: Option<Here>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Here {
+    Present,
+    Previous,
+}
+
+/// The versions a listed runtime's project publishes and Pierhead can install,
+/// the newest first. Asked only when the user wants to see them.
+#[tauri::command]
+pub(crate) async fn runtime_versions(app: State<'_, App>, id: String) -> Result<Vec<VersionView>> {
+    let (data, tools, homes) = {
+        let state = engine(&app)?;
+        if state.mock {
+            return Err("Runtime installs are disabled in synthetic mode.".into());
+        }
+        let homes = pengvin::Homes::of_user(&state.home);
+        (state.data.clone(), state.tools.clone(), homes)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let entry = runtime_list::current(&data).offered(&id)?.clone();
+        let own = entry.kind == runtime_list::Kind::Pengvin;
+        let (present, previous): (Option<runtime_install::Installed>, _) = if own {
+            (
+                pengvin_build::installed(&homes).map(Into::into),
+                pengvin_build::kept(&homes).map(Into::into),
+            )
+        } else {
+            (
+                runtime_install::installed(&data, &id),
+                runtime_kept::kept(&data, &id),
+            )
+        };
+        let is = |version: &runtime_install::Published, here: &Option<_>| {
+            here.as_ref()
+                .is_some_and(|here: &runtime_install::Installed| match &here.built {
+                    Some(built) if own => version.id.starts_with(&built.commit),
+                    _ => version.id == here.tag,
+                })
+        };
+        let versions = runtime_versions::published(&tools, &data, &entry)?;
+        Ok(versions
+            .into_iter()
+            .map(|version| VersionView {
+                here: if is(&version, &present) {
+                    Some(Here::Present)
+                } else {
+                    is(&version, &previous).then_some(Here::Previous)
+                },
+                version,
+            })
+            .collect())
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Goes back to the version the last update of a runtime replaced, and stays
+/// on it. Returns that version.
+#[tauri::command]
+pub(crate) fn go_back_runtime(app: State<'_, App>, id: String) -> Result<String> {
+    let _slot = runtime_install::Slot::claim(&id)?;
+    let mut state = engine(&app)?;
+    let version = state.exchange_version(&id, true)?;
+    runtime_versions::set_stays(&state.data, &id, true)?;
+    Ok(version)
+}
+
+/// Keeps a runtime on its version, or lets it get updates again.
+#[tauri::command]
+pub(crate) fn set_runtime_stays(app: State<'_, App>, id: String, stays: bool) -> Result<()> {
+    runtime_versions::set_stays(&engine(&app)?.data, &id, stays)
+}
+
+/// Deletes the version a runtime could go back to and returns the bytes freed.
+#[tauri::command]
+pub(crate) fn remove_previous_version(app: State<'_, App>, id: String) -> Result<u64> {
+    let _slot = runtime_install::Slot::claim(&id)?;
+    let state = engine(&app)?;
+    if state.active.is_some() {
+        return Err("Stop the session first".into());
+    }
+    let homes = pengvin::Homes::of_user(&state.home);
+    if state.runtime_of_pengvin(&homes).as_deref() == Some(id.as_str()) {
+        return pengvin_build::remove_kept(&homes);
+    }
+    installed_name(&state.data, &id)?;
+    runtime_kept::remove(&state.data, &id)
 }
 
 /// Gets what an installed runtime needs to start and this computer lacks.

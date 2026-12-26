@@ -347,6 +347,11 @@ newest release. Neither needs a Radicle client, identity or node:
    installer does.
 4. A version that does not start is taken back, and the previous one stays.
 
+*All versions* on its page lists the commits of the signed history from 0.3.1
+on, each with its own notes. A chosen one has to be in the history that the
+maintainer signed. PengVIn keeps the build before the present one in `versions/`;
+**Go back** points its `current` link there.
+
 PengVIn 0.3.2 took 4.5 minutes with 8 jobs on a processor with 16 threads, and
 5.5 GB. The output is in `pengvin-build.log` in the launcher's data folder. A
 version from PengVIn's unstable channel, or your own build, is not replaced;
@@ -363,7 +368,22 @@ forges record no SHA-256, so the launcher reads the `SHA256SUMS.txt` the project
 publishes in the same release, joins the numbered parts (`.zip.001`,
 `.zip.002`, …) and checks the joined package against it. Only runtime releases
 (tags such as `v2.4.0`) are considered, never the
-project's own launcher releases or prereleases.
+project's own launcher releases. Install and Update take the newest final
+release; somebody who uses a newer pre-release keeps it.
+
+*All versions* on the page of an installed runtime lists what its project
+publishes with a package for Linux and a checksum, pre-releases included. The
+list is asked for when you open it. Every version goes through the checks of an
+update.
+
+The version that an update replaces is kept in `previous/`. **Go back**
+exchanges the two without a download. The saves, the settings, the Proton prefix
+and the caches belong to all versions and are not touched. It is trusted without
+a question only when its program is still the file you trusted; otherwise Play
+asks. After you go back, or choose another version than the newest, **Stay on**
+is switched on: no update is offered until you switch it off. While the present
+version has never run for a minute and ended normally, a failed start on Play
+offers the one before it as well.
 
 larp-amd, MiniXS and VIctory-xmem are no longer offered because their
 projects are no longer available from their publishers. VODKA, which its
@@ -378,7 +398,8 @@ alone.
 
 | Path | Content |
 | --- | --- |
-| `app/` | The release package. Replaced on every update. |
+| `app/` | The release package. |
+| `previous/` | The package that the last change of version replaced, with its `vi-install.json`. While a package is exchanged it is called `previous.new/`; when that is still there at the next start, the exchange did not finish and the old version is put back. **Delete the version before** removes it. |
 | `state/` | Wine prefix, `data/` (saves and settings, backed up by the Saves page) and `cache/`. Kept across updates. |
 | `vi-launch.sh` | Wrapper written by the launcher. It finds the game executable in the game folder from Settings and starts the runtime's own Linux script. |
 | `vi-runtime.json` | A user-supplied descriptor with `"launchRoot": "environment"`, no pins, a Console profile option and the save layout `7952987A/saves` with numbered versions. |

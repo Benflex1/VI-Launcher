@@ -225,7 +225,17 @@ pub struct Summary {
     pub extra: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
+/// A game that was closed sooner says nothing about its runtime or its mods.
+const WENT_WELL_SECONDS: u64 = 60;
+
 impl Summary {
+    /// The game ran for a while and nothing ended it but the user.
+    pub fn went_well(&self) -> bool {
+        self.kind.gameplay()
+            && self.seconds >= WENT_WELL_SECONDS
+            && matches!(self.outcome.as_str(), "Completed" | "Stopped")
+    }
+
     /// umu-launcher downloads its runtime before it starts the game, as the
     /// generated wrapper of an installed runtime reports.
     pub fn waits_for_umu(&self) -> bool {
