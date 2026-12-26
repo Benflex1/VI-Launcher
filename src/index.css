@@ -429,6 +429,7 @@ summary::-webkit-details-marker { display: none; }
 .stage-side .actions { margin-top: 14px; }
 .last .actions { margin: 10px 0 -6px -8px; }
 .numbers { display: flex; justify-content: space-between; gap: 8px 18px; }
+.last > * + .numbers { justify-content: start; gap: 8px 36px; margin-top: 12px; }
 .numbers dt { color: var(--muted); font-size: 12.5px; }
 .numbers dd { font-size: 17px; font-weight: 640; font-variant-numeric: tabular-nums; letter-spacing: -.01em; white-space: nowrap; }
 

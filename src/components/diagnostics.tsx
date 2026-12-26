@@ -9,12 +9,14 @@ import { duration, Empty, formatBytes, formatDate, metric, More, Notice, Page, R
 const tabs = ['Live', 'Sessions', 'Benchmarks', 'Recordings'] as const
 type Tab = typeof tabs[number]
 
-export function DiagnosticsPage({ status, runtime, settings, pending, launchIssue, onLaunch, onStop, onImported, run, devTools }: {
+export function DiagnosticsPage({ at, status, runtime, settings, pending, launchIssue, onLaunch, onStop, onImported, run, devTools }: {
+  /** The session whose report the page opens at. */
+  at?: string | null
   status: Status; runtime?: Runtime; settings?: Settings; pending: boolean
   launchIssue: boolean; onLaunch: (kind: Kind) => void; onStop: () => void; run: Run
   onImported: (history: Session[]) => void; devTools: boolean
 }) {
-  const [tab, setTab] = useState<Tab>('Live')
+  const [tab, setTab] = useState<Tab>(at ? 'Sessions' : 'Live')
   const [filter, setFilter] = useState('')
   const [follow, setFollow] = useState(true)
   const [points, setPoints] = useState<Metrics[]>([])
@@ -98,7 +100,7 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
       </Section>
       {!active && <CnfSidecarPanel pending={pending} onImported={onImported} run={run} />}
     </>}
-    {tab === 'Sessions' && <Sessions history={status.history} pending={pending} run={run} />}
+    {tab === 'Sessions' && <Sessions at={at} history={status.history} pending={pending} run={run} />}
     {tab === 'Benchmarks' && devTools && <Benchmarks pending={pending} run={run} runtime={runtime} active={active} launchIssue={launchIssue} onLaunch={onLaunch} onStop={onStop} />}
     {tab === 'Recordings' && <Recordings pending={pending} run={run} active={active} launchIssue={launchIssue}
       capture={Boolean(runtime?.capture)} recordable={recordable} runtime={runtime} onLaunch={onLaunch} />}
@@ -194,6 +196,13 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
   const totals = metrics.sidecar
   const memory = nearby?.runtimeMemory ?? (!hitch ? metrics.runtimeMemory : null)
   return <div className="timeline">
+    <dl className="live-numbers">
+      {[
+        [metrics.periodicFps ? 'Average, as the runtime reports' : 'Average', metric(metrics.realFps, 'FPS')],
+        ['1% low', metric(metrics.frameStats.lowOne, 'FPS')], ['0.1% low', metric(metrics.frameStats.lowTenth, 'FPS')],
+        ['Stutters', metrics.totalHitches ?? metrics.frameStats.hitches ?? '—'],
+      ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>
     <div className="section-title"><h3>Session timeline</h3>
       {trace.hitches.length > 0 && <Select label="Inspect a stutter" value={picked} onChange={setPicked} options={[
         { value: '', label: 'Entire recorded window' },
@@ -201,16 +210,20 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
       ]} />}
     </div>
     <p className="text">
-      {hitch ? nearby ? `Nearest sample at ${timelineTime(nearby.atMs)} (${(Math.abs(nearby.atMs - hitch.atMs) / 1000).toFixed(1)} s from the hitch).` : 'No resource sample within five seconds of this hitch.'
-        : trace.hitches.length ? 'Select an observed hitch to inspect the surrounding 30 seconds.' : liveSidecar || totals ? 'Sidecar summaries report hitch totals. Launcher sessions with per-frame timing can also show individual hitch timestamps.' : 'No individual hitches were recorded.'}
+      {hitch ? nearby ? `Nearest sample at ${timelineTime(nearby.atMs)} (${(Math.abs(nearby.atMs - hitch.atMs) / 1000).toFixed(1)} s from the stutter).` : 'Nothing was sampled within five seconds of this stutter.'
+        : trace.hitches.length ? 'Choose a stutter to look at the 30 seconds around it.' : liveSidecar || totals ? 'Sidecar reports only count stutters. Sessions of the launcher with the time of every picture can show each one.' : 'No single stutters were recorded.'}
     </p>
     <dl className="stats">
       {[
-        ['Peak scope RAM', formatBytes(peaks.ramBytes)], ['Peak VRAM, sampled', formatBytes(peaks.vramBytes)],
-        ['Peak GTT, sampled', formatBytes(peaks.gttBytes)], ['Available host RAM', formatBytes(nearby?.hostAvailable)],
-        ['Real FPS at sample', metric(nearby?.realFps)], ['Measured generated FPS', metric(nearby?.generatedFps)],
-        ['Swap in / out since prior sample', swapPages(nearby?.swapInPages, nearby?.swapOutPages) == null ? '—' : `${nearby?.swapInPages} / ${nearby?.swapOutPages} pages`],
-        ['Host PSI some, 10s', metric(nearby?.hostPsiSome, '%')],
+        ['Peak memory of the game', formatBytes(peaks.ramBytes)], ['Peak graphics memory, sampled', formatBytes(peaks.vramBytes)],
+        ['Peak shared graphics memory (GTT)', formatBytes(peaks.gttBytes)],
+        // What was measured at one moment says nothing about all of them.
+        ...(!hitch && !liveSidecar ? [] : [
+          ['Free memory', formatBytes(nearby?.hostAvailable)],
+          ['FPS then', metric(nearby?.realFps)], ['Generated FPS then, measured', metric(nearby?.generatedFps)],
+          ['Swap in and out since the sample before', swapPages(nearby?.swapInPages, nearby?.swapOutPages) == null ? '—' : `${nearby?.swapInPages} and ${nearby?.swapOutPages} pages`],
+          ['Memory pressure (PSI some, 10 s)', metric(nearby?.hostPsiSome, '%')],
+        ]),
         ...(nearby?.pssBytes == null ? [] : [['Process PSS', formatBytes(nearby.pssBytes)]]),
         ...(nearby?.privateDirtyBytes == null ? [] : [['Process private dirty', formatBytes(nearby.privateDirtyBytes)]]),
         ...(nearby?.scopeAnonBytes == null ? [] : [['Scope anonymous', formatBytes(nearby.scopeAnonBytes)]]),
@@ -220,11 +233,11 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
     <div className="charts">
       <MetricChart title="Frame time" points={visible.map(p => p.frameMs)} unit="ms" timeline={timeline} value={metric(nearby?.frameMs, 'ms')} />
       <MetricChart title="CPU preparation" points={visible.map(p => p.cpuPrepMs)} unit="ms" timeline={timeline} value={metric(nearby?.cpuPrepMs, 'ms')} />
-      <MetricChart title="Scope RAM" points={visible.map(p => p.ramBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.ramBytes)} />
-      <MetricChart title="VRAM" points={visible.map(p => p.vramBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.vramBytes)} />
-      <MetricChart title="GTT" points={visible.map(p => p.gttBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.gttBytes)} />
-      <MetricChart title="Host memory PSI, full" points={visible.map(p => p.hostPsiFull)} unit="%" timeline={timeline} value={metric(nearby?.hostPsiFull, '%')} />
-      <MetricChart title="Host swap, in + out" points={visible.map(p => swapPages(p.swapInPages, p.swapOutPages))} unit="pages"
+      <MetricChart title="Memory of the game" points={visible.map(p => p.ramBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.ramBytes)} />
+      <MetricChart title="Graphics memory" points={visible.map(p => p.vramBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.vramBytes)} />
+      <MetricChart title="Shared graphics memory (GTT)" points={visible.map(p => p.gttBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.gttBytes)} />
+      <MetricChart title="Memory pressure (PSI full)" points={visible.map(p => p.hostPsiFull)} unit="%" timeline={timeline} value={metric(nearby?.hostPsiFull, '%')} />
+      <MetricChart title="Swap, in and out" points={visible.map(p => swapPages(p.swapInPages, p.swapOutPages))} unit="pages"
         timeline={timeline} value={metric(swapPages(nearby?.swapInPages, nearby?.swapOutPages), 'pages')} />
     </div>
     {totals && <More summary="CNF sidecar report">
@@ -297,15 +310,15 @@ const count = (value: number) => value.toFixed(0)
 function compareRows(a: Session, b: Session): CompareRow[] {
   const hitches = (session: Session) => session.metrics.totalHitches ?? session.metrics.frameStats.hitches
   return [
-    { label: 'Real FPS', a: a.metrics.realFps, b: b.metrics.realFps, better: 'higher', format: fps },
+    { label: 'Average', a: a.metrics.realFps, b: b.metrics.realFps, better: 'higher', format: fps },
     { label: 'Frame time', a: a.metrics.frameMs, b: b.metrics.frameMs, better: 'lower', format: ms },
     { label: '1% low', a: a.metrics.frameStats.lowOne, b: b.metrics.frameStats.lowOne, better: 'higher', format: fps },
     { label: '0.1% low', a: a.metrics.frameStats.lowTenth, b: b.metrics.frameStats.lowTenth, better: 'higher', format: fps },
-    { label: 'Hitches ≥ 50 ms', a: hitches(a), b: hitches(b), better: 'lower', format: count },
+    { label: 'Stutters, 50 ms or longer', a: hitches(a), b: hitches(b), better: 'lower', format: count },
     { label: 'CPU preparation', a: a.metrics.cpuPrepMs, b: b.metrics.cpuPrepMs, better: 'lower', format: ms },
-    { label: 'Peak RAM', a: a.metrics.peaks.ramBytes, b: b.metrics.peaks.ramBytes, better: 'lower', format: formatBytes },
-    { label: 'Peak VRAM', a: a.metrics.peaks.vramBytes, b: b.metrics.peaks.vramBytes, better: 'lower', format: formatBytes },
-    { label: 'Peak GTT', a: a.metrics.peaks.gttBytes, b: b.metrics.peaks.gttBytes, better: 'lower', format: formatBytes },
+    { label: 'Peak memory of the game', a: a.metrics.peaks.ramBytes, b: b.metrics.peaks.ramBytes, better: 'lower', format: formatBytes },
+    { label: 'Peak graphics memory', a: a.metrics.peaks.vramBytes, b: b.metrics.peaks.vramBytes, better: 'lower', format: formatBytes },
+    { label: 'Peak shared graphics memory', a: a.metrics.peaks.gttBytes, b: b.metrics.peaks.gttBytes, better: 'lower', format: formatBytes },
   ]
 }
 
@@ -356,7 +369,7 @@ function SessionComparison({ a, b }: { a: Session; b: Session }) {
   </div>
 }
 
-function Sessions({ history, pending, run }: { history: Session[]; pending: boolean; run: Run }) {
+function Sessions({ at, history, pending, run }: { at?: string | null; history: Session[]; pending: boolean; run: Run }) {
   const [comparison, setComparison] = useState<string[]>([])
   const [exported, setExported] = useState('')
   const [timeline, setTimeline] = useState<{id: string; trace: SessionTrace}>()
@@ -368,11 +381,21 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
     const dialog = previewRef.current
     if (preview && dialog && !dialog.open) dialog.showModal()
   }, [preview])
+  const show = (id: string) => run(async () => {
+    const trace = await api.trace(id)
+    if (trace) setTimeline({ id, trace })
+  })
+  const opened = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    opened.current?.scrollIntoView({ block: 'start' })
+    if (history.some(session => session.id === at && session.hasTrace)) void show(at!)
+    // Only when the page opens.
+  }, [])
   const selected = history.filter(session => comparison.includes(session.id)).sort((x, y) => x.started - y.started)
   return <Section title="Session history" aside={history.length > 1 && <p>Select two sessions to compare</p>}>
     {selected.length === 2 && <SessionComparison a={selected[0]} b={selected[1]} />}
     {exported && <Notice>Report saved to {exported}</Notice>}
-    <div className="rows">{history.map(session => <div key={session.id}><div className="row">
+    <div className="rows">{history.map(session => <div key={session.id} ref={session.id === at ? opened : undefined}><div className="row">
       <label className="check"><input type="checkbox" aria-label={`Compare ${session.runtime} ${formatDate(session.started)}`}
         checked={comparison.includes(session.id)} onChange={event => setComparison(prev => event.target.checked
           ? [...prev.slice(-1), session.id] : prev.filter(id => id !== session.id))} />
@@ -382,11 +405,8 @@ function Sessions({ history, pending, run }: { history: Session[]; pending: bool
       {session.hasLog && <Button size="sm" variant="secondary" onClick={() => setLog(session)}><Terminal /> Log</Button>}
       {session.hasTrace && <Button size="sm" variant="secondary" aria-expanded={timeline?.id === session.id} disabled={pending}
         onClick={() => {
-          if (timeline?.id === session.id) { setTimeline(undefined); return }
-          void run(async () => {
-            const trace = await api.trace(session.id)
-            if (trace) setTimeline({id: session.id, trace})
-          })
+          if (timeline?.id === session.id) setTimeline(undefined)
+          else void show(session.id)
         }}><Activity /> Timeline</Button>}
       <Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(async () => {
         const report = await api.diagnosticPreview(session.id)

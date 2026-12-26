@@ -42,7 +42,8 @@ interface Props {
   onGoBack: (session: SessionKind) => void
   onStop: () => void
   onPrepare: () => void
-  onDiagnostics: () => void
+  /** Opens the live numbers, or the report of this session. */
+  onDiagnostics: (session?: string) => void
   onPlayWithMods: (enabled: boolean) => void
   /** Gets what the runtime needs. `command` is the one that was shown for packages. */
   onSetUp: (command: string | null) => void
@@ -162,14 +163,20 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
           <Button size="sm" variant="quiet" disabled={pending} onClick={() => onDeclineSaves(saves)}>Not now</Button>
         </div>
       </section>}
-      {(active || last) && <div className="glass last">
-        <SessionNumbers session={(active ?? last)!} running={Boolean(active)} />
-        {last?.explanation && !active && play.state !== 'failed' && <p>{last.explanation}</p>}
+      {active ? <section className="glass last" aria-label="This session">
+        <Numbers of={[['Playing for', duration(active.seconds)], ['Now', metric(active.metrics.realFps, 'FPS')], ['1% low', metric(active.metrics.frameStats.lowOne, 'FPS')]]} />
+        <div className="actions"><Button variant="quiet" size="sm" onClick={() => onDiagnostics()}>Live diagnostics</Button></div>
+      </section> : last && <section className="glass last" aria-label="Last session">
+        <strong>You played for {duration(last.seconds)}</strong>
+        <p>{howItEnded(last)}, {formatDate(last.started + last.seconds)}</p>
+        {last.explanation && play.state !== 'failed' && <p>{last.explanation}</p>}
+        {last.metrics.realFps != null && <Numbers of={[['Average', metric(last.metrics.realFps, 'FPS')], ['1% low', metric(last.metrics.frameStats.lowOne, 'FPS')]]} />}
+        <p>{source(last, Boolean(runtime?.detailedTiming))}</p>
         <div className="actions">
-          <Button variant="quiet" size="sm" onClick={onDiagnostics}>{active ? 'Live diagnostics' : 'Diagnostics'}</Button>
-          {!active && last?.hasLog && play.state !== 'failed' && <Button variant="quiet" size="sm" onClick={() => setLogOpen(true)}>View log</Button>}
+          <Button variant="quiet" size="sm" onClick={() => onDiagnostics(last.id)}>Full report</Button>
+          {last.hasLog && play.state !== 'failed' && <Button variant="quiet" size="sm" onClick={() => setLogOpen(true)}>View log</Button>}
         </div>
-      </div>}
+      </section>}
     </div>
     {runtime && settings && <section className="dock glass" aria-label="Quick settings">
       <div className="tiles">
@@ -225,15 +232,27 @@ const undoing = { turnOff: 'Turn off and retry', goBack: 'Go back and retry', bo
 
 const count = (mods: number) => `${mods} mod${mods === 1 ? '' : 's'}`
 
-/** The running session, or how the last one went. A number that nobody
- * reported stays empty. */
-function SessionNumbers({ session, running }: { session: Session; running: boolean }) {
-  const { realFps, frameStats } = session.metrics
-  return <dl className="numbers" aria-label={running ? 'This session' : 'Last session'}>
-    <div><dt>{running ? 'Playing for' : 'Last played'}</dt><dd>{duration(session.seconds)}</dd></div>
-    <div><dt>{running ? 'Now' : 'Average'}</dt><dd>{metric(realFps, 'FPS')}</dd></div>
-    <div><dt>1% low</dt><dd>{metric(frameStats.lowOne, 'FPS')}</dd></div>
-  </dl>
+/** A number that nobody reported stays empty. */
+function Numbers({ of }: { of: [label: string, value: string][] }) {
+  return <dl className="numbers">{of.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+}
+
+/** How a session ended, in words. */
+function howItEnded({ outcome }: Session) {
+  switch (outcome) {
+    case 'Completed': return 'Ended normally'
+    case 'Stopped': return 'Stopped from the launcher'
+    case 'Failed': return 'Ended with an error'
+    // The launcher was closed meanwhile.
+    default: return 'How it ended is not known'
+  }
+}
+
+/** Where the numbers of a session come from, or why there are none. */
+function source({ metrics: { realFps, periodicFps, frameStats } }: Session, canMeasure: boolean) {
+  if (realFps == null) return `The runtime reported no frame rate.${canMeasure ? ' Diagnostic Play measures it.' : ''}`
+  if (!periodicFps) return 'Measured from the time of every picture.'
+  return frameStats.lowOne == null ? 'As the runtime reports it.' : 'As the runtime reports it, with the 1% low from its picture times.'
 }
 
 /** The button of the page. */

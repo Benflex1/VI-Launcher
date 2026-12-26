@@ -66,8 +66,11 @@ export function App() {
   const [atSystem, setAtSystem] = useState(false)
   /** Mods opens at this one. */
   const [atMod, setAtMod] = useState<{ installation: string; id: string } | null>(null)
-  const show = useCallback((page: PageName, at: { system?: boolean; mod?: { installation: string; id: string } } = {}) => {
+  /** Diagnostics opens at the report of this session. */
+  const [atSession, setAtSession] = useState<string | null>(null)
+  const show = useCallback((page: PageName, at: { system?: boolean; mod?: { installation: string; id: string }; session?: string } = {}) => {
     setAtSystem(at.system ?? false)
+    setAtSession(at.session ?? null)
     setAtMod(at.mod ?? null)
     setPage(page)
   }, [])
@@ -347,7 +350,7 @@ export function App() {
               onTakeModsBack={() => launch('Play', 'modded', modsApi.takeBack)}
               onGoBack={session => { if (runtime) launch('Play', session, async () => { await api.goBackRuntime(runtime.id); await refreshSetup() }) }}
               onStop={() => void stop()} onPrepare={() => launch('PrepareShaders')}
-              onDiagnostics={() => show('Diagnostics')}
+              onDiagnostics={session => show('Diagnostics', { session })}
               onSetUp={command => { if (runtime) void setUp(runtime.id, command) }}
               onCheckAgain={() => void run(async () => { await api.rescan(); await refreshSetup() })}
               onFindGame={findGame}
@@ -376,7 +379,7 @@ export function App() {
               mock={setup.mock} back={() => show('Settings')} openMod={(installation, id) => show('Mods', { mod: { installation, id } })} />}
             {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup}
               compare={comparing} onCompared={() => setComparing(null)} />}
-            {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}
+            {page === 'Diagnostics' && <DiagnosticsPage key={atSession} at={atSession} status={status} runtime={runtime} settings={settings} pending={pending}
               devTools={setup.devTools}
               onImported={history => setStatus(current => ({ ...current, history }))}
               launchIssue={play?.state !== 'ready' && play?.state !== 'failed'} onLaunch={launch} onStop={() => void stop()} run={run} />}

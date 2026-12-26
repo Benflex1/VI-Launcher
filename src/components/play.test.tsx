@@ -16,6 +16,7 @@ function playPage(overrides: {
   onDiagnosticPlay?: (session: 'vanilla' | 'modded') => void
   onTakeModsBack?: () => void
   onGoBack?: () => void
+  onDiagnostics?: (session?: string) => void
   onStop?: () => void
   onPlayWithMods?: (enabled: boolean) => void
   settings?: Settings
@@ -55,7 +56,7 @@ function playPage(overrides: {
     onGoBack={overrides.onGoBack ?? vi.fn()}
     onStop={overrides.onStop ?? vi.fn()}
     onPrepare={vi.fn()}
-    onDiagnostics={vi.fn()}
+    onDiagnostics={overrides.onDiagnostics ?? vi.fn()}
     onPlayWithMods={overrides.onPlayWithMods ?? vi.fn()}
     onSetUp={overrides.onSetUp ?? vi.fn()}
     onCheckAgain={vi.fn()}
@@ -456,6 +457,34 @@ describe('What Play offers', () => {
     expect(open).toHaveBeenCalledWith('Settings')
     await userEvent.click(alert.getByRole('button', { name: 'View log' }))
     expect(await screen.findByText('last words')).toBeInTheDocument()
+  })
+
+  it('sums the last session up and leads to its report', async () => {
+    const onDiagnostics = vi.fn()
+    const after = (session: Parameters<typeof makeSession>[0]) => show({ state: 'ready' }, { onDiagnostics, status: { history: [makeSession(session)] } })
+    const { metrics } = makeSession()
+    const page = after({ seconds: 4320, outcome: 'Completed', metrics: { ...metrics, realFps: 71, frameStats: { ...metrics.frameStats, lowOne: 54.2 } } })
+    const summary = within(screen.getByRole('region', { name: 'Last session' }))
+    expect(summary.getByText('You played for 1 h 12 min')).toBeInTheDocument()
+    expect(summary.getByText(/^Ended normally, /)).toBeInTheDocument()
+    expect(summary.getByText('Average').nextSibling).toHaveTextContent('71.0 FPS')
+    expect(summary.getByText('1% low').nextSibling).toHaveTextContent('54.2 FPS')
+    expect(summary.getByText('Measured from the time of every picture.')).toBeInTheDocument()
+    await userEvent.click(summary.getByRole('button', { name: 'Full report' }))
+    expect(onDiagnostics).toHaveBeenCalledWith('fixture-session')
+    page.unmount()
+
+    // A number that the runtime made is not called measured.
+    const reported = after({ outcome: 'Stopped', metrics: { ...metrics, periodicFps: true, frameStats: { ...metrics.frameStats, lowOne: null } } })
+    expect(screen.getByText(/^Stopped from the launcher, /)).toBeInTheDocument()
+    expect(screen.getByText('As the runtime reports it.')).toBeInTheDocument()
+    reported.unmount()
+
+    // Without one there is no row of dashes.
+    after({ outcome: 'Ended', metrics: { ...metrics, realFps: null } })
+    expect(screen.getByText(/^How it ended is not known, /)).toBeInTheDocument()
+    expect(screen.queryByText('Average')).toBeNull()
+    expect(screen.getByText(/^The runtime reported no frame rate\./)).toBeInTheDocument()
   })
 
   it('offers the version before when the present one has not gone well yet', async () => {
