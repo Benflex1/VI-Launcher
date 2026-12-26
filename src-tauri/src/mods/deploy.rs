@@ -18,8 +18,9 @@
 //! `place` (never replacing anything), and the pointer is swapped with
 //! `replace`. A failure or crash at any point rolls back to the previous
 //! pointer and generations, on drop or by [`Deployments::recover`] at
-//! startup. Callers hold `Engine::exclusive()` for every operation here; this
-//! module adds no lock protocol of its own.
+//! startup. Callers hold `Engine::exclusive()` for every operation here, or
+//! are the work that it stops first ([`crate::ahead`]); this module adds no
+//! lock protocol of its own.
 //!
 //! A generation records `storage::tree_digest` of its folder, the digest the
 //! shared [`ModLaunch::authorize`] re-checks before a modded launch, and the
@@ -30,6 +31,7 @@ use super::consent::ConsentLedger;
 use super::domain;
 use super::library::{self, Library, ModRecord};
 use super::plan::Plan;
+use crate::cancel::CancelToken;
 use crate::contract::InstallationId;
 use crate::mod_contract::ModLaunch;
 use crate::transaction::{Recovered, TransactionStore};
@@ -174,13 +176,13 @@ impl Deployments {
         Ok(Some(pointer))
     }
 
-    /// Re-hashes one generation folder against its recorded digest.
+    /// Compares one generation folder with its recorded digest.
     fn check(&self, dir: &Path, generation: &Generation) -> Result<PathBuf, String> {
         let path = crate::archive::resolve_below(dir, &generation.name)?;
         if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
             return Err(format!("Deployment {} is missing", generation.name));
         }
-        let actual = crate::storage::tree_digest(&path).map_err(io)?;
+        let actual = crate::known::tree(&path).map_err(io)?;
         if actual != generation.digest {
             return Err(format!(
                 "Deployment {} was modified after it was prepared. Deploy the profile again.",
@@ -213,6 +215,7 @@ impl Deployments {
         plan: &Plan,
         library: &Library,
         now: u64,
+        cancel: &CancelToken,
     ) -> Result<Pointer, String> {
         if !plan.deployable() {
             return Err("Resolve the blocking issues in this profile before deploying it".into());
@@ -226,7 +229,7 @@ impl Deployments {
         let mut bytes = 0u64;
         for staged in &plan.staged {
             if !records.contains_key(staged.digest.as_str()) {
-                library.verify(&staged.digest)?;
+                library.verify_until(&staged.digest, cancel)?;
                 records.insert(&staged.digest, library.record(&staged.digest)?);
             }
             let record = &records[staged.digest.as_str()];
@@ -259,7 +262,7 @@ impl Deployments {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(io)?;
             }
-            let sha = library::isolated_copy(&source, &target, size)
+            let sha = library::isolated_copy(&source, &target, size, cancel)
                 .map_err(|error| format!("Cannot copy {}: {error}", staged.path))?;
             if sha != staged.sha256 {
                 return Err(format!("{} changed in the library", staged.path));
@@ -273,7 +276,8 @@ impl Deployments {
             fs::create_dir(&folder).map_err(io)?;
         }
         library::seal(&stage).map_err(io)?;
-        let digest = crate::storage::tree_digest(&stage).map_err(io)?;
+        let digest = crate::storage::tree_digest_until(&stage, cancel).map_err(io)?;
+        cancel.check()?;
         let mods: BTreeSet<DeployedMod> = records
             .values()
             .map(|record| DeployedMod {
@@ -358,13 +362,12 @@ impl Deployments {
         tx.commit().map_err(io)
     }
 
-    /// Library versions any kept generation uses. A library version in this
-    /// set must not be removed. An unreadable record refuses the answer
-    /// rather than under-reporting.
-    pub fn referenced_digests(&self) -> Result<BTreeSet<String>, String> {
-        let mut digests = BTreeSet::new();
+    /// The profiles whose generation has this library version. An unreadable
+    /// record refuses the answer rather than under-reporting.
+    pub fn with(&self, digest: &str) -> Result<Vec<(InstallationId, String)>, String> {
+        let mut found = vec![];
         let Ok(installations) = fs::read_dir(self.root()) else {
-            return Ok(digests);
+            return Ok(found);
         };
         for installation in installations.flatten() {
             let name = installation.file_name();
@@ -373,14 +376,17 @@ impl Deployments {
             for profile in fs::read_dir(installation.path()).map_err(io)?.flatten() {
                 let profile = profile.file_name();
                 let profile = profile.to_str().unwrap_or_default();
-                if let Some(pointer) = self.pointer(&id, profile)? {
-                    for generation in std::iter::once(&pointer.current).chain(&pointer.previous) {
-                        digests.extend(generation.mods.iter().map(|m| m.digest.clone()));
-                    }
+                if let Some(pointer) = self.pointer(&id, profile)?
+                    && std::iter::once(&pointer.current)
+                        .chain(&pointer.previous)
+                        .flat_map(|generation| &generation.mods)
+                        .any(|deployed| deployed.digest == digest)
+                {
+                    found.push((id.clone(), profile.to_owned()));
                 }
             }
         }
-        Ok(digests)
+        Ok(found)
     }
 
     /// Rolls back interrupted deployments. Run at startup under the
@@ -518,7 +524,14 @@ mod tests {
         assert!(plan.deployable(), "{:?}", plan.issues);
         let pointer = f
             .deployments
-            .deploy(&installation(), PROFILE, &plan, &f.library, 5)
+            .deploy(
+                &installation(),
+                PROFILE,
+                &plan,
+                &f.library,
+                5,
+                &CancelToken::new(),
+            )
             .unwrap();
         let (_, root) = f.deployments.verify(&installation(), PROFILE).unwrap();
         let mut entries: Vec<String> = fs::read_dir(&root)
@@ -561,7 +574,14 @@ mod tests {
         let plan = plan_for(&[&overlay], None);
         let error = f
             .deployments
-            .deploy(&installation(), PROFILE, &plan, &f.library, 1)
+            .deploy(
+                &installation(),
+                PROFILE,
+                &plan,
+                &f.library,
+                1,
+                &CancelToken::new(),
+            )
             .unwrap_err();
         assert!(error.contains("blocking issues"), "{error}");
         assert!(!f.deployments.root().exists());
@@ -587,6 +607,7 @@ mod tests {
                 &plan_for(&[&overlay], Some(&contract)),
                 &f.library,
                 10,
+                &CancelToken::new(),
             )
             .unwrap();
         assert_eq!(first.current.name, "g000001");
@@ -615,6 +636,7 @@ mod tests {
                 &plan_for(&[&overlay, &hud], Some(&contract)),
                 &f.library,
                 11,
+                &CancelToken::new(),
             )
             .unwrap();
         assert_eq!(second.current.name, "g000002");
@@ -630,6 +652,7 @@ mod tests {
                 &plan_for(&[&hud], Some(&contract)),
                 &f.library,
                 12,
+                &CancelToken::new(),
             )
             .unwrap();
         // Only the live generation is kept.
@@ -637,10 +660,9 @@ mod tests {
         assert!(!dir.join("g000001").exists() && !dir.join("g000002").exists());
         assert!(dir.join("g000003").is_dir());
         assert_eq!(f.deployments.verify(&inst, PROFILE).unwrap().0, third);
-        assert_eq!(
-            f.deployments.referenced_digests().unwrap(),
-            BTreeSet::from([hud.digest.clone()])
-        );
+        let here = vec![(inst.clone(), PROFILE.to_owned())];
+        assert_eq!(f.deployments.with(&hud.digest).unwrap(), here);
+        assert!(f.deployments.with(&overlay.digest).unwrap().is_empty());
 
         let fourth = f
             .deployments
@@ -650,20 +672,15 @@ mod tests {
                 &plan_for(&[&overlay, &hud], Some(&contract)),
                 &f.library,
                 13,
+                &CancelToken::new(),
             )
             .unwrap();
         assert_eq!(fourth.current.plan, second.current.plan);
-        let referenced = f.deployments.referenced_digests().unwrap();
-        assert_eq!(
-            referenced,
-            BTreeSet::from([overlay.digest.clone(), hud.digest.clone()])
-        );
-        // The library refuses to remove versions a kept generation uses.
-        assert!(f.library.remove(&overlay.digest, &referenced).is_err());
+        assert_eq!(f.deployments.with(&overlay.digest).unwrap(), here);
+        assert_eq!(f.deployments.with(&hud.digest).unwrap(), here);
         f.deployments.undeploy(&inst, PROFILE).unwrap();
         assert!(!dir.exists());
-        assert!(f.deployments.referenced_digests().unwrap().is_empty());
-        f.library.remove(&overlay.digest, &BTreeSet::new()).unwrap();
+        assert!(f.deployments.with(&overlay.digest).unwrap().is_empty());
         assert!(f.deployments.recover().unwrap().is_empty());
     }
 
@@ -683,6 +700,7 @@ mod tests {
                 &plan_for(&[&overlay], Some(&contract)),
                 &f.library,
                 1,
+                &CancelToken::new(),
             )
             .unwrap();
         let dir = f.deployments.root().join(inst.as_str()).join(PROFILE);
@@ -695,6 +713,7 @@ mod tests {
                 &plan_for(&[&overlay, &hud], Some(&contract)),
                 &f.library,
                 2,
+                &CancelToken::new(),
             );
             crate::transaction::FAIL_AT.with(|fail| fail.set(None));
             assert!(result.is_err(), "{point}");
@@ -718,7 +737,7 @@ mod tests {
         let inst = installation();
         let plan = plan_for(&[&overlay], Some(&contract));
         f.deployments
-            .deploy(&inst, PROFILE, &plan, &f.library, 1)
+            .deploy(&inst, PROFILE, &plan, &f.library, 1, &CancelToken::new())
             .unwrap();
         // v0.8 kept a previous generation and recorded no plan.
         let dir = f.deployments.root().join(inst.as_str()).join(PROFILE);
@@ -735,7 +754,7 @@ mod tests {
         assert!(old.current.plan.is_none() && old.previous.is_some());
         let new = f
             .deployments
-            .deploy(&inst, PROFILE, &plan, &f.library, 2)
+            .deploy(&inst, PROFILE, &plan, &f.library, 2, &CancelToken::new())
             .unwrap();
         assert_eq!(new.current.plan, Some(plan.fingerprint()));
         assert!(new.previous.is_none());
@@ -755,6 +774,7 @@ mod tests {
                 &plan_for(&[&overlay], Some(&contract)),
                 &f.library,
                 1,
+                &CancelToken::new(),
             )
             .unwrap();
         let (_, folder) = f.deployments.verify(&inst, PROFILE).unwrap();
@@ -771,7 +791,7 @@ mod tests {
         value["installation"] = other.as_str().into();
         fs::write(dir.join(POINTER), serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(f.deployments.pointer(&inst, PROFILE).is_err());
-        assert!(f.deployments.referenced_digests().is_err());
+        assert!(f.deployments.with(&overlay.digest).is_err());
         assert!(f.deployments.profile_dir(&inst, "vanilla").is_err());
         assert!(f.deployments.profile_dir(&inst, "../x").is_err());
     }
@@ -812,6 +832,7 @@ mod tests {
                     &plan_for(&[&overlay], Some(&contract)),
                     &f.library,
                     1,
+                    &CancelToken::new(),
                 )
                 .unwrap();
             let launch = f
@@ -906,6 +927,7 @@ mod tests {
                 &plan_for(&[&overlay], Some(&contract)),
                 &f.library,
                 1,
+                &CancelToken::new(),
             )
             .unwrap();
         let mut ledger = ConsentLedger::default();

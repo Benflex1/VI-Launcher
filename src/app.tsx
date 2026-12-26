@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { pickPath } from '@/lib/picker'
 import { api, type Kind, type LatestSaves, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
 import { modsApi } from '@/lib/mods'
+import { repeat } from '@/lib/repeat'
 import { Button } from '@/components/ui/button'
 import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
@@ -103,34 +104,16 @@ export function App() {
   const refreshSetup = useCallback(async () => { await readSetup() }, [readSetup])
   useEffect(() => { void refreshSetup().catch(error => setLoadError(String(error))) }, [refreshSetup])
   useEffect(() => {
-    let canceled = false
-    let timer: ReturnType<typeof setTimeout>
-    let inFlight = false
-    const poll = async () => {
-      if (inFlight) return
-      inFlight = true
-      let delay = 4000
+    return repeat(async () => {
       try {
-        if (document.visibilityState === 'visible') {
-          const play = await readStatus()
-          delay = play?.state === 'running' ? 750 : under(play) || starting || settingUp !== null ? 400 : 2500
-        }
+        const play = await readStatus()
+        return play?.state === 'running' ? 750 : under(play) || starting || settingUp !== null ? 400 : 2500
       } catch {
         // The launcher is busy for a moment, often because a session just
         // ended. Keep the last confirmed state and ask again soon.
-        delay = 400
-      } finally {
-        inFlight = false
-        if (!canceled) timer = setTimeout(poll, delay)
+        return 400
       }
-    }
-    const resume = () => {
-      clearTimeout(timer)
-      if (document.visibilityState === 'visible') void poll()
-    }
-    void poll()
-    document.addEventListener('visibilitychange', resume)
-    return () => { canceled = true; clearTimeout(timer); document.removeEventListener('visibilitychange', resume) }
+    })
     // The click starts a new round, so what follows it shows at once.
   }, [readStatus, starting, settingUp])
   useEffect(() => {

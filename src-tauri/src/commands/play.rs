@@ -276,7 +276,9 @@ pub(crate) fn set_play_with_mods(app: State<'_, App>, enabled: bool) -> Result<(
     let mut state = engine(&app)?;
     let previous = state.prefs.clone();
     state.prefs.play_with_mods = Some(enabled);
-    state.save_preferences(previous)
+    state.save_preferences(previous)?;
+    state.ahead.soon();
+    Ok(())
 }
 
 #[tauri::command]

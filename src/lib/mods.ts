@@ -78,7 +78,7 @@ export type DetachedView = { installationId: string; runtimeId: string; profiles
 export type UsedBy = { installationId: string; profile: string; detached: boolean }
 export type VersionView = {
   digest: string; name: string; version: string | null; source: Source; importedAt: number; totalBytes: number
-  files: number; plugins: string[]; dataFiles: number; manifest: Manifest | null; usedBy: UsedBy[]; deployed: boolean
+  files: number; plugins: string[]; dataFiles: number; manifest: Manifest | null; usedBy: UsedBy[]
 }
 export type LibraryModView = { id: string; name: string; versions: VersionView[] }
 export type ProfileModView = {

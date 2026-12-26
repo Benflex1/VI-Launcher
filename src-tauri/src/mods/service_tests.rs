@@ -58,8 +58,14 @@ impl ModService {
             &self.library.records(),
             Some(contract),
         )?;
-        self.deployments
-            .deploy(&target.installation, profile, &plan, &self.library, now)
+        self.deployments.deploy(
+            &target.installation,
+            profile,
+            &plan,
+            &self.library,
+            now,
+            &CancelToken::new(),
+        )
     }
 
     fn verify_deployment(
@@ -350,7 +356,6 @@ fn a_supported_profile_deploys_and_verifies() {
         .unwrap()
         .versions;
     // The disabled hud is no longer deployed, but the profile still uses it.
-    assert!(!hud_versions[0].deployed);
     assert_eq!(hud_versions[0].used_by[0].profile, "Default");
 
     // Deleting the profile removes its deployments; the version can go.
@@ -1593,7 +1598,11 @@ fn prepare_deploys_only_when_the_active_profile_changed() {
     let targets = [target(A, true)];
     let installation = &targets[0].installation;
     let contract = targets[0].availability.contract().unwrap().clone();
-    let prepare = |now| f.service.prepare(installation, &contract, now);
+    let prepare = |now| {
+        let cancel = CancelToken::new();
+        f.service.prepare(installation, &contract, now, &cancel)
+    };
+    let behind = || f.service.behind(installation, &contract);
     let live = || {
         Deployments::new(&f.data)
             .verify(installation, "default")
@@ -1602,6 +1611,7 @@ fn prepare_deploys_only_when_the_active_profile_changed() {
             .current
     };
     assert_eq!(prepare(1).unwrap_err(), NO_MODS_ENABLED);
+    assert!(!behind());
 
     f.install(
         &targets,
@@ -1611,7 +1621,9 @@ fn prepare_deploys_only_when_the_active_profile_changed() {
         true,
     )
     .unwrap();
+    assert!(behind());
     prepare(2).unwrap();
+    assert!(!behind());
     let first = live();
     assert_eq!(first.name, "g000001");
     prepare(3).unwrap();
@@ -1625,6 +1637,13 @@ fn prepare_deploys_only_when_the_active_profile_changed() {
         true,
     )
     .unwrap();
+    // Work that was stopped leaves what was there.
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let stopped = f.service.prepare(installation, &contract, 4, &cancel);
+    assert!(stopped.unwrap_err().contains(crate::cancel::CANCELLED));
+    assert_eq!(live(), first);
+    assert!(behind());
     prepare(4).unwrap();
     assert_eq!(live().name, "g000002");
 
@@ -1650,4 +1669,19 @@ fn prepare_deploys_only_when_the_active_profile_changed() {
         .unwrap();
     }
     assert_eq!(prepare(6).unwrap_err(), NO_MODS_ENABLED);
+    assert!(!behind());
+
+    // The copy prepared earlier does not keep a mod in the library.
+    let digest = f.service.profiles().unwrap().installations[A].profiles["default"].mods[0]
+        .digest
+        .clone();
+    assert!(f.service.remove_version(&digest).is_err());
+    let remove = Edit::RemoveMod {
+        profile: "default".into(),
+        mod_id: "overlay".into(),
+    };
+    f.edit(&targets, A, remove).unwrap();
+    f.service.remove_version(&digest).unwrap();
+    let copy = Deployments::new(&f.data).pointer(installation, "default");
+    assert!(copy.unwrap().is_none());
 }

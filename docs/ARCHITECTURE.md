@@ -102,8 +102,10 @@ mod interfaces are in [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
 - `plan.rs`: conflicts, dependencies, compatibility and load order;
 - `consent.rs`: code consent bound to the exact version's digest;
 - `deploy.rs`: one transactional deployment per installation under
-  `<data>/mods/deploy`, never in runtime or game files. Play rebuilds it when
-  the active profile changed or verification fails;
+  `<data>/mods/deploy`, never in runtime or game files. It is rebuilt when the
+  active profile changed, 1.5 seconds after the last change (`ahead.rs`), and by
+  Play when that has not happened yet or the folder is damaged. Play waits for
+  work under way; every other operation stops it, and it is done later;
 - `catalogue.rs` and `pictures.rs`: the signed [list of mods](MOD-CATALOGUE.md)
   and small copies of its pictures, in `<data>/mod-catalogue`. They install
   nothing. `community.rs` reads the list for native Linux runtimes into the same
@@ -175,6 +177,11 @@ which the page polls, carries it. The page only draws it. What keeps a runtime
 from starting (`Engine::obstacle`) is looked at again after 15 seconds or after
 anything the page changes; an executable is hashed for this only when its
 identity, size or times changed. Right before a start it is always hashed again.
+
+`known.rs` remembers those digests, also those of prepared mods, and keeps them
+in `known-digests.json` for the next start of the launcher. The file only saves
+time: without it, or when anything about a file differs, the file is read. What a
+session runs is always read in full right before it.
 
 A start holds the engine lock until its session exists. `Starting` is therefore
 kept outside: it refuses a second start at once, says how far the first one is,

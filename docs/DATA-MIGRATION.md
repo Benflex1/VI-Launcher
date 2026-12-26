@@ -24,6 +24,7 @@ serialized with a dedicated lock.
 | `active-versions.json` | data | unversioned | Pointers of the removed managed installations; backed up and removed by dataset 5 | Read by the migration only |
 | `host.json` | config | unversioned | 2 (`version`, legacy defaults to 1) | Read/write |
 | `mod-profiles.json` | data | absent (added in dataset 4) | 1 (`version`, strict) | Read/write (mod management) |
+| `known-digests.json` | data | absent | Unversioned: file → what the file system says about it and its digest | Read/write; may be deleted at any time |
 | `runtimes/*.json` | config | manifest 1 or 2 | 2 | User descriptors, never rewritten |
 | `imports/legacy-v1.json` | data | unversioned marker | Same | Importer-owned |
 | `backups/*/metadata.json` | data | unversioned | 1 (`version`, defaults to 1) | Immutable snapshots |

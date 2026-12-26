@@ -20,6 +20,7 @@
 //! checking the contract, the deployment location and its digest.
 
 use crate::adapters::{Adapter, safe_relative};
+use crate::cancel::CancelToken;
 use crate::contract::{ContractSource, InstallationId, PathClass, PathPolicy};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -883,6 +884,7 @@ pub trait LaunchContribution {
         _installation: &InstallationId,
         _contract: &ModContract,
         _now: u64,
+        _cancel: &CancelToken,
     ) -> Result<(), String> {
         Ok(())
     }
@@ -1074,7 +1076,7 @@ impl ModLaunch {
         if !std::fs::symlink_metadata(&resolved).is_ok_and(|m| m.is_dir()) {
             return Err("The mod deployment folder is missing".into());
         }
-        let actual = crate::storage::tree_digest(&resolved).map_err(|e| e.to_string())?;
+        let actual = crate::known::tree(&resolved).map_err(|e| e.to_string())?;
         if &actual != digest {
             return Err("The mod deployment changed after it was prepared. Press Play again to prepare it once more.".into());
         }

@@ -1393,7 +1393,7 @@ fn a_modded_play_prepares_the_installed_mods_and_never_starts_vanilla() {
         .unwrap();
     let inst = installation.as_str();
     // Installing with the code allowed in the preview enables it in a new
-    // Default profile; nothing is deployed until a modded Play.
+    // Default profile; nothing is deployed yet.
     let installed = service
         .install(
             &targets,
@@ -1437,9 +1437,20 @@ fn a_modded_play_prepares_the_installed_mods_and_never_starts_vanilla() {
     assert!(!vanilla_ran.exists() && !modded_env.exists());
     fs::write(&document, &good).unwrap();
 
+    // The mods are prepared before anybody presses Play, but not beside
+    // another operation and not when Play leaves them out.
+    let lease = state.exclusive().unwrap();
+    assert!(state.mods_ahead().is_none());
+    drop(lease);
+    state.prefs.play_with_mods = Some(false);
+    assert!(state.mods_ahead().is_none());
+    state.prefs.play_with_mods = None;
+    state.mods_ahead().expect("mods to prepare").run();
+    assert!(state.mods_ahead().is_none(), "they are ready");
+
     state
         .launch_session(LaunchKind::Play, SessionKind::Modded)
-        .expect("the modded Play prepares the deployment and starts");
+        .expect("the modded Play starts with the prepared mods");
     wait_for_session(&mut state);
     assert!(!vanilla_ran.exists(), "the vanilla wrapper must not run");
     let env = fs::read_to_string(&modded_env).unwrap();
@@ -1456,7 +1467,9 @@ fn a_modded_play_prepares_the_installed_mods_and_never_starts_vanilla() {
             .strip_prefix("VI_MOD_DEPLOYMENT=")
             .unwrap(),
     );
-    assert!(deployed.starts_with(data.join("mods/deploy").join(inst).join("default")));
+    // Still the first copy.
+    let copies = data.join("mods/deploy").join(inst).join("default");
+    assert_eq!(deployed, copies.join("g000001"));
     assert_eq!(
         fs::read(deployed.join("A-one.dll")).unwrap(),
         mods::domain::tests::x64_dll()

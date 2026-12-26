@@ -29,6 +29,13 @@ Semantic Versioning once it reaches a public release.
 
 ### Changed
 
+- **Play does not wait for your mods.** They are prepared as soon as you change
+  them, in the background. If you press Play sooner, it waits only for what is left.
+- The launcher starts faster with a large runtime: it does not read a program or a
+  mod again that did not change. What Play starts is still checked every time.
+- A minimised launcher does nothing at all until something happens.
+- A version of a mod that no profile uses can be deleted from the library at once,
+  also when it was in the last session.
 - **Check for updates** asks all projects at the same time and names those that did
   not answer. What was known about them stays.
 - A launcher that stays open for days still makes its daily check.

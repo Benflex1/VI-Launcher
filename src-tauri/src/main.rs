@@ -1,4 +1,5 @@
 mod adapters;
+mod ahead;
 mod archive;
 mod build_tools;
 mod cancel;
@@ -17,6 +18,7 @@ mod host;
 mod host_config;
 mod importer;
 mod installations;
+mod known;
 mod launcher_install;
 mod launcher_update;
 mod layout;
@@ -55,6 +57,7 @@ mod transaction;
 mod tray;
 
 use adapters::{Adapter, Settings};
+use ahead::Ahead;
 use capabilities::{Capability, HostCapabilities};
 use execution::ExecutionMode;
 use gpu::GpuDevice;
@@ -218,6 +221,7 @@ pub(crate) struct Engine {
     active: Option<Active>,
     external_at: Instant,
     operation: Arc<AtomicBool>,
+    ahead: Ahead,
     /// Shader cache walks by adapter ID, dropped whenever a session ends.
     cache_details: BTreeMap<String, (Instant, Option<preflight::CacheDetails>)>,
     /// What keeps the runtime with this ID from starting, and when that was
@@ -300,12 +304,15 @@ fn write_mock_benchmarks(fixture: &Path) -> Result<()> {
 
 struct OperationLease {
     flag: Arc<AtomicBool>,
+    ahead: Ahead,
     _locks: session::RuntimeLease,
 }
 
 impl Drop for OperationLease {
     fn drop(&mut self) {
         self.flag.store(false, Ordering::Release);
+        // Whatever it was may have changed what Play has to prepare.
+        self.ahead.soon();
     }
 }
 
@@ -579,6 +586,7 @@ fn main() -> Result<()> {
             let home = app.path().home_dir()?;
             let paths = AppPaths::resolve(&home, mock);
             let data_root = paths.data.clone();
+            known::open(data_root.join(known::FILE));
             let engine = match Engine::new(home, paths, mock) {
                 Ok(mut engine) => {
                     let (_, problems) = engine.refresh_installed_runtimes();
@@ -613,7 +621,11 @@ fn main() -> Result<()> {
                     return Ok(());
                 }
             };
+            let ahead = engine.ahead.clone();
+            ahead.soon();
             let app_state = Arc::new(Mutex::new(engine));
+            let prepares = Arc::downgrade(&app_state);
+            std::thread::spawn(move || ahead.run(prepares));
             let monitor = Arc::downgrade(&app_state);
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -630,6 +642,7 @@ fn main() -> Result<()> {
                         (1000, vec![], Tools::default())
                     };
                     drop(app_state);
+                    known::save();
                     // The in-app message already covers a launcher the player is looking at.
                     let focused = handle
                         .get_webview_window("main")

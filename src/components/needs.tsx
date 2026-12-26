@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, type InstallProgress, type Missing } from '@/lib/api'
+import { repeat } from '@/lib/repeat'
 import { Button } from './ui/button'
 import { formatBytes } from './shared'
 
@@ -36,11 +37,15 @@ export function useInstallProgress(running: boolean) {
   const [progress, setProgress] = useState<InstallProgress | null>(null)
   useEffect(() => {
     if (!running) return
-    const timer = window.setInterval(() => {
-      void api.installProgress().then(setProgress).catch(() => undefined)
-    }, 400)
+    let canceled = false
+    const end = repeat(async () => {
+      const next = await api.installProgress().catch(() => undefined)
+      if (next !== undefined && !canceled) setProgress(next)
+      return 400
+    })
     return () => {
-      window.clearInterval(timer)
+      canceled = true
+      end()
       setProgress(null)
     }
   }, [running])

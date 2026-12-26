@@ -1,6 +1,7 @@
 import { Activity, Camera, CircleDot, Copy, Download, RefreshCw, Square, Terminal, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { api, type Artifact, type Benchmark, type CnfSnapshot, type CnfSource, type Kind, type Metrics, type Runtime, type RuntimeMemory, type SessionTrace, type Settings, type Status, type Session } from '@/lib/api'
+import { repeat } from '@/lib/repeat'
 import { Button } from './ui/button'
 import { Select } from './ui/menu'
 import { duration, Empty, formatBytes, formatDate, metric, More, Notice, Page, Row, Section, SessionLogDialog, type Run } from './shared'
@@ -24,13 +25,13 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
   const logs = status.logs.filter(line => line.toLowerCase().includes(filter.toLowerCase())).slice(-120)
   useEffect(() => { latestMetrics.current = metrics }, [metrics])
   useEffect(() => {
-    setPoints(latestMetrics.current ? [latestMetrics.current] : [])
+    setPoints([])
     if (!active?.id || tab !== 'Live') return
-    const handle = window.setInterval(() => {
+    return repeat(async () => {
       const sample = latestMetrics.current
-      if (sample && document.visibilityState === 'visible') setPoints(prev => [...prev.slice(-39), sample])
-    }, 750)
-    return () => window.clearInterval(handle)
+      if (sample) setPoints(prev => [...prev.slice(-39), sample])
+      return 750
+    })
   }, [active?.id, tab])
   useEffect(() => {
     if (follow && logsRef.current) logsRef.current.scrollTop = logsRef.current.scrollHeight
@@ -256,22 +257,16 @@ function CnfSidecarPanel({ pending, onImported, run }: {pending: boolean; onImpo
   useEffect(() => {
     if (!id || complete) return
     let active = true
-    let loading = false
-    const poll = async () => {
-      if (loading || document.visibilityState !== 'visible') return
-      loading = true
+    const end = repeat(async () => {
       try {
         const next = await api.cnfSnapshot(id)
         if (active) { setSnapshot(next); setProblem('') }
       } catch (error) {
         if (active) setProblem(String(error))
-      } finally {
-        loading = false
       }
-    }
-    void poll()
-    const timer = window.setInterval(poll, 5000)
-    return () => { active = false; window.clearInterval(timer) }
+      return 5000
+    })
+    return () => { active = false; end() }
   }, [id, complete])
   return <Section title="CNF sessions started without the launcher" aside={
     <Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(async () => setSources(await api.cnfSources()))}>
