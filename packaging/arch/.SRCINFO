@@ -29,7 +29,7 @@ pkgbase = pierhead
 	replaces = vi-launcher
 	options = !debug
 	options = !lto
-	source = pierhead-0.11.0.tar.gz
-	sha256sums = f814509a07be9395e1ccfec137e6fa7082cc743b26ba51effcac8cfab479421b
+	source = pierhead-0.11.1.tar.gz
+	sha256sums = e21e05f656511a5f405a872c5dbf91ac836ab9a72beb7d3072fba76d888709ea
 
 pkgname = pierhead
