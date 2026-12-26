@@ -33,9 +33,8 @@ items are recorded in the [changelog](../CHANGELOG.md).
     2.8. Its project says that nobody there has tried it on Linux;
   - an installed runtime is user-supplied: the safety warning is the only
     confirmation, and mods are organize-only on it;
-  - there is no version choice or rollback. **Delete** on the Runtimes page
-    removes an install with its saves, settings, mod profiles, Proton prefix and
-    caches; backups of its saves stay on the Saves page;
+  - **Delete** on the Runtimes page removes an install with its saves, settings,
+    mod profiles, Proton prefix and caches; backups of its saves stay on the Saves page;
   - what the launcher downloads for a runtime (umu-launcher, GE-Proton, Rust's
     installer) is one fixed version of each. A newer one comes with a launcher
     release;
@@ -133,6 +132,11 @@ items are recorded in the [changelog](../CHANGELOG.md).
   Steam has to be closed while one is added or removed, and its Flatpak and Snap
   packages are not supported. The file format is what current Steam clients
   write; Pierhead refuses a file it does not understand completely.
+- **Controllers** use the launcher's own pages. The windows of the system that
+  choose a folder or a file, ask for a password or show a web page need a mouse, a
+  touchscreen or a keyboard. For typing, on a Steam Deck press the Steam button and
+  X. Joysticks and steering wheels do not move through the pages. Steam's gaming
+  mode was tried in gamescope with a simulated controller, not on a handheld yet.
 
 ## Security and trust
 

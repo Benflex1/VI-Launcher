@@ -195,6 +195,16 @@ stays open and says what.
 - `pierhead --play <runtime ID>` is what they run. While Pierhead is open, it
   passes the request on and stays until the game ends; ending it stops the game.
 
+## On a handheld or a TV
+
+Pierhead can be used with a controller, and in Steam's gaming mode it fills the
+screen with larger text. Elsewhere, turn on **Settings → Full screen**.
+
+To have it in gaming mode, switch to the desktop once, install it and choose the
+game's folder: the window for choosing a folder cannot be used with a controller.
+Then use **Add to Steam** for a runtime, which starts the game at once, or add
+Pierhead itself in Steam under **Games → Add a Non-Steam Game**.
+
 ## Updating
 
 **Settings → Open updates** lists what has a newer version, with what is new in

@@ -230,6 +230,30 @@ replaces one it cannot read with an empty one. Started by Steam, the launcher
 starts itself again without Steam's overlay and libraries (`steam::step_out`) and
 passes on only its lists of controllers that a game should not read twice.
 
+## Controllers and the full screen
+
+`controller.rs` reads controllers from `/dev/input` itself. WebKitGTK's own
+support depends on how a distribution built it, and it does not know which
+controllers Steam has replaced with one of its own; Steam says so in the variables
+that `session::steam_input` reads. The devices are open only while the window has
+the focus, so nothing is read during a game, and without input the thread sleeps.
+It sends what was pressed (`controller` events: directions, select, back, the page
+before and after, Play) and repeats a direction that is held.
+
+`src/lib/controller.ts` decides where that leads. `aim` looks for the nearest
+control in a direction, first within what scrolls around the one with the focus,
+then on the rest of the page, and leaves the page for the rail or the window's
+buttons only at its edge. It moves the focus of the browser and clicks, so every
+page works without knowing about it; lists and menus get the keys they know. While
+a controller is used, `data-pad` on the document shows the focus and hides the
+pointer; the mouse or a key ends that. The layout check presses all four
+directions on every control of every page and fails when one is out of reach.
+
+`screen.rs` has the full screen: the zoom gives a page about as much room as a
+window of 1060 × 660 on any screen. `Preferences::full_screen` is empty until the
+user chooses; then Steam's gaming mode decides (`SteamGamepadUI`, or gamescope as
+the desktop).
+
 ## Source layout
 
 `main.rs` holds the shared types, startup and command registration;

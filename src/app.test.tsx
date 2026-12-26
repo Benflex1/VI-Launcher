@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { open } from '@tauri-apps/plugin-dialog'
@@ -27,6 +27,30 @@ describe('Application shell', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Launcher data could not be migrated.')
     expect(alert).toHaveTextContent('/tmp/vi-launcher/migrations')
+  })
+
+  it('fills the screen without the buttons that would put the window aside', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup({ fullScreen: true }))
+    render(<App />)
+    await screen.findByText('Ready to play')
+    expect(screen.getByRole('button', { name: 'Close window' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Minimize window' })).toBeNull()
+  })
+
+  it('says what the buttons of a controller do while one is used', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    let take: Parameters<typeof api.onController>[0] = () => {}
+    vi.spyOn(api, 'onController').mockImplementation(tell => { take = tell; return () => undefined })
+    render(<App />)
+    await screen.findByText('Ready to play')
+    const buttons = () => screen.queryByRole('list', { name: 'Controller buttons' })
+    expect(buttons()).toBeNull()
+    act(() => take({ press: 'accept', held: false, pad: 'playstation' }))
+    expect(buttons()).toHaveTextContent('L1R1Pages')
+    await userEvent.keyboard('{Tab}')
+    expect(buttons()).toBeNull()
   })
 
   it('shows the place of the runtime, on every page', async () => {

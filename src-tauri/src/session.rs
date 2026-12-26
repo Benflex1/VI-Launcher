@@ -662,7 +662,7 @@ pub fn runtime_dir() -> PathBuf {
 /// Steam replaces the controllers it handles with one of its own. When it
 /// started the launcher, it said here which ones a game must not read as well,
 /// or every button would count twice.
-fn steam_input(
+pub fn steam_input(
     variable: impl Fn(&str) -> Option<String>,
 ) -> impl Iterator<Item = (&'static str, String)> {
     [

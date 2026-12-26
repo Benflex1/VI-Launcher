@@ -7,6 +7,7 @@ mod cancel;
 mod capabilities;
 mod commands;
 mod contract;
+mod controller;
 mod coordination;
 mod data_migration;
 mod descriptor_check;
@@ -126,6 +127,10 @@ pub(crate) struct Preferences {
     /// to it had been written. Later ones are offered again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) declined_saves: BTreeMap<String, u64>,
+    /// The whole screen with large text. `None` means the default, which is
+    /// on in Steam's gaming mode only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) full_screen: Option<bool>,
     /// Unknown top-level fields written by a newer launcher are preserved.
     #[serde(flatten)]
     pub(crate) extra: BTreeMap<String, serde_json::Value>,
@@ -136,6 +141,11 @@ impl Preferences {
         self.snapshot_limit
             .filter(|limit| SNAPSHOT_LIMITS.contains(limit))
             .unwrap_or(DEFAULT_SNAPSHOT_LIMIT)
+    }
+
+    fn is_full_screen(&self) -> bool {
+        self.full_screen
+            .unwrap_or_else(|| screen::is_gaming_mode(|name| std::env::var(name).ok()))
     }
 }
 
@@ -171,6 +181,7 @@ struct Setup<'a> {
     performance_available: bool,
     watchdog_enabled: bool,
     play_with_mods: bool,
+    full_screen: bool,
     /// Why this host is outside the supported configuration, when it is.
     unsupported_host: Option<String>,
 }
@@ -380,15 +391,16 @@ fn require_dev(state: &Engine) -> Result<()> {
     }
 }
 
-/// Actionable startup text for data loading or migration failures. It is shown
-/// in a native dialog and written to stderr. Runtime installations, game files
-/// and save profiles are outside this path and are never modified.
-fn fit_screen(window: &tauri::Window) {
-    if let Err(error) = screen::fit(window) {
+/// A window that does not fit its screen is no reason to stop.
+fn report(result: tauri::Result<()>) {
+    if let Err(error) = result {
         eprintln!("Could not fit the window to the screen: {error}");
     }
 }
 
+/// Actionable startup text for data loading or migration failures. It is shown
+/// in a native dialog and written to stderr. Runtime installations, game files
+/// and save profiles are outside this path and are never modified.
 fn startup_failure_message(error: &str, data: &Path) -> String {
     // host.json problems are not data migration problems; their own text
     // already names the file and the recovery.
@@ -633,6 +645,12 @@ fn open(request: Request) -> Result<()> {
     {
         return Ok(());
     }
+    // Without it the launcher works as well, only not with a controller.
+    let gate = controller::Gate::new()
+        .inspect_err(|error| eprintln!("Controllers cannot be read: {error}"))
+        .ok()
+        .map(Arc::new);
+    let opened = gate.clone();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
@@ -681,6 +699,7 @@ fn open(request: Request) -> Result<()> {
             if !mock {
                 std::thread::spawn(engine.refresh_shortcuts());
             }
+            let full_screen = engine.prefs.is_full_screen();
             let ahead = engine.ahead.clone();
             ahead.soon();
             let app_state = Arc::new(Mutex::new(engine));
@@ -738,15 +757,38 @@ fn open(request: Request) -> Result<()> {
             app.manage(Starting::default());
             tray::setup(app);
             if let Some(window) = app.get_webview_window("main") {
-                fit_screen(&window.as_ref().window());
+                if full_screen {
+                    report(screen::set_large(&window, true));
+                } else {
+                    report(screen::fit(&window.as_ref().window()));
+                }
+            }
+            if let Some(gate) = opened {
+                let handle = app.handle().clone();
+                let steam =
+                    controller::Steam::new(session::steam_input(|name| std::env::var(name).ok()));
+                std::thread::spawn(move || {
+                    gate.watch(&steam, |signal| {
+                        let _ = handle.emit(controller::EVENT, signal);
+                    });
+                });
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
+        .on_window_event(move |window, event| {
             // Now the desktop has put it on one of its screens.
             static SHOWN: std::sync::Once = std::sync::Once::new();
-            if matches!(event, tauri::WindowEvent::Focused(true)) {
-                SHOWN.call_once(|| fit_screen(window));
+            match event {
+                tauri::WindowEvent::Focused(focused) => {
+                    if *focused {
+                        SHOWN.call_once(|| report(screen::fit(window)));
+                    }
+                    if let Some(gate) = &gate {
+                        gate.set(*focused);
+                    }
+                }
+                tauri::WindowEvent::Resized(_) => report(screen::resized(window)),
+                _ => {}
             }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event
                 && let Ok(mut state) = engine(window.state::<App>().inner())
@@ -766,6 +808,7 @@ fn open(request: Request) -> Result<()> {
             commands::setup::validate_directory,
             commands::setup::protons,
             commands::setup::set_proton,
+            commands::setup::set_full_screen,
             commands::updates::launcher_update_view,
             commands::updates::check_updates,
             commands::updates::launcher_update_settings,

@@ -99,6 +99,25 @@ pub(crate) fn protons(app: State<'_, App>) -> Result<Protons> {
     })
 }
 
+/// Fills the screen, with larger text.
+#[tauri::command]
+pub(crate) fn set_full_screen(
+    handle: tauri::AppHandle,
+    app: State<'_, App>,
+    enabled: bool,
+) -> Result<()> {
+    {
+        let mut state = engine(&app)?;
+        let previous = state.prefs.clone();
+        state.prefs.full_screen = Some(enabled);
+        state.save_preferences(previous)?;
+    }
+    let window = handle
+        .get_webview_window("main")
+        .ok_or("Launcher window is unavailable")?;
+    screen::set_large(&window, enabled).map_err(err)
+}
+
 /// Chooses one of the [`protons`] found, or with `None` the one that suits each
 /// runtime.
 #[tauri::command]

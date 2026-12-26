@@ -2,6 +2,7 @@ import { Activity, ArrowUpCircle, Boxes, Gamepad2, HardDrive, Minus, PanelTopClo
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { pickPath } from '@/lib/picker'
 import { api, type Kind, type LatestSaves, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
+import { useController } from '@/lib/controller'
 import { modsApi } from '@/lib/mods'
 import { repeat } from '@/lib/repeat'
 import { Button } from '@/components/ui/button'
@@ -16,6 +17,7 @@ import { DiagnosticsPage } from '@/components/diagnostics'
 import { SettingsPage, type SettingsTarget } from '@/components/settings'
 import { ModsPage } from '@/components/mods'
 import { OnboardingView } from '@/components/onboarding'
+import { PadKeys } from '@/components/pad-keys'
 import { duration, Empty, fixFor, Mark, Notice, Page } from '@/components/shared'
 import { picture, sceneOf } from '@/lib/scenes'
 import { plural, t } from '@/lib/language'
@@ -92,6 +94,7 @@ export function App() {
     window.addEventListener('resize', check)
     return () => window.removeEventListener('resize', check)
   }, [])
+  const pad = useController()
   // Answers can overtake each other; only the one to the last question counts.
   const asked = useRef(0)
   const includeLogs = page === 'Diagnostics'
@@ -343,8 +346,8 @@ export function App() {
   /** The place of the runtime. The other pages lie on it as a sheet. */
   const scene = setup && sceneOf(welcome ? null : runtime?.id)
   const open = welcome || page === 'Play'
-  return <div className="shell" data-maximized={maximized || undefined} data-open={open || undefined}
-    onDoubleClick={event => { if (isHandle(event.target)) windowAction('maximize') }}
+  return <div className="shell" data-maximized={maximized || undefined} data-full={setup?.fullScreen || undefined} data-open={open || undefined}
+    onDoubleClick={event => { if (isHandle(event.target) && !setup?.fullScreen) windowAction('maximize') }}
     onMouseDown={event => { if (event.button === 0 && event.detail === 1 && isHandle(event.target)) windowAction('drag') }}>
     {scene && <div className="scene" key={scene} data-place={scene} aria-hidden style={{ backgroundImage: picture(scene) }} />}
     <aside className="rail" data-drag>
@@ -355,6 +358,7 @@ export function App() {
           <Icon size={18} /><span>{label}</span>
         </button>)}
       </nav>}
+      {pad && <PadKeys pad={pad} pages={!welcome} />}
       <div className="rail-end">
         {status.active && <button type="button" className="good" title={status.active.runtime} onClick={() => show(page === 'Play' ? 'Diagnostics' : 'Play')}
           aria-label={page === 'Play' ? t('Session active: {runtime}. Open Diagnostics', { runtime: status.active.runtime }) : t('Session active: {runtime}. Open Play', { runtime: status.active.runtime })}>
@@ -424,9 +428,12 @@ export function App() {
       </div>}
     </main>
     <div className="window-controls">
-      <button type="button" onClick={() => void run(async () => { await api.minimize() })} aria-label={t('Minimize launcher')} title={t('Hide in the tray')}><PanelTopClose size={16} /></button>
-      <button type="button" onClick={() => windowAction('minimize')} aria-label={t('Minimize window')} title={t('Minimize')}><Minus size={16} /></button>
-      <button type="button" onClick={() => windowAction('maximize')} aria-label={t('Maximize window')} title={t('Maximize')}><Square size={13} /></button>
+      {/* Over the whole screen there is nothing to put the window beside. */}
+      {!setup?.fullScreen && <>
+        <button type="button" onClick={() => void run(async () => { await api.minimize() })} aria-label={t('Minimize launcher')} title={t('Hide in the tray')}><PanelTopClose size={16} /></button>
+        <button type="button" onClick={() => windowAction('minimize')} aria-label={t('Minimize window')} title={t('Minimize')}><Minus size={16} /></button>
+        <button type="button" onClick={() => windowAction('maximize')} aria-label={t('Maximize window')} title={t('Maximize')}><Square size={13} /></button>
+      </>}
       <button type="button" className="window-close" onClick={() => windowAction('close')} aria-label={t('Close window')} title={t('Close')}><X size={17} /></button>
     </div>
   </div>

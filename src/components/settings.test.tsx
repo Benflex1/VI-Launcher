@@ -22,6 +22,17 @@ describe('The language', () => {
   })
 })
 
+describe('Full screen', () => {
+  it('is turned on and off', async () => {
+    const set = vi.spyOn(api, 'setFullScreen').mockResolvedValue(undefined)
+    const refresh = vi.fn().mockResolvedValue(undefined)
+    render(<SettingsPage setup={makeSetup()} pending={false} run={run} refresh={refresh} open={vi.fn()} />)
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Full screen' }))
+    expect(set).toHaveBeenCalledExactlyOnceWith(true)
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+  })
+})
+
 describe('Settings folders', () => {
   it('saves a chosen game folder at once', async () => {
     vi.mocked(pickPath).mockResolvedValue('/home/p/Games/Build')

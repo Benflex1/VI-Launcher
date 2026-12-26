@@ -49,7 +49,8 @@ skipped (with the reason) for each line.
 | 8 | Diagnostics: preview a report | Paths and user names are redacted |
 | 9 | Settings → Open updates → Check for updates, with an older version of a runtime installed (*All versions* on its page) | The runtime is listed with what is new; *Update* installs it with its saves; its page offers *Go back* |
 | 10 | Restart the launcher | Runtime, graphics, mods switch and history are kept |
-| 11 | Upgrade: start the new build on a copy of older launcher data | A `migrations/` backup appears; the second start is clean; nothing is lost |
+| 11 | With a controller: go to every page, change a setting, install or remove a mod | The button names appear in the corner; the focus is always visible; nothing needs the mouse except choosing a folder |
+| 12 | Upgrade: start the new build on a copy of older launcher data | A `migrations/` backup appears; the second start is clean; nothing is lost |
 
 Optional rejection check: on a copy of your data, truncate `state.json` and
 start the launcher. It must refuse to start, name the file, leave it unchanged
