@@ -45,6 +45,15 @@ jobs:
       - run: npm run version:check
       - run: npm run texts:check
       - run: npm run build
+      # The Arch package and the AUR build from this archive, which leaves out
+      # qa/ and what the page may have taken from there.
+      - name: Build the page from the release source
+        run: |
+          scripts/make-release-tarball.sh "$RUNNER_TEMP/source"
+          tar -xzf "$RUNNER_TEMP"/source/pierhead-*.tar.gz -C "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP"/source/pierhead-*/
+          npm ci --include=dev
+          npm run build
       - run: npm run test
       # The hosted image ships Google Chrome; the check drives it headless.
       - name: Responsive layout check
