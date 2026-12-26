@@ -128,6 +128,10 @@ items are recorded in the [changelog](../CHANGELOG.md).
   played and holds no saves cannot take a loose save; play it once first. A
   save without a `v<N>` folder name is ordered against the target's by write
   time only.
+- **Steam entries** start the launcher and the game without the Steam overlay.
+  Steam has to be closed while one is added or removed, and its Flatpak and Snap
+  packages are not supported. The file format is what current Steam clients
+  write; Pierhead refuses a file it does not understand completely.
 
 ## Security and trust
 

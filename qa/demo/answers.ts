@@ -186,6 +186,7 @@ export const answers: Record<string, unknown> = {
     { container: '7952987A/saves/slot-1', action: 'Add', fromVersion: 21, toVersion: null, writeVersion: 21, overridable: false, bytes: 400_000, reason: 'Newer than the one that is there' },
     { container: '7952987A/saves/slot-2', action: 'Identical', fromVersion: 9, toVersion: 9, writeVersion: null, overridable: false, bytes: 400_000, reason: 'The same save is there already' },
   ] },
+  runtime_shortcuts: { menu: true, steam: false, steamNote: null },
   inspect_backup: [{ name: '7952987A/saves/slot-1/manifest', bytes: 912 }, { name: '7952987A/saves/slot-1/player', bytes: 402_000 }],
   disk_usage: usage,
   session_trace: trace,

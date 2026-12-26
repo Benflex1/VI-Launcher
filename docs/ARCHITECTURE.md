@@ -205,6 +205,31 @@ only adds. When the container with the latest save has a higher version in the
 target, the answer says `review` and Play opens the comparison on the Saves page
 instead.
 
+## Shortcuts and a second launcher
+
+`shortcuts.rs` writes entries for the desktop menu and `steam.rs` those for
+Steam. Both run `pierhead --play <runtime ID>`, which does nothing by itself: the
+back end remembers the ID, the page takes it (`asked_runtime`), selects the
+runtime and presses its own Play button. So a shortcut passes every check that a
+click does. A launcher that was started this way closes its window after a
+session with the outcome Completed (`Leave`).
+
+One launcher runs at a time. Another one that is started connects to
+`pierhead-<digest of the data folder>.sock` in the user's runtime folder, sends
+`show` or `play <ID>` and ends; with `play` it stays until the session is over.
+When it is ended before that, the session is stopped. Without an answer while
+the instance lock is held, it tries for three seconds and then starts normally,
+which reports the lock.
+
+Only entries with `X-Pierhead-Runtime=` are changed or removed. At start, and
+after a runtime was removed, entries are rewritten when the program or the name
+changed and removed when the runtime is gone; one whose folder is only missing
+keeps them. `shortcuts.vdf` is read completely before anything is written: a
+file that would not be written back byte for byte is refused, because Steam
+replaces one it cannot read with an empty one. Started by Steam, the launcher
+starts itself again without Steam's overlay and libraries (`steam::step_out`) and
+passes on only its lists of controllers that a game should not read twice.
+
 ## Source layout
 
 `main.rs` holds the shared types, startup and command registration;

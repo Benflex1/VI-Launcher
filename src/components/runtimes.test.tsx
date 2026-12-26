@@ -10,7 +10,9 @@ import { alternateRuntime, makeSetup, runtime } from '@/test/fixtures'
 import { actionsOf, choose, optionsOf, pick } from '@/test/menus'
 
 
+const art = { portrait: 'cA==', wide: 'dw==', hero: 'aA==' }
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
+vi.mock('@/lib/steam-art', () => ({ steamArt: async () => art }))
 
 type Overrides = {
   setup?: ReturnType<typeof makeSetup>
@@ -22,11 +24,13 @@ type Overrides = {
   onInstalled?: (outcome: InstallOutcome, fresh: boolean) => Promise<void>
 }
 
+const run = async (action: () => Promise<void>) => { await action() }
+
 /** The app holds the installs and tells how they ended. */
 function Page({ setup = makeSetup(), select = vi.fn(), refresh = vi.fn(), importRuntime = vi.fn(), restore = vi.fn(), open = vi.fn(), onInstalled = async () => undefined }: Overrides) {
   const [said, setSaid] = useState('')
   const installs = useRuntimeInstalls({ say: setSaid, onInstalled, onDeleted: refresh })
-  return <><RuntimesPage setup={setup} installs={installs} pending={false} active={false} select={select} refresh={refresh}
+  return <><RuntimesPage setup={setup} installs={installs} pending={false} active={false} run={run} select={select} refresh={refresh}
     installation={vi.fn()} importRuntime={importRuntime} restore={restore} open={open} /><p>{said}</p></>
 }
 
@@ -732,3 +736,38 @@ describe('Missing installations', () => {
   })
 })
 
+describe('Shortcuts of a runtime', () => {
+  it('adds it to the desktop menu and to Steam, and removes it again', async () => {
+    const shortcuts = { menu: false, steam: false as boolean | null, steamNote: null as string | null }
+    vi.spyOn(api, 'shortcuts').mockImplementation(async () => ({ ...shortcuts }))
+    const menu = vi.spyOn(api, 'setMenuEntry').mockImplementation(async (_, wanted) => { shortcuts.menu = wanted })
+    const add = vi.spyOn(api, 'addToSteam').mockImplementation(async () => { shortcuts.steam = true })
+    const remove = vi.spyOn(api, 'removeFromSteam').mockImplementation(async () => { shortcuts.steam = false })
+    render(runtimesPage())
+    const more = `More about ${runtime.name}`
+    await waitFor(() => expect(api.shortcuts).toHaveBeenCalled())
+    await pick(more, `Add ${runtime.name} to the desktop menu`)
+    expect(menu).toHaveBeenLastCalledWith(runtime.id, true)
+    await pick(more, `Remove ${runtime.name} from the desktop menu`)
+    expect(menu).toHaveBeenLastCalledWith(runtime.id, false)
+    await pick(more, `Add ${runtime.name} to Steam`)
+    await waitFor(() => expect(add).toHaveBeenCalledWith(runtime.id, art))
+    await pick(more, `Remove ${runtime.name} from Steam`)
+    expect(remove).toHaveBeenCalledWith(runtime.id)
+  })
+
+  it('says why Steam cannot start it, and nothing without Steam', async () => {
+    const shortcuts = vi.spyOn(api, 'shortcuts').mockResolvedValue({ menu: false, steam: null, steamNote: 'Your Steam runs in a sandbox.' })
+    const { unmount } = render(runtimesPage())
+    await waitFor(() => expect(shortcuts).toHaveBeenCalled())
+    await userEvent.click(screen.getByRole('button', { name: `More about ${runtime.name}` }))
+    expect(await screen.findByRole('menuitem', { name: /^Add to Steam/ })).toBeDisabled()
+    unmount()
+    shortcuts.mockResolvedValue({ menu: false, steam: null, steamNote: null })
+    render(runtimesPage())
+    await waitFor(() => expect(shortcuts).toHaveBeenCalledTimes(2))
+    await userEvent.click(screen.getByRole('button', { name: `More about ${runtime.name}` }))
+    expect(await screen.findByRole('menuitem', { name: /to the desktop menu/ })).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /Steam/ })).toBeNull()
+  })
+})

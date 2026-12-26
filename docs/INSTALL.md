@@ -142,6 +142,25 @@ first name, so that an update finds everything. Removing the
 application does not delete these directories; remove them manually only after
 backing up anything you want to keep.
 
+## Start a runtime from the desktop menu or Steam
+
+On the **Runtimes** page, the menu of a runtime has **Add to the desktop menu**
+and **Add to Steam**. The new entry opens Pierhead, chooses the runtime and
+presses Play, with the same checks, mods and backup as always. When the game
+ends normally, Pierhead closes too. If something is missing or went wrong, it
+stays open and says what.
+
+- Steam has to be closed while an entry is added or removed: it would write its
+  own list back. The entry goes to the account that was used last, with pictures
+  for the library. The list from before is kept beside it as
+  `shortcuts.vdf.before-pierhead`. Steam from Flatpak or Snap cannot start
+  programs outside of its sandbox, so there is nothing to add to.
+- The same menu removes an entry. Deleting or removing the runtime does too, for
+  Steam the next time Pierhead starts while Steam is closed. When the AppImage
+  moves, the entries follow it at its next start.
+- `pierhead --play <runtime ID>` is what they run. While Pierhead is open, it
+  passes the request on and stays until the game ends; ending it stops the game.
+
 ## Updating
 
 **Settings → Open updates** lists what has a newer version, with what is new in

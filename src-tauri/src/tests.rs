@@ -758,6 +758,36 @@ fn saves_are_backed_up_after_a_session_when_chosen() {
     );
 }
 
+/// D09: a launcher that a shortcut started ends with the game, but stays when
+/// there is something to say.
+#[test]
+fn a_launcher_started_by_a_shortcut_leaves_after_a_session_that_went_well() {
+    let after = |kind, outcome| Leave::AfterSession.after(kind, outcome);
+    assert_eq!(after(LaunchKind::Play, "Completed"), Leave::Now);
+    assert_eq!(after(LaunchKind::Play, "Stopped"), Leave::No);
+    assert_eq!(after(LaunchKind::Play, "Failed"), Leave::No);
+    let shaders = after(LaunchKind::PrepareShaders, "Completed");
+    assert_eq!(shaders, Leave::AfterSession);
+    assert_eq!(Leave::No.after(LaunchKind::Play, "Completed"), Leave::No);
+
+    let root = tempfile::tempdir().unwrap();
+    let mut state = test_engine(root.path(), root.path().join("data"), true).unwrap();
+    state.leave = Leave::AfterSession;
+    state
+        .launch_session(LaunchKind::Play, SessionKind::Vanilla)
+        .unwrap();
+    let _ = state.active.as_mut().unwrap().stop();
+    wait_for_session(&mut state);
+    assert_eq!(state.leave, Leave::No);
+    state.leave = Leave::Now;
+    // The backup after the session comes first.
+    let lease = state.exclusive().unwrap();
+    assert!(!state.leaves());
+    drop(lease);
+    assert!(state.leaves());
+    assert!(!state.leaves(), "only once");
+}
+
 /// Play records the session it starts and removes the record when it ends.
 #[test]
 fn play_records_its_session_until_it_ends() {

@@ -49,6 +49,9 @@ interface Props {
   onSetUp: (command: string | null) => void
   onCheckAgain: () => void
   onFindGame: () => void
+  /** A shortcut asked for this runtime: Play is pressed as soon as it can be. */
+  wanted: boolean
+  onWanted: () => void
   open: (page: 'Graphics' | 'Runtimes' | 'Mods' | 'Saves' | 'Settings') => void
 }
 
@@ -72,7 +75,7 @@ function headline(play: PlayState, active: Session | null) {
   }
 }
 
-export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onSettings, onUndo, onPlay, onAcceptAndPlay, onDiagnosticPlay, onTakeModsBack, onGoBack, onStop, onPrepare, onDiagnostics, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, open }: Props) {
+export function PlayPage({ setup, runtime, settings, status, play, preflight, saves, pending, ending, onContinue, onCompareSaves, onDeclineSaves, onRuntime, onSettings, onUndo, onPlay, onAcceptAndPlay, onDiagnosticPlay, onTakeModsBack, onGoBack, onStop, onPrepare, onDiagnostics, onPlayWithMods, onSetUp, onCheckAgain, onFindGame, wanted, onWanted, open }: Props) {
   const last = status.history.find(session => session.runtimeId === runtime?.id && ['Play', 'DiagnosticPlay', 'Record', 'Capture'].includes(session.kind))
   const active = status.active
   const [logOpen, setLogOpen] = useState(false)
@@ -90,6 +93,12 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
   // cannot be prepared, the launch fails with the reason instead of starting
   // without them.
   const session: SessionKind = setup.playWithMods && mods.supported && mods.enabled > 0 ? 'modded' : 'vanilla'
+  useEffect(() => {
+    if (!wanted || undecided) return
+    onWanted()
+    // Otherwise the page says what is missing.
+    if (canPlay) onPlay(session)
+  }, [wanted, undecided])
   // A modded Play has its own saves. While something is under way, or before
   // there is a runtime to play, the saves can wait.
   const offered = !undecidedMods && session === 'vanilla'

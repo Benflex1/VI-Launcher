@@ -189,7 +189,7 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | D07 | P0 | **Done.** Speed targets, measured by `qa/speed.py` and checked on every release (see the [product spec](docs/V1-PRODUCT-SPEC.md#7-speed)). All are met. Nothing is polled while minimised, unchanged files are not hashed again, and mods are prepared before Play is pressed. |
 | D02 | P0 | **Done.** Install, upgrade and uninstall that keep user data, for the AppImage on all five distribution families and the Arch package on Arch. `install.sh` does all three, and `qa/install-check.py` proves it before a release: in a fresh container of Arch, Debian 13, Fedora 45, openSUSE Tumbleweed and Ubuntu 24.04 it updates the version before, presses Play with both and removes the launcher again. |
 | D10 | P1 | DEB and RPM packages from the release workflow, and an AUR package. |
-| D09 | P1 | Start a runtime from the desktop menu or from Steam. It uses the same launch checks as Play and is removed cleanly. |
+| D09 | P1 | **Done** ([how it works](docs/ARCHITECTURE.md#shortcuts-and-a-second-launcher)). Start a runtime from the desktop menu or from Steam. It uses the same launch checks as Play and is removed cleanly. |
 | D11 | P1 | Controller navigation and a layout for handheld screens. |
 | X06 | P1 | **Done.** After-play summary on Play: duration, how it ended, average FPS and 1 % low with their source, and a link to the full report in Diagnostics. |
 | D03 | P1 | Release automation: source and checksum pinning, tag checks, package smoke tests, attestations and changelog in one workflow. |

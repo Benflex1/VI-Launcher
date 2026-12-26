@@ -60,7 +60,7 @@ function playPage(overrides: {
     onPlayWithMods={overrides.onPlayWithMods ?? vi.fn()}
     onSetUp={overrides.onSetUp ?? vi.fn()}
     onCheckAgain={vi.fn()}
-    onFindGame={vi.fn()}
+    onFindGame={vi.fn()} wanted={false} onWanted={vi.fn()}
     open={overrides.open ?? vi.fn()}
   />
 }

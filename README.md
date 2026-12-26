@@ -65,6 +65,7 @@
 - A mod library with profiles, conflict and load-order checks and per-version code consent, and a Mods On/Off switch on Play.
 - Versioned launcher data with atomic upgrades, byte-for-byte migration backups and interrupted-migration recovery.
 - Optional Bubblewrap sandboxing and systemd scopes; a requested sandbox that fails is reported, never silently bypassed.
+- Start a runtime straight from the desktop menu or your Steam library, with the same checks as Play.
 - Portable AppImage, Arch package and deterministic source tarball.
 - One page for everything that has a newer version: Pierhead, runtimes and mods, with what is new in each and **Update all**. An opt-in daily check looks for them.
 - Launcher updates in one click, with stable and pre-release channels. Only files with the project's signature are installed, and an AppImage can keep itself current if you choose that.

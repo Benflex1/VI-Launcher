@@ -127,6 +127,20 @@ impl Kind {
     }
 }
 
+/// What starts this launcher the next time: the AppImage, or the program.
+pub fn program(tools: &Tools) -> PathBuf {
+    if let Kind::AppImage(image) = Kind::current(tools) {
+        return image.clone();
+    }
+    // An update that replaced the running program leaves this behind its name.
+    const DELETED: &str = " (deleted)";
+    let program = std::env::current_exe().unwrap_or_default();
+    match program.to_str().and_then(|path| path.strip_suffix(DELETED)) {
+        Some(path) => PathBuf::from(path),
+        None => program,
+    }
+}
+
 /// The package that `program` belongs to.
 fn pacman_owner(tools: &Tools, program: &Path) -> Option<String> {
     let output = Command::new(tools.find("pacman")?)
