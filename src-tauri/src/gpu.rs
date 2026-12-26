@@ -5,6 +5,7 @@
 //! correctly. Only the memory counters a driver actually exposes are read;
 //! everything else stays `None` and the UI says so instead of guessing.
 
+use crate::tools::Tools;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fs;
@@ -80,6 +81,53 @@ impl GpuDevice {
             vendor: self.vendor,
             core: part("major").zip(part("minor")),
         }
+    }
+
+    /// Whether the processor contains it. `None` when that cannot be told.
+    pub fn integrated(&self) -> Option<bool> {
+        match self.vendor {
+            GpuVendor::Nvidia => Some(false),
+            // Intel's own place for it; an Arc card has another one.
+            GpuVendor::Intel => Some(self.id == "0000:00:02.0"),
+            // The third byte is the format, which is 1 for cards.
+            GpuVendor::Amd => {
+                let metrics = fs::read(self.device_path.as_ref()?.join("gpu_metrics")).ok()?;
+                metrics.get(2).map(|format| *format > 1)
+            }
+            GpuVendor::Other => None,
+        }
+    }
+
+    /// The memory a game can use, when the driver tells. Graphics in the
+    /// processor take most of theirs from the system's.
+    pub fn memory(&self) -> Option<u64> {
+        let own = self.vram_total()?;
+        Some(if self.integrated() == Some(true) {
+            own + self.gtt_total().unwrap_or(0)
+        } else {
+            own
+        })
+    }
+
+    /// The used and total memory of a card, also of an NVIDIA one, whose driver
+    /// tells only its own tool. That takes a moment.
+    pub fn memory_now(&self, tools: &Tools) -> Option<(u64, u64)> {
+        if self.vendor != GpuVendor::Nvidia {
+            return self.vram_used().zip(self.vram_total());
+        }
+        let output = std::process::Command::new(tools.find("nvidia-smi")?)
+            .arg(format!("--id={}", self.id))
+            .args([
+                "--query-gpu=memory.used,memory.total",
+                "--format=csv,noheader,nounits",
+            ])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .ok()?;
+        let text = String::from_utf8(output.stdout).ok()?;
+        let (used, total) = text.trim().split_once(',')?;
+        let bytes = |mebibytes: &str| Some(mebibytes.trim().parse::<u64>().ok()? << 20);
+        Some((bytes(used)?, bytes(total)?))
     }
 
     pub fn vram_total(&self) -> Option<u64> {
@@ -172,6 +220,7 @@ fn inspect(device: &Path, render_node: Option<PathBuf>) -> Option<GpuDevice> {
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty())
         .or_else(|| nvidia_name(pci.as_deref()))
+        .or_else(|| listed_name(Path::new("/usr/share"), device, vendor))
         .unwrap_or_else(|| format!("{} GPU ({id})", vendor.label()));
     Some(GpuDevice {
         id,
@@ -195,9 +244,51 @@ fn nvidia_name(slot: Option<&str>) -> Option<String> {
         .filter(|model| !model.is_empty())
 }
 
-/// Selects a GPU by explicit preference, otherwise the device with the most
-/// known VRAM. A preference that matches nothing returns `None` rather than
-/// silently using a different GPU.
+/// The name on the box, from the lists that Mesa's driver library and the system
+/// keep. The first one tells AMD cards with the same chip apart.
+fn listed_name(share: &Path, device: &Path, vendor: GpuVendor) -> Option<String> {
+    let id = |name: &str| {
+        let text = fs::read_to_string(device.join(name)).ok()?;
+        Some(text.trim().strip_prefix("0x")?.to_ascii_lowercase())
+    };
+    let (chip, maker) = (id("device")?, id("vendor")?);
+    if vendor == GpuVendor::Amd
+        && let Some(revision) = id("revision")
+        && let Ok(list) = fs::read_to_string(share.join("libdrm/amdgpu.ids"))
+    {
+        let name = list.lines().find_map(|line| {
+            let mut parts = line.splitn(3, ',').map(str::trim);
+            (parts.next()?.eq_ignore_ascii_case(&chip)
+                && parts.next()?.eq_ignore_ascii_case(&revision))
+            .then(|| parts.next().map(str::to_owned))?
+        });
+        if name.is_some() {
+            return name;
+        }
+    }
+    let list = ["hwdata/pci.ids", "misc/pci.ids"]
+        .iter()
+        .find_map(|name| fs::read(share.join(name)).ok())?;
+    let list = String::from_utf8_lossy(&list);
+    let name = list
+        .lines()
+        .skip_while(|line| !line.starts_with(&format!("{maker}  ")))
+        .skip(1)
+        .take_while(|line| line.starts_with(['\t', '#']))
+        .find_map(|line| line.strip_prefix(&format!("\t{chip}  ")))?;
+    // "Navi 31 [Radeon RX 7900 XT]": the chip, and what it is sold as.
+    let sold_as = name
+        .split_once('[')
+        .and_then(|(_, rest)| rest.split_once(']'));
+    let name = sold_as.map_or(name, |(name, _)| name).trim();
+    Some(format!("{} {name}", vendor.label()))
+}
+
+/// Selects a GPU by explicit preference, otherwise a card before graphics in the
+/// processor, and then the one with the most known memory: only AMD's driver says
+/// how much there is, so memory alone would put a small AMD chip before every
+/// NVIDIA and Intel card. A preference that matches nothing returns `None` rather
+/// than silently using a different GPU.
 pub fn select<'a>(devices: &'a [GpuDevice], preference: Option<&str>) -> Option<&'a GpuDevice> {
     if let Some(preference) = preference {
         return devices.iter().find(|device| device.matches(preference));
@@ -205,6 +296,7 @@ pub fn select<'a>(devices: &'a [GpuDevice], preference: Option<&str>) -> Option<
     devices.iter().max_by_key(|device| {
         (
             device.vendor != GpuVendor::Other,
+            device.integrated() != Some(true),
             device.vram_total().unwrap_or(0),
             device.render_node.is_some(),
         )
@@ -324,6 +416,166 @@ mod tests {
     }
 
     #[test]
+    fn cards_have_the_name_they_are_sold_under() {
+        let dir = tempfile::tempdir().unwrap();
+        let (share, device) = (dir.path().join("share"), dir.path().join("device"));
+        for folder in ["libdrm", "misc"] {
+            fs::create_dir_all(share.join(folder)).unwrap();
+        }
+        fs::create_dir(&device).unwrap();
+        let name = |vendor: (&str, GpuVendor), chip: &str, revision: &str| {
+            fs::write(device.join("vendor"), format!("{}\n", vendor.0)).unwrap();
+            fs::write(device.join("device"), format!("{chip}\n")).unwrap();
+            fs::write(device.join("revision"), format!("{revision}\n")).unwrap();
+            listed_name(&share, &device, vendor.1)
+        };
+        let amd = ("0x1002", GpuVendor::Amd);
+        let intel = ("0x8086", GpuVendor::Intel);
+        assert_eq!(name(amd, "0x744c", "0xc8"), None, "no lists");
+        fs::write(
+            share.join("libdrm/amdgpu.ids"),
+            "# comment\n1.0.0\n744C,\tC8,\tAMD Radeon RX 7900 XTX\n744C,\tCC,\tAMD Radeon RX 7900 XT\n",
+        )
+        .unwrap();
+        fs::write(
+            share.join("misc/pci.ids"),
+            b"# caf\xe9\n1002  AMD/ATI\n\t744c  Navi 31 [Radeon RX 7900 XT/XTX]\n\t\t1002 0e3b  Other\n8086  Intel\n\t0001  Plain chip\n\t56a0  DG2 [Arc A770]\n",
+        )
+        .unwrap();
+        let known = |found: Option<String>| found.unwrap();
+        assert_eq!(known(name(amd, "0x744c", "0xcc")), "AMD Radeon RX 7900 XT");
+        assert_eq!(
+            known(name(amd, "0x744c", "0xff")),
+            "AMD Radeon RX 7900 XT/XTX"
+        );
+        assert_eq!(known(name(intel, "0x56a0", "0x08")), "Intel Arc A770");
+        assert_eq!(known(name(intel, "0x0001", "0x00")), "Intel Plain chip");
+        assert_eq!(name(amd, "0x56a0", "0x00"), None, "another maker's");
+    }
+
+    /// What the driver of one simulated card says: `amdgpu` its memory in MiB,
+    /// the version of its graphics core and the format of its metrics.
+    type Amd = (u64, Option<(u64, u64)>, u8);
+
+    fn computer(cards: &[(&str, &str, &str, Option<Amd>)]) -> (tempfile::TempDir, Vec<GpuDevice>) {
+        let root = tempfile::tempdir().unwrap();
+        for (index, (vendor, slot, driver, amd)) in cards.iter().enumerate() {
+            let node = format!("renderD{}", 128 + index);
+            let memory = amd.map(|(mebibytes, ..)| (mebibytes << 20, 0));
+            fake_gpu(root.path(), &node, vendor, slot, driver, memory);
+            let device = root.path().join(&node).join("device");
+            let Some((_, core, format)) = amd else {
+                continue;
+            };
+            fs::write(device.join("gpu_metrics"), [120, 0, *format, 0]).unwrap();
+            fs::write(device.join("mem_info_gtt_total"), (8u64 << 30).to_string()).unwrap();
+            if let Some((major, minor)) = core {
+                let core = device.join("ip_discovery/die/0/GC/0");
+                fs::create_dir_all(&core).unwrap();
+                fs::write(core.join("major"), format!("{major}\n")).unwrap();
+                fs::write(core.join("minor"), format!("{minor}\n")).unwrap();
+            }
+        }
+        let devices = enumerate_at(root.path());
+        assert_eq!(devices.len(), cards.len());
+        (root, devices)
+    }
+
+    /// Common computers, the card a game gets on each and the runtime that is
+    /// suggested with the list the launcher is built with.
+    #[test]
+    fn common_computers_get_the_right_card_and_runtime() {
+        const AMD: &str = "0x1002";
+        const NVIDIA: &str = "0x10de";
+        const INTEL: &str = "0x8086";
+        let card = |mebibytes, core| (AMD, "0000:03:00.0", "amdgpu", Some((mebibytes, core, 1)));
+        let chip = |core| (AMD, "0000:0f:00.0", "amdgpu", Some((512, core, 2)));
+        let nvidia = (NVIDIA, "0000:01:00.0", "nvidia", None);
+        let arc = (INTEL, "0000:03:00.0", "xe", None);
+        let intel = (INTEL, "0000:00:02.0", "i915", None);
+        let computers = [
+            ("RX 5700", vec![card(8176, Some((10, 1)))], 0, "larpcity"),
+            ("RX 6800", vec![card(16368, Some((10, 3)))], 0, "pengvin"),
+            ("RX 7900", vec![card(24560, Some((11, 0)))], 0, "pengvin"),
+            ("RX 9070", vec![card(16304, Some((12, 0)))], 0, "pengvin"),
+            ("RX 580, old kernel", vec![card(8192, None)], 0, "larpcity"),
+            ("Steam Deck", vec![chip(Some((10, 3)))], 0, "pengvin"),
+            ("GeForce", vec![nvidia], 0, "larpcity"),
+            (
+                "GeForce, nouveau",
+                vec![(NVIDIA, "0000:01:00.0", "nouveau", None)],
+                0,
+                "larpcity",
+            ),
+            ("Intel laptop", vec![intel], 0, "larpcity"),
+            ("Arc", vec![arc], 0, "larpcity"),
+            ("Intel and Arc", vec![intel, arc], 1, "larpcity"),
+            ("Intel and GeForce", vec![intel, nvidia], 1, "larpcity"),
+            (
+                "Intel and Radeon",
+                vec![intel, card(8176, Some((10, 3)))],
+                1,
+                "pengvin",
+            ),
+            // The chip in a Ryzen would do for PengVIn, but it is not the one
+            // that a game gets.
+            (
+                "Ryzen and GeForce",
+                vec![chip(Some((10, 3))), nvidia],
+                1,
+                "larpcity",
+            ),
+            (
+                "Ryzen and Arc",
+                vec![chip(Some((11, 5))), arc],
+                1,
+                "larpcity",
+            ),
+            (
+                "Ryzen and Radeon",
+                vec![chip(Some((10, 3))), card(24560, Some((11, 0)))],
+                1,
+                "pengvin",
+            ),
+            (
+                "Ryzen and an old Radeon",
+                vec![chip(Some((11, 0))), card(4096, None)],
+                1,
+                "larpcity",
+            ),
+        ];
+        for (name, cards, expected, runtime) in computers {
+            let (_root, devices) = computer(&cards);
+            let gpu = select(&devices, None).unwrap();
+            assert_eq!(gpu.id, cards[expected].1, "{name}");
+            let (entry, _) = crate::runtime_list::recommended(
+                crate::runtime_list::built_in().entries.iter(),
+                Some(gpu.card()),
+                |_| Some(true),
+            )
+            .unwrap();
+            assert_eq!(entry.id, runtime, "{name}");
+            assert!(
+                entry
+                    .needs
+                    .unmet(Some(gpu.card()), |_| Some(true))
+                    .is_empty(),
+                "{name}"
+            );
+        }
+
+        // Graphics in the processor use the system's memory as well.
+        let (_root, devices) = computer(&[chip(Some((10, 3))), card(8176, Some((11, 0)))]);
+        let memory: Vec<_> = devices.iter().map(|gpu| gpu.memory().unwrap()).collect();
+        assert_eq!(memory, [8176 << 20, (512 << 20) + (8 << 30)]);
+        // A card that sleeps does not give its metrics, which is no chip's habit.
+        let (root, _) = computer(&[chip(Some((10, 3))), card(256, Some((11, 0)))]);
+        fs::remove_file(root.path().join("renderD129/device/gpu_metrics")).unwrap();
+        let devices = enumerate_at(root.path());
+        assert_eq!(select(&devices, None).unwrap().id, "0000:03:00.0");
+    }
+
+    #[test]
     fn missing_sysfs_entries_produce_an_empty_list() {
         assert!(enumerate_at(Path::new("/nonexistent/drm")).is_empty());
     }
@@ -335,11 +587,12 @@ mod tests {
         assert!(!devices.is_empty(), "no GPU found");
         for device in &devices {
             println!(
-                "{} · {} · {:?} · driver={:?} · vram={:?} used={:?} gtt={:?}",
+                "{} · {} · {:?} · driver={:?} · integrated={:?} vram={:?} used={:?} gtt={:?}",
                 device.id,
                 device.name,
                 device.vendor,
                 device.driver,
+                device.integrated(),
                 device.vram_total(),
                 device.vram_used(),
                 device.gtt_used()

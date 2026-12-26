@@ -2,6 +2,7 @@
 //! block a launch. What does is in [`crate::play_state`].
 
 use crate::adapters::Adapter;
+use crate::tools::Tools;
 use serde::Serialize;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -159,24 +160,20 @@ pub fn memory(meminfo: Option<&str>) -> Check {
     }
 }
 
-pub fn video_memory(device: Option<&crate::gpu::GpuDevice>) -> Check {
+pub fn video_memory(device: Option<&crate::gpu::GpuDevice>, tools: &Tools) -> Check {
     // Short allocation spikes are common, so the lowest of three readings is used.
-    let (used, total) = match device {
-        Some(device) => (
-            (0..3)
-                .filter_map(|sample| {
-                    if sample > 0 {
-                        std::thread::sleep(std::time::Duration::from_millis(150));
-                    }
-                    device.vram_used()
-                })
-                .min(),
-            device.vram_total(),
-        ),
-        None => (None, None),
-    };
-    let (state, detail) = match (used, total) {
-        (Some(used), Some(total)) if used > VRAM_IN_USE_WARNING => (
+    let lowest = device.and_then(|device| {
+        let mut lowest = device.memory_now(tools)?;
+        for _ in 0..2 {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            lowest = device
+                .memory_now(tools)
+                .map_or(lowest, |now| now.min(lowest));
+        }
+        Some(lowest)
+    });
+    let (state, detail) = match lowest {
+        Some((used, total)) if used > VRAM_IN_USE_WARNING => (
             State::Warn,
             format!(
                 "Other apps hold {} of {}. Close browsers and video players to give the game room.",
@@ -184,13 +181,14 @@ pub fn video_memory(device: Option<&crate::gpu::GpuDevice>) -> Check {
                 gib(total)
             ),
         ),
-        (Some(used), Some(total)) => (
+        Some((used, total)) => (
             State::Ok,
             format!("{} of {} free", gib(total.saturating_sub(used)), gib(total)),
         ),
-        _ => (
-            State::Warn,
-            "GPU memory counters are unavailable for this device. Play is not blocked.".to_owned(),
+        // Nothing is wrong and there is nothing to do about it.
+        None => (
+            State::Ok,
+            "Your graphics driver does not say how much is free".to_owned(),
         ),
     };
     Check {
@@ -294,17 +292,35 @@ B: KEY=1f0000 0 0 0 0
         )
         .unwrap();
         fs::write(dir.path().join("mem_info_vram_used"), (3 * GIB).to_string()).unwrap();
-        let device = gpu(dir.path());
-        let check = video_memory(Some(&device));
+        let mut device = gpu(dir.path());
+        let tools = Tools::default().in_system(dir.path().into());
+        let check = video_memory(Some(&device), &tools);
         assert_eq!(check.state, State::Ok);
         assert_eq!(check.detail, "21.0 GiB of 24.0 GiB free");
         fs::write(dir.path().join("mem_info_vram_used"), (6 * GIB).to_string()).unwrap();
-        assert_eq!(video_memory(Some(&device)).state, State::Warn);
-        assert_eq!(video_memory(None).state, State::Warn);
-        assert_eq!(
-            video_memory(Some(&gpu(&dir.path().join("missing")))).state,
-            State::Warn
-        );
+        assert_eq!(video_memory(Some(&device), &tools).state, State::Warn);
+        // What cannot be read is no reason for a warning.
+        for unknown in [None, Some(&gpu(&dir.path().join("missing")))] {
+            let check = video_memory(unknown, &tools);
+            assert_eq!(check.state, State::Ok);
+            assert!(check.detail.contains("does not say"), "{}", check.detail);
+        }
+        // NVIDIA's driver only tells its own tool.
+        device.vendor = crate::gpu::GpuVendor::Nvidia;
+        device.id = "0000:01:00.0".into();
+        let check = video_memory(Some(&device), &tools);
+        assert!(check.detail.contains("does not say"), "{}", check.detail);
+        let tool = dir.path().join("nvidia-smi");
+        let says = |line: &str| {
+            crate::tools::tests::program(
+                &tool,
+                &format!("#!/bin/sh\n[ \"$1\" = --id=0000:01:00.0 ] && echo '{line}'\n"),
+            );
+            video_memory(Some(&device), &tools)
+        };
+        assert_eq!(says("1024, 16384").detail, "15.0 GiB of 16.0 GiB free");
+        assert_eq!(says("9216, 16384").state, State::Warn);
+        assert!(says("[N/A], [N/A]").detail.contains("does not say"));
     }
 
     #[test]

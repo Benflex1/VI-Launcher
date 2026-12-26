@@ -193,7 +193,7 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | D11 | P1 | Controller navigation and a layout for handheld screens. |
 | X06 | P1 | **Done.** After-play summary on Play: duration, how it ended, average FPS and 1 % low with their source, and a link to the full report in Diagnostics. |
 | D03 | P1 | **Done** ([how a release is made](docs/RELEASE-SECURITY.md#making-a-release)). Release automation: source and checksum pinning, also of the tools an AppImage is made with, tag and changelog checks, installation tests on seven distributions and attestations in one workflow, and one script each to prepare and to publish. |
-| D04 | P1 | Hardware recommendation checked on AMD, NVIDIA and Intel graphics. |
+| D04 | P1 | **Done.** Hardware recommendation checked on AMD, NVIDIA and Intel graphics: 17 common computers are simulated in the tests, among them the ones with two graphics chips. Real NVIDIA and Intel computers follow in the community testing (E02). |
 | D08 | P1 | **Done** ([how it works](docs/ARCHITECTURE.md#save-recovery)). Named save backups, and an optional backup after each session. |
 | X07 | P1 | User-facing strings kept in one place, so the community can translate the launcher. The leading launchers ship 12 to 16 languages. |
 | R08 | P2 | **Done.** A runtime in a folder its wrapper cannot start says so on its card and on Play, with the folder that works, before Play is pressed. |
