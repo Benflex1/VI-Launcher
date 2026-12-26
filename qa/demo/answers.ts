@@ -1,4 +1,4 @@
-import type { CatalogRuntime, DiskUsage, FoundRuntime, Metrics, Runtime, RuntimeVersion, Session, SessionTrace, Setup } from '@/lib/api'
+import type { CatalogRuntime, DiskUsage, FoundRuntime, Metrics, PublishedVersion, Runtime, RuntimeVersion, Session, SessionTrace, Setup } from '@/lib/api'
 import type { ModsView, PreviewView, ProfileModView } from '@/lib/mods'
 import { modAnswers } from './mods'
 import { makeBackup, makeLauncherUpdate, makePreflight, makeProfile, makeSession, makeSetup, makeStatus, runtime as fixture } from '@/test/fixtures'
@@ -98,6 +98,11 @@ export const catalog: CatalogRuntime[] = [
   listed('vodka', 'VODKA', 'https://github.com/example/vodka', 'VIctory-based runtime with FSR.', { retired: 'Its developer ended the project on 24 December 2026. An installed copy keeps working.' }),
 ]
 export const found: FoundRuntime[] = []
+/** What came after the installed version of LarpCity. */
+export const newer: PublishedVersion[] = [
+  { id: 'v1.9.1', version: 'v1.9.1', prerelease: false, released: '2026-12-22', size: 1_290_000_000,
+    changelog: '## Fixed\n\n- Radio stations keep playing after a mission\n- The map opens faster on the first start\n\n## Known\n\n- HDR needs a display that reports it' },
+]
 
 const mod = (id: string, name: string, version: string, enabled = true, settings: string[] = [], more: Partial<ProfileModView> = {}) => ({
   id, name, version, enabled, digest: id.padEnd(64, '0'), consent: 'granted' as const, declaration: 'thisRelease' as const, plugins: [`${id}.asi`], missing: false, newer: null, settings, previous: null, locked: false, ...more,
@@ -147,13 +152,13 @@ export const answers: Record<string, unknown> = {
   session_status: makeStatus({ history, logs }),
   preflight: makePreflight({ runtime: larp.id }),
   latest_saves: null,
-  launcher_update_view: makeLauncherUpdate({ installed: '0.9.5', installedPrerelease: false, channel: 'stable', status: 'upToDate', lastChecked: at(25, 9) }),
+  launcher_update_view: makeLauncherUpdate({ installed: '0.9.5', installedPrerelease: false, channel: 'stable', status: 'upToDate', lastChecked: at(25, 9), othersChecked: at(25, 9) }),
+  mods_all_updates: [],
   runtime_catalog: catalog,
   refresh_runtime_catalog: false,
   runtime_versions: [
     { id: 'v2.0-rc.1', version: 'v2.0-rc.1', prerelease: true, released: '2026-12-23', size: 1_340_000_000, changelog: '- A new renderer for Intel cards', here: null },
-    { id: 'v1.9.1', version: 'v1.9.1', prerelease: false, released: '2026-12-22', size: 1_290_000_000, here: null,
-      changelog: '## Fixed\n\n- Radio stations keep playing after a mission\n- The map opens faster on the first start\n\n## Known\n\n- HDR needs a display that reports it' },
+    { ...newer[0], here: null },
     { id: 'v1.9.0', version: 'v1.9.0', prerelease: false, released: '2026-12-20', size: 1_290_000_000, changelog: '- Mods can declare their settings files', here: 'present' },
     { id: 'v1.8.2', version: 'v1.8.2', prerelease: false, released: '2026-12-11', size: 1_270_000_000, changelog: '', here: 'previous' },
     { id: 'v1.8.0', version: 'v1.8.0', prerelease: false, released: '2026-12-02', size: 1_260_000_000, changelog: '- First version with FSR 4', here: null },

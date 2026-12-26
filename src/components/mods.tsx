@@ -109,13 +109,15 @@ const fileClass = (value: string) => ({
   installer: 'Installer (rejected)', protectedName: 'Protected name (rejected)', shaderReplacement: 'Shader (rejected)', gameArchive: 'Game archive (rejected)',
 } as Record<string, string>)[value] ?? value
 
-export function ModsPage({ pending, running, installs, run, say }: {
+export function ModsPage({ pending, running, installs, run, say, at }: {
   pending: boolean; running: boolean; installs: ModInstalls; run: Run; say: (text: string) => void
+  /** The mod to show first, and the runtime it is for. */
+  at?: { installation: string; id: string } | null
 }) {
   /** Without a choice: the installed mods if there are any, otherwise the browser. */
   const [chosen, setChosen] = useState<'Installed' | 'Browse' | null>(null)
   /** The mod whose page is open, and where it was opened. */
-  const [details, setDetails] = useState<{ id: string; from: 'Installed' | 'Browse' } | null>(null)
+  const [details, setDetails] = useState<{ id: string; from: 'Installed' | 'Browse' } | null>(at ? { id: at.id, from: 'Installed' } : null)
   const [filter, setFilter] = useState<Filter>({ text: '', kind: '', sort: 'popular' })
   const place = useRef<Place | null>(null)
   /** What a removed mod had brought along. */
@@ -144,7 +146,7 @@ export function ModsPage({ pending, running, installs, run, say }: {
   }, [])
   // An install from the list ended, maybe one that began on this page earlier.
   const known = useRef<string | null>(null)
-  known.current = view?.installation ?? null
+  known.current = view?.installation ?? at?.installation ?? null
   useEffect(() => { void load(known.current).catch(error => setLoadError(String(error))) }, [load, installs.ended])
   useEffect(() => { if (consent && !consentDialog.current?.open) consentDialog.current?.showModal() }, [consent])
   useEffect(() => { if (confirm && !confirmDialog.current?.open) confirmDialog.current?.showModal() }, [confirm])

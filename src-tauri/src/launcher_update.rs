@@ -132,6 +132,15 @@ impl Version {
         Some(Self { core: parsed, pre })
     }
 
+    /// Like [`Self::parse`] for the tags of other projects, which leave parts
+    /// out: `v1.4-rc.1` is `1.4.0-rc.1`.
+    pub fn of_tag(tag: &str) -> Option<Self> {
+        let end = tag.find(['-', '+']).unwrap_or(tag.len());
+        let (core, rest) = tag.split_at(end);
+        let missing = 2_usize.checked_sub(core.matches('.').count())?;
+        Self::parse(&format!("{core}{}{rest}", ".0".repeat(missing)))
+    }
+
     pub fn is_prerelease(&self) -> bool {
         !self.pre.is_empty()
     }
@@ -289,6 +298,9 @@ pub fn newer_release(
 pub struct State {
     pub version: u32,
     pub auto_check: bool,
+    /// The daily check also asks the projects of the installed runtimes and
+    /// mods. Whoever agreed to a check before 0.12 agreed to GitHub only.
+    pub everything: bool,
     /// A new version is also installed after the daily check, where that needs
     /// no password.
     pub auto_install: bool,
@@ -339,10 +351,12 @@ impl State {
     pub fn set_preferences(
         &mut self,
         auto_check: bool,
+        everything: bool,
         auto_install: bool,
         channel: Option<Channel>,
     ) {
         self.auto_check = auto_check;
+        self.everything = auto_check && everything;
         self.auto_install = auto_check && auto_install;
         if self.channel != channel {
             self.channel = channel;
@@ -376,6 +390,7 @@ pub struct View {
     pub installed_prerelease: bool,
     pub channel: Channel,
     pub auto_check: bool,
+    pub everything: bool,
     pub auto_install: bool,
     pub endpoint: String,
     pub last_checked: Option<u64>,
@@ -417,6 +432,7 @@ pub fn view(state: &State, installed: &Version, installed_text: &str, now: u64) 
         installed_prerelease: installed.is_prerelease(),
         channel: state.channel(installed),
         auto_check: state.auto_check,
+        everything: state.everything,
         auto_install: state.auto_install,
         endpoint: endpoint(),
         last_checked: state.last_checked,
@@ -921,7 +937,7 @@ mod tests {
     fn changing_the_channel_discards_the_result_of_the_old_one() {
         let installed = v("0.5.0");
         let mut state = State::default();
-        state.set_preferences(false, false, Some(Channel::Prerelease));
+        state.set_preferences(false, false, false, Some(Channel::Prerelease));
         apply_check(
             &mut state,
             &installed,
@@ -931,9 +947,9 @@ mod tests {
         .unwrap();
         assert!(state.latest.is_some());
         // Re-saving the same channel keeps the cache; switching clears it.
-        state.set_preferences(true, false, Some(Channel::Prerelease));
+        state.set_preferences(true, false, false, Some(Channel::Prerelease));
         assert!(state.latest.is_some() && state.auto_check);
-        state.set_preferences(true, false, Some(Channel::Stable));
+        state.set_preferences(true, false, false, Some(Channel::Stable));
         assert!(state.latest.is_none() && state.last_checked.is_none());
         assert_eq!(view(&state, &installed, "0.5.0", 11).status, Status::Never);
     }
@@ -1087,7 +1103,7 @@ mod tests {
     fn state_survives_a_restart_and_bad_files_restore_safe_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let mut state = State::default();
-        state.set_preferences(true, false, Some(Channel::Stable));
+        state.set_preferences(true, false, false, Some(Channel::Stable));
         state.dismiss("0.6.0", false, 1);
         state.save(dir.path()).unwrap();
         let loaded = State::load(dir.path());
@@ -1095,11 +1111,16 @@ mod tests {
         assert_eq!(loaded.channel, Some(Channel::Stable));
         assert_eq!(loaded.dismissed.as_deref(), Some("0.6.0"));
 
-        // Installing by itself needs the daily check.
-        for (check, install, kept) in [(true, true, true), (false, true, false)] {
-            state.set_preferences(check, install, None);
-            assert_eq!(state.auto_install, kept);
+        // Everything else needs the daily check, and an agreement from before
+        // 0.12 was about GitHub only.
+        for (check, more, kept) in [(true, true, true), (false, true, false)] {
+            state.set_preferences(check, more, more, None);
+            assert_eq!((state.everything, state.auto_install), (kept, kept));
         }
+        let older = r#"{"version":1,"autoCheck":true,"autoInstall":true}"#;
+        std::fs::write(dir.path().join(DOCUMENT), older).unwrap();
+        let older = State::load(dir.path());
+        assert!(older.auto_check && older.auto_install && !older.everything);
 
         for text in ["{not json", r#"{"version":99,"autoCheck":true}"#, "[]", ""] {
             std::fs::write(dir.path().join(DOCUMENT), text).unwrap();
@@ -1107,6 +1128,17 @@ mod tests {
             assert!(!fallback.auto_check, "{text:?} must not enable checks");
         }
         assert!(!State::load(&dir.path().join("missing")).auto_check);
+    }
+
+    #[test]
+    fn tags_that_leave_parts_out_are_versions_too() {
+        let of = |tag| Version::of_tag(tag).unwrap();
+        assert_eq!(of("v1.4"), of("1.4.0"));
+        assert!(of("v1.4-rc.4") > of("v1.4-rc.3") && of("v1.4") > of("v1.4-rc.4"));
+        assert!(of("v1.4-rc.1") > of("v1.3.2") && of("v2") > of("v1.9.9"));
+        for tag in ["", "latest", "v1.2.3.4", "v1..2"] {
+            assert_eq!(Version::of_tag(tag), None, "{tag}");
+        }
     }
 
     /// Runs the real `curl` code path against a fake `curl` executable.
@@ -1200,7 +1232,7 @@ mod tests {
         }
         let mut state = State::default();
         // The installed alpha.2 is the newest release on the pre-release channel.
-        state.set_preferences(false, false, Some(Channel::Prerelease));
+        state.set_preferences(false, false, false, Some(Channel::Prerelease));
         apply_check(&mut state, &v("0.5.0-alpha.2"), 1, Ok(body.clone())).unwrap();
         println!(
             "newest on pre-release channel after alpha.2: {:?}",
@@ -1208,12 +1240,12 @@ mod tests {
         );
         // From alpha.1 the same data must announce a newer release.
         let mut older = State::default();
-        older.set_preferences(false, false, Some(Channel::Prerelease));
+        older.set_preferences(false, false, false, Some(Channel::Prerelease));
         apply_check(&mut older, &v("0.5.0-alpha.1"), 1, Ok(body.clone())).unwrap();
         assert!(older.latest.is_some(), "alpha.1 must see a newer release");
         // The stable channel has no final release yet.
         let mut stable = State::default();
-        stable.set_preferences(false, false, Some(Channel::Stable));
+        stable.set_preferences(false, false, false, Some(Channel::Stable));
         apply_check(&mut stable, &v("0.5.0-alpha.1"), 1, Ok(body)).unwrap();
         println!(
             "stable channel from alpha.1: {:?}",

@@ -47,8 +47,9 @@ skipped (with the reason) for each line.
 | 6 | Play with Mods on | The mod loads; vanilla saves are untouched. With Mods off, Play starts without it. If a session with mods crashes, Play names the mods that changed since one that went well |
 | 7 | Saves: restore the backup taken before the modded session | The modded saves are restored, and a "Before restore" backup appears |
 | 8 | Diagnostics: preview a report | Paths and user names are redacted |
-| 9 | Restart the launcher | Runtime, graphics, mods switch and history are kept |
-| 10 | Upgrade: start the new build on a copy of older launcher data | A `migrations/` backup appears; the second start is clean; nothing is lost |
+| 9 | Settings → Open updates → Check for updates, with an older version of a runtime installed (*All versions* on its page) | The runtime is listed with what is new; *Update* installs it with its saves; its page offers *Go back* |
+| 10 | Restart the launcher | Runtime, graphics, mods switch and history are kept |
+| 11 | Upgrade: start the new build on a copy of older launcher data | A `migrations/` backup appears; the second start is clean; nothing is lost |
 
 Optional rejection check: on a copy of your data, truncate `state.json` and
 start the launcher. It must refuse to start, name the file, leave it unchanged

@@ -132,8 +132,9 @@ pub(crate) fn forget_installation(app: State<'_, App>, id: String) -> Result<()>
     state.refresh()
 }
 
-/// The runtimes Pierhead can install, with the release installed of each.
-#[tauri::command]
+/// The runtimes Pierhead can install, with the release installed of each. It is
+/// asked for at the start too, so it does not run where the window is drawn.
+#[tauri::command(async)]
 pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install::CatalogView>> {
     let (computer, card, homes, used, found) = {
         let state = engine(&app)?;
@@ -167,8 +168,17 @@ pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install
             }
         }
     }
-    for runtime in runtimes.iter_mut().filter(|it| it.installed.is_some()) {
+    for runtime in &mut runtimes {
+        let Some(installed) = &runtime.installed else {
+            continue;
+        };
         runtime.stays = runtime_versions::stays(&computer.data, &runtime.id);
+        if let Some(entry) = list
+            .entry(&runtime.id)
+            .filter(|_| runtime.retired.is_none())
+        {
+            runtime.newer = runtime_versions::newer(&computer.data, entry, installed);
+        }
         runtime.previous = if runtime.id == pengvin::ID {
             pengvin_build::kept(&homes).map(|kept| kept.version)
         } else {
@@ -182,6 +192,26 @@ pub(crate) fn runtime_catalog(app: State<'_, App>) -> Result<Vec<runtime_install
         runtime_install::recommend(&mut runtimes, &list, card);
     }
     Ok(runtimes)
+}
+
+/// The installed runtimes whose projects may have a newer version. One that the
+/// user keeps on its version is left alone.
+pub(crate) fn updatable(state: &Engine) -> Vec<(runtime_list::Entry, runtime_install::Installed)> {
+    let homes = pengvin::Homes::of_user(&state.home);
+    let installed = |entry: &runtime_list::Entry| {
+        if entry.kind != runtime_list::Kind::Pengvin {
+            return runtime_install::installed(&state.data, &entry.id);
+        }
+        state.runtime_of_pengvin(&homes)?;
+        pengvin_build::installed(&homes).map(Into::into)
+    };
+    runtime_list::current(&state.data)
+        .entries
+        .iter()
+        .filter(|entry| entry.retired.is_none())
+        .filter(|entry| !runtime_versions::stays(&state.data, &entry.id))
+        .filter_map(|entry| Some((entry.clone(), installed(entry)?)))
+        .collect()
 }
 
 /// Fetches the runtime list from the launcher's repository, at most once an

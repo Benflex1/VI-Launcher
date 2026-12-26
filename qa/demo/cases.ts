@@ -1,6 +1,6 @@
 import type { LauncherUpdate, PlayState, Setup } from '@/lib/api'
 import { makeLatestSaves, makeLauncherUpdate, makePreflight, makeStatus, newerRelease } from '@/test/fixtures'
-import { active, catalog, cnf, found, history, larp, logs, mods, setup } from './answers'
+import { active, catalog, cnf, found, history, larp, logs, mods, newer, setup } from './answers'
 import { native, updates } from './mods'
 import type { Hand } from './main'
 
@@ -11,10 +11,11 @@ const play = (play: PlayState, more: Parameters<typeof makeStatus>[0] = {}) => (
 const withSetup = (more: Partial<Setup>) => ({ setup_data: { ...setup, ...more } })
 const on = (page: string, then?: Case['show'], answers?: Case['answers']): Case =>
   ({ answers, show: async hand => { await hand.open(page); await then?.(hand) } })
-const newVersion = (install: Partial<LauncherUpdate['install']> = {}) => ({ launcher_update_view: makeLauncherUpdate({
+const ownUpdate = (more: Partial<LauncherUpdate> = {}) => makeLauncherUpdate({
   installed: '0.11.0', status: 'available', available: { ...newerRelease, version: '0.12.0', name: 'Pierhead v0.12.0', prerelease: false },
-  installedPrerelease: false, channel: 'stable', lastChecked: 1_798_190_000, install: { ...makeLauncherUpdate().install, ...install },
-}) })
+  installedPrerelease: false, channel: 'stable', lastChecked: 1_798_190_000, othersChecked: 1_798_190_000, ...more,
+})
+const newVersion = (install: Partial<LauncherUpdate['install']> = {}) => ({ launcher_update_view: ownUpdate({ install: { ...makeLauncherUpdate().install, ...install } }) })
 /** A runtime of the user's own, which can be removed. */
 const own = (folderStays: string | null) => withSetup({ runtimes: setup.runtimes.map(runtime => runtime.id === cnf.id ? { ...runtime, trust: 'user', removal: { folderStays } } : runtime) })
 /** More than the list has room for, some with names that need two lines. */
@@ -27,6 +28,11 @@ const missing = { downloads: [{ name: 'umu-launcher', size: 0 }], packages: ['bu
 /** The mods as they were before `updates`. */
 const older = { ...mods, profiles: { ...mods.profiles!, profiles: mods.profiles!.profiles.map(profile => ({ ...profile, mods: profile.mods.map(mod => ({
   ...mod, enabled: true, version: updates.find(update => update.offer.id === mod.id)?.offer.steps[0].replaces?.version ?? mod.version })) })) } }
+/** Runtimes, mods and Pierhead have newer versions. */
+const newVersions = {
+  ...newVersion({ kind: 'pacman' }), mods_updates: updates, mods_state: older, mods_all_updates: [{ installation: 'larpcity.1', name: 'LarpCity', updates }],
+  runtime_catalog: catalog.map(runtime => runtime.id === 'larpcity' ? { ...runtime, newer } : runtime.id === 'pengvin' ? { ...runtime, stays: true } : runtime),
+}
 const needing = { ...mods, library: [
   ...mods.library.map(mod => mod.id === 'cinecam' ? { ...mod, versions: mod.versions.map(version => ({ ...version, manifest: { requires: ['hookline'] } })) } : mod),
   { ...mods.library[0], id: 'hookline', name: 'Hookline', versions: mods.library[0].versions.map(version => ({ ...version, digest: 'hookline' })) },
@@ -58,6 +64,7 @@ export const cases: Record<string, Case> = {
   runtimes: on('Runtimes', hand => hand.see('VIctory Bogdy')),
   'runtimes-many': on('Runtimes', hand => hand.see('CNF v1.1.7-amd + PR #595'), many),
   'runtimes-one': on('Runtimes', async hand => { await hand.press('LarpCity'); await hand.press('Technical details'); await hand.press('More about LarpCity') }),
+  'runtimes-newer': on('Runtimes', hand => hand.press('LarpCity'), { runtime_catalog: newVersions.runtime_catalog }),
   'runtimes-versions': on('Runtimes', async hand => { await hand.press('LarpCity'); await hand.press('All versions'); await hand.press('v1.9.1') }),
   'runtimes-trust': on('Runtimes', async hand => { await hand.press('VIctory Bogdy'); await hand.press('Install VIctory Bogdy') }),
   'runtimes-installing': on('Runtimes', async hand => {
@@ -120,11 +127,16 @@ export const cases: Record<string, Case> = {
   }),
   'diagnostics-recordings': on('Diagnostics', hand => hand.press('Recordings')),
   settings: on('Settings', hand => hand.press('Advanced')),
-  updates: on('Settings', async hand => { await hand.press('Updates'); await hand.press('Release notes'); await hand.press('Update from a terminal instead') }, newVersion()),
-  'updates-running': on('Settings', async hand => { await hand.press('Updates'); await hand.press('Update and restart'); await hand.see('Downloading') },
-    { ...newVersion(), install_launcher_update: never }),
-  'updates-restart': on('Settings', hand => hand.press('Updates'), newVersion({ ready: '0.12.0', previous: '/home/lucia/.local/share/vi-launcher/launcher-update/previous.AppImage' })),
-  'updates-by-hand': on('Settings', hand => hand.press('Updates'), newVersion({ kind: 'other' })),
+  updates: on('Settings', async hand => { await hand.press('Open updates'); await hand.see('5 updates') }, newVersions),
+  'updates-notes': on('Settings', async hand => { await hand.press('Open updates'); await hand.see('5 updates'); for (const notes of document.querySelectorAll<HTMLElement>('main .update summary')) notes.click() }, newVersions),
+  'updates-running': on('Settings', async hand => { await hand.press('Open updates'); await hand.press('Update 4 of 5'); await hand.see('Downloading') },
+    { ...newVersions, install_runtime: never }),
+  'updates-problems': on('Settings', async hand => { await hand.press('Open updates'); await hand.press('Check for updates'); await hand.see('did not answer') }, { ...newVersions, check_updates: {
+    launcher: ownUpdate({ available: null, status: 'upToDate', error: 'Cannot reach api.github.com. Check your internet connection, VPN or proxy and try again.' }),
+    problems: [{ name: 'VIctory Bogdy', reason: 'git.victorybogdy.com did not answer in time.' }] } }),
+  'updates-none': on('Settings', async hand => { await hand.press('Open updates'); await hand.press('Look once a day') }),
+  'updates-restart': on('Settings', hand => hand.press('Open updates'), newVersion({ ready: '0.12.0', previous: '/home/lucia/.local/share/vi-launcher/launcher-update/previous.AppImage' })),
+  'updates-by-hand': on('Settings', hand => hand.press('Open updates'), newVersion({ kind: 'other' })),
   'first-run': { answers: firstRun, show: hand => hand.see('Make sure VIctory Bogdy is safe') },
   'first-run-choose': { answers: { ...firstRun, find_game: ['/home/lucia/Games/vi', '/mnt/games/vi-copy'] }, show: async hand => {
     await hand.press('Choose another')

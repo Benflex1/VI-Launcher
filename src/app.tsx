@@ -1,13 +1,13 @@
 import { Activity, ArrowUpCircle, Boxes, Gamepad2, HardDrive, Minus, PanelTopClose, Puzzle, Settings2, ShieldAlert, ShieldCheck, SlidersHorizontal, Square, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { pickPath } from '@/lib/picker'
-import { api, type Kind, type LatestSaves, type LauncherUpdate, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
+import { api, type Kind, type LatestSaves, type SessionKind, type Settings, type Setup, type PlayState, type Status } from '@/lib/api'
 import { modsApi } from '@/lib/mods'
 import { Button } from '@/components/ui/button'
 import { PlayPage, useLatestSaves, usePreflight } from '@/components/play'
 import { GraphicsPage } from '@/components/graphics'
 import { SavesPage } from '@/components/saves'
-import { UpdatesPage, useLauncherInstaller } from '@/components/launcher-updates'
+import { UpdatesPage, useUpdates } from '@/components/updates'
 import { useModInstalls } from '@/components/mod-browser'
 import { useRuntimeInstalls } from '@/components/runtime-install'
 import { RuntimesPage } from '@/components/runtimes'
@@ -15,7 +15,7 @@ import { DiagnosticsPage } from '@/components/diagnostics'
 import { SettingsPage, type SettingsTarget } from '@/components/settings'
 import { ModsPage } from '@/components/mods'
 import { OnboardingView } from '@/components/onboarding'
-import { duration, Empty, fixFor, Notice, Page } from '@/components/shared'
+import { duration, Empty, fixFor, Mark, Notice, Page } from '@/components/shared'
 import { picture, sceneOf } from '@/lib/scenes'
 
 const pages = [
@@ -42,9 +42,6 @@ const initialStatus: Status = { play: null, gamePid: null, active: null, history
 /** What the graphics settings of a runtime were before a change. */
 type Step = { runtime: string; settings: Settings }
 
-/** A P whose opening is the sun behind the deck of a pier; the same shape as packaging/linux/pierhead.svg. */
-const Mark = () => <svg viewBox="0 0 126 172" aria-hidden><path fillRule="evenodd" d="M0 172V0h68a58 58 0 0 1 0 116H38v56zM36 75h62a31 31 0 0 0-62 0z" /></svg>
-
 export function App() {
   const [page, setPage] = useState<PageName>('Play')
   const [setup, setSetup] = useState<Setup | null>(null)
@@ -56,9 +53,6 @@ export function App() {
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState<{ text: string; error: boolean }>()
   const [loadError, setLoadError] = useState('')
-  const [launcherUpdate, setLauncherUpdate] = useState<LauncherUpdate | null>(null)
-  const installer = useLauncherInstaller(setLauncherUpdate)
-  const { installQuietly } = installer
   const [starting, setStarting] = useState(false)
   /** The runtime being set up from Play. */
   const [settingUp, setSettingUp] = useState<string | null>(null)
@@ -69,6 +63,13 @@ export function App() {
   const busy = useRef(false)
   /** Settings opens at the checks of this computer. */
   const [atSystem, setAtSystem] = useState(false)
+  /** Mods opens at this one. */
+  const [atMod, setAtMod] = useState<{ installation: string; id: string } | null>(null)
+  const show = useCallback((page: PageName, at: { system?: boolean; mod?: { installation: string; id: string } } = {}) => {
+    setAtSystem(at.system ?? false)
+    setAtMod(at.mod ?? null)
+    setPage(page)
+  }, [])
   const shown = useRef<PageName>(page)
   shown.current = page
   const wasPreparing = useRef(false)
@@ -101,22 +102,6 @@ export function App() {
   }, [])
   const refreshSetup = useCallback(async () => { await readSetup() }, [readSetup])
   useEffect(() => { void refreshSetup().catch(error => setLoadError(String(error))) }, [refreshSetup])
-  // Update notification state is read locally. The network is contacted only
-  // when the user opted in to automatic checks (the backend enforces the
-  // daily limit); failures never interrupt the launcher.
-  useEffect(() => {
-    let canceled = false
-    api.launcherUpdate().then(async view => {
-      if (canceled) return
-      setLauncherUpdate(view)
-      if (!view.autoCheck) return
-      const checked = await api.checkLauncherUpdate(true)
-      if (canceled) return
-      setLauncherUpdate(checked)
-      if (checked.available && !checked.hidden && checked.autoInstall && checked.install.kind === 'appImage') await installQuietly()
-    }).catch(() => undefined)
-    return () => { canceled = true }
-  }, [installQuietly])
   useEffect(() => {
     let canceled = false
     let timer: ReturnType<typeof setTimeout>
@@ -161,12 +146,11 @@ export function App() {
       const next = pages[Number(event.key) - 1]
       if (!next) return
       event.preventDefault()
-      setAtSystem(false)
-      setPage(next.title)
+      show(next.title)
     }
     window.addEventListener('keydown', navigate)
     return () => window.removeEventListener('keydown', navigate)
-  }, [])
+  }, [show])
   useEffect(() => {
     if (!status.notice) return
     setMessage({ text: status.notice, error: true })
@@ -249,7 +233,7 @@ export function App() {
     const folder = copies.length === 1 ? copies[0]
       : await pickPath({ kind: 'directory', current: copies[0] ?? setup?.gameDirectory, title: 'Choose the folder with your game files' })
     // Without a dialog, the path can be typed in the settings.
-    if (folder === undefined) setPage('Settings')
+    if (folder === undefined) show('Settings')
     if (!folder) return
     const result = await api.firstRun(folder)
     await refreshSetup()
@@ -323,15 +307,21 @@ export function App() {
     say: (text, error = false) => setMessage({ text, error }),
     onInstalled: async () => (await readSetup()).playWithMods,
   })
+  /** The first run takes the place of every page. */
+  const welcome = Boolean(setup?.needsSetup && !setup.mock)
+  const updates = useUpdates({
+    on: setup !== null && !setup.mock && !welcome, atMods: page === 'Mods', installs, modInstalls,
+    say: (text, error = false) => setMessage({ text, error }),
+  })
+  const { launcher, count } = updates
+  /** Only the restart is left to do. */
+  const restart = count === 1 && launcher?.available && launcher.install.ready === launcher.available.version
   const lastStep = steps.filter(step => step.runtime === runtime?.id).at(-1)
   const undo = lastStep && (() => saveGraphics(lastStep.settings, lastStep))
 
   const fix = message?.error ? fixFor(message.text) : undefined
   const ready = !setup?.health.some(check => !check.available && runtime?.requires.includes(check.id))
   const system = setup?.mock ? 'Test mode' : ready ? 'System ready' : 'System needs a look'
-  /** The first run takes the place of every page. */
-  const welcome = Boolean(setup?.needsSetup && !setup.mock)
-  const show = (page: PageName) => { setAtSystem(false); setPage(page) }
   /** The place of the runtime. The other pages lie on it as a sheet. */
   const scene = setup && sceneOf(welcome ? null : runtime?.id)
   const open = welcome || page === 'Play'
@@ -352,19 +342,18 @@ export function App() {
           aria-label={`Session active: ${status.active.runtime}, ${status.active.outcome}. Open ${page === 'Play' ? 'Diagnostics' : 'Play'}`}>
           <Activity size={17} /><span>Playing, {duration(status.active.seconds)}</span>
         </button>}
-        {launcherUpdate?.available && !launcherUpdate.hidden && !welcome && <button type="button" onClick={() => show('Updates')}
-          title={`Pierhead ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}`}
-          aria-label={`Pierhead ${launcherUpdate.available.version} is ${launcherUpdate.install.ready ? 'installed and waits for a restart' : 'available'}. Open Updates`}>
-          <ArrowUpCircle size={17} /><span>{launcherUpdate.install.ready ? 'Restart to update' : 'Update available'}</span>
+        {count > 0 && !welcome && <button type="button" onClick={() => show('Updates')}
+          title={restart ? `Pierhead ${launcher.available?.version} is installed and waits for a restart` : 'Open Updates'}>
+          <ArrowUpCircle size={17} /><span>{restart ? 'Restart to update' : `${count} update${count === 1 ? '' : 's'}`}</span>
         </button>}
-        {setup && !welcome && <button type="button" className={ready ? 'good' : 'warn'} title={system} onClick={() => { setAtSystem(true); setPage('Settings') }}>
+        {setup && !welcome && <button type="button" className={ready ? 'good' : 'warn'} title={system} onClick={() => show('Settings', { system: true })}>
           {ready ? <ShieldCheck size={17} /> : <ShieldAlert size={17} />}<span>{system}</span>
         </button>}
       </div>
     </aside>
     <main className={open ? undefined : 'sheet'}>
       {setup && welcome
-        ? <OnboardingView setup={setup} installs={installs} refresh={refreshSetup} update={launcherUpdate} onUpdate={setLauncherUpdate} onClose={() => show('Play')} />
+        ? <OnboardingView setup={setup} installs={installs} refresh={refreshSetup} update={launcher} onUpdate={updates.setLauncher} onClose={() => show('Play')} />
         : !setup || (page === 'Play' && !play)
           ? <Page title={page}>{loadError ? <Notice error>{loadError}</Notice> : <Empty title="Reading your settings…" />}</Page>
           : <>
@@ -399,8 +388,9 @@ export function App() {
                 await refreshSetup()
               }, `${name} is back`)}
               open={show} />}
-            {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} installs={modInstalls} run={run} say={text => setMessage({ text, error: true })} />}
-            {page === 'Updates' && <UpdatesPage mock={setup.mock} pending={pending} run={run} back={() => show('Settings')} update={launcherUpdate} onUpdate={setLauncherUpdate} installer={installer} />}
+            {page === 'Mods' && <ModsPage pending={pending} running={Boolean(status.active || status.external)} installs={modInstalls} run={run} at={atMod} say={text => setMessage({ text, error: true })} />}
+            {page === 'Updates' && <UpdatesPage updates={updates} installs={installs} modInstalls={modInstalls} run={run} pending={pending} playing={Boolean(status.active || status.external)}
+              mock={setup.mock} back={() => show('Settings')} openMod={(installation, id) => show('Mods', { mod: { installation, id } })} />}
             {page === 'Saves' && <SavesPage setup={setup} pending={pending} running={Boolean(status.active || status.external)} run={run} onSetup={refreshSetup}
               compare={comparing} onCompared={() => setComparing(null)} />}
             {page === 'Diagnostics' && <DiagnosticsPage status={status} runtime={runtime} settings={settings} pending={pending}

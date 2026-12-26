@@ -5,9 +5,9 @@
 //! Play asks once whether a version can be trusted.
 
 use crate::cancel::CancelToken;
-use crate::launcher_update::Version;
+use crate::launcher_update::{AUTO_INTERVAL, FAILURE_BACKOFF, Version};
 use crate::radicle::{self, Told};
-use crate::runtime_install::{Installed, Published, notes};
+use crate::runtime_install::{Installed, Published, is_older, notes};
 use crate::runtime_list::{Entry, Source};
 use crate::session::Summary;
 use crate::storage;
@@ -16,7 +16,8 @@ use crate::{pengvin_build, runtime_source};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, mpsc};
+use std::time::Duration;
 
 const DOCUMENT: &str = "runtime-versions.json";
 const SCHEMA: u32 = 1;
@@ -28,6 +29,34 @@ struct Document {
     /// Runtimes that keep the version they have.
     stays: BTreeSet<String>,
     changes: BTreeMap<String, Change>,
+    /// When the projects were asked for newer versions, and what they said.
+    looked: Option<u64>,
+    /// One of them did not answer then.
+    unanswered: bool,
+    found: BTreeMap<String, Found>,
+}
+
+/// The versions after the installed one, as of the last look.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Found {
+    /// The project that was asked, and the version there was then ([`key`]).
+    project: String,
+    have: String,
+    newer: Vec<Published>,
+}
+
+/// So many newer versions are remembered, with so much text of each.
+const NEWER: usize = 10;
+const TEXT: usize = 16 * 1024;
+/// How long a server may take to say what there is.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Why one of several things could not be looked up.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct Problem {
+    pub name: String,
+    pub reason: String,
 }
 
 /// The last time the launcher exchanged the version of a runtime.
@@ -95,6 +124,7 @@ pub fn forget(data: &Path, id: &str) {
     if let Err(error) = edit(data, |document| {
         document.stays.remove(id);
         document.changes.remove(id);
+        document.found.remove(id);
     }) {
         eprintln!("{error}");
     }
@@ -117,6 +147,113 @@ pub fn is_way_out(data: &Path, id: &str, kept: &Installed, history: &[Summary]) 
                 session.runtime_id == id && session.started >= change.at && session.went_well()
             })
     })
+}
+
+/// The versions after the installed one that the last look found, the newest
+/// first. None for a runtime that stays, and none after its version or its
+/// project changed.
+pub fn newer(data: &Path, entry: &Entry, installed: &Installed) -> Vec<Published> {
+    let mut document = load(data);
+    if document.stays.contains(&entry.id) {
+        return vec![];
+    }
+    document
+        .found
+        .remove(&entry.id)
+        .filter(|found| found.project == entry.web() && found.have == key(installed))
+        .map(|found| found.newer)
+        .unwrap_or_default()
+}
+
+/// When the projects of the installed runtimes were last asked.
+pub fn looked(data: &Path) -> Option<u64> {
+    load(data).looked
+}
+
+/// Whether it is time to look again. Projects that did not answer are asked
+/// earlier.
+pub fn due(data: &Path, now: u64) -> bool {
+    let document = load(data);
+    let interval = match document.unanswered {
+        true => FAILURE_BACKOFF,
+        false => AUTO_INTERVAL,
+    };
+    document
+        .looked
+        .is_none_or(|at| now.saturating_sub(at) >= interval)
+}
+
+/// Asks the projects of these runtimes for newer versions, all at the same time,
+/// and remembers the answers. Returns who did not answer; what was known about
+/// those stays.
+pub fn look(
+    tools: &Tools,
+    data: &Path,
+    runtimes: &[(Entry, Installed)],
+    now: u64,
+) -> Result<Vec<Problem>, String> {
+    let asked = |(entry, installed): &(Entry, Installed)| {
+        published(tools, data, entry)
+            .map(|versions| Found {
+                project: entry.web(),
+                have: key(installed),
+                newer: after(entry, installed, versions),
+            })
+            .map_err(|reason| Problem {
+                name: entry.name.clone(),
+                reason,
+            })
+    };
+    let answers: Vec<_> = std::thread::scope(|scope| {
+        let threads: Vec<_> = runtimes
+            .iter()
+            .map(|runtime| scope.spawn(move || asked(runtime)))
+            .collect();
+        threads.into_iter().map(|thread| thread.join()).collect()
+    });
+    let mut problems = vec![];
+    edit(data, |document| {
+        for ((entry, _), answer) in runtimes.iter().zip(answers) {
+            match answer {
+                Ok(Ok(found)) => {
+                    document.found.insert(entry.id.clone(), found);
+                }
+                Ok(Err(problem)) => problems.push(problem),
+                Err(_) => problems.push(Problem {
+                    name: entry.name.clone(),
+                    reason: "Looking for its versions failed.".into(),
+                }),
+            }
+        }
+        document.looked = Some(now);
+        document.unanswered = !problems.is_empty();
+    })?;
+    Ok(problems)
+}
+
+/// Those of the published versions that an update of `installed` could take.
+fn after(entry: &Entry, installed: &Installed, versions: Vec<Published>) -> Vec<Published> {
+    let have = key(installed);
+    let own = entry.source == Source::Radicle;
+    let is_installed = |version: &Published| match own {
+        true => version.id.starts_with(&have),
+        false => version.id == installed.tag,
+    };
+    // A build that is not in the signed history is the user's own.
+    if own && !versions.iter().any(is_installed) {
+        return vec![];
+    }
+    versions
+        .into_iter()
+        .take_while(|version| !is_installed(version))
+        .filter(|version| !version.prerelease && (own || !is_older(&version.id, &installed.tag)))
+        .take(NEWER)
+        .map(|mut version| {
+            let end = version.changelog.floor_char_boundary(TEXT);
+            version.changelog.truncate(end);
+            version
+        })
+        .collect()
 }
 
 /// The versions of `entry` that can be installed, the newest first.
@@ -155,15 +292,34 @@ fn number(version: &str) -> &str {
 /// signed; a build checks that the commit it takes is in the signed history.
 fn signed_history(tools: &Tools, project: &str) -> Result<Vec<Published>, String> {
     let scratch = tempfile::tempdir().map_err(|error| error.to_string())?;
-    let signed = radicle::signed_branch(
-        tools,
-        project,
-        &radicle::SEEDS,
-        scratch.path(),
-        &CancelToken::new(),
-    )?;
+    let signed = within(PATIENCE, |cancel| {
+        radicle::signed_branch(tools, project, &radicle::SEEDS, scratch.path(), cancel)
+    })?;
     let told = radicle::history(tools, &signed, project).unwrap_or_default();
     Ok(releases(&signed.commit, &told))
+}
+
+/// Runs something that can be cancelled, and cancels it after a while.
+fn within<T>(
+    limit: Duration,
+    work: impl FnOnce(&CancelToken) -> Result<T, String>,
+) -> Result<T, String> {
+    let cancel = CancelToken::new();
+    let (done, wait) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let cancel = &cancel;
+        scope.spawn(move || {
+            if wait.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout) {
+                cancel.cancel();
+            }
+        });
+        let result = work(cancel);
+        drop(done);
+        match cancel.is_cancelled() {
+            true => Err("Its servers did not answer in time. Try again later.".into()),
+            false => result,
+        }
+    })
 }
 
 fn releases(signed: &str, told: &[Told]) -> Vec<Published> {
@@ -358,6 +514,143 @@ mod tests {
         ] {
             assert_eq!(day(seconds), expected);
         }
+    }
+
+    fn version(id: &str) -> Published {
+        Published {
+            id: id.into(),
+            version: id.into(),
+            prerelease: id.contains('-'),
+            released: String::new(),
+            size: 1,
+            changelog: format!("What {id} changes"),
+        }
+    }
+
+    fn installed(tag: &str) -> Installed {
+        Installed {
+            tag: tag.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_what_is_newer_and_final_is_an_update() {
+        let list = crate::runtime_list::built_in();
+        let larpcity = list.entry("larpcity").unwrap();
+        let newer = |have: &str, published: &[&str]| -> Vec<String> {
+            let versions = published.iter().map(|id| version(id)).collect();
+            let found = after(larpcity, &installed(have), versions);
+            found.into_iter().map(|version| version.id).collect()
+        };
+        let published = ["v1.5-rc.1", "v1.4.1", "v1.4.0", "v1.4-rc.2", "v1.3.1"];
+        assert_eq!(newer("v1.3.1", &published), ["v1.4.1", "v1.4.0"]);
+        assert_eq!(newer("v1.4-rc.2", &published), ["v1.4.1", "v1.4.0"]);
+        for have in ["v1.4.1", "v1.5-rc.1"] {
+            assert!(newer(have, &published).is_empty(), "{have}");
+        }
+        // A fix for an older version, a version that is no longer listed, and one
+        // that was taken back.
+        assert!(newer("v1.4-rc.2", &["v1.3.2", "v1.4-rc.2"]).is_empty());
+        assert_eq!(newer("v1.0.0", &published), ["v1.4.1", "v1.4.0", "v1.3.1"]);
+        assert!(newer("v1.6.0", &published).is_empty());
+
+        let pengvin = list.entry("pengvin").unwrap();
+        let built = |commit: &str| Installed {
+            built: Some(Built {
+                git_ref: "main".into(),
+                commit: commit.into(),
+            }),
+            ..installed("0.3.1")
+        };
+        let history = || vec![version("cccc"), version("bbbb"), version("aaaa")];
+        let ids = |found: Vec<Published>| found.into_iter().map(|it| it.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(after(pengvin, &built("aa"), history())),
+            ["cccc", "bbbb"]
+        );
+        assert!(after(pengvin, &built("cc"), history()).is_empty());
+        assert!(
+            after(pengvin, &built("ffff"), history()).is_empty(),
+            "the user's own"
+        );
+    }
+
+    /// One host answers and one does not: its runtime keeps what was known.
+    #[test]
+    fn projects_are_asked_together_and_their_answers_remembered() {
+        let temp = tempfile::tempdir().unwrap();
+        let (data, curl) = (temp.path(), temp.path().join("curl"));
+        let assets =
+            r#"[{"name":"SHA256SUMS.txt","size":1},{"name":"larp-x-linux-FULL.zip","size":7}]"#;
+        let script = format!(
+            r#"#!/bin/sh
+for last; do :; done
+case "$last" in
+  *larpcity*) printf '%s' '[{{"tag_name":"v1.4.0","prerelease":false,"body":"New","assets":{assets}}},{{"tag_name":"v1.3.1","prerelease":false,"assets":{assets}}}]' ;;
+  *) echo 'curl: (28) Connection timed out' >&2; exit 28 ;;
+esac
+"#
+        );
+        crate::tools::tests::program(&curl, &script);
+        let tools = Tools::new([("curl".to_owned(), curl)].into());
+        let entry = |id| crate::runtime_list::entry(id).unwrap().clone();
+        let (larpcity, bogdy) = (entry("larpcity"), entry("victory-bogdy"));
+        let have = [
+            (larpcity.clone(), installed("v1.3.1")),
+            (bogdy.clone(), installed("v2.0.0")),
+        ];
+        edit(data, |document| {
+            let known = Found {
+                project: bogdy.web(),
+                have: key(&have[1].1),
+                newer: vec![version("v2.1.0")],
+            };
+            document.found.insert(bogdy.id.clone(), known);
+        })
+        .unwrap();
+        assert!(due(data, 1_000_000));
+        let problems = look(&tools, data, &have, 1_000_000).unwrap();
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems[0].name, "VIctory Bogdy");
+        // Somebody did not answer, so they are asked again before the day is over.
+        assert!(!due(data, 1_000_000 + FAILURE_BACKOFF - 1));
+        assert!(due(data, 1_000_000 + FAILURE_BACKOFF));
+        look(&tools, data, &have[..1], 1_000_000).unwrap();
+        assert!(!due(data, 1_000_000 + AUTO_INTERVAL - 1));
+        assert!(due(data, 1_000_000 + AUTO_INTERVAL));
+
+        let ids = |entry: &Entry, tag: &str| -> Vec<String> {
+            let found = newer(data, entry, &installed(tag));
+            found.into_iter().map(|version| version.id).collect()
+        };
+        assert_eq!(ids(&larpcity, "v1.3.1"), ["v1.4.0"]);
+        assert_eq!(newer(data, &larpcity, &have[0].1)[0].changelog, "New");
+        assert_eq!(ids(&bogdy, "v2.0.0"), ["v2.1.0"], "what was known stays");
+        // It was changed since, moved, or stays.
+        assert!(ids(&larpcity, "v1.4.0").is_empty());
+        let moved = Entry {
+            repo: "somebody/else".into(),
+            ..larpcity.clone()
+        };
+        assert!(ids(&moved, "v1.3.1").is_empty());
+        set_stays(data, "larpcity", true).unwrap();
+        assert!(ids(&larpcity, "v1.3.1").is_empty());
+        set_stays(data, "larpcity", false).unwrap();
+        assert_eq!(ids(&larpcity, "v1.3.1"), ["v1.4.0"]);
+    }
+
+    #[test]
+    fn work_that_takes_too_long_is_cancelled() {
+        let slow = |cancel: &CancelToken| {
+            while !cancel.is_cancelled() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok::<_, String>(())
+        };
+        let error = within(Duration::from_millis(5), slow).unwrap_err();
+        assert!(error.contains("in time"), "{error}");
+        assert_eq!(within(PATIENCE, |_| Ok(7)), Ok(7));
     }
 
     /// What the projects say today.

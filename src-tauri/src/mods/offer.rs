@@ -280,6 +280,33 @@ impl ModService {
         Self::work_out(target, catalogue, &document, &records, &ids, &[])
     }
 
+    /// The lists that the mods Play loads are from.
+    pub fn lists(&self, targets: &[Target]) -> Vec<List> {
+        let Ok(document) = self.profiles() else {
+            return vec![];
+        };
+        let records = self.library.records();
+        let follows = |target: &&Target| {
+            let entry = document.installations.get(target.installation.as_str());
+            let profile = entry.and_then(|entry| Some(&entry.profiles[entry.active()?]));
+            profile.is_some_and(|profile| {
+                profile.mods.iter().any(|item| {
+                    records
+                        .iter()
+                        .any(|record| record.digest == item.digest && record.source.asset.is_some())
+                })
+            })
+        };
+        let mut lists: Vec<List> = targets
+            .iter()
+            .filter(follows)
+            .map(|target| list_for(Some(target)))
+            .collect();
+        lists.sort_by_key(|list| *list as usize);
+        lists.dedup();
+        lists
+    }
+
     /// The newer versions of the mods Play loads. A mod the user keeps on its
     /// version has none, nor one whose new version cannot be installed.
     pub fn updates(
@@ -938,6 +965,9 @@ mod tests {
         }
         world.import("own", json!({ "version": "1.0.0" }));
         assert!(world.updates().is_empty());
+        let targets = std::slice::from_ref(&world.target);
+        assert_eq!(world.service.lists(targets), [List::Windows]);
+        assert!(World::new().service.lists(targets).is_empty());
 
         for id in ["pets", "radio", "camera", "own"] {
             world.plugin(id, "1.2.0");

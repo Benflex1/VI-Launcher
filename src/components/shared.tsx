@@ -82,6 +82,9 @@ export function State({ tone, children }: { tone: keyof typeof symbols; children
   return <div className={clsx('state', tone)}><Symbol aria-hidden /><div>{children}</div></div>
 }
 
+/** A P whose opening is the sun behind the deck of a pier; the same shape as packaging/linux/pierhead.svg. */
+export const Mark = () => <svg viewBox="0 0 126 172" aria-hidden><path fillRule="evenodd" d="M0 172V0h68a58 58 0 0 1 0 116H38v56zM36 75h62a31 31 0 0 0-62 0z" /></svg>
+
 /** The picture of a runtime, small. */
 export function Cover({ runtime }: { runtime: string }) {
   return <span className="cover" aria-hidden style={{ backgroundImage: cover(sceneOf(runtime)) }} />

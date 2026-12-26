@@ -36,7 +36,10 @@ launcher does not distribute runtime binaries and cannot patch them.
   at most once an hour when a page that shows it is opened. The update check reads the public release
   list of this repository (`api.github.com/repositories/1490209194/releases`)
   on request, or once a day if the user opted in; automatic checks are off by
-  default. It sends no identifiers, versions or usage data, and builds every link
+  default. A check on request, and a daily one if the user included them, also
+  asks the project of each installed runtime for its releases and fetches the
+  lists that the installed mods are from. It sends no identifiers, versions or
+  usage data, and builds every link
   it shows from validated names. The check itself downloads and installs nothing.
 - The launcher installs a new version of itself when the user clicks **Update and
   restart**, and an AppImage also by itself if the user chose that; it is off by

@@ -24,6 +24,7 @@
 use crate::archive::{self, Format, Policy};
 use crate::cancel::CancelToken;
 use crate::gpu::Card;
+use crate::launcher_update::Version;
 use crate::needs::Missing;
 use crate::runtime_kept;
 use crate::runtime_list::{self, Entry, Kind, List, Source, safe_name};
@@ -195,6 +196,9 @@ pub struct CatalogView {
     pub previous: Option<String>,
     /// The user keeps it on its version.
     pub stays: bool,
+    /// The versions after the installed one that the last look found, the newest
+    /// first. An update takes that one.
+    pub newer: Vec<Published>,
 }
 
 pub fn root(data: &Path, id: &str) -> PathBuf {
@@ -318,6 +322,7 @@ pub fn catalog_with(
             recommended: None,
             previous: None,
             stays: false,
+            newer: vec![],
             url,
         }
     };
@@ -355,6 +360,7 @@ pub fn catalog_with(
             recommended: None,
             previous: None,
             stays: false,
+            newer: vec![],
             id,
         });
     }
@@ -603,6 +609,13 @@ fn is_runtime_release(release: &Value) -> bool {
         })
 }
 
+/// Whether both tags are numbers and the first one is lower.
+pub(crate) fn is_older(tag: &str, than: &str) -> bool {
+    Version::of_tag(tag)
+        .zip(Version::of_tag(than))
+        .is_some_and(|(tag, than)| tag < than)
+}
+
 fn release_list(entry: &Entry, body: &[u8]) -> Result<Vec<Value>, String> {
     let value: Value = serde_json::from_slice(body).map_err(|_| {
         format!(
@@ -615,16 +628,18 @@ fn release_list(entry: &Entry, body: &[u8]) -> Result<Vec<Value>, String> {
 }
 
 /// Picks the newest final runtime release from a Gitea release list, which has
-/// the newest first. `have` is the installed one: a pre-release that is newer
-/// than the newest final release is not replaced by it.
+/// the newest first. `have` is the installed one: a pre-release is not replaced
+/// by a final release that came before it, or that has a lower number.
 fn parse_gitea(entry: &Entry, body: &[u8], have: Option<&str>) -> Result<Release, String> {
     let releases = release_list(entry, body)?;
     let release = releases
         .iter()
         .filter(|release| is_runtime_release(release))
         .find(|release| {
-            release["prerelease"].as_bool() != Some(true)
-                || have.is_some() && release["tag_name"].as_str() == have
+            let tag = release["tag_name"].as_str();
+            have.is_some() && tag == have
+                || release["prerelease"].as_bool() != Some(true)
+                    && !have.is_some_and(|have| is_older(tag.unwrap_or_default(), have))
         })
         .ok_or_else(|| {
             format!(
@@ -3022,6 +3037,18 @@ pub mod tests {
             file_url(larpcity, &release.tag, &release.asset),
             "https://git.larpcity.xyz/larpcity/larp/releases/download/v1.3.1/larp-v1.3.1-linux-linux-FULL.zip"
         );
+        // Somebody on the candidate keeps it until there is something newer, also
+        // when a fix for the version before comes out after it.
+        let mut later: Value = serde_json::from_slice(&list).unwrap();
+        let mut published = |tag: &str| {
+            let release = json!({ "tag_name": tag, "prerelease": false, "assets": files(tag) });
+            later.as_array_mut().unwrap().insert(0, release);
+            serde_json::to_vec(&later).unwrap()
+        };
+        let newest = |list: &[u8]| parse_gitea(larpcity, list, Some("v1.4-rc.1")).unwrap().tag;
+        assert_eq!(newest(&list), "v1.4-rc.1");
+        assert_eq!(newest(&published("v1.3.2")), "v1.4-rc.1");
+        assert_eq!(newest(&published("v1.4.0")), "v1.4.0");
         let sums = "D3CA942E2C0905C43D046448EAB7C949AB3C6D0372744A6DB6A99087BF6B7A55  larp.exe (Linux/Proton)\n\
                     F290CB841EA9287383E3BA559795FF3D44477AE27F0CA99D64F7C9E738BE999E  larp-v1.3.1-linux-linux-FULL.zip\n";
         assert_eq!(

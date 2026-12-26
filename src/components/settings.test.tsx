@@ -57,7 +57,7 @@ describe('Settings as the place for updates', () => {
     const open = vi.fn()
     render(<SettingsPage setup={makeSetup()} pending={false} run={run} refresh={vi.fn()} open={open} />)
     expect(screen.queryByRole('button', { name: /Manage runtimes/ })).not.toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: /Updates/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Open updates' }))
     expect(open.mock.calls).toEqual([['Updates']])
     expect(screen.queryByLabelText('Execution mode')).not.toBeInTheDocument()
     expect(screen.getByText(/set "execution" in host.json/)).toBeInTheDocument()

@@ -221,6 +221,7 @@ export function makeLauncherUpdate(overrides: Partial<LauncherUpdate> = {}): Lau
     installedPrerelease: true,
     channel: 'prerelease',
     autoCheck: false,
+    everything: false,
     endpoint: 'https://api.github.com/repositories/1490209194/releases?per_page=30',
     lastChecked: null,
     status: 'never',
@@ -230,6 +231,7 @@ export function makeLauncherUpdate(overrides: Partial<LauncherUpdate> = {}): Lau
     error: null,
     autoInstall: false,
     install: { kind: 'appImage', command: 'curl -fsSL https://example.org/install.sh | sh', ready: null, previous: null },
+    othersChecked: null,
     ...overrides,
   }
 }

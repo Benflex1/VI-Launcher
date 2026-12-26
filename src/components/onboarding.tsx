@@ -168,12 +168,12 @@ export function OnboardingView({ setup, installs, refresh, update, onUpdate, onC
 
         <div className="steps-end">
           {update && <label className="check">
-            <input type="checkbox" checked={update.autoCheck} onChange={event => {
-              const autoCheck = event.target.checked
-              void api.launcherUpdateSettings(autoCheck, update.autoInstall, update.channel).then(onUpdate).catch(e => setError(String(e)))
+            <input type="checkbox" checked={update.autoCheck && update.everything} onChange={event => {
+              const agreed = event.target.checked
+              void api.launcherUpdateSettings(agreed, agreed, update.autoInstall, update.channel).then(onUpdate).catch(e => setError(String(e)))
             }} />
-            <span>Tell me about new versions of Pierhead
-              <small>It asks GitHub once a day while it is open and sends nothing about you.</small></span>
+            <span>Tell me about new versions of Pierhead, runtimes and mods
+              <small>It asks their projects once a day while it is open and sends nothing about you.</small></span>
           </label>}
           <div className="actions">
             {selected && !installing && <Button disabled={busy} onClick={() => void finish()}><Play fill="currentColor" /> Continue to Play</Button>}
