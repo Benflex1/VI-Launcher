@@ -459,6 +459,10 @@ summary::-webkit-details-marker { display: none; }
 .mod-foot > :first-child { min-width: 0; overflow-wrap: anywhere; }
 .mod-foot > :last-child:not(:first-child) { display: inline-flex; flex: none; align-items: center; gap: 5px; font-variant-numeric: tabular-nums; }
 .mod-foot svg { width: 14px; height: 14px; margin: 0; }
+.mods[data-compact] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
+.mods[data-compact] .mod { grid-template-columns: 92px minmax(0, 1fr); grid-template-rows: auto 1fr auto; }
+.mods[data-compact] .picture { grid-row: 1 / -1; aspect-ratio: auto; position: relative; }
+.mods[data-compact] .picture img { position: absolute; inset: 0; object-position: 50% 50%; }
 .newer { color: var(--lamp); font-weight: 580; }
 .source { font-size: 13px; }
 
@@ -482,6 +486,8 @@ summary::-webkit-details-marker { display: none; }
 .gallery { display: grid; gap: 10px; }
 .picture-large { border-radius: var(--card-radius); }
 .picture-large img { object-fit: contain; }
+.picture-large[data-still] { aspect-ratio: 3 / 1; }
+.picture-large[data-still] img { object-fit: cover; object-position: 50% 50%; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 10px; }
 .thumbs .picture { width: 118px; border-radius: var(--small); opacity: .7; }
 .thumbs .picture:hover { opacity: 1; }

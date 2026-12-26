@@ -24,12 +24,12 @@ const cards = [
   card('chaos-vi', 'Chaos VI', 'Marlow', 'gameplay', 4877, '1.8', 6, 1200, 'Something unexpected every thirty seconds.'),
   card('lens-kit', 'Lens Kit', 'pixelpier', 'camera', 2210, '1.0', 24, 320, 'Old lenses for photo mode, with their flaws.'),
 ]
-export const list: CatalogueView = { generated: '2026-12-24T18:20:00Z', mods: cards, unavailable: null }
+export const list: CatalogueView = { list: 'windows', generated: '2026-12-24T18:20:00Z', mods: cards, unavailable: null }
 
 const page = (id: string): CataloguePage => {
   const mod = cards.find(card => card.id === id) ?? cards[0]
   return {
-    ...mod, homepage: `https://github.com/example/${mod.id}`, license: 'MIT', hotkeys: mod.id === 'storm-season' ? ['F7'] : [],
+    ...mod, list: 'windows', code: null, upstream: null, homepage: `https://github.com/example/${mod.id}`, license: 'MIT', hotkeys: mod.id === 'storm-season' ? ['F7'] : [],
     description: 'The weather keeps its own calendar. A front needs two or three days to arrive; radio stations mention it before you see it.\n\nPeople take in chairs, boats stay in the harbour, and roads near the water can close.',
     howToUse: 'It works by itself. Press F7 to see the forecast for the next three days.',
     requires: mod.id === 'hookline' ? [] : [{ id: 'hookline', name: 'Hookline', min: '3.0' }], conflicts: mod.id === 'storm-season' ? ['Always Sunny'] : [],
@@ -41,10 +41,9 @@ const page = (id: string): CataloguePage => {
 }
 const offer = (id: string): Offer => {
   const mod = cards.find(card => card.id === id) ?? cards[0]
-  const step = (mod: CatalogueCard) => ({ id: mod.id, name: mod.name, author: mod.author, homepage: '', license: 'MIT', version: mod.version, download: mod.size, replaces: null, digest: null, asset: 'a' })
-  return { installation: 'larpcity.1', id, name: mod.name, identity: 'i', steps: [step(cards[2]), step(mod)], download: mod.size + cards[2].size, turnsOff: [], sharedHotkeys: [{ key: 'F7', with: 'CineCam' }] }
+  const step = (mod: CatalogueCard) => ({ id: mod.id, name: mod.name, author: mod.author, homepage: '', license: 'MIT', version: mod.version, download: mod.size, built: false, replaces: null, digest: null, asset: 'a' })
+  return { installation: 'larpcity.1', id, name: mod.name, identity: 'i', steps: [step(cards[2]), step(mod)], download: mod.size + cards[2].size, turnsOff: [], sharedHotkeys: [{ key: 'F7', with: 'CineCam' }], missing: null }
 }
-
 
 const update = (id: string, had: string, changelog: string, more: Partial<Offer['steps'][number]> = {}, plain = true): Update => {
   const { name, version, released, size } = cards.find(card => card.id === id)!
@@ -67,6 +66,25 @@ const set: SetOffer = {
     { id: 'bank-heist', name: 'Bank Heist', version: '1.2', fate: 'own' },
     { id: 'pier-lights', name: 'pier-lights', version: '0.3', fate: 'missing', reason: 'It is not in the list of mods. Ask whoever shared it for the file.' },
   ],
+}
+
+/** The other list: nobody signs it, and most of its mods are built here. */
+const forLinux: Record<string, string> = { 'controller-icons': 'phone apps', 'wild-glades': 'world' }
+const unsigned = cards.filter((_, at) => at % 3 !== 2).map(card => ({ ...card, downloads: 0, pictures: 0, categories: [forLinux[card.id] ?? card.categories[0]] }))
+export const native: Record<string, unknown> = {
+  mods_catalogue: { list: 'native', generated: '2026-12-25T15:03:03Z', mods: unsigned, unavailable: null } satisfies CatalogueView,
+  mods_catalogue_entry: ({ id }: { id: string }): CataloguePage => ({
+    ...page(id), ...unsigned.find(card => card.id === id), versions: [], list: 'native', license: '', requires: [], conflicts: [], hotkeys: [],
+    howToUse: 'Keys: F7, RB + D-Pad Up\n\nTested with PengVIn 0.3.1. The first start takes a moment longer.',
+    homepage: `https://git.gtahub.st/pengvin-community/pengvin-community-mods/src/branch/main/${id}`,
+    code: `https://git.gtahub.st/pengvin-community/pengvin-community-mods/src/commit/5282c034f584c458765d5747e4b97140d72ee366/${id}`,
+    upstream: 'https://github.com/example/storms-of-old',
+  }),
+  mods_offer: ({ id }: { id: string }): Offer => {
+    const { steps, ...rest } = offer(id)
+    return { ...rest, download: 0, sharedHotkeys: [], steps: [{ ...steps[1], download: 0, built: true }],
+      missing: { downloads: [{ name: 'Rust', size: 0 }], packages: ['git', 'gcc'], command: 'pacman -S --needed --noconfirm git gcc', help: null, optional: false } }
+  },
 }
 
 export const modAnswers: Record<string, unknown> = {

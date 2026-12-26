@@ -149,14 +149,14 @@ fn place(rules: &[Rule], files: &[String]) -> Result<BTreeMap<String, String>, S
 }
 
 /// What the entry says about the mod, in the launcher's own form.
-fn manifest(entry: &Entry, version: &Version) -> ModManifest {
-    ModManifest {
+pub(super) fn description(entry: &Entry, version: &Version) -> Result<Vec<u8>, String> {
+    let manifest = ModManifest {
         schema: MANIFEST_SCHEMA,
         id: entry.id.clone(),
         name: entry.name.clone(),
         version: Some(version.version.clone()),
         authors: vec![entry.author.clone()],
-        license: Some(entry.license.clone()),
+        license: Some(entry.license.clone()).filter(|license| !license.is_empty()),
         description: None,
         runtimes: vec![],
         requires: entry
@@ -166,7 +166,8 @@ fn manifest(entry: &Entry, version: &Version) -> ModManifest {
             .collect(),
         conflicts: entry.conflicts.clone(),
         homepage: Some(entry.homepage.clone()),
-    }
+    };
+    serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())
 }
 
 /// Builds the package of `version` in `folder`, which is empty, from its
@@ -202,8 +203,7 @@ pub fn assemble(
         fs::create_dir_all(to.parent().unwrap_or(&package)).map_err(io)?;
         fs::copy(unpacked.join(from), to).map_err(io)?;
     }
-    let manifest =
-        serde_json::to_vec_pretty(&manifest(entry, version)).map_err(|error| error.to_string())?;
+    let manifest = description(entry, version)?;
     fs::write(package.join(MANIFEST_FILE), manifest).map_err(io)?;
     Ok(package)
 }

@@ -105,9 +105,12 @@ mod interfaces are in [RUNTIME-MOD-CONTRACT.md](RUNTIME-MOD-CONTRACT.md).
   the active profile changed or verification fails;
 - `catalogue.rs` and `pictures.rs`: the signed [list of mods](MOD-CATALOGUE.md)
   and small copies of its pictures, in `<data>/mod-catalogue`. They install
-  nothing;
+  nothing. `community.rs` reads the list for native Linux runtimes into the same
+  form;
 - `offer.rs` and `package.rs`: what installing a mod from the list does, and the
   package made of the downloaded file. The rest is the way of a mod from disk;
+- `native.rs` and `compile.rs`: the package of a native mod, and building one from
+  its source in a container;
 - `service.rs` and `commands.rs`: the Mods page IPC. Every change holds the
   operation lease and is refused during a session. `ModEvents` subscribes to
   installation changes; nothing transfers between installations.
@@ -189,9 +192,9 @@ instead.
 (setup, play, runtimes, saves, diagnostics, updates; mod commands are in
 `mods/commands.rs`); `tests.rs` the engine tests.
 
-## Launcher update notifications
+## Launcher updates
 
-`launcher_update.rs` is notification only. It reads the public release list of
+`launcher_update.rs` looks for a new version. It reads the public release list of
 the official repository, by its number so that a new name does not matter
 (`api.github.com/repositories/1490209194/releases`),
 through the fixed `curl` boundary, parses SemVer 2.0 tags
@@ -208,4 +211,11 @@ outside the migration contract: a missing, malformed or newer file restores the
 defaults and can never stop startup. Automatic checks run at most once a day, back
 off six hours after a failure, never run during a session and never run in
 synthetic mode. A failed check keeps the last good result and shows one readable
-reason. Nothing is downloaded, installed or executed by the launcher.
+reason. Looking for a version downloads and installs nothing.
+
+`launcher_install.rs` installs one when the user clicks **Update and restart**, and
+an AppImage also by itself once the user chose that. It accepts only a file that the
+release's `SHA256SUMS` names, and that list only with the signature of the key in
+`packaging/release-key.pem`. An AppImage is replaced where it is after the new one
+said its version, and the old one is kept in the data folder. A package goes to
+pacman through `pkexec`. Any other installation gets the command for a terminal.

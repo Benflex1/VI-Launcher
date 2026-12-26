@@ -102,7 +102,7 @@ What is still asked on these journeys, and why (X09):
 | Native runtimes | An existing PengVIn is found and used in one click, or built from its signed source; `.so` mods and state per mod profile. | Build tools are the user's job. | X10 |
 | Play | Play and Stop, runtime switch, mods switch, preflight, live telemetry, session recovery; one state with one main action; quick settings; shaders prepared before the first start, with progress, where the runtime can. | — | — |
 | Runtimes | One-click install of LarpCity and VIctory Bogdy; VODKA ended on 24 December; source builds; import; relocate; delete. | The list is compiled in, so a project that ended stays offered. Newest release only: no version choice, rollback, pin or update notice. | F06, R05, R09, R01, R02 |
-| Mods | Library, profiles, consent, conflicts, load order, sharing a set of mods and taking it to another runtime; modded Play on `cnf-v124-amd@3`, LarpCity, VODKA and native runtimes that declare it; a browser with one-click install and updates for mods that live in the mods folder. | No list for native runtimes; mods that need files next to the game's program. | B01, B03, B08, R06, R07 |
+| Mods | Library, profiles, consent, conflicts, load order, sharing a set of mods and taking it to another runtime; modded Play on `cnf-v124-amd@3`, LarpCity, VODKA and native runtimes that declare it; a browser with one-click install and updates for mods that live in the mods folder, and for native mods, which are built where needed. | Mods that need files next to the game's program. | B03, R06, R07 |
 | Saves | Profiles, automatic snapshots, restore with a "Before restore" backup, additive import and migration, disk usage; changing runtime offers the latest saves. | No names on backups. | D08 |
 | Diagnostics | Live graphs, timelines, FPS, 1 % and 0.1 % lows, percentiles, session comparison, redacted report. | The results are not shown after play. | X06 |
 | Look and feel | One visual system on every page; layout, contrast, keyboard access and what a screen reader gets are checked in CI. | — | — |
@@ -264,6 +264,9 @@ Settled on 25 December 2026:
 - **Native runtimes get every mod on PengVIn's list** (B01, B08), although the list
   no longer carries its maintainer's signature. The launcher says that nobody
   signed or reviewed them and asks the user to check a mod before installing it.
+  It reads the list where the community keeps it, in one repository on a forge the
+  launcher uses for nothing else (approved on 25 December 2026, after a look at
+  what is in it). Files from other projects of that forge are not fetched.
 - **The runtime list only chooses among servers built into the launcher** (R05). A
   new server takes a release, so an edit of the list cannot send users to a
   stranger's download.
@@ -288,8 +291,6 @@ Proposed in this revision, and settled when it is merged:
 
 Still open:
 
-- **Where the launcher reads PengVIn's list of mods.** The community keeps it in
-  one repository on a forge the launcher does not use for anything else.
 - **What happens if E02 finds fewer than five outside testers**, or none on a
   distribution family. Either 1.0 waits, or that family is listed as
   "maintainer tested" in the support matrix. Decided when the release candidate

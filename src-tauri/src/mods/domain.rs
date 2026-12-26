@@ -25,10 +25,11 @@ const MAX_TEXT: usize = 200;
 const MAX_DESCRIPTION: usize = 2000;
 const MAX_LIST: usize = 32;
 
-pub const MAX_PACKAGE_FILES: usize = 2048;
+// The largest listed mods have 1 GB in one archive or some thousand files.
+pub const MAX_PACKAGE_FILES: usize = 16_384;
 pub const MAX_PACKAGE_DEPTH: usize = 8;
-pub const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
-pub const MAX_FILE_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_PACKAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // Runtime availability
@@ -694,7 +695,7 @@ pub enum PackageProblem {
     NestedPlugin {
         path: String,
     },
-    /// A data-named file that starts like a Windows executable (for example
+    /// A data-named file that starts like a program (for example
     /// a DLL renamed to `.bin`). It would not be listed as code in the
     /// consent dialog, so it is refused.
     HiddenExecutable {
@@ -760,7 +761,7 @@ impl From<io::Error> for ScanError {
 struct Walk {
     files: Vec<ScannedFile>,
     total: u64,
-    /// Data-named files that are Windows executable images.
+    /// Data-named files that are executable images.
     hidden: Vec<String>,
 }
 

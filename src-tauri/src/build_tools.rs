@@ -2,13 +2,14 @@
 //! compilers run at once, and how far it is.
 
 use crate::cancel::CancelToken;
-use crate::runtime_build::{run, scrub};
+use crate::runtime_build::{run, scrub, tail};
+use crate::runtime_install::report;
 use crate::tools::{self, Tools};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// How many compilers run at once: each may take 2 GB, as in PengVIn's own
 /// installer.
@@ -117,11 +118,51 @@ pub fn rust_folders(rust: &Path) -> [(&'static str, PathBuf); 2] {
 
 /// The Rust version a source asks for.
 pub fn channel(source: &Path) -> Option<String> {
-    let text = fs::read_to_string(source.join("rust-toolchain.toml")).ok()?;
+    channel_in(&fs::read_to_string(source.join("rust-toolchain.toml")).ok()?)
+}
+
+/// The Rust version the text of a `rust-toolchain.toml` names.
+pub fn channel_in(text: &str) -> Option<String> {
     let table = text.parse::<toml::Table>().ok()?;
     let channel = table.get("toolchain")?.get("channel")?.as_str()?;
     (crate::runtime_list::safe_name(channel) && !channel.starts_with('-'))
         .then(|| channel.to_owned())
+}
+
+/// Has rustup get the Rust version `channel` with `components`, unless it is
+/// there. `command` starts a program of the build, and `id` names the install
+/// that waits for it.
+pub fn get_rust(
+    command: &dyn Fn(&str) -> Result<Command, String>,
+    channel: &str,
+    components: &[&str],
+    id: &str,
+    log: &Path,
+    cancel: &CancelToken,
+) -> Result<(), String> {
+    let ready = command("rustup")?
+        .args(["run", channel, "cargo", "--version"])
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|output| output.status.success());
+    if ready {
+        return Ok(());
+    }
+    report(id, &format!("Downloading Rust {channel}"), 0, 0);
+    let mut rustup = command("rustup")?;
+    rustup
+        .args(["toolchain", "install", channel, "--profile", "minimal"])
+        .arg("--no-self-update");
+    if !components.is_empty() {
+        rustup.args(["--component", &components.join(",")]);
+    }
+    if run(rustup, log, cancel, |_| {})?.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "Rust {channel} could not be downloaded.\n{}",
+        tail(log, 5)
+    ))
 }
 
 /// How far a build is, from cargo's output.

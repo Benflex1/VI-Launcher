@@ -13,24 +13,32 @@
 //! install nothing. `offer` works out what installing one of them does and does
 //! it, with the package `package` makes from the downloaded file.
 //!
+//! `community` reads the list for native Linux runtimes, `native` puts the
+//! package of a mod in it together, and `compile` builds the ones that come as
+//! source, in a container.
+//!
 //! `sets` is a list of mods as one line of text, to share or to take to another
 //! runtime.
 //!
 //! `files` is the folder of a mod profile that a session writes in, and
 //! `suspects` names the mods that may have made one fail.
 //!
-//! Nothing here loads or executes a mod. Plugin bytes are only copied, hashed
+//! Nothing here loads or executes a mod; only `compile` runs code of one, and
+//! that has none of the user's files. Plugin bytes are only copied, hashed
 //! and their PE header is inspected; deployments stay in launcher data and
 //! reach a session only through `ModLaunch::authorize`, which refuses while
 //! no reviewed, verified mod contract exists.
 
 pub mod catalogue;
 pub mod commands;
+pub mod community;
+pub mod compile;
 pub mod consent;
 pub mod deploy;
 pub mod domain;
 pub mod files;
 pub mod library;
+pub mod native;
 pub mod offer;
 pub mod package;
 pub mod pictures;

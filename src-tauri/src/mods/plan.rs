@@ -477,7 +477,7 @@ fn load_order(staged: &[StagedFile], capability: Option<&ModContract>) -> Vec<Lo
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::super::domain::tests::{fake_pe, x64_dll};
     use super::super::domain::{
         MACHINE_I386, classify, inspect_elf, inspect_pe, is_shared_object, parse_manifest,

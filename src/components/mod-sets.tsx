@@ -4,9 +4,10 @@
 import { Copy, Download } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from './ui/button'
-import { OfferEffects, type ModInstalls } from './mod-browser'
+import { OfferEffects, Trust, type ModInstalls } from './mod-browser'
+import { byHand, NeedsNote } from './needs'
 import { formatBytes, Notice, Row, Select, State } from './shared'
-import { modsApi, powers, type InstallationView, type SetMod, type SetOffer } from '@/lib/mods'
+import { isNative, modsApi, powers, type InstallationView, type SetMod, type SetOffer } from '@/lib/mods'
 
 /** Brings a panel that just opened into view. */
 function usePanel() {
@@ -56,8 +57,10 @@ export function AddSet({ given, targets, disabled, installs, close }: {
   const [text, setText] = useState(given ?? '')
   const [set, setSet] = useState<SetOffer | null>(null)
   const [problem, setProblem] = useState('')
-  /** Asked for once; the stored list does when there is no newer one. */
-  const list = useRef<Promise<unknown>>(null)
+  /** Asked for once for each; the stored list does when there is no newer one. */
+  const lists = useRef(new Map<string, Promise<unknown>>())
+  /** Goes up to look again at what is missing. */
+  const [round, setRound] = useState(0)
   const target = targets.find(item => item.installationId === to) ?? targets[0]
   const wanted = text.trim()
   useEffect(() => {
@@ -65,11 +68,12 @@ export function AddSet({ given, targets, disabled, installs, close }: {
     setSet(null)
     setProblem('')
     if (!wanted) return
-    list.current ??= modsApi.refreshCatalogue().catch(() => undefined)
-    list.current.then(() => modsApi.set(to, wanted))
+    const list = lists.current.get(to) ?? modsApi.refreshCatalogue(to).catch(() => undefined)
+    lists.current.set(to, list)
+    list.then(() => modsApi.set(to, wanted))
       .then(set => { if (current) setSet(set) }).catch(error => { if (current) setProblem(String(error)) })
     return () => { current = false }
-  }, [to, wanted])
+  }, [to, wanted, round])
 
   const offer = set?.offer
   const step = (id: string) => offer?.steps.find(step => step.id === id)
@@ -79,9 +83,9 @@ export function AddSet({ given, targets, disabled, installs, close }: {
       case 'own': return 'From your own files. It stays off until you allow its code there.'
       case 'missing': return mod.reason
       case 'install': {
-        const { author, download } = step(mod.id) ?? {}
+        const { author, download, digest } = step(mod.id) ?? {}
         const other = mod.version && mod.version !== mod.gets ? `, the list was made with ${mod.version}` : ''
-        return `Version ${mod.gets}${author ? ` by ${author}` : ''}${download ? `, ${formatBytes(download)}` : ', already on this computer'}${other}`
+        return `Version ${mod.gets}${author ? ` by ${author}` : ''}${download ? `, ${formatBytes(download)}` : digest ? ', already on this computer' : ''}${other}`
       }
     }
   }
@@ -107,13 +111,13 @@ export function AddSet({ given, targets, disabled, installs, close }: {
       </div>
       {offer ? <>
         <OfferEffects offer={offer} along={offer.steps.filter(step => !set.mods.some(mod => mod.id === step.id))} />
-        <p>They are added to {set.profile}, the mod profile Play uses for {target.name}.{listed && <> A mod is a program
-          of its own. On this runtime it {powers(target.availability)}. aVIary's curators review the list; Pierhead does not check the code. Install
-          them only if you trust their authors.</>}</p>
+        <NeedsNote missing={offer.missing} along />
+        <p>They are added to {set.profile}, the mod profile Play uses for {target.name}.</p>
+        {listed && <Trust list={isNative(target.availability) ? 'native' : 'windows'} powers={powers(target.availability)} />}
       </> : <p>There is nothing to install for {target.name}.</p>}
     </>}
     <div className="actions">
-      {offer && <Button disabled={disabled || installs.installing !== null} onClick={() => { close(); void installs.installSet(target, wanted, offer) }}>
+      {offer && byHand(offer.missing) ? <Button onClick={() => setRound(round => round + 1)}>Look again</Button> : offer && <Button disabled={disabled || installs.installing !== null} onClick={() => { close(); void installs.installSet(target, wanted, offer) }}>
         <Download /> {coming === 1 ? 'Install it' : `Install ${coming} mods`}</Button>}
       <Button variant="quiet" onClick={close}>{set && !offer ? 'Close' : 'Cancel'}</Button>
     </div>

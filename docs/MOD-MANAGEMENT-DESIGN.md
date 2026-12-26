@@ -103,8 +103,8 @@ $XDG_DATA_HOME/vi-launcher/transactions/               shared TransactionStore j
   again and must produce the same digest before it is committed with
   `StagingDir::commit` (a no-replace rename).
 - **Archives:** `.zip`, `.tar.gz` and `.tgz` are unpacked only by the shared
-  `archive::extract` with `Policy::MOD` (2048 entries, 256 MiB per file,
-  512 MiB total, depth 8, case-insensitive file collisions) into a private
+  `archive::extract` with `Policy::MOD` (16,384 entries, 1 GiB per file,
+  2 GiB total, depth 8, case-insensitive file collisions) into a private
   shared staging folder, then scanned and imported like a folder. Folders
   that differ only in case are refused by the extractor and, for folder
   imports, by the package scan.

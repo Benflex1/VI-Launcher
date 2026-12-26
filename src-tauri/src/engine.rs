@@ -1534,8 +1534,12 @@ impl Engine {
             return;
         }
         let homes = pengvin::Homes::of_user(&self.home);
-        let pengvin = pengvin_build::installed(&homes).is_some();
-        self.computer().sweep(needs::Uses::of(&self.data, pengvin));
+        let native = pengvin_build::installed(&homes).is_some()
+            || self
+                .adapters
+                .iter()
+                .any(|runtime| runtime.platform.native());
+        self.computer().sweep(needs::Uses::of(&self.data, native));
         self.detect_capabilities();
     }
 

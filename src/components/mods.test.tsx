@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { useModInstalls } from './mod-browser'
 import { ModsPage } from './mods'
-import { modsApi, type Installed, type ModsView, type Offer, type OfferStep, type PreviewView, type ProfileView, type SetOffer, type VersionView } from '@/lib/mods'
+import { modsApi, type Availability, type Installed, type ModsView, type Offer, type OfferStep, type PreviewView, type ProfileView, type SetOffer, type VersionView } from '@/lib/mods'
 import { pickPath } from '@/lib/picker'
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
@@ -84,7 +84,7 @@ function renderPage(view: ModsView, props: { running?: boolean } = {}) {
 
 beforeEach(() => {
   vi.restoreAllMocks()
-  vi.spyOn(modsApi, 'catalogue').mockResolvedValue({ generated: null, mods: [], unavailable: null })
+  vi.spyOn(modsApi, 'catalogue').mockResolvedValue({ list: 'windows', generated: null, mods: [], unavailable: null })
   vi.spyOn(modsApi, 'refreshCatalogue').mockResolvedValue(false)
   vi.spyOn(modsApi, 'updates').mockResolvedValue([])
 })
@@ -279,12 +279,25 @@ describe('A supported installation', () => {
     expect(screen.queryByText(/Organize only/)).not.toBeInTheDocument()
   })
 
+  const nativeMods: Availability = { state: 'available', contract: {
+    adapterId: 'cnf-stable-4', release: 'stable-4', asiHosts: [], requiresConsent: true, mechanism: 'runtime-declared',
+    formats: ['so'], layout: 'packages', modded: { state: { winePrefix: 'not-used' } },
+  } }
+
+  it('opens the folder a native mod keeps its files in', async () => {
+    const [overlay, hud] = profile().mods
+    const view = makeView({ profiles: { installationId: INSTALLATION, supported: true, selected: null, profiles: [profile({ mods: [{ ...overlay, settings: ['overlay/'] }, hud] })] } }, true)
+    view.installations[0].availability = nativeMods
+    renderPage(view)
+    const open = vi.spyOn(modsApi, 'openSettings').mockResolvedValue()
+    await userEvent.click(await screen.findByRole('button', { name: 'its own folder' }))
+    expect(open).toHaveBeenCalledExactlyOnceWith(INSTALLATION, 'default', 'overlay', 'overlay/')
+    expect(screen.getAllByText(/files in/)).toHaveLength(1)
+  })
+
   it('names no Wine prefix for a native Linux runtime that loads .so packages', async () => {
     const view = makeView({}, true)
-    view.installations[0].availability = { state: 'available', contract: {
-      adapterId: 'cnf-stable-4', release: 'stable-4', asiHosts: [], requiresConsent: true, mechanism: 'runtime-declared',
-      formats: ['so'], layout: 'packages', modded: { state: { winePrefix: 'not-used' } },
-    } }
+    view.installations[0].availability = nativeMods
     renderPage(view)
     const mods = await screen.findByRole('region', { name: 'Your mods' })
     expect(within(mods).getByText(/keeps its own saves and settings\./)).toBeInTheDocument()
@@ -384,8 +397,8 @@ describe('Library and installation changes', () => {
 describe('Mod sets', () => {
   const LINE = 'vi-mods/1 storm-season@1.5#aaaaaaaaaaaaaaaa overlay@1.0#bbbbbbbbbbbbbbbb'
   const other = { ...makeView({}, true).installations[0], installationId: 'larpcity.00000000000000c0', runtimeId: 'larpcity', name: 'LarpCity', version: '1.3', active: false }
-  const step = (id: string, name: string, more: Partial<OfferStep> = {}): OfferStep => ({ id, name, author: 'marlow', homepage: `https://github.com/marlow/${id}`, license: 'MIT', version: '1.6', download: 1024 * 1024, replaces: null, digest: null, asset: 'a', ...more })
-  const offer = (more: Partial<Offer> = {}): Offer => ({ installation: INSTALLATION, id: 'neon', name: '2 mods', identity: 'exactly-this', steps: [step('hook', 'Hookline'), step('storm-season', 'Storm Season')], download: 2 * 1024 * 1024, turnsOff: [{ id: 'hud', name: 'HUD' }], sharedHotkeys: [], ...more })
+  const step = (id: string, name: string, more: Partial<OfferStep> = {}): OfferStep => ({ id, name, author: 'marlow', homepage: `https://github.com/marlow/${id}`, license: 'MIT', version: '1.6', download: 1024 * 1024, built: false, replaces: null, digest: null, asset: 'a', ...more })
+  const offer = (more: Partial<Offer> = {}): Offer => ({ installation: INSTALLATION, id: 'neon', name: '2 mods', identity: 'exactly-this', steps: [step('hook', 'Hookline'), step('storm-season', 'Storm Season')], download: 2 * 1024 * 1024, turnsOff: [{ id: 'hud', name: 'HUD' }], sharedHotkeys: [], missing: null, ...more })
   const set = (more: Partial<SetOffer> = {}): SetOffer => ({ profile: 'Default', offer: offer(), mods: [
     { id: 'storm-season', name: 'Storm Season', version: '1.5', fate: 'install', gets: '1.6' },
     { id: 'overlay', name: 'Overlay', version: '1.0', fate: 'own' },
@@ -463,5 +476,7 @@ describe('Mod sets', () => {
     await userEvent.selectOptions(runtimes, third.installationId)
     expect(await within(panel).findByText('There is nothing to install for VIctory Bogdy.')).toBeInTheDocument()
     expect(read).toHaveBeenLastCalledWith(third.installationId, LINE)
+    // Each may have another list.
+    expect(vi.mocked(modsApi.refreshCatalogue).mock.calls).toEqual(expect.arrayContaining([[other.installationId], [third.installationId]]))
   })
 })

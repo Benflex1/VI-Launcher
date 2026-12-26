@@ -32,13 +32,20 @@ launcher does not distribute runtime binaries and cannot patch them.
   previewed before they are saved.
 - The launcher contacts the network only for explicit upstream browsing,
   runtime installs, the list of installable runtimes, the
-  [mod catalogue](docs/MOD-CATALOGUE.md) and launcher update
-  notifications. The runtime list is one public file of this repository, read
+  [mod catalogue](docs/MOD-CATALOGUE.md) and its own updates. The runtime list is one public file of this repository, read
   at most once an hour when a page that shows it is opened. The update check reads the public release
   list of this repository (`api.github.com/repositories/1490209194/releases`)
   on request, or once a day if the user opted in; automatic checks are off by
-  default. It sends no identifiers, versions or usage data, builds every link
-  it shows from validated names, and never downloads, installs or runs anything.
+  default. It sends no identifiers, versions or usage data, and builds every link
+  it shows from validated names. The check itself downloads and installs nothing.
+- The launcher installs a new version of itself when the user clicks **Update and
+  restart**, and an AppImage also by itself if the user chose that; it is off by
+  default. The release's `SHA256SUMS` must carry an Ed25519 signature of the
+  key in `packaging/release-key.pem`, whose private half is not on GitHub, and
+  the downloaded file must match the digest in it. An AppImage is replaced only
+  after the new one started once, and the old one is kept. A package is
+  installed by pacman after the system's password prompt. The one-line command
+  (`install.sh`) checks the same signature.
 - Runtime installs (Runtimes page) cover the projects of the
   [runtime list](docs/RUNTIME-LIST.md) and start only after the user confirms
   the safety warning for the project. The list is data: it can name a project
@@ -54,11 +61,18 @@ launcher does not distribute runtime binaries and cannot patch them.
   installed executable and wrapper as trusted; Play asks again only if they
   change later. Importing a runtime folder shows the same warning.
   The digest proves transport integrity only; the projects are not reviewed.
-- The list of mods is used only with its publisher's Ed25519 signature, whose
-  key is compiled in, and never replaced by an older one. Its pictures are
+- The list of Windows mods is used only with its publisher's Ed25519 signature,
+  whose key is compiled in, and never replaced by an older one. Its pictures are
   decoded by the launcher with size and memory limits, and the window gets a
   newly drawn copy. A mod from the list is checked against the SHA-256 in it
   before it is opened, and installed only as the user was shown.
+- The list of native Linux mods is one public project of PengVIn's community. It
+  is protected by HTTPS and by who can merge there; nobody signs it or reviews the
+  mods, and the launcher tells the user to verify a mod first. Files come from
+  GitHub with a SHA-256 in the list, sources from the commit the list was read
+  at. A mod that has to be built is built in a container that holds the system's
+  programs, Rust and the build's own folder, and has no network while code of the
+  mod's author runs. See [how a mod is built](docs/MOD-CATALOGUE.md#how-a-mod-is-built).
 - Sandboxing is optional. When sandboxing is explicitly requested and fails,
   the launcher reports the failure; it does not silently run unsandboxed.
 - Untrusted runtime manifests are data-only and cannot supply executable code.

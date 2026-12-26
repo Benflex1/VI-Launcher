@@ -1,7 +1,7 @@
 import type { LauncherUpdate, PlayState, Setup } from '@/lib/api'
 import { makeLatestSaves, makeLauncherUpdate, makePreflight, makeStatus, newerRelease } from '@/test/fixtures'
 import { active, catalog, found, history, larp, logs, mods, setup } from './answers'
-import { updates } from './mods'
+import { native, updates } from './mods'
 import type { Hand } from './main'
 
 type Case = { answers?: Record<string, unknown>; show?: (hand: Hand) => Promise<unknown> }
@@ -84,9 +84,13 @@ export const cases: Record<string, Case> = {
   'browse-installed': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Companion Pets'); await hand.see('Show installed mods') }),
   'browse-nothing': on('Mods', async hand => { await hand.press('Browse'); await hand.type('Search mods', 'submarine'); await hand.see('No mod matches') }),
   'browse-offline': on('Mods', async hand => { await hand.press('Browse'); await hand.see('could not be read') },
-    { mods_catalogue: { generated: null, mods: [], unavailable: null }, mods_refresh_catalogue: () => { throw 'GitHub could not be reached. Check your connection.' } }),
-  'browse-native': on('Mods', async hand => { await hand.press('Browse'); await hand.see('No mods to browse') },
-    { mods_catalogue: { generated: null, mods: [], unavailable: 'There is no signed list of mods for native Linux runtimes. You can add mods from a file or a folder.' } }),
+    { mods_catalogue: { list: 'windows', generated: null, mods: [], unavailable: null }, mods_refresh_catalogue: () => { throw 'GitHub could not be reached. Check your connection.' } }),
+  'browse-native': on('Mods', async hand => { await hand.press('Browse'); await hand.see('does not vouch') }, native),
+  'browse-native-one': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Storm Season'); await hand.see('exactly this code') }, native),
+  'browse-native-building': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Storm Season'); await hand.see('exactly this code'); await hand.press('Install'); await hand.see('part 41') },
+    { ...native, mods_accept_offer: never, runtime_install_progress: { id: 'mod:storm-season', phase: 'Building', received: 41, total: 96 } }),
+  'browse-none': on('Mods', async hand => { await hand.press('Browse'); await hand.see('No mods to browse') },
+    { mods_catalogue: { list: 'windows', generated: null, mods: [], unavailable: 'This version of the runtime has no mod loader.' } }),
   saves: on('Saves', hand => hand.see('PengVIn')),
   'saves-one': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('24 Dec 2026'); await hand.press('Inspect files') }),
   'saves-add': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('Add latest saves'); await hand.see('already present') }),
