@@ -38,7 +38,9 @@ const server = createServer((request, response) => {
   const path = decodeURIComponent(new URL(request.url, 'http://localhost').pathname)
   const file = normalize(join(site, path === '/' ? 'index.html' : path))
   if (!file.startsWith(site + sep) || !existsSync(file)) return void response.writeHead(404).end()
-  response.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' }).end(readFileSync(file))
+  // Every state is a fresh page, but the program and the pictures stay the same:
+  // the browser keeps them, and the program does not have to be compiled again.
+  response.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream', 'cache-control': 'max-age=3600' }).end(readFileSync(file))
 })
 await new Promise(done => server.listen(0, '127.0.0.1', done))
 const address = `http://127.0.0.1:${server.address().port}/`
@@ -46,6 +48,8 @@ const address = `http://127.0.0.1:${server.address().port}/`
 // Port 0 lets Chromium pick a free port and announce it on stderr.
 const chromium = spawn(process.env.CHROMIUM || '/usr/bin/chromium', [
   '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${join(work, 'profile')}`, '--no-sandbox', '--disable-gpu',
+  // Nothing goes back to a page that was measured, so none is kept in memory.
+  '--disable-back-forward-cache',
   // A window behind another one is drawn too: its picture is measured.
   '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] })
