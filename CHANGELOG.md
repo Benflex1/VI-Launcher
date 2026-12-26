@@ -36,6 +36,10 @@ Semantic Versioning once it reaches a public release.
 - **Start a runtime from the desktop menu or from Steam** (D09). The menu of a
   runtime adds it to either one and removes it again. The entry does what Play
   does, with the same checks, and Pierhead closes when the game ends.
+- **Packages for Debian, Ubuntu, Fedora and openSUSE** (D10). The release has a DEB
+  and an RPM, each a tenth of the size of the AppImage. The install command takes
+  them with `--package`, and **Update and restart** updates them like any other
+  installation.
 - *Back up after each session too* on the Saves page keeps what you just played. It
   is off until you turn it on.
 

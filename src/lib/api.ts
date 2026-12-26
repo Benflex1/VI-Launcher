@@ -387,7 +387,7 @@ export type LauncherUpdate = {
   snoozedUntil: number | null
   error: string | null
   install: {
-    kind: 'appImage' | 'pacman' | 'other'
+    kind: 'appImage' | 'package' | 'other'
     /** Installs the newest release from a terminal. */
     command: string
     /** The version that is installed and waits for a restart. */

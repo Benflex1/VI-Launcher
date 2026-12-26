@@ -47,7 +47,7 @@ launcher does not distribute runtime binaries and cannot patch them.
   key in `packaging/release-key.pem`, whose private half is not on GitHub, and
   the downloaded file must match the digest in it. An AppImage is replaced only
   after the new one started once, and the old one is kept. A package is
-  installed by pacman after the system's password prompt. The one-line command
+  installed by the system's package manager after its password prompt. The one-line command
   (`install.sh`) checks the same signature.
 - Runtime installs (Runtimes page) cover the projects of the
   [runtime list](docs/RUNTIME-LIST.md) and start only after the user confirms

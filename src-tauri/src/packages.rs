@@ -1,4 +1,5 @@
-//! Installs what only the distribution can provide.
+//! Installs what only the distribution can provide, and the launcher's own
+//! package.
 //!
 //! The command comes from the tables here and from nowhere else: which program
 //! is missing decides which package it names. It is shown word for word before
@@ -191,23 +192,106 @@ impl System {
     }
 }
 
+/// What installs packages here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Manager {
+    Pacman,
+    Apt,
+    Dnf,
+    Zypper,
+}
+
+impl Manager {
+    /// The manager that installed `program` as part of the package `name`.
+    /// None on a system that takes no packages.
+    pub fn owning(tools: &Tools, program: &Path, name: &str) -> Option<Self> {
+        if System::current().fixed {
+            return None;
+        }
+        // Each answers with an error for a file that it did not install. The
+        // owner of a file is the first word of `dpkg-query -S`.
+        let ask = |tool: &str, arguments: &[&str]| {
+            let output = std::process::Command::new(tools.find(tool)?)
+                .args(arguments)
+                .arg(program)
+                .stdin(Stdio::null())
+                .output()
+                .ok()?;
+            let said = String::from_utf8_lossy(&output.stdout);
+            (output.status.success() && said.trim().split(':').next() == Some(name)).then_some(())
+        };
+        if ask("pacman", &["-Qqo"]).is_some() {
+            Some(Self::Pacman)
+        } else if ask("dpkg-query", &["-S"]).is_some() {
+            Some(Self::Apt)
+        } else {
+            ask("rpm", &["-qf", "--queryformat", "%{NAME}"])?;
+            [("dnf", Self::Dnf), ("zypper", Self::Zypper)]
+                .into_iter()
+                .find_map(|(tool, manager)| tools.find(tool).map(|_| manager))
+        }
+    }
+
+    /// Whether `file` is a package for this manager that holds `version`.
+    pub fn takes(self, file: &str, version: &str) -> bool {
+        // The build number stands between the version and the rest.
+        let built = |ending: &str, version: &str| {
+            file.strip_suffix(ending)
+                .and_then(|rest| rest.rsplit_once('-'))
+                .is_some_and(|(rest, build)| {
+                    build.bytes().all(|byte| byte.is_ascii_digit())
+                        && rest.ends_with(&format!("-{version}"))
+                })
+        };
+        match self {
+            // makepkg allows no hyphen in a version.
+            Self::Pacman => built("-x86_64.pkg.tar.zst", &version.replace('-', "_")),
+            Self::Apt => file.ends_with(&format!("_{version}_amd64.deb")),
+            Self::Dnf | Self::Zypper => built(".x86_64.rpm", version),
+        }
+    }
+
+    /// Installs the package `"$folder/$2"`, whose digest was checked.
+    fn install(self) -> &'static str {
+        match self {
+            // The new package may take the place of one with another name, which
+            // pacman asks about. This says yes to that question alone.
+            Self::Pacman => "pacman -U --noconfirm --ask 4",
+            // Automatic updates may hold the lock for a while.
+            Self::Apt => {
+                "DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=120 install -y --allow-downgrades"
+            }
+            Self::Dnf => "dnf install -y",
+            // It knows no key for this file, which the launcher has checked.
+            Self::Zypper => "zypper --non-interactive install --allow-unsigned-rpm",
+        }
+    }
+}
+
 /// Copies the package where only root can change it, checks it there and
-/// installs that copy. The new package may take the place of one with another
-/// name, which pacman asks about (`--ask 4` says yes to that question alone).
+/// installs that copy. apt reads it as a user of its own.
 const INSTALL_FILE: &str = r#"set -e
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
+chmod 755 "$folder"
 cp -- "$1" "$folder/$2"
+chmod 644 "$folder/$2"
 echo "$3  $folder/$2" | sha256sum --check --quiet
-pacman -U --noconfirm --ask 4 "$folder/$2""#;
+"#;
 
-/// Installs the downloaded pacman package `file` behind the system's password
-/// prompt. `name` is its plain file name and `sha256` its checked digest.
-pub fn install_file(tools: &Tools, file: &Path, name: &str, sha256: &str) -> Result<(), String> {
+/// Installs the downloaded package `file` behind the system's password prompt.
+/// `name` is its plain file name and `sha256` its checked digest.
+pub fn install_file(
+    tools: &Tools,
+    manager: Manager,
+    file: &Path,
+    name: &str,
+    sha256: &str,
+) -> Result<(), String> {
     let file = file.to_string_lossy();
     as_root(
         tools,
-        INSTALL_FILE,
+        &format!("{INSTALL_FILE}{} \"$folder/$2\"", manager.install()),
         &[&file, name, sha256],
         "The package could not be installed. Nothing was changed.",
         "Install it from a terminal instead.",
@@ -345,6 +429,61 @@ mod tests {
             unknown.by_hand(&["bwrap", "cc"]),
             "Install bwrap and cc with your distribution's package manager."
         );
+    }
+
+    #[test]
+    fn the_manager_that_installed_the_launcher_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = |name: &str, script: &str| {
+            program(&dir.path().join(name), &format!("#!/bin/sh\n{script}\n"));
+        };
+        let owning = || {
+            let tools = Tools::default().in_system(dir.path().into());
+            Manager::owning(&tools, Path::new("/usr/bin/pierhead"), "pierhead")
+        };
+        assert_eq!(owning(), None);
+        tool("rpm", "echo 'file /usr/bin/pierhead is not owned'; exit 1");
+        tool("zypper", "");
+        assert_eq!(owning(), None);
+        tool(
+            "rpm",
+            r#"[ "$*" = "-qf --queryformat %{NAME} /usr/bin/pierhead" ] && printf pierhead"#,
+        );
+        assert_eq!(owning(), Some(Manager::Zypper));
+        tool("dnf", "");
+        assert_eq!(owning(), Some(Manager::Dnf));
+        tool("dpkg-query", r#"[ "$1" = -S ] && echo "pierhead: $2""#);
+        assert_eq!(owning(), Some(Manager::Apt));
+        tool("pacman", "echo pierhead-git");
+        assert_eq!(owning(), Some(Manager::Apt));
+        tool("pacman", r#"[ "$1" = -Qqo ] && echo pierhead"#);
+        assert_eq!(owning(), Some(Manager::Pacman));
+    }
+
+    #[test]
+    fn a_package_is_for_one_manager_and_one_version() {
+        let files = [
+            (Manager::Pacman, "pierhead-1.1.0-1-x86_64.pkg.tar.zst"),
+            (Manager::Apt, "pierhead_1.1.0_amd64.deb"),
+            (Manager::Dnf, "pierhead-1.1.0-1.x86_64.rpm"),
+        ];
+        for (manager, file) in files {
+            for (other, _) in files {
+                assert_eq!(other.takes(file, "1.1.0"), other == manager, "{file}");
+            }
+            for version in ["1.1.1", "1.0", "1.1.0-rc.1", "1"] {
+                assert!(!manager.takes(file, version), "{file} for {version}");
+            }
+            let longer = file.replace("1.1.0", "11.1.0");
+            assert!(!manager.takes(&longer, "1.1.0"), "{longer}");
+        }
+        assert!(Manager::Zypper.takes("pierhead-1.1.0-1.x86_64.rpm", "1.1.0"));
+        let test = "vi-launcher-1.2.0_rc1-2-x86_64.pkg.tar.zst";
+        assert!(Manager::Pacman.takes(test, "1.2.0-rc1"));
+        assert!(!Manager::Pacman.takes(test, "1.2.0"));
+        assert!(Manager::Apt.takes("pierhead_1.2.0-rc1_amd64.deb", "1.2.0-rc1"));
+        assert!(Manager::Dnf.takes("pierhead-1.2.0-rc1-1.x86_64.rpm", "1.2.0-rc1"));
+        assert!(!Manager::Dnf.takes("pierhead-1.2.0-rc1-1.x86_64.rpm", "1.2.0"));
     }
 
     #[test]

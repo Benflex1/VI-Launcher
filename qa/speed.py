@@ -431,8 +431,8 @@ def play(session, binary, seen=lambda: None):
     marker.unlink(missing_ok=True)
     with Launcher(session, binary) as launcher:
         session.screen.settle(launcher.started)
-        seen()
         at = button(session, "Play")
+        seen()
         pressed = time.time()
         session.input.click(*at)
         deadline = time.monotonic() + 10

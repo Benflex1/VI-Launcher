@@ -291,4 +291,6 @@ an AppImage also by itself once the user chose that. It accepts only a file that
 release's `SHA256SUMS` names, and that list only with the signature of the key in
 `packaging/release-key.pem`. An AppImage is replaced where it is after the new one
 said its version, and the old one is kept in the data folder. A package goes to
-pacman through `pkexec`. Any other installation gets the command for a terminal.
+the manager that installed it (pacman, apt, dnf or zypper) through `pkexec`; asking
+who owns the running program decides which one that is. Any other installation gets
+the command for a terminal.
