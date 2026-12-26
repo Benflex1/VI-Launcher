@@ -53,6 +53,8 @@ if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
     echo "Tag ${GITHUB_REF_NAME:-<unset>} does not match version $EXPECTED." >&2
     exit 1
   fi
+  # The changelog and the notes belong to the release, not after it.
+  scripts/release-body.mjs "$VERSION" >/dev/null
   echo "Tag $GITHUB_REF_NAME matches version $VERSION ($CHANNEL)."
 else
   echo "Candidate build for $VERSION ($CHANNEL). This workflow does not publish artifacts."

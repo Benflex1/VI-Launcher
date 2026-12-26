@@ -192,7 +192,7 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | D09 | P1 | **Done** ([how it works](docs/ARCHITECTURE.md#shortcuts-and-a-second-launcher)). Start a runtime from the desktop menu or from Steam. It uses the same launch checks as Play and is removed cleanly. |
 | D11 | P1 | Controller navigation and a layout for handheld screens. |
 | X06 | P1 | **Done.** After-play summary on Play: duration, how it ended, average FPS and 1 % low with their source, and a link to the full report in Diagnostics. |
-| D03 | P1 | Release automation: source and checksum pinning, tag checks, package smoke tests, attestations and changelog in one workflow. |
+| D03 | P1 | **Done** ([how a release is made](docs/RELEASE-SECURITY.md#making-a-release)). Release automation: source and checksum pinning, also of the tools an AppImage is made with, tag and changelog checks, installation tests on seven distributions and attestations in one workflow, and one script each to prepare and to publish. |
 | D04 | P1 | Hardware recommendation checked on AMD, NVIDIA and Intel graphics. |
 | D08 | P1 | **Done** ([how it works](docs/ARCHITECTURE.md#save-recovery)). Named save backups, and an optional backup after each session. |
 | X07 | P1 | User-facing strings kept in one place, so the community can translate the launcher. The leading launchers ship 12 to 16 languages. |

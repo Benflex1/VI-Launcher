@@ -11,7 +11,10 @@ mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
 cd "$ROOT"
-npm run tauri build -- --bundles appimage
+export XDG_CACHE_HOME="$ROOT/src-tauri/target/appimage-tools"
+scripts/appimage-tools.sh fetch "$XDG_CACHE_HOME/tauri"
+LDAI_RUNTIME_FILE="$XDG_CACHE_HOME/tauri/runtime-x86_64" npm run tauri build -- --bundles appimage
+scripts/appimage-tools.sh check "$XDG_CACHE_HOME/tauri"
 BUILT="$ROOT/src-tauri/target/release/bundle/appimage/Pierhead_${VERSION}_amd64.AppImage"
 TARGET="$OUT/pierhead-${VERSION}-x86_64.AppImage"
 cp "$BUILT" "$TARGET"

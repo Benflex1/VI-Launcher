@@ -33,6 +33,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -55,6 +56,7 @@ FAMILIES = {
     "arch": ("archlinux:latest", "pacman -Syu --noconfirm --needed curl openssl sudo ttf-dejavu "
              "python-gobject at-spi2-core dbus xorg-server-xvfb libxtst imagemagick"),
     "debian": ("debian:13", DEBIAN),
+    "debian-12": ("debian:12", DEBIAN),
     "fedora": ("fedora:45", "dnf install -y curl openssl sudo fuse3 "
                "libX11 libX11-xcb libxcb libwayland-client mesa-libEGL mesa-libGL libglvnd-gles mesa-libgbm libdrm expat libgpg-error libcom_err fontconfig freetype fribidi harfbuzz dejavu-sans-fonts "
                "python3-gobject gobject-introspection gsettings-desktop-schemas at-spi2-core dbus-daemon xorg-x11-server-Xvfb libXtst ImageMagick util-linux"),
@@ -62,6 +64,7 @@ FAMILIES = {
                  "libX11-6 libX11-xcb1 libxcb1 libwayland-client0 Mesa-libEGL1 Mesa-libGL1 libglvnd libgbm1 libdrm2 libexpat1 libgpg-error0 libcom_err2 libfontconfig1 libfreetype6 libfribidi0 libharfbuzz0 dejavu-fonts "
                  "python3 python3-gobject girepository-1_0 typelib-1_0-Atspi-2_0 gsettings-desktop-schemas at-spi2-core dbus-1-daemon xorg-x11-server-Xvfb libXtst6 ImageMagick util-linux shadow"),
     "ubuntu": ("ubuntu:24.04", DEBIAN),
+    "ubuntu-22.04": ("ubuntu:22.04", DEBIAN),
 }
 # Runs as root in the container and hands over to a user, who may use sudo as on
 # a desktop. The pictures leave through root, because without a rootful Docker
@@ -257,7 +260,9 @@ def expect(is_, should, what):
 
 def published():
     """The final releases, newest first, and whether they have DEB and RPM packages."""
-    request = urllib.request.Request(RELEASES, headers={"User-Agent": "pierhead-install-check"})
+    # A token raises the hourly limit, which GitHub's own computers share.
+    token = os.environ.get("GH_TOKEN")
+    request = urllib.request.Request(RELEASES, headers={"User-Agent": "pierhead-install-check"} | ({"Authorization": f"Bearer {token}"} if token else {}))
     with urllib.request.urlopen(request, timeout=20) as answer:
         return {release["tag_name"].removeprefix("v"): any(asset["name"].endswith(".deb") for asset in release["assets"])
                 for release in json.load(answer) if not release["prerelease"] and not release["draft"]}

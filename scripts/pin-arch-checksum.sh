@@ -10,7 +10,8 @@
 #   git commit -m "Pin Arch source checksum"
 #
 # Use `scripts/pin-arch-checksum.sh --check` in CI to verify the committed
-# checksum without modifying the tree.
+# checksum without modifying the tree. A candidate that is not tagged has no
+# pinned checksum yet: `--candidate` writes it into the PKGBUILD only.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-pin}"
@@ -55,8 +56,8 @@ if [ "$MODE" = "--check" ]; then
   exit 0
 fi
 
-if [ "$MODE" != "pin" ]; then
-  echo "Usage: $0 [--check]" >&2
+if [ "$MODE" != "pin" ] && [ "$MODE" != "--candidate" ]; then
+  echo "Usage: $0 [--check|--candidate]" >&2
   exit 2
 fi
 
@@ -72,6 +73,6 @@ if count != 1:
     raise SystemExit('expected exactly one sha256sums line')
 path.write_text(text)
 PY
-makepkg --printsrcinfo > .SRCINFO
+[ "$MODE" = "--candidate" ] || makepkg --printsrcinfo > .SRCINFO
 echo "Pinned $NAME.tar.gz"
 echo "sha256 $SUM"

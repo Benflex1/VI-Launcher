@@ -60,6 +60,12 @@ Semantic Versioning once it reaches a public release.
   next time Pierhead starts.
 - A new PengVIn that does not start no longer leaves its build behind.
 
+### Security
+
+- The tools that make the AppImage, and the small runtime that starts it on your
+  computer, have fixed versions with checksums. Before, the build took whatever was
+  newest.
+
 ### Fixed
 
 - Removing Pierhead with the one command works on Arch too. It stopped at pacman's
