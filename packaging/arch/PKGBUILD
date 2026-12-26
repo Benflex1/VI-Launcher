@@ -5,7 +5,7 @@
 # not circular.
 pkgname=pierhead
 url='https://github.com/Benflex1/VI-Launcher'
-pkgver=0.11.0
+pkgver=0.11.1
 pkgrel=1
 pkgdesc='Independent desktop launcher and runtime manager for compatibility runtimes'
 arch=('x86_64')

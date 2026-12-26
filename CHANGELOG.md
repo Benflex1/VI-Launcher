@@ -6,6 +6,13 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-26
+
+See the [release notes](docs/RELEASE-NOTES-v0.11.1.md).
+
+Mods show their own pictures and have pages that are easy to read, every page is
+calmer, and runtimes of your own can be removed or deleted.
+
 ### Added
 
 - **Remove or delete a runtime of your own.** The menu of a runtime that you

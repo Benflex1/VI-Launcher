@@ -2,7 +2,7 @@
 
 Pierhead is a Linux desktop application, called VI Launcher up to 0.10. The
 release artifacts are built from the tagged commit and published on the
-[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.11.0).
+[GitHub release](https://github.com/Benflex1/VI-Launcher/releases/tag/v0.11.1).
 They never contain game runtimes, game files or shaders.
 
 Source: <https://github.com/Benflex1/VI-Launcher>.
@@ -24,11 +24,11 @@ The sections below do the same by hand.
 ## AppImage
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.11.0/pierhead-0.11.0-x86_64.AppImage
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.11.0/SHA256SUMS
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.11.1/pierhead-0.11.1-x86_64.AppImage
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.11.1/SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing
-chmod +x pierhead-0.11.0-x86_64.AppImage
-./pierhead-0.11.0-x86_64.AppImage
+chmod +x pierhead-0.11.1-x86_64.AppImage
+./pierhead-0.11.1-x86_64.AppImage
 ```
 
 If your distribution does not have FUSE 2 available, run the AppImage with
@@ -61,9 +61,9 @@ makepkg -si
 Or install the published package directly:
 
 ```bash
-curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.11.0/pierhead-0.11.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Benflex1/VI-Launcher/releases/download/v0.11.1/pierhead-0.11.1-1-x86_64.pkg.tar.zst
 sha256sum -c SHA256SUMS --ignore-missing
-sudo pacman -U pierhead-0.11.0-1-x86_64.pkg.tar.zst
+sudo pacman -U pierhead-0.11.1-1-x86_64.pkg.tar.zst
 ```
 
 Install `libayatana-appindicator` too if you want the tray icon. Releases up to
