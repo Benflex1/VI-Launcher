@@ -681,7 +681,8 @@ kbd { padding: 4px 10px; background: var(--raised); border-radius: var(--small);
 .dialog h2 { font-size: 21px; font-weight: 660; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .dialog p { color: var(--muted); overflow-wrap: anywhere; }
 .dialog .notice { background: var(--raised); }
-.dialog > .actions { justify-content: flex-end; margin-top: 6px; }
+.dialog > form { display: grid; gap: 14px; }
+.dialog > .actions, .dialog > form > .actions { justify-content: flex-end; margin-top: 6px; }
 .dialog .files { max-height: 260px; overflow: auto; }
 .dialog-wide { width: min(980px, calc(100vw - 48px)); }
 .dialog-wide .log { height: min(52vh, 560px); margin: 0; background: var(--ink); }

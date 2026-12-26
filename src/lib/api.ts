@@ -144,6 +144,7 @@ export type Setup = {
   legacyData: string | null
   snapshotLimit: number
   snapshotLimits: number[]
+  backupAfter: boolean
   keepAwake: boolean
   keepAwakeAvailable: boolean
   performanceProfile: boolean
@@ -286,6 +287,8 @@ export type Inventory = { files: number; bytes: number }
 export type Profile = { id: string; runtime: string[]; isolated: boolean; acceptsSaves: boolean; modded: boolean; available: boolean; inventory: Inventory | null; newestSave: number | null }
 export type Backup = {
   id: string; profile: string; created: number; reason: string; inventory: Inventory
+  /** What the user calls it. */
+  name?: string
   /** The installation this backup belongs to; null for shared or legacy backups. */
   installationId?: string | null
 }
@@ -566,9 +569,12 @@ export const api = {
   planImport: (path: string, target: string, anyway = false) => invoke<MigrationPlan>('plan_save_import', { path, target, anyway }),
   importSaves: (path: string, target: string, anyway = false) => invoke<MigrationOutcome>('import_saves', { path, target, confirmation: target, anyway }),
   inspect: (id: string) => invoke<BackupFile[]>('inspect_backup', { id }),
-  backup: (profile: string) => invoke<Backup>('create_backup', { profile }),
+  backup: (profile: string, name = '') => invoke<Backup>('create_backup', { profile, name }),
+  /** An empty name takes it away. */
+  nameBackup: (id: string, name: string) => invoke<Backup>('name_backup', { id, name }),
   restore: (profile: string, id: string) => invoke<Backup>('restore_backup', { profile, id, confirmation: id }),
   deleteBackup: (id: string) => invoke<Backup>('delete_backup', { id, confirmation: id }),
+  setBackupAfter: (enabled: boolean) => invoke<void>('set_backup_after', { enabled }),
   snapshotLimit: (limit: number) => invoke<number>('set_snapshot_limit', { limit }),
   sessionOptions: (keepAwake: boolean, performanceProfile: boolean) => invoke<void>('set_session_options', { keepAwake, performanceProfile }),
   setWatchdog: (enabled: boolean) => invoke<void>('set_watchdog', { enabled }),

@@ -27,7 +27,7 @@ serialized with a dedicated lock.
 | `known-digests.json` | data | absent | Unversioned: file → what the file system says about it and its digest | Read/write; may be deleted at any time |
 | `runtimes/*.json` | config | manifest 1 or 2 | 2 | User descriptors, never rewritten |
 | `imports/legacy-v1.json` | data | unversioned marker | Same | Importer-owned |
-| `backups/*/metadata.json` | data | unversioned | 1 (`version`, defaults to 1) | Immutable snapshots |
+| `backups/*/metadata.json` | data | unversioned | 1 (`version`, defaults to 1) | Written once; only `name` changes when the user names the backup. Launchers before 0.12 ignore the name and may remove such a backup as an old automatic one |
 | `backups/*/data/**` | data | Save tree | Same | Immutable snapshots |
 | `trace-*.json` | data | Unversioned session trace | Same | Session-scoped |
 | `active-session.json` | data | absent | 1 (`version`): the running session's leader, its start time, boot and scope | Written at Play, removed when the session ends; a record that does not match a running process is moved to the history as **Ended** |

@@ -299,6 +299,9 @@ pub struct Backup {
     pub profile: String,
     pub created: u64,
     pub reason: String,
+    /// What the user calls it. A backup with a name is never pruned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     pub inventory: Inventory,
     #[serde(default)]
     pub digest: Option<String>,
@@ -307,6 +310,30 @@ pub struct Backup {
     /// to share the same profile name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root: Option<String>,
+}
+
+impl Backup {
+    fn automatic(&self) -> bool {
+        [BEFORE_SESSION, AFTER_SESSION].contains(&self.reason.as_str())
+    }
+}
+
+/// A name the user typed for a backup; an empty one is none.
+pub fn backup_name(typed: &str) -> Result<Option<String>, String> {
+    const MOST: usize = 80;
+    let name = typed.trim();
+    if name.chars().count() > MOST || name.chars().any(char::is_control) {
+        return Err(format!("Choose a name of at most {MOST} characters"));
+    }
+    Ok((!name.is_empty()).then(|| name.to_owned()))
+}
+
+/// Gives a backup a name, or takes it away.
+pub fn name_backup(app: &Path, key: &str, name: Option<String>) -> io::Result<Backup> {
+    let (base, mut backup) = own_backup(app, key)?;
+    backup.name = name;
+    write_json(&base.join("metadata.json"), &backup)?;
+    Ok(backup)
 }
 
 fn legacy_backup_version() -> u32 {
@@ -380,10 +407,17 @@ pub(crate) fn tree_digest_until(path: &Path, cancel: &CancelToken) -> io::Result
     Ok(format!("{:x}", hash.finalize()))
 }
 
-pub fn ensure_session_backup(app: &Path, source: &Path, profile: &str) -> io::Result<()> {
+/// Backs a profile up before or after a session, unless the last such backup
+/// has the same content.
+pub fn ensure_session_backup(
+    app: &Path,
+    source: &Path,
+    profile: &str,
+    reason: &str,
+) -> io::Result<()> {
     let last = backups(app)
         .into_iter()
-        .find(|snapshot| snapshot.profile == profile && snapshot.reason == AUTOMATIC_REASON);
+        .find(|snapshot| snapshot.profile == profile && snapshot.automatic());
     if let Some(snapshot) = last
         && let Some(digest) = snapshot.digest
     {
@@ -393,10 +427,20 @@ pub fn ensure_session_backup(app: &Path, source: &Path, profile: &str) -> io::Re
             return Ok(());
         }
     }
-    backup(app, source, profile, AUTOMATIC_REASON).map(|_| ())
+    backup(app, source, profile, reason).map(|_| ())
 }
 
 pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Result<Backup> {
+    backup_named(app, source, profile, reason, None)
+}
+
+pub fn backup_named(
+    app: &Path,
+    source: &Path,
+    profile: &str,
+    reason: &str,
+    name: Option<String>,
+) -> io::Result<Backup> {
     let root = app.join("backups");
     private_dir(&root)?;
     let temp = tempfile::Builder::new()
@@ -421,6 +465,7 @@ pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Res
         profile: profile.into(),
         created,
         reason: reason.into(),
+        name,
         inventory,
         digest: Some(tree_digest(&data)?),
         root: Some(
@@ -436,8 +481,10 @@ pub fn backup(app: &Path, source: &Path, profile: &str, reason: &str) -> io::Res
     Ok(metadata)
 }
 
-/// Reason recorded on snapshots taken automatically before a session. Only these are pruned.
-pub const AUTOMATIC_REASON: &str = "Before session";
+/// The reasons of the backups the launcher makes around a session. Only these
+/// are pruned.
+pub const BEFORE_SESSION: &str = "Before session";
+pub const AFTER_SESSION: &str = "After session";
 const TRASH_PREFIX: &str = ".trash-";
 
 /// Removes a real directory below `parent`. The directory first moves to a hidden trash name,
@@ -534,7 +581,8 @@ pub fn sweep_session_temp(data: &Path) {
     }
 }
 
-pub fn delete_backup(app: &Path, key: &str) -> io::Result<Backup> {
+/// The folder and the description of a backup.
+fn own_backup(app: &Path, key: &str) -> io::Result<(PathBuf, Backup)> {
     if !id(key) {
         return Err(io::Error::other("Invalid backup ID"));
     }
@@ -546,16 +594,21 @@ pub fn delete_backup(app: &Path, key: &str) -> io::Result<Backup> {
             "Backup metadata does not match the selected snapshot",
         ));
     }
-    remove_tree(&root, key)?;
+    Ok((base, metadata))
+}
+
+pub fn delete_backup(app: &Path, key: &str) -> io::Result<Backup> {
+    let (_, metadata) = own_backup(app, key)?;
+    remove_tree(&app.join("backups"), key)?;
     Ok(metadata)
 }
 
 /// Keeps the newest `keep` automatic snapshots of `profile` and deletes older ones.
-/// Manual backups and pre-restore safety copies are never touched.
+/// Manual backups, pre-restore safety copies and backups with a name are never touched.
 pub fn prune_automatic(app: &Path, profile: &str, keep: usize) -> io::Result<usize> {
     let stale: Vec<_> = backups(app)
         .into_iter()
-        .filter(|backup| backup.profile == profile && backup.reason == AUTOMATIC_REASON)
+        .filter(|backup| backup.profile == profile && backup.automatic() && backup.name.is_none())
         .skip(keep.max(1))
         .collect();
     for backup in &stale {
@@ -800,6 +853,17 @@ pub fn restore_relocated(
     Ok(previous)
 }
 
+/// Makes every backup older, as if some time went by. Backups of the same
+/// second have no order.
+#[cfg(test)]
+pub fn age_backups(app: &Path) {
+    for mut backup in backups(app) {
+        backup.created -= 60;
+        let base = app.join("backups").join(&backup.id);
+        write_json(&base.join("metadata.json"), &backup).unwrap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -820,8 +884,8 @@ mod tests {
         let saves = root.path().join("saves");
         fs::create_dir(&saves).unwrap();
         fs::write(saves.join("slot"), "before").unwrap();
-        ensure_session_backup(&data, &saves, "fixture").unwrap();
-        ensure_session_backup(&data, &saves, "fixture").unwrap();
+        ensure_session_backup(&data, &saves, "fixture", BEFORE_SESSION).unwrap();
+        ensure_session_backup(&data, &saves, "fixture", BEFORE_SESSION).unwrap();
         let snapshots = backups(&data);
         assert_eq!(snapshots.len(), 1);
         fs::write(
@@ -831,7 +895,7 @@ mod tests {
             "change",
         )
         .unwrap();
-        ensure_session_backup(&data, &saves, "fixture").unwrap();
+        ensure_session_backup(&data, &saves, "fixture", BEFORE_SESSION).unwrap();
         assert_eq!(backups(&data).len(), 2);
     }
 
@@ -949,15 +1013,15 @@ mod tests {
         let saves = dir.path().join("saves");
         fs::create_dir(&saves).unwrap();
         let manual = backup(&app, &saves, "primary", "Manual backup").unwrap();
-        let other = backup(&app, &saves, "other", AUTOMATIC_REASON).unwrap();
+        let other = backup(&app, &saves, "other", BEFORE_SESSION).unwrap();
         for index in 0..4 {
             fs::write(saves.join("slot"), index.to_string()).unwrap();
-            backup(&app, &saves, "primary", AUTOMATIC_REASON).unwrap();
+            backup(&app, &saves, "primary", BEFORE_SESSION).unwrap();
         }
         // Same-second snapshots sort by ID, so derive the expected order from the listing.
         let order: Vec<_> = backups(&app)
             .into_iter()
-            .filter(|b| b.profile == "primary" && b.reason == AUTOMATIC_REASON)
+            .filter(|b| b.profile == "primary" && b.reason == BEFORE_SESSION)
             .map(|b| b.id)
             .collect();
         assert_eq!(prune_automatic(&app, "primary", 2).unwrap(), 2);
@@ -967,6 +1031,60 @@ mod tests {
         assert!(!left.contains(&order[2]) && !left.contains(&order[3]));
         // A limit of zero still keeps the newest snapshot.
         assert_eq!(prune_automatic(&app, "primary", 0).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_backup_after_a_session_counts_with_the_one_before_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let saves = dir.path().join("saves");
+        fs::create_dir(&saves).unwrap();
+        for state in ["one", "two", "three"] {
+            age_backups(&app);
+            fs::write(saves.join("slot"), state).unwrap();
+            ensure_session_backup(&app, &saves, "primary", AFTER_SESSION).unwrap();
+            // Nothing changed until the next session.
+            ensure_session_backup(&app, &saves, "primary", BEFORE_SESSION).unwrap();
+        }
+        assert_eq!(backups(&app).len(), 3);
+        assert_eq!(prune_automatic(&app, "primary", 1).unwrap(), 2);
+        assert_eq!(backups(&app)[0].reason, AFTER_SESSION);
+    }
+
+    #[test]
+    fn a_named_backup_is_kept_until_its_name_is_taken_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("app");
+        let saves = dir.path().join("saves");
+        fs::create_dir(&saves).unwrap();
+        fs::write(saves.join("slot"), "one").unwrap();
+        let kept = backup(&app, &saves, "primary", BEFORE_SESSION).unwrap();
+        let name = backup_name("  Before the last mission ").unwrap();
+        name_backup(&app, &kept.id, name).unwrap();
+        age_backups(&app);
+        for index in 0..3 {
+            fs::write(saves.join("slot"), index.to_string()).unwrap();
+            backup(&app, &saves, "primary", BEFORE_SESSION).unwrap();
+        }
+        assert_eq!(prune_automatic(&app, "primary", 1).unwrap(), 2);
+        let named = backups(&app)
+            .into_iter()
+            .find(|backup| backup.id == kept.id)
+            .expect("the named backup is kept");
+        assert_eq!(named.name.as_deref(), Some("Before the last mission"));
+        // It is still the same backup.
+        fs::write(saves.join("slot"), "live").unwrap();
+        restore(&app, &saves, "primary", &kept.id).unwrap();
+        assert_eq!(fs::read(saves.join("slot")).unwrap(), b"one");
+
+        name_backup(&app, &kept.id, None).unwrap();
+        prune_automatic(&app, "primary", 1).unwrap();
+        assert!(backups(&app).iter().all(|backup| backup.id != kept.id));
+
+        assert_eq!(backup_name("  ").unwrap(), None);
+        assert!(backup_name("two\nlines").is_err());
+        assert!(backup_name(&"x".repeat(81)).is_err());
+        assert!(name_backup(&app, "../primary", None).is_err());
     }
 
     #[test]

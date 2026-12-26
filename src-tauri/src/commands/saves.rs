@@ -3,9 +3,11 @@
 use crate::engine::BackupView;
 use crate::*;
 
-#[tauri::command]
+/// Off the main thread: a backup after a session may have to finish first.
+#[tauri::command(async)]
 pub(crate) fn saves(app: State<'_, App>) -> Result<(Vec<Profile>, Vec<BackupView>)> {
     let state = engine(&app)?;
+    state.after.wait();
     let mut seen = BTreeSet::new();
     let mut profiles = state
         .adapters
@@ -80,13 +82,46 @@ fn save_operation<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub(crate) async fn create_backup(app: State<'_, App>, profile: String) -> Result<storage::Backup> {
+pub(crate) async fn create_backup(
+    app: State<'_, App>,
+    profile: String,
+    name: Option<String>,
+) -> Result<storage::Backup> {
+    let name = storage::backup_name(&name.unwrap_or_default())?;
     let run = save_operation(app.inner(), profile, |app, source, profile| {
-        storage::backup(app, source, profile, "Manual backup").map_err(err)
+        storage::backup_named(app, source, profile, "Manual backup", name).map_err(err)
     })?;
     tauri::async_runtime::spawn_blocking(run)
         .await
         .map_err(err)?
+}
+
+/// Gives a backup a name; an empty one takes it away.
+#[tauri::command]
+pub(crate) async fn name_backup(
+    app: State<'_, App>,
+    id: String,
+    name: String,
+) -> Result<storage::Backup> {
+    let name = storage::backup_name(&name)?;
+    let (data, lease) = {
+        let state = engine(app.inner())?;
+        (state.data.clone(), state.exclusive()?)
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        storage::name_backup(&data, &id, name).map_err(err)
+    })
+    .await
+    .map_err(err)?
+}
+
+#[tauri::command]
+pub(crate) fn set_backup_after(app: State<'_, App>, enabled: bool) -> Result<()> {
+    let mut state = engine(&app)?;
+    let previous = state.prefs.clone();
+    state.prefs.backup_after = Some(enabled);
+    state.save_preferences(previous)
 }
 
 /// A profile saves can be added to: a vanilla save profile with versioned saves.
