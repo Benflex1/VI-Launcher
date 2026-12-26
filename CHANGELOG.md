@@ -36,6 +36,11 @@ Semantic Versioning once it reaches a public release.
   next time Pierhead starts.
 - A new PengVIn that does not start no longer leaves its build behind.
 
+### Fixed
+
+- Removing Pierhead with the one command works on Arch too. It stopped at pacman's
+  question when the script came through a pipe.
+
 ## [0.11.1] - 2026-12-26
 
 Tagged at `f1b0f0f`; the published artifacts are the attested bytes of
