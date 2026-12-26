@@ -4,10 +4,12 @@ import { api, type Artifact, type Benchmark, type CnfSnapshot, type CnfSource, t
 import { repeat } from '@/lib/repeat'
 import { Button } from './ui/button'
 import { Select } from './ui/menu'
-import { duration, Empty, formatBytes, formatDate, metric, More, Notice, Page, Row, Section, SessionLogDialog, type Run } from './shared'
+import { duration, Empty, formatBytes, formatDate, metric, More, Notice, outcomeName, Page, Row, Section, SessionLogDialog, type Run } from './shared'
+import { locale, rich, said, t } from '@/lib/language'
 
 const tabs = ['Live', 'Sessions', 'Benchmarks', 'Recordings'] as const
 type Tab = typeof tabs[number]
+const tabNames: Record<Tab, string> = { Live: t('Live'), Sessions: t('Sessions'), Benchmarks: 'Benchmarks', Recordings: t('Recordings') }
 
 export function DiagnosticsPage({ at, status, runtime, settings, pending, launchIssue, onLaunch, onStop, onImported, run, devTools }: {
   /** The session whose report the page opens at. */
@@ -47,56 +49,56 @@ export function DiagnosticsPage({ at, status, runtime, settings, pending, launch
         (option?.requiresFrameGeneration && mode?.frameGeneration === 'Off')
     }))
 
-  return <Page title="Diagnostics" layout="wide"
-    actions={active && <Button variant="secondary" disabled={pending || active.outcome === 'Stopping'} onClick={onStop}><Square /> Stop session</Button>}
-    tabs={<div className="tabs" role="group" aria-label="Diagnostics section">
-      {(devTools ? tabs : tabs.filter(name => name !== 'Benchmarks')).map(name => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>{name}</button>)}
+  return <Page title={t('Diagnostics')} layout="wide"
+    actions={active && <Button variant="secondary" disabled={pending || active.outcome === 'Stopping'} onClick={onStop}><Square /> {t('Stop session')}</Button>}
+    tabs={<div className="tabs" role="group" aria-label={t('Diagnostics section')}>
+      {(devTools ? tabs : tabs.filter(name => name !== 'Benchmarks')).map(name => <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}>{tabNames[name]}</button>)}
     </div>}>
     {tab === 'Live' && <>
-      <Section title="This session" aside={<p>{active ? `${active.runtime}, ${active.outcome}${active.synthetic ? ', synthetic' : ''}` : 'No session is running'}</p>}>
+      <Section title={t('This session')} aside={<p>{active ? [active.runtime, outcomeName(active.outcome), active.synthetic && t('synthetic')].filter(Boolean).join(', ') : t('No session is running')}</p>}>
         <div className="live">
           <dl className="live-numbers">
             {[
-              [metrics?.periodicFps ? 'FPS, as the runtime reports' : 'FPS', metric(metrics?.realFps)],
-              ['1% low', metric(metrics?.frameStats?.lowOne)],
-              ['Frame time', metric(metrics?.frameMs, 'ms')],
-              ['Stutters', metrics?.totalHitches ?? '—'],
+              [metrics?.periodicFps ? t('FPS, as the runtime reports') : 'FPS', metric(metrics?.realFps)],
+              [t('1% low'), metric(metrics?.frameStats?.lowOne)],
+              [t('Frame time'), metric(metrics?.frameMs, 'ms')],
+              [t('Stutters'), metrics?.totalHitches ?? '—'],
             ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>
-          <MetricChart title="Frame time" points={points.map(point => point.frameMs)} unit="ms" value={metric(metrics?.frameMs, 'ms')} />
+          <MetricChart title={t('Frame time')} points={points.map(point => point.frameMs)} unit="ms" value={metric(metrics?.frameMs, 'ms')} />
         </div>
         {metrics?.pressure && <Notice error>{metrics.pressure}</Notice>}
         <div className="charts">
-          <MetricChart title="Graphics memory" points={points.map(point => point.vramBytes)} total={metrics?.vramTotal} unit="GiB"
+          <MetricChart title={t('Graphics memory')} points={points.map(point => point.vramBytes)} total={metrics?.vramTotal} unit="GiB"
             value={formatBytes(metrics?.vramBytes)} peak={metrics?.peaks.vramBytes} />
-          <MetricChart title="Memory of the game" points={points.map(point => point.ramBytes)} unit="GiB"
+          <MetricChart title={t('Memory of the game')} points={points.map(point => point.ramBytes)} unit="GiB"
             value={formatBytes(metrics?.ramBytes)} peak={metrics?.peaks.ramBytes} />
         </div>
-        <More summary="All numbers">
+        <More summary={t('All numbers')}>
           <dl className="stats">
             {[
-              ['Generated FPS, measured', metric(metrics?.generatedFps)],
-              ['0.1% low', metric(metrics?.frameStats?.lowTenth, 'FPS')],
-              ['CPU preparation', metric(metrics?.cpuPrepMs, 'ms')],
-              ['Free memory', formatBytes(metrics?.hostAvailable)],
-              ['Shared graphics memory (GTT)', formatBytes(metrics?.gttBytes)],
-              ['Peak GTT, sampled', formatBytes(metrics?.peaks.gttBytes)],
-              ['Memory pressure (PSI full, 10 s)', metrics?.hostPsiFull == null ? '—' : `${metrics.hostPsiFull.toFixed(2)}%`],
-              ['Swap in, pages per sample', metrics?.hostSwapInPages ?? '—'],
-              ['Swap out, pages per sample', metrics?.hostSwapOutPages ?? '—'],
-              ['Anonymous memory of the game', formatBytes(metrics?.scopeAnonBytes)],
-              ['File-backed memory of the game', formatBytes(metrics?.scopeFileBytes)],
+              [t('Generated FPS, measured'), metric(metrics?.generatedFps)],
+              [t('0.1% low'), metric(metrics?.frameStats?.lowTenth, 'FPS')],
+              [t('CPU preparation'), metric(metrics?.cpuPrepMs, 'ms')],
+              [t('Free memory'), formatBytes(metrics?.hostAvailable)],
+              [t('Shared graphics memory (GTT)'), formatBytes(metrics?.gttBytes)],
+              [t('Peak GTT, sampled'), formatBytes(metrics?.peaks.gttBytes)],
+              [t('Memory pressure (PSI full, 10 s)'), metrics?.hostPsiFull == null ? '—' : `${metrics.hostPsiFull.toFixed(2)}%`],
+              [t('Swap in, pages per sample'), metrics?.hostSwapInPages ?? '—'],
+              [t('Swap out, pages per sample'), metrics?.hostSwapOutPages ?? '—'],
+              [t('Anonymous memory of the game'), formatBytes(metrics?.scopeAnonBytes)],
+              [t('File-backed memory of the game'), formatBytes(metrics?.scopeFileBytes)],
             ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>
-          <p className="text">Lows cover the last 2,048 real pictures, and a stutter is one that took 50 ms or longer. Graphics memory, free memory, pressure and swap are those of the whole computer.</p>
+          <p className="text">{t('Lows cover the last 2,048 real pictures, and a stutter is one that took 50 ms or longer. Graphics memory, free memory, pressure and swap are those of the whole computer.')}</p>
         </More>
         {metrics?.runtimeMemory && <RuntimeMemoryDetails memory={metrics.runtimeMemory} />}
       </Section>
-      <Section title="Live log" aside={<div className="actions">
-        <input aria-label="Filter logs" className="text-input" placeholder="Filter logs" value={filter} onChange={event => setFilter(event.target.value)} />
-        <label className="check"><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} /> Follow</label>
+      <Section title={t('Live log')} aside={<div className="actions">
+        <input aria-label={t('Filter logs')} className="text-input" placeholder={t('Filter logs')} value={filter} onChange={event => setFilter(event.target.value)} />
+        <label className="check"><input type="checkbox" checked={follow} onChange={event => setFollow(event.target.checked)} /> {t('Follow')}</label>
       </div>}>
-        <pre className="log" ref={logsRef} tabIndex={0} aria-label="Runtime log">{logs.length ? logs.join('\n') : filter ? 'No matching log lines.' : 'Session output will appear here.'}</pre>
+        <pre className="log" ref={logsRef} tabIndex={0} aria-label={t('Runtime log')}>{logs.length ? logs.join('\n') : filter ? t('No matching log lines.') : t('Session output will appear here.')}</pre>
       </Section>
       {!active && <CnfSidecarPanel pending={pending} onImported={onImported} run={run} />}
     </>}
@@ -138,13 +140,13 @@ function MetricChart({ title, points, total, value, unit, peak, timeline }: {
   const markerX = timeline?.marker == null ? null : (timeline.marker - timeline.start) * 240 / (timeline.end - timeline.start)
   const times = timeline
     ? [timeline.start, (timeline.start + timeline.end) / 2, timeline.end].map(timelineTime)
-    : ['−30 s', '−15 s', 'Now']
-  return <section className="chart" aria-label={`${title} history`}>
-    <div><strong>{title}</strong><p>{total ? `${value} of ${formatBytes(total)}` : value}{peak ? `, at most ${formatBytes(peak)}` : ''}</p></div>
+    : [t('{seconds} s', { seconds: '−30' }), t('{seconds} s', { seconds: '−15' }), t('Now')]
+  return <section className="chart" aria-label={t('{title} history', { title })}>
+    <div><strong>{title}</strong><p>{[total ? t('{done} of {total}', { done: value, total: formatBytes(total) }) : value, peak && t('at most {value}', { value: formatBytes(peak) })].filter(Boolean).join(', ')}</p></div>
     <div className="plot">
-      <div className="plot-axis" aria-hidden><span>{axis(ceiling)} {unit}</span><span>{axis(ceiling / 2)}</span><span>0</span></div>
+      <div className="plot-axis" aria-hidden><span>{axis(ceiling)} {unit === 'pages' ? t('pages') : unit}</span><span>{axis(ceiling / 2)}</span><span>0</span></div>
       <div>
-        <svg viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label={`${title}, ${times[0]} to ${times[2]}. ${value}`}>
+        <svg viewBox="0 0 240 60" preserveAspectRatio="none" role="img" aria-label={t('{title}, {from} to {to}. {value}', { title, from: times[0], to: times[2], value })}>
           <path className="plot-grid" d="M0 1H240 M0 30H240 M0 59H240 M120 0V60" />
           <path className="plot-line" d={trace} />
           {markerX != null && <line className="plot-marker" x1={markerX} x2={markerX} y1="0" y2="60" />}
@@ -155,26 +157,26 @@ function MetricChart({ title, points, total, value, unit, peak, timeline }: {
   </section>
 }
 
-function RuntimeMemoryDetails({ memory, title = 'CNF texture and descriptor memory' }: { memory: RuntimeMemory; title?: string }) {
-  const mib = (value: number | null) => value == null ? '—' : `${value.toLocaleString()} MiB`
+function RuntimeMemoryDetails({ memory, title = t('CNF texture and descriptor memory') }: { memory: RuntimeMemory; title?: string }) {
+  const mib = (value: number | null) => value == null ? '—' : `${value.toLocaleString(locale())} MiB`
   return <More summary={<>{title}{memory.atMs != null && `, ${timelineTime(memory.atMs)}`}</>}>
     <dl className="stats">
       {[
-        ['Texture heap mapped', mib(memory.heapMib)],
-        ['Texture heap used', mib(memory.heapTakenMib)],
-        ['Retained mip memory', mib(memory.retainedMipMib)],
-        ['View shapes', memory.viewsShapes?.toLocaleString()],
-        ['View index entries', memory.viewsIndex?.toLocaleString()],
-        ['Ownerless views', memory.viewsOwnerless?.toLocaleString()],
-        ['Free view slots', memory.viewsFree?.toLocaleString()],
+        [t('Texture heap mapped'), mib(memory.heapMib)],
+        [t('Texture heap used'), mib(memory.heapTakenMib)],
+        [t('Retained mip memory'), mib(memory.retainedMipMib)],
+        [t('View shapes'), memory.viewsShapes?.toLocaleString(locale())],
+        [t('View index entries'), memory.viewsIndex?.toLocaleString(locale())],
+        [t('Ownerless views'), memory.viewsOwnerless?.toLocaleString(locale())],
+        [t('Free view slots'), memory.viewsFree?.toLocaleString(locale())],
         ...([
-          ['Mip cache hits', memory.mipsHit],
-          ['Mip cache misses', memory.mipsMiss],
-          ['Mip drops', memory.mipsDrop],
-          ['MiB dropped', memory.mipsDropMib],
-          ['MiB loaded', memory.mipsLoadMib],
-          ['Mip quarantine count', memory.mipsQuarantine],
-        ] as const).filter(([, value]) => value != null).map(([label, value]) => [label, value?.toLocaleString()]),
+          [t('Mip cache hits'), memory.mipsHit],
+          [t('Mip cache misses'), memory.mipsMiss],
+          [t('Mip drops'), memory.mipsDrop],
+          [t('MiB dropped'), memory.mipsDropMib],
+          [t('MiB loaded'), memory.mipsLoadMib],
+          [t('Mip quarantine count'), memory.mipsQuarantine],
+        ] as const).filter(([, value]) => value != null).map(([label, value]) => [label, value?.toLocaleString(locale())]),
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? '—'}</dd></div>)}
     </dl>
   </More>
@@ -198,66 +200,66 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
   return <div className="timeline">
     <dl className="live-numbers">
       {[
-        [metrics.periodicFps ? 'Average, as the runtime reports' : 'Average', metric(metrics.realFps, 'FPS')],
-        ['1% low', metric(metrics.frameStats.lowOne, 'FPS')], ['0.1% low', metric(metrics.frameStats.lowTenth, 'FPS')],
-        ['Stutters', metrics.totalHitches ?? metrics.frameStats.hitches ?? '—'],
+        [metrics.periodicFps ? t('Average, as the runtime reports') : t('Average'), metric(metrics.realFps, 'FPS')],
+        [t('1% low'), metric(metrics.frameStats.lowOne, 'FPS')], [t('0.1% low'), metric(metrics.frameStats.lowTenth, 'FPS')],
+        [t('Stutters'), metrics.totalHitches ?? metrics.frameStats.hitches ?? '—'],
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
-    <div className="section-title"><h3>Session timeline</h3>
-      {trace.hitches.length > 0 && <Select label="Inspect a stutter" value={picked} onChange={setPicked} options={[
-        { value: '', label: 'Entire recorded window' },
+    <div className="section-title"><h3>{t('Session timeline')}</h3>
+      {trace.hitches.length > 0 && <Select label={t('Inspect a stutter')} value={picked} onChange={setPicked} options={[
+        { value: '', label: t('Entire recorded window') },
         ...trace.hitches.map((event, index) => ({ value: String(index), label: `${timelineTime(event.atMs)}.${String(event.atMs % 1000).padStart(3, '0')}, ${metric(event.frameUs / 1000, 'ms')}` })),
       ]} />}
     </div>
     <p className="text">
-      {hitch ? nearby ? `Nearest sample at ${timelineTime(nearby.atMs)} (${(Math.abs(nearby.atMs - hitch.atMs) / 1000).toFixed(1)} s from the stutter).` : 'Nothing was sampled within five seconds of this stutter.'
-        : trace.hitches.length ? 'Choose a stutter to look at the 30 seconds around it.' : liveSidecar || totals ? 'Sidecar reports only count stutters. Sessions of the launcher with the time of every picture can show each one.' : 'No single stutters were recorded.'}
+      {hitch ? nearby ? t('Nearest sample at {time} ({seconds} s from the stutter).', { time: timelineTime(nearby.atMs), seconds: (Math.abs(nearby.atMs - hitch.atMs) / 1000).toFixed(1) }) : t('Nothing was sampled within five seconds of this stutter.')
+        : trace.hitches.length ? t('Choose a stutter to look at the 30 seconds around it.') : liveSidecar || totals ? t('Sidecar reports only count stutters. Sessions of the launcher with the time of every picture can show each one.') : t('No single stutters were recorded.')}
     </p>
     <dl className="stats">
       {[
-        ['Peak memory of the game', formatBytes(peaks.ramBytes)], ['Peak graphics memory, sampled', formatBytes(peaks.vramBytes)],
-        ['Peak shared graphics memory (GTT)', formatBytes(peaks.gttBytes)],
+        [t('Peak memory of the game'), formatBytes(peaks.ramBytes)], [t('Peak graphics memory, sampled'), formatBytes(peaks.vramBytes)],
+        [t('Peak shared graphics memory (GTT)'), formatBytes(peaks.gttBytes)],
         // What was measured at one moment says nothing about all of them.
         ...(!hitch && !liveSidecar ? [] : [
-          ['Free memory', formatBytes(nearby?.hostAvailable)],
-          ['FPS then', metric(nearby?.realFps)], ['Generated FPS then, measured', metric(nearby?.generatedFps)],
-          ['Swap in and out since the sample before', swapPages(nearby?.swapInPages, nearby?.swapOutPages) == null ? '—' : `${nearby?.swapInPages} and ${nearby?.swapOutPages} pages`],
-          ['Memory pressure (PSI some, 10 s)', metric(nearby?.hostPsiSome, '%')],
+          [t('Free memory'), formatBytes(nearby?.hostAvailable)],
+          [t('FPS then'), metric(nearby?.realFps)], [t('Generated FPS then, measured'), metric(nearby?.generatedFps)],
+          [t('Swap in and out since the sample before'), swapPages(nearby?.swapInPages, nearby?.swapOutPages) == null ? '—' : t('{in} and {out} pages', { in: nearby?.swapInPages, out: nearby?.swapOutPages })],
+          [t('Memory pressure (PSI some, 10 s)'), metric(nearby?.hostPsiSome, '%')],
         ]),
-        ...(nearby?.pssBytes == null ? [] : [['Process PSS', formatBytes(nearby.pssBytes)]]),
-        ...(nearby?.privateDirtyBytes == null ? [] : [['Process private dirty', formatBytes(nearby.privateDirtyBytes)]]),
-        ...(nearby?.scopeAnonBytes == null ? [] : [['Scope anonymous', formatBytes(nearby.scopeAnonBytes)]]),
-        ...(nearby?.scopeFileBytes == null ? [] : [['Scope file-backed', formatBytes(nearby.scopeFileBytes)]]),
+        ...(nearby?.pssBytes == null ? [] : [[t('Process PSS'), formatBytes(nearby.pssBytes)]]),
+        ...(nearby?.privateDirtyBytes == null ? [] : [[t('Process private dirty'), formatBytes(nearby.privateDirtyBytes)]]),
+        ...(nearby?.scopeAnonBytes == null ? [] : [[t('Scope anonymous'), formatBytes(nearby.scopeAnonBytes)]]),
+        ...(nearby?.scopeFileBytes == null ? [] : [[t('Scope file-backed'), formatBytes(nearby.scopeFileBytes)]]),
       ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
     <div className="charts">
-      <MetricChart title="Frame time" points={visible.map(p => p.frameMs)} unit="ms" timeline={timeline} value={metric(nearby?.frameMs, 'ms')} />
-      <MetricChart title="CPU preparation" points={visible.map(p => p.cpuPrepMs)} unit="ms" timeline={timeline} value={metric(nearby?.cpuPrepMs, 'ms')} />
-      <MetricChart title="Memory of the game" points={visible.map(p => p.ramBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.ramBytes)} />
-      <MetricChart title="Graphics memory" points={visible.map(p => p.vramBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.vramBytes)} />
-      <MetricChart title="Shared graphics memory (GTT)" points={visible.map(p => p.gttBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.gttBytes)} />
-      <MetricChart title="Memory pressure (PSI full)" points={visible.map(p => p.hostPsiFull)} unit="%" timeline={timeline} value={metric(nearby?.hostPsiFull, '%')} />
-      <MetricChart title="Swap, in and out" points={visible.map(p => swapPages(p.swapInPages, p.swapOutPages))} unit="pages"
-        timeline={timeline} value={metric(swapPages(nearby?.swapInPages, nearby?.swapOutPages), 'pages')} />
+      <MetricChart title={t('Frame time')} points={visible.map(p => p.frameMs)} unit="ms" timeline={timeline} value={metric(nearby?.frameMs, 'ms')} />
+      <MetricChart title={t('CPU preparation')} points={visible.map(p => p.cpuPrepMs)} unit="ms" timeline={timeline} value={metric(nearby?.cpuPrepMs, 'ms')} />
+      <MetricChart title={t('Memory of the game')} points={visible.map(p => p.ramBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.ramBytes)} />
+      <MetricChart title={t('Graphics memory')} points={visible.map(p => p.vramBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.vramBytes)} />
+      <MetricChart title={t('Shared graphics memory (GTT)')} points={visible.map(p => p.gttBytes)} unit="GiB" timeline={timeline} value={formatBytes(nearby?.gttBytes)} />
+      <MetricChart title={t('Memory pressure (PSI full)')} points={visible.map(p => p.hostPsiFull)} unit="%" timeline={timeline} value={metric(nearby?.hostPsiFull, '%')} />
+      <MetricChart title={t('Swap, in and out')} points={visible.map(p => swapPages(p.swapInPages, p.swapOutPages))} unit="pages"
+        timeline={timeline} value={metric(swapPages(nearby?.swapInPages, nearby?.swapOutPages), t('pages'))} />
     </div>
-    {totals && <More summary="CNF sidecar report">
+    {totals && <More summary={t('CNF sidecar report')}>
       <dl className="stats">
         {[
-          [metrics.periodicFps ? 'Median real FPS, meter' : 'Real FPS, frame intervals', metric(metrics.realFps)],
-          ['1% low', metric(metrics.frameStats.lowOne, 'FPS')], ['0.1% low', metric(metrics.frameStats.lowTenth, 'FPS')],
-          ['Hitches ≥50 ms', metrics.totalHitches ?? '—'],
-          ['Hitches ≥100 ms', totals.hitches100Ms ?? '—'],
+          [metrics.periodicFps ? t('Median real FPS, meter') : t('Real FPS, frame intervals'), metric(metrics.realFps)],
+          [t('1% low'), metric(metrics.frameStats.lowOne, 'FPS')], [t('0.1% low'), metric(metrics.frameStats.lowTenth, 'FPS')],
+          [t('Hitches ≥50 ms'), metrics.totalHitches ?? '—'],
+          [t('Hitches ≥100 ms'), totals.hitches100Ms ?? '—'],
           ...(['p50Ms', 'p95Ms', 'p99Ms', 'p999Ms'] as const).map((key, index) =>
-            [(['P50', 'P95', 'P99', 'P99.9'] as const)[index] + ' frame time', metric(totals[key], 'ms')]),
-          ['Minimum meter FPS', metric(totals.minMeterFps)],
-          ['Peak CPU preparation', metric(totals.maxPrepMs, 'ms')], ['Peak reported GPU wait', metric(totals.maxGpuMs, 'ms')],
-          ['Minimum available RAM', formatBytes(totals.minAvailableBytes)],
-          ['Total swap in / out', swapPages(totals.swapInPages, totals.swapOutPages) == null ? '—' : `${totals.swapInPages} / ${totals.swapOutPages} pages`],
+            [t('{percentile} frame time', { percentile: (['P50', 'P95', 'P99', 'P99.9'] as const)[index] }), metric(totals[key], 'ms')]),
+          [t('Minimum meter FPS'), metric(totals.minMeterFps)],
+          [t('Peak CPU preparation'), metric(totals.maxPrepMs, 'ms')], [t('Peak reported GPU wait'), metric(totals.maxGpuMs, 'ms')],
+          [t('Minimum available RAM'), formatBytes(totals.minAvailableBytes)],
+          [t('Total swap in / out'), swapPages(totals.swapInPages, totals.swapOutPages) == null ? '—' : t('{in} / {out} pages', { in: totals.swapInPages, out: totals.swapOutPages })],
         ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
       </dl>
     </More>}
     {memory && <RuntimeMemoryDetails memory={memory} />}
-    {totals?.peakRuntimeMemory && <RuntimeMemoryDetails memory={totals.peakRuntimeMemory} title="Peak texture and descriptor counters" />}
+    {totals?.peakRuntimeMemory && <RuntimeMemoryDetails memory={totals.peakRuntimeMemory} title={t('Peak texture and descriptor counters')} />}
   </div>
 }
 
@@ -281,20 +283,19 @@ function CnfSidecarPanel({ pending, onImported, run }: {pending: boolean; onImpo
     })
     return () => { active = false; end() }
   }, [id, complete])
-  return <Section title="CNF sessions started without the launcher" aside={
-    <Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(async () => setSources(await api.cnfSources()))}>
-      <RefreshCw /> {sources === null ? 'Find sidecar sessions' : 'Refresh'}
+  return <Section title={t('CNF sessions started without the launcher')} aside={<Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(async () => setSources(await api.cnfSources()))}>
+      <RefreshCw /> {sources === null ? t('Find sidecar sessions') : t('Refresh')}
     </Button>}>
-    {sources?.length === 0 && <p className="text">No v1.1.8-stream sidecar files found.</p>}
+    {sources?.length === 0 && <p className="text">{t('No v1.1.8-stream sidecar files found.')}</p>}
     {!!sources?.length && <div className="actions">
-      <Select label="CNF sidecar session" value={id} placeholder="Choose a session" onChange={id => { setSnapshot(undefined); setProblem(''); setId(id) }}
-        options={sources.map(source => ({ value: source.id, label: `${source.mode}, ${source.id.slice(-15)}`, note: source.completed && 'Report available' }))} />
+      <Select label={t('CNF sidecar session')} value={id} placeholder={t('Choose a session')} onChange={id => { setSnapshot(undefined); setProblem(''); setId(id) }}
+        options={sources.map(source => ({ value: source.id, label: `${source.mode}, ${source.id.slice(-15)}`, note: source.completed && t('Report available') }))} />
       {snapshot?.complete && <Button size="sm" variant="secondary" disabled={pending || !snapshot.trace.samples.length}
-        onClick={() => void run(async () => onImported(await api.importCnf(id)), 'CNF sidecar saved to session history')}>Add to history</Button>}
+        onClick={() => void run(async () => onImported(await api.importCnf(id)), t('CNF sidecar saved to session history'))}>{t('Add to history')}</Button>}
     </div>}
     {problem && <Notice error>{problem}</Notice>}
     {snapshot && <>
-      <p className="text">{snapshot.complete ? 'Completed sidecar report' : 'Live CSV preview, refreshes every five seconds'}</p>
+      <p className="text">{snapshot.complete ? t('Completed sidecar report') : t('Live CSV preview, refreshes every five seconds')}</p>
       <SessionTimeline key={id} metrics={snapshot.metrics} trace={snapshot.trace} liveSidecar={!snapshot.complete} />
     </>}
   </Section>
@@ -310,26 +311,26 @@ const count = (value: number) => value.toFixed(0)
 function compareRows(a: Session, b: Session): CompareRow[] {
   const hitches = (session: Session) => session.metrics.totalHitches ?? session.metrics.frameStats.hitches
   return [
-    { label: 'Average', a: a.metrics.realFps, b: b.metrics.realFps, better: 'higher', format: fps },
-    { label: 'Frame time', a: a.metrics.frameMs, b: b.metrics.frameMs, better: 'lower', format: ms },
-    { label: '1% low', a: a.metrics.frameStats.lowOne, b: b.metrics.frameStats.lowOne, better: 'higher', format: fps },
-    { label: '0.1% low', a: a.metrics.frameStats.lowTenth, b: b.metrics.frameStats.lowTenth, better: 'higher', format: fps },
-    { label: 'Stutters, 50 ms or longer', a: hitches(a), b: hitches(b), better: 'lower', format: count },
-    { label: 'CPU preparation', a: a.metrics.cpuPrepMs, b: b.metrics.cpuPrepMs, better: 'lower', format: ms },
-    { label: 'Peak memory of the game', a: a.metrics.peaks.ramBytes, b: b.metrics.peaks.ramBytes, better: 'lower', format: formatBytes },
-    { label: 'Peak graphics memory', a: a.metrics.peaks.vramBytes, b: b.metrics.peaks.vramBytes, better: 'lower', format: formatBytes },
-    { label: 'Peak shared graphics memory', a: a.metrics.peaks.gttBytes, b: b.metrics.peaks.gttBytes, better: 'lower', format: formatBytes },
+    { label: t('Average'), a: a.metrics.realFps, b: b.metrics.realFps, better: 'higher', format: fps },
+    { label: t('Frame time'), a: a.metrics.frameMs, b: b.metrics.frameMs, better: 'lower', format: ms },
+    { label: t('1% low'), a: a.metrics.frameStats.lowOne, b: b.metrics.frameStats.lowOne, better: 'higher', format: fps },
+    { label: t('0.1% low'), a: a.metrics.frameStats.lowTenth, b: b.metrics.frameStats.lowTenth, better: 'higher', format: fps },
+    { label: t('Stutters, 50 ms or longer'), a: hitches(a), b: hitches(b), better: 'lower', format: count },
+    { label: t('CPU preparation'), a: a.metrics.cpuPrepMs, b: b.metrics.cpuPrepMs, better: 'lower', format: ms },
+    { label: t('Peak memory of the game'), a: a.metrics.peaks.ramBytes, b: b.metrics.peaks.ramBytes, better: 'lower', format: formatBytes },
+    { label: t('Peak graphics memory'), a: a.metrics.peaks.vramBytes, b: b.metrics.peaks.vramBytes, better: 'lower', format: formatBytes },
+    { label: t('Peak shared graphics memory'), a: a.metrics.peaks.gttBytes, b: b.metrics.peaks.gttBytes, better: 'lower', format: formatBytes },
   ]
 }
 
 function comparisonCaveats(a: Session, b: Session) {
   const notes: string[] = []
-  if (a.runtimeId !== b.runtimeId || a.revision !== b.revision) notes.push('Different runtime builds')
-  if (a.kind !== b.kind) notes.push('Different session types')
-  if (a.synthetic !== b.synthetic) notes.push('One session is synthetic')
-  if (Boolean(a.performanceProfile) !== Boolean(b.performanceProfile)) notes.push('Only one session used the performance power profile')
-  if ([a, b].some(session => session.outcome === 'Failed')) notes.push('A failed session can end before its numbers settle')
-  if ([a, b].some(session => session.seconds < 120)) notes.push('Sessions shorter than two minutes are noisy')
+  if (a.runtimeId !== b.runtimeId || a.revision !== b.revision) notes.push(t('Different runtime builds'))
+  if (a.kind !== b.kind) notes.push(t('Different session types'))
+  if (a.synthetic !== b.synthetic) notes.push(t('One session is synthetic'))
+  if (Boolean(a.performanceProfile) !== Boolean(b.performanceProfile)) notes.push(t('Only one session used the performance power profile'))
+  if ([a, b].some(session => session.outcome === 'Failed')) notes.push(t('A failed session can end before its numbers settle'))
+  if ([a, b].some(session => session.seconds < 120)) notes.push(t('Sessions shorter than two minutes are noisy'))
   return notes
 }
 
@@ -349,10 +350,10 @@ function SessionComparison({ a, b }: { a: Session; b: Session }) {
   const label = (session: Session) => `${formatDate(session.started)}, ${duration(session.seconds)}`
   return <div className="compare">
     <table>
-      <thead><tr><th scope="col">Compared</th><th scope="col">A <small>{label(a)}</small></th><th scope="col">B <small>{label(b)}</small></th><th scope="col">Change</th></tr></thead>
+      <thead><tr><th scope="col">{t('Compared')}</th><th scope="col">A <small>{label(a)}</small></th><th scope="col">B <small>{label(b)}</small></th><th scope="col">{t('Change')}</th></tr></thead>
       <tbody>
-        <tr><th scope="row">Runtime</th><td>{a.runtime}</td><td>{b.runtime}</td><td>{a.runtimeId === b.runtimeId && a.revision === b.revision ? 'Same' : 'Differs'}</td></tr>
-        <tr><th scope="row">Graphics</th><td>{a.graphicsMode}</td><td>{b.graphicsMode}</td><td>{a.graphicsMode === b.graphicsMode ? 'Same' : 'Differs'}</td></tr>
+        <tr><th scope="row">{t('Runtime')}</th><td>{a.runtime}</td><td>{b.runtime}</td><td>{a.runtimeId === b.runtimeId && a.revision === b.revision ? t('Same') : t('Differs')}</td></tr>
+        <tr><th scope="row">{t('Graphics')}</th><td>{a.graphicsMode}</td><td>{b.graphicsMode}</td><td>{a.graphicsMode === b.graphicsMode ? t('Same') : t('Differs')}</td></tr>
         {rows.map(row => {
           const delta = row.a != null && row.b != null ? row.b - row.a : null
           const share = delta != null && row.a ? delta / Math.abs(row.a) : null
@@ -365,9 +366,11 @@ function SessionComparison({ a, b }: { a: Session; b: Session }) {
         })}
       </tbody>
     </table>
-    <p className="text">{[...caveats, 'What happens in the game differs between sessions'].join('. ')}.</p>
+    <p className="text">{[...caveats, t('What happens in the game differs between sessions')].join('. ')}.</p>
   </div>
 }
+
+const kindNames: Partial<Record<string, string>> = { Play: t('Play'), DiagnosticPlay: t('Diagnostic Play'), Record: t('Recording'), Capture: t('Capture'), PrepareShaders: t('Prepare shaders') }
 
 function Sessions({ at, history, pending, run }: { at?: string | null; history: Session[]; pending: boolean; run: Run }) {
   const [comparison, setComparison] = useState<string[]>([])
@@ -392,51 +395,53 @@ function Sessions({ at, history, pending, run }: { at?: string | null; history: 
     // Only when the page opens.
   }, [])
   const selected = history.filter(session => comparison.includes(session.id)).sort((x, y) => x.started - y.started)
-  return <Section title="Session history" aside={history.length > 1 && <p>Select two sessions to compare</p>}>
+  return <Section title={t('Session history')} aside={history.length > 1 && <p>{t('Select two sessions to compare')}</p>}>
     {selected.length === 2 && <SessionComparison a={selected[0]} b={selected[1]} />}
-    {exported && <Notice>Report saved to {exported}</Notice>}
+    {exported && <Notice>{t('Report saved to {path}', { path: exported })}</Notice>}
     <div className="rows">{history.map(session => <div key={session.id} ref={session.id === at ? opened : undefined}><div className="row">
-      <label className="check"><input type="checkbox" aria-label={`Compare ${session.runtime} ${formatDate(session.started)}`}
+      <label className="check"><input type="checkbox" aria-label={t('Compare {name}', { name: `${session.runtime} ${formatDate(session.started)}` })}
         checked={comparison.includes(session.id)} onChange={event => setComparison(prev => event.target.checked
           ? [...prev.slice(-1), session.id] : prev.filter(id => id !== session.id))} />
-        <span><strong>{session.runtime}</strong><small>{formatDate(session.started)}, {duration(session.seconds)}, {session.kind === 'DiagnosticPlay' ? 'Diagnostic Play' : session.kind}, {session.graphicsMode}</small>
-          <small><span className={session.outcome === 'Failed' ? 'bad' : undefined}>{session.outcome}</span>, {session.explanation ?? (session.outcome === 'Failed' ? `exit ${session.exitCode ?? 'signal'}` : metric(session.metrics.realFps, 'FPS'))}</small></span></label>
+        <span><strong>{session.runtime}</strong><small>{formatDate(session.started)}, {duration(session.seconds)}, {kindNames[session.kind] ?? session.kind}, {session.graphicsMode}</small>
+          <small><span className={session.outcome === 'Failed' ? 'bad' : undefined}>{outcomeName(session.outcome)}</span>, {said(session.explanation ?? '') || (session.outcome === 'Failed' ? session.exitCode == null ? t('ended by a signal') : t('exit code {code}', { code: session.exitCode }) : metric(session.metrics.realFps, 'FPS'))}</small></span></label>
       <div className="actions">
-      {session.hasLog && <Button size="sm" variant="secondary" onClick={() => setLog(session)}><Terminal /> Log</Button>}
+      {session.hasLog && <Button size="sm" variant="secondary" onClick={() => setLog(session)}><Terminal /> {t('Log')}</Button>}
       {session.hasTrace && <Button size="sm" variant="secondary" aria-expanded={timeline?.id === session.id} disabled={pending}
         onClick={() => {
           if (timeline?.id === session.id) setTimeline(undefined)
           else void show(session.id)
-        }}><Activity /> Timeline</Button>}
+        }}><Activity /> {t('Timeline')}</Button>}
       <Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(async () => {
         const report = await api.diagnosticPreview(session.id)
         setPreview({ session, text: JSON.stringify(report, null, 2) })
-      })}><Download /> Export report</Button></div>
+      })}><Download /> {t('Export report')}</Button></div>
     </div>{timeline?.id === session.id && <SessionTimeline key={session.id} metrics={session.metrics} trace={timeline.trace} />}</div>)}</div>
-    {!history.length && <Empty title="No sessions yet">Every session you play is listed here with its numbers and its log.</Empty>}
+    {!history.length && <Empty title={t('No sessions yet')}>{t('Every session you play is listed here with its numbers and its log.')}</Empty>}
     {log && <SessionLogDialog session={log} onClose={() => setLog(null)} />}
-    {preview && <dialog ref={previewRef} className="dialog dialog-wide" aria-label="Diagnostic report preview" onClose={() => setPreview(null)}>
-      <div className="section-title"><h2>Report preview</h2>
-        <Button variant="quiet" size="icon" aria-label="Close preview" onClick={() => previewRef.current?.close()}><X /></Button>
+    {preview && <dialog ref={previewRef} className="dialog dialog-wide" aria-label={t('Diagnostic report preview')} onClose={() => setPreview(null)}>
+      <div className="section-title"><h2>{t('Report preview')}</h2>
+        <Button variant="quiet" size="icon" aria-label={t('Close preview')} onClick={() => previewRef.current?.close()}><X /></Button>
       </div>
-      <p className="text">Your home folder, configured runtime roots, username, hostname and user ID are redacted. Absolute paths outside those roots are not changed, so review them before sharing. Logs, environment variables and save contents are never included.</p>
+      <p className="text">{t('Your home folder, configured runtime roots, username, hostname and user ID are redacted. Absolute paths outside those roots are not changed, so review them before sharing. Logs, environment variables and save contents are never included.')}</p>
       <pre className="log" tabIndex={0}>{preview.text}</pre>
-      <p className="text">The report is saved as <code>reports/session-{preview.session.id}.json</code> in Pierhead's data directory. Copy it here to attach it to an issue.</p>
+      <p className="text">{rich("The report is saved as {file} in Pierhead's data directory. Copy it here to attach it to an issue.", { file: <code>reports/session-{preview.session.id}.json</code> })}</p>
       <div className="actions">
         <Button variant="secondary" onClick={() => {
           if (!navigator.clipboard) { setCopied(false); return }
           void navigator.clipboard.writeText(preview.text).then(() => setCopied(true)).catch(() => setCopied(false))
-        }}><Copy /> {copied ? 'Copied' : 'Copy report'}</Button>
-        <Button variant="quiet" onClick={() => previewRef.current?.close()}>Cancel</Button>
+        }}><Copy /> {copied ? t('Copied') : t('Copy report')}</Button>
+        <Button variant="quiet" onClick={() => previewRef.current?.close()}>{t('Cancel')}</Button>
         <Button disabled={pending} onClick={() => void run(async () => {
           const path = await api.export(preview.session.id)
           setExported(path)
           setPreview(null)
-        }, 'Report exported')}>Save report</Button>
+        }, t('Report exported'))}>{t('Save report')}</Button>
       </div>
     </dialog>}
   </Section>
 }
+
+// Benchmarks are for developers and stay in English.
 
 function comparisonIssue(a: Benchmark, b: Benchmark) {
   if (a.id === b.id) return 'Choose two different runs.'
@@ -530,36 +535,36 @@ function Recordings({ pending, run, active, launchIssue, capture, recordable, ru
   const refresh = async () => setItems(await api.artifacts())
   useEffect(() => { void refresh().catch(error => setError(String(error))) }, [])
   return <>
-    <Section title="Recording">
+    <Section title={t('Recording')}>
       <div className="rows">
-        {recordable && <Row title={`${cnf ? 'CNF' : 'VIctory'} input recording`} description={`Play with a copy of your saves. Press ${hotkey} during the session to start or stop recording.`}>
-          <Button size="sm" variant="secondary" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Record')}><CircleDot /> Start recording session</Button>
+        {recordable && <Row title={cnf ? t('CNF input recording') : t('VIctory input recording')} description={t('Play with a copy of your saves. Press {key} during the session to start or stop recording.', { key: hotkey })}>
+          <Button size="sm" variant="secondary" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Record')}><CircleDot /> {t('Start recording session')}</Button>
         </Row>}
-        {capture && <Row title="RADV GPU capture" description="Start a dedicated capture session with the audited SQTT driver. Captures add overhead.">
-          {active?.kind === 'Capture' ? <Button size="sm" disabled={pending || active.outcome !== 'Running'} onClick={() => void run(api.capture, 'Capture requested')}><Camera /> Trigger capture</Button> :
-            <Button size="sm" variant="secondary" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Capture')}><Camera /> Start capture session</Button>}
+        {capture && <Row title={t('RADV GPU capture')} description={t('Start a dedicated capture session with the audited SQTT driver. Captures add overhead.')}>
+          {active?.kind === 'Capture' ? <Button size="sm" disabled={pending || active.outcome !== 'Running'} onClick={() => void run(api.capture, t('Capture requested'))}><Camera /> {t('Trigger capture')}</Button> :
+            <Button size="sm" variant="secondary" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Capture')}><Camera /> {t('Start capture session')}</Button>}
         </Row>}
       </div>
-      {!recordable && !capture && <p className="text">This runtime cannot record with the graphics settings you chose.</p>}
+      {!recordable && !capture && <p className="text">{t('This runtime cannot record with the graphics settings you chose.')}</p>}
     </Section>
-    {runtime && <Section title="In-game controls" aside={<p>{runtime.name}</p>}><div className="rows">
+    {runtime && <Section title={t('In-game controls')} aside={<p>{runtime.name}</p>}><div className="rows">
       {cnf ? <>
-        <Row title="Graphics and runtime settings"><kbd>F10</kbd></Row>
-        <Row title="Performance overlay" description={hotkey === 'F9' ? 'During a recording session, F9 starts or stops recording instead.' : 'Available while recording.'}><kbd>F9</kbd></Row>
-        {hotkey !== 'F9' && <Row title="Input recording"><kbd>{hotkey}</kbd></Row>}
-      </> : <Row title="Input recording" description="Wait for REC:ARMED, then toggle recording."><kbd>{hotkey}</kbd></Row>}
+        <Row title={t('Graphics and runtime settings')}><kbd>F10</kbd></Row>
+        <Row title={t('Performance overlay')} description={hotkey === 'F9' ? t('During a recording session, F9 starts or stops recording instead.') : t('Available while recording.')}><kbd>F9</kbd></Row>
+        {hotkey !== 'F9' && <Row title={t('Input recording')}><kbd>{hotkey}</kbd></Row>}
+      </> : <Row title={t('Input recording')} description={t('Wait for REC:ARMED, then toggle recording.')}><kbd>{hotkey}</kbd></Row>}
     </div></Section>}
-    <Section title="Recorded files" aside={<Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(refresh)}><RefreshCw /> Refresh</Button>}>
+    <Section title={t('Recorded files')} aside={<Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(refresh)}><RefreshCw /> {t('Refresh')}</Button>}>
       {error && <Notice error>{error}</Notice>}
-      <label className="check"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)} /> Show archived recordings</label>
+      <label className="check"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)} /> {t('Show archived recordings')}</label>
       <div className="rows">{items.filter(item => showArchived || !item.archived).map(item => <Row key={item.id} title={item.name}
-        description={`${item.kind}, ${formatDate(item.modified)}, ${formatBytes(item.bytes)}${item.archived ? ', archived' : ''}`}>
+        description={[said(item.kind), formatDate(item.modified), formatBytes(item.bytes), item.archived && t('archived')].filter(Boolean).join(', ')}>
         <Button size="sm" variant="quiet" disabled={pending} onClick={() => void run(async () => {
           await api.archiveRecording(item.id, !item.archived)
           await refresh()
-        })}>{item.archived ? 'Unarchive' : 'Archive'}</Button>
+        })}>{item.archived ? t('Unarchive') : t('Archive')}</Button>
       </Row>)}</div>
-      {!items.some(item => showArchived || !item.archived) && <Empty title="No recordings yet" />}
+      {!items.some(item => showArchived || !item.archived) && <Empty title={t('No recordings yet')} />}
     </Section>
   </>
 }

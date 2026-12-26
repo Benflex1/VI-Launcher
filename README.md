@@ -126,6 +126,7 @@ See the [roadmap](ROADMAP.md) for the current focus and [release notes](docs/REL
 - **Questions, feedback and showcase:** [GitHub Discussions](https://github.com/Benflex1/VI-Launcher/discussions)
 - **Bugs and feature requests:** use the [issue templates](https://github.com/Benflex1/VI-Launcher/issues/new/choose)
 - **Runtime support reports:** use the runtime support template with the layout and error details; never attach game files or runtime binaries.
+- **Translations:** a language is one file; see [docs/TRANSLATING.md](docs/TRANSLATING.md).
 - **Code, docs and testing:** read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Development
@@ -143,6 +144,7 @@ Technical setup, build commands and checks live in [CONTRIBUTING.md](CONTRIBUTIN
 - [Roadmap](ROADMAP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Frontend regression testing](docs/FRONTEND-TESTING.md)
+- [Translating Pierhead](docs/TRANSLATING.md)
 - [Release security and artifact authenticity](docs/RELEASE-SECURITY.md)
 - [Persistent data and migration contract](docs/DATA-MIGRATION.md)
 - [Runtime integration checklist](docs/RUNTIME-INTEGRATION.md)

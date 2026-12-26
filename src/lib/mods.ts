@@ -4,6 +4,7 @@
 // trusted runtime that declares its own mod loading ('runtime-declared').
 import { invoke } from '@tauri-apps/api/core'
 import type { Missing } from './api'
+import { listing, said, t } from '@/lib/language'
 
 export type Availability =
   | { state: 'available'; contract: {
@@ -26,8 +27,8 @@ export type Availability =
  */
 export const powers = (availability: Availability | undefined) =>
   availability?.state === 'available' && availability.contract.mechanism !== 'runtime-declared'
-    ? "runs inside the game's sandbox, which holds the modded saves and caches"
-    : "runs with your user's permissions and can read and change your files"
+    ? t("On this runtime the code of a mod runs inside the game's sandbox, which holds the modded saves and caches.")
+    : t("On this runtime the code of a mod runs with your user's permissions and can read and change your files.")
 
 /** Whether a runtime loads only mods made for native Linux builds. */
 export const isNative = (availability: Availability | undefined) =>
@@ -270,53 +271,61 @@ export const modsApi = {
 }
 
 export const declarationLabel: Record<Declaration, string> = {
-  thisRelease: 'Declared for this release',
-  otherReleases: 'Declared for other releases',
-  otherRuntimes: 'Declared for other runtimes',
-  silent: 'No compatibility declared',
+  thisRelease: t('Declared for this release'),
+  otherReleases: t('Declared for other releases'),
+  otherRuntimes: t('Declared for other runtimes'),
+  silent: t('No compatibility declared'),
+}
+
+const unknown: Record<Declaration, (mod: string) => string> = {
+  thisRelease: mod => t('{mod}: compatibility with this release is unknown (declared for this release).', { mod }),
+  otherReleases: mod => t('{mod}: compatibility with this release is unknown (declared for other releases).', { mod }),
+  otherRuntimes: mod => t('{mod}: compatibility with this release is unknown (declared for other runtimes).', { mod }),
+  silent: mod => t('{mod}: compatibility with this release is unknown (no compatibility declared).', { mod }),
 }
 
 export function issueText(issue: IssueView, name: (id: string) => string): string {
   switch (issue.kind) {
-    case 'capabilityUnavailable': return 'This installation cannot load mods, so the profile cannot be deployed.'
+    case 'capabilityUnavailable': return t('This installation cannot load mods, so the profile cannot be deployed.')
     case 'fileCollision': return issue.winner
-      ? `${issue.path} is supplied by ${issue.mods.map(name).join(' and ')}; ${name(issue.winner)} is used.`
-      : `${issue.path} is supplied by ${issue.mods.map(name).join(' and ')}. Only one can be used; choose which.`
-    case 'fileFolderClash': return `${issue.path} is a file in one mod and a folder in another (${issue.mods.map(name).join(', ')}).`
+      ? t('{path} is supplied by {mods}; {winner} is used.', { path: issue.path, mods: listing(issue.mods.map(name)), winner: name(issue.winner) })
+      : t('{path} is supplied by {mods}. Only one can be used; choose which.', { path: issue.path, mods: listing(issue.mods.map(name)) })
+    case 'fileFolderClash': return t('{path} is a file in one mod and a folder in another ({mods}).', { path: issue.path, mods: issue.mods.map(name).join(', ') })
     case 'missingDependency': return issue.installedButDisabled
-      ? `${name(issue.id)} requires ${name(issue.requires)}, which is in this profile but disabled.`
-      : `${name(issue.id)} requires ${issue.requires}, which is not in this profile.`
-    case 'declaredIncompatibility': return `${name(issue.id)} and ${name(issue.with)} declare that they are incompatible.`
-    case 'structural': return `${name(issue.id)}: ${issue.path}: ${issue.detail}`
-    case 'unknownCompatibility': return `${name(issue.id)}: compatibility with this release is unknown (${declarationLabel[issue.declaration].toLowerCase()}).`
-    case 'consentRequired': return `${name(issue.id)} contains native code you have not allowed to run.`
-    case 'staleResolution': return `A saved choice for ${issue.path} no longer applies.`
-    case 'folderCaseMismatch': return `${issue.mods.map(name).join(' and ')} use the folders ${issue.spellings.join(' and ')}, which differ only in letter case. The runtime treats them as one folder.`
-    case 'duplicateMod': return `${name(issue.id)} is enabled more than once.`
-    case 'missingFromLibrary': return `${name(issue.id)} (${issue.digest.slice(0, 12)}) is no longer in the library. Import it again or remove it from this profile.`
+      ? t('{mod} requires {other}, which is in this profile but disabled.', { mod: name(issue.id), other: name(issue.requires) })
+      : t('{mod} requires {other}, which is not in this profile.', { mod: name(issue.id), other: issue.requires })
+    case 'declaredIncompatibility': return t('{mod} and {other} declare that they are incompatible.', { mod: name(issue.id), other: name(issue.with) })
+    case 'structural': return `${name(issue.id)}: ${issue.path}: ${said(issue.detail)}`
+    case 'unknownCompatibility': return unknown[issue.declaration](name(issue.id))
+    case 'consentRequired': return t('{mod} contains native code you have not allowed to run.', { mod: name(issue.id) })
+    case 'staleResolution': return t('A saved choice for {path} no longer applies.', { path: issue.path })
+    case 'folderCaseMismatch': return t('{mods} use the folders {spellings}, which differ only in letter case. The runtime treats them as one folder.', { mods: listing(issue.mods.map(name)), spellings: listing(issue.spellings) })
+    case 'duplicateMod': return t('{mod} is enabled more than once.', { mod: name(issue.id) })
+    case 'missingFromLibrary': return t('{mod} ({digest}) is no longer in the library. Import it again or remove it from this profile.', { mod: name(issue.id), digest: issue.digest.slice(0, 12) })
   }
 }
 
 export function problemText(problem: PackageProblem): string {
   switch (problem.kind) {
     case 'rejectedFile': return ({
-      installer: `${problem.path} is an installer or script. Pierhead never runs it.`,
-      protectedName: `${problem.path} would replace a module the runtime depends on.`,
-      shaderReplacement: `${problem.path} would replace reviewed shaders.`,
-      gameArchive: `${problem.path} is a game archive and cannot be loaded as a mod.`,
-    } as Record<string, string>)[problem.class] ?? `${problem.path} cannot be imported.`
-    case 'notX64Plugin': return `${problem.path}: ${problem.detail}.`
-    case 'hiddenExecutable': return `${problem.path} starts like a Windows or Linux program but has a data file name. It would not be listed as code when you allow the mod to run, so the package is refused.`
-    case 'nestedPlugin': return `${problem.path} is below the top folder, where the runtime does not load plugins.`
-    case 'caseCollision': return `${problem.paths.join(' and ')} differ only in letter case.`
+      installer: t('{path} is an installer or script. Pierhead never runs it.', { path: problem.path }),
+      protectedName: t('{path} would replace a module the runtime depends on.', { path: problem.path }),
+      shaderReplacement: t('{path} would replace reviewed shaders.', { path: problem.path }),
+      gameArchive: t('{path} is a game archive and cannot be loaded as a mod.', { path: problem.path }),
+    } as Record<string, string>)[problem.class] ?? t('{path} cannot be imported.', { path: problem.path })
+    case 'notX64Plugin': return `${problem.path}: ${said(problem.detail)}.`
+    case 'hiddenExecutable': return t('{path} starts like a Windows or Linux program but has a data file name. It would not be listed as code when you allow the mod to run, so the package is refused.', { path: problem.path })
+    case 'nestedPlugin': return t('{path} is below the top folder, where the runtime does not load plugins.', { path: problem.path })
+    case 'caseCollision': return t('{paths} differ only in letter case.', { paths: listing(problem.paths) })
     case 'invalidManifest': return `vi-mod.json: ${problem.problems.join('; ')}`
-    case 'noPlugins': return 'The package contains no .dll, .asi or .so plugin.'
+    case 'noPlugins': return t('The package contains no .dll, .asi or .so plugin.')
   }
 }
 
 /** What the browser can be narrowed down to, in this order. */
 const kinds: Record<string, string> = {
-  gameplay: 'Gameplay', vehicles: 'Vehicles', characters: 'Characters', camera: 'Camera', music: 'Music', menus: 'Menus', tools: 'Tools', coop: 'Co-op',
+  gameplay: t('Gameplay'), vehicles: t('Vehicles'), characters: t('Characters'), camera: t('Camera'), music: t('Music'), menus: t('Menus'), tools: t('Tools'), coop: t('Co-op'), multiplayer: t('Multiplayer'),
+  world: t('World'), 'phone apps': t('Phone apps'), trainers: t('Trainers'),
 }
 export const kindName = (kind: string) => kinds[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1)
 
@@ -356,24 +365,20 @@ export type Presence = ReturnType<typeof presence>
 /** An address the way people write it. */
 export const address = (url: string) => url.replace(/^https:\/\/(www\.)?/, '').replace(/\/$/, '')
 
-const names = new Intl.ListFormat('en-GB')
-/** "One, two and three". */
-export const listing = (items: string[]) => names.format(items)
-
 /** What is new about an update that is not plain. */
 export function newAbout({ offer }: Update, profile?: ProfileView) {
   return [
-    ...offer.missing ? ['It is built on this computer, which needs something more first.'] : [],
+    ...offer.missing ? [t('It is built on this computer, which needs something more first.')] : [],
     ...offer.steps.flatMap(({ id, name, homepage, digest, replaces }) => {
-      if (!replaces) return `It also ${digest ? 'turns on' : 'installs'} ${name}.`
-      if (replaces.movedFrom) return `${name} now comes from ${address(homepage)}, no longer from ${address(replaces.movedFrom)}.`
-      if (!replaces.listed) return `It replaces your own copy of ${name}.`
+      if (!replaces) return digest ? t('It also turns on {name}.', { name }) : t('It also installs {name}.', { name })
+      if (replaces.movedFrom) return t('{name} now comes from {url}, no longer from {before}.', { name, url: address(homepage), before: address(replaces.movedFrom) })
+      if (!replaces.listed) return t('It replaces your own copy of {name}.', { name })
       const mod = profile?.mods.find(mod => mod.id === id)
-      if (mod?.locked) return `It updates ${name}, which you keep on its version.`
-      if (mod && !mod.enabled) return `It also turns on ${name}.`
-      return mod?.consent === 'required' || mod?.consent === 'changedSinceConsent' ? `${name} may not run its code now, and would again.` : []
+      if (mod?.locked) return t('It updates {name}, which you keep on its version.', { name })
+      if (mod && !mod.enabled) return t('It also turns on {name}.', { name })
+      return mod?.consent === 'required' || mod?.consent === 'changedSinceConsent' ? t('{name} may not run its code now, and would again.', { name }) : []
     }),
-    ...offer.turnsOff.map(({ name }) => `It turns off ${name}, which does not work with it.`),
+    ...offer.turnsOff.map(({ name }) => t('It turns off {name}, which does not work with it.', { name })),
   ]
 }
 

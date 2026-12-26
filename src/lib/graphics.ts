@@ -1,4 +1,8 @@
 import type { Mode, Option, Preset, Runtime, Settings } from './api'
+import { listing, said, t } from '@/lib/language'
+
+const presetNames: Record<Preset, string> = { Recommended: t('Recommended'), Quality: t('Quality'), Balanced: t('Balanced'), Performance: t('Performance'), Custom: t('Custom') }
+export const presetName = (preset: Preset) => presetNames[preset]
 
 /** One setting, as the Graphics page and Play's quick settings both show it. */
 export interface Control {
@@ -20,10 +24,10 @@ const named = ['Recommended', 'Quality', 'Balanced', 'Performance'] as const
 /** The parts of a graphics mode. `option` is the option of a runtime that
  * lets the user set the same thing itself. */
 const fields: Record<Field, { label: string; description: string; option: string }> = {
-  output: { label: 'Output resolution', description: 'The size of the picture on your monitor.', option: 'resolution' },
-  upscaler: { label: 'Upscaler', description: 'Makes the full picture from a smaller one that the game renders.', option: 'upscaler' },
-  quality: { label: 'Quality mode', description: 'How small the game renders. Smaller is faster and less sharp.', option: 'upscaler-mode' },
-  frameGeneration: { label: 'Frame generation', description: 'Generated pictures between the real ones: smoother motion, a little more input delay.', option: 'frame-generation' },
+  output: { label: t('Output resolution'), description: t('The size of the picture on your monitor.'), option: 'resolution' },
+  upscaler: { label: t('Upscaler'), description: t('Makes the full picture from a smaller one that the game renders.'), option: 'upscaler' },
+  quality: { label: t('Quality mode'), description: t('How small the game renders. Smaller is faster and less sharp.'), option: 'upscaler-mode' },
+  frameGeneration: { label: t('Frame generation'), description: t('Generated pictures between the real ones: smoother motion, a little more input delay.'), option: 'frame-generation' },
 }
 const fieldNames = Object.keys(fields) as Field[]
 
@@ -58,7 +62,7 @@ function differences(runtime: Runtime, settings: Settings, preset: Named): strin
   const then = runtime.modes.find(mode => mode.id === runtime.presets[preset])
   return [
     ...fieldNames.filter(field => then && then[field] !== now[field]).map(field => fields[field].label),
-    ...runtime.options.filter(option => optionValue(settings, option) !== option.default).map(option => option.label),
+    ...runtime.options.filter(option => optionValue(settings, option) !== option.default).map(option => said(option.label)),
   ]
 }
 
@@ -87,16 +91,16 @@ export function changedFrom(runtime: Runtime, settings: Settings) {
 export function optionControl(runtime: Runtime, settings: Settings, option: Option): Control {
   return {
     id: option.id,
-    label: option.label,
-    description: option.description,
+    label: said(option.label),
+    description: said(option.description),
     value: optionValue(settings, option),
     choices: Object.entries(option.values)
       .sort(([a], [b]) => Number(b === option.default) - Number(a === option.default))
       .map(([value, label]) => ({
-        value, label, settings: changed(runtime, { ...settings, options: { ...settings.options, [option.id]: value } }),
+        value, label: said(label), settings: changed(runtime, { ...settings, options: { ...settings.options, [option.id]: value } }),
       })),
     ...(option.requiresFrameGeneration && currentMode(runtime, settings).frameGeneration === 'Off'
-      && { unavailable: 'Unavailable, frame generation off' }),
+      && { unavailable: t('Unavailable, frame generation off') }),
   }
 }
 
@@ -115,7 +119,7 @@ export function modeControl(runtime: Runtime, settings: Settings, field: Field):
     value: mode[field],
     choices: [...new Map(compatible.map(candidate => [candidate[field], candidate])).values()].map(candidate => ({
       value: candidate[field],
-      label: field === 'output' ? size(candidate.output) : candidate[field],
+      label: field === 'output' ? size(candidate.output) : said(candidate[field]),
       settings: changed(runtime, { ...settings, mode: candidate.id }),
     })),
   }
@@ -146,16 +150,16 @@ const keptElsewhere = (mode: Mode) => mode.upscaler !== 'Off'
 export function resolution(runtime: Runtime, settings: Settings): string | undefined {
   const own = runtime.options.find(option => option.id === 'resolution')
   const value = own && optionValue(settings, own)
-  if (own && value && value !== own.default) return own.values[value]
+  if (own && value && value !== own.default) return said(own.values[value])
   const { output } = currentMode(runtime, settings)
   return /\d/.test(output) ? size(output) : undefined
 }
 
 const audience: Record<Named, string> = {
-  Recommended: 'For most graphics cards.',
-  Quality: 'For strong graphics cards.',
-  Balanced: 'For mid-range graphics cards.',
-  Performance: 'For weaker graphics cards.',
+  Recommended: t('For most graphics cards.'),
+  Quality: t('For strong graphics cards.'),
+  Balanced: t('For mid-range graphics cards.'),
+  Performance: t('For weaker graphics cards.'),
 }
 
 const pixels = (text: string) => {
@@ -165,22 +169,18 @@ const pixels = (text: string) => {
 
 /** Who a preset is for and what it gives up, compared with the others. */
 export function presetNote(runtime: Runtime, preset: Preset): string {
-  if (preset === 'Custom') return 'Your own mix of settings.'
+  if (preset === 'Custom') return t('Your own mix of settings.')
   const modes = named.map(name => runtime.modes.find(mode => mode.id === runtime.presets[name])).filter(mode => mode !== undefined)
   const mode = runtime.modes.find(mode => mode.id === runtime.presets[preset])
-  if (!mode || keptElsewhere(mode)) return `Leaves everything as ${runtime.name} has it.`
+  if (!mode || keptElsewhere(mode)) return t('Leaves everything as {runtime} has it.', { runtime: runtime.name })
   const best = (field: 'output' | 'internal') => modes.reduce((best, next) => pixels(next[field]) > pixels(best[field]) ? next : best)
   const largest = best('output')
   const costs = [
-    pixels(mode.output) < pixels(largest.output) && `the ${size(largest.output)} picture`,
-    pixels(mode.internal) < pixels(best('internal').internal) && 'some sharpness',
-    mode.frameGeneration !== 'Off' ? 'a little responsiveness, for smoother motion'
-      : modes.some(other => other.frameGeneration !== 'Off') && 'the smoother motion of generated frames',
+    pixels(mode.output) < pixels(largest.output) && t('the {size} picture', { size: size(largest.output) }),
+    pixels(mode.internal) < pixels(best('internal').internal) && t('some sharpness'),
+    mode.frameGeneration !== 'Off' ? t('a little responsiveness, for smoother motion')
+      : modes.some(other => other.frameGeneration !== 'Off') && t('the smoother motion of generated frames'),
   ].filter(cost => cost !== false)
   if (!costs.length) return audience[preset]
-  return `${audience[preset]} Gives up ${list(costs)}.`
+  return `${audience[preset]} ${t('Gives up {what}.', { what: listing(costs) })}`
 }
-
-/** "a", "a and b", "a, b and c". */
-export const list = (items: string[]) => items.length < 2 ? items.join('')
-  : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`

@@ -8,9 +8,10 @@ import { Menu, Select } from './ui/menu'
 import { InstallState, NeedsNote } from './needs'
 import { Cover, duration, fixFor, formatDate, metric, Notice, SessionLogDialog, State, withVersion } from './shared'
 import { fallbackNotice } from '@/lib/catalogue'
-import { availablePresets, presetNote, quickControls, resolution, resolvePreset } from '@/lib/graphics'
+import { availablePresets, presetName, presetNote, quickControls, resolution, resolvePreset } from '@/lib/graphics'
 import { modsApi, type ProfileView } from '@/lib/mods'
 import { repeat } from '@/lib/repeat'
+import { plural, rich, said, t } from '@/lib/language'
 
 interface Props {
   setup: Setup
@@ -55,14 +56,14 @@ interface Props {
   open: (page: 'Graphics' | 'Runtimes' | 'Mods' | 'Saves' | 'Settings') => void
 }
 
-export const RECOVERED = 'Pierhead closed while this session was running and found it again when it started. Stop works as usual. Live numbers and the session log come back with your next session.'
+export const RECOVERED = t('Pierhead closed while this session was running and found it again when it started. Stop works as usual. Live numbers and the session log come back with your next session.')
 
 /** Every headline of the page. qa/layout-check.mjs measures them all. */
 export const headlines = {
-  ready: 'Ready to play', running: 'Session active', benchmark: 'Benchmark running', stopping: 'Stopping',
-  start: 'Starting', setUp: 'Setting up', shaders: 'Preparing shaders', setupMissing: 'Not set up yet',
-  ended: 'Ended with an error', notStarted: 'Could not start', busy: 'Runtime busy',
-  accept: 'Runtime changed', gameFolder: 'Game files missing', runtimes: 'Runtime unavailable', checkAgain: 'Not ready yet',
+  ready: t('Ready to play'), running: t('Session active'), benchmark: t('Benchmark running'), stopping: t('Stopping'),
+  start: t('Starting'), setUp: t('Setting up'), shaders: t('Preparing shaders'), setupMissing: t('Not set up yet'),
+  ended: t('Ended with an error'), notStarted: t('Could not start'), busy: t('Runtime busy'),
+  accept: t('Runtime changed'), gameFolder: t('Game files missing'), runtimes: t('Runtime unavailable'), checkAgain: t('Not ready yet'),
 }
 
 function headline(play: PlayState, active: Session | null) {
@@ -104,7 +105,7 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
   const offered = !undecidedMods && session === 'vanilla'
     && (canPlay || play.state === 'setupMissing' || (play.state === 'blocked' && play.fix === 'accept'))
   const starts = runtime && settings && [
-    `${withVersion(runtime.name, runtime.version)}${session === 'modded' ? ` with ${count(mods.enabled)}` : ''}`,
+    session === 'modded' ? plural(mods.enabled, '{runtime} with {count} mod', '{runtime} with {count} mods', { runtime: withVersion(runtime.name, runtime.version) }) : withVersion(runtime.name, runtime.version),
     // It stays on one line.
     resolution(runtime, settings)?.replaceAll(' ', '\u00a0'),
   ].filter(Boolean).join(', ')
@@ -113,45 +114,43 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
 
   return <div className="stage">
     <div className="stage-main">
-      <section aria-label="Session controls">
+      <section aria-label={t('Session controls')}>
         <div aria-live="polite"><h1 className="headline">{headline(play, active)}</h1></div>
         {play.state === 'preparing' ? <div className="under-way">
           <InstallState progress={play} />
-          {play.phase.startsWith('Preparing shaders') && <p>Only the first time with a new version or graphics driver. Cancel keeps what is done.</p>}
+          {play.phase.startsWith('Preparing shaders') && <p>{t('Only the first time with a new version or graphics driver. Cancel keeps what is done.')}</p>}
         </div> : <p className="about">{active ? `${active.runtime}, ${duration(active.seconds)}` : starts}</p>}
         {play.state === 'running' && active?.kind === 'Benchmark' && <div className="under-way">
-          <progress aria-label="Task progress" max={active.progress?.total} value={active.progress?.completed} />
+          <progress aria-label={t('Task progress')} max={active.progress?.total} value={active.progress?.completed} />
         </div>}
         <div className="launch">
           <MainAction play={play} pending={play.state === 'setupMissing' ? pending : undecided} ending={ending} onStop={onStop} onCheckAgain={onCheckAgain} onFindGame={onFindGame} open={open} onSetUp={onSetUp}
             onPlay={() => onPlay(session)} onAcceptAndPlay={() => onAcceptAndPlay(session)} />
-          {canPlay && <Menu label="More ways to start" variant="glass" className="more-ways" actions={[
-            runtime?.shaderPreparation && { label: 'Prepare shaders', icon: <Sparkles />, note: 'Takes a few minutes now, and the game stutters less later.', disabled: pending, onSelect: onPrepare },
-            runtime?.detailedTiming && { label: 'Diagnostic Play', icon: <Gauge />, note: 'Plays as usual and records the time of every picture.', disabled: undecided, onSelect: () => onDiagnosticPlay(session) },
+          {canPlay && <Menu label={t('More ways to start')} variant="glass" className="more-ways" actions={[
+            runtime?.shaderPreparation && { label: t('Prepare shaders'), icon: <Sparkles />, note: t('Takes a few minutes now, and the game stutters less later.'), disabled: pending, onSelect: onPrepare },
+            runtime?.detailedTiming && { label: t('Diagnostic Play'), icon: <Gauge />, note: t('Plays as usual and records the time of every picture.'), disabled: undecided, onSelect: () => onDiagnosticPlay(session) },
           ]} />}
         </div>
       </section>
       {play.state === 'blocked' && play.fix !== 'accept' && <Notice error>{play.reason}</Notice>}
-      {play.state === 'failed' && <Notice error>{play.reason}
+      {play.state === 'failed' && <Notice error>{said(play.reason)}
         {failedFix && <button type="button" className="link" onClick={() => open(failedFix.page)}>{failedFix.label}</button>}
         {play.session && last?.id === play.session && last.hasLog
-          && <button type="button" className="link" onClick={() => setLogOpen(true)}>View log</button>}
+          && <button type="button" className="link" onClick={() => setLogOpen(true)}>{t('View log')}</button>}
       </Notice>}
       {play.state === 'failed' && play.previous && runtime && <section className="question" aria-labelledby="unproven">
-        <strong id="unproven">{withVersion(runtime.name, runtime.version)} has not gone well yet</strong>
-        <p>{play.previous}, the version before, is still on this computer. Saves and settings stay when you go back.</p>
-        <div className="actions"><Button size="sm" variant="secondary" disabled={pending} onClick={() => onGoBack(session)}><Undo2 /> Go back to {play.previous} and retry</Button></div>
+        <strong id="unproven">{t('{runtime} has not gone well yet', { runtime: withVersion(runtime.name, runtime.version) })}</strong>
+        <p>{t('{previous}, the version before, is still on this computer. Saves and settings stay when you go back.', { previous: play.previous })}</p>
+        <div className="actions"><Button size="sm" variant="secondary" disabled={pending} onClick={() => onGoBack(session)}><Undo2 /> {t('Go back to {previous} and retry', { previous: play.previous })}</Button></div>
       </section>}
       {play.state === 'failed' && play.mods && <Suspects mods={play.mods} disabled={pending} onTakeBack={onTakeModsBack} onWithout={() => onPlay('vanilla')} />}
-      {play.state === 'setupMissing' && <div className="question" role="note" aria-label={`What ${runtime?.name} needs`}>
-        <strong>{runtime?.name} needs something more to start</strong><NeedsNote missing={play.missing} />
+      {play.state === 'setupMissing' && <div className="question" role="note" aria-label={t('What {runtime} needs', { runtime: runtime?.name })}>
+        <strong>{t('{runtime} needs something more to start', { runtime: runtime?.name })}</strong><NeedsNote missing={play.missing} />
       </div>}
       {play.state === 'blocked' && play.fix === 'accept' && runtime?.hash && <Notice>
         {runtime.trust === 'official'
-          ? <>This {runtime.name} executable is not the reviewed build. Accept &amp; Play trusts this exact file
-            (SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) for this installation and remembers it.</>
-          : <>{runtime.name} changed since you trusted it. Make sure it is safe: Accept &amp; Play trusts its files as
-            they are now (executable SHA-256 <code>{runtime.hash.slice(0, 16)}…</code>) and remembers it.</>}
+          ? rich('This {runtime} executable is not the reviewed build. Accept & Play trusts this exact file (SHA-256 {code}) for this installation and remembers it.', { runtime: runtime.name, code: <code>{runtime.hash.slice(0, 16)}…</code> })
+          : rich('{runtime} changed since you trusted it. Make sure it is safe: Accept & Play trusts its files as they are now (executable SHA-256 {code}) and remembers it.', { runtime: runtime.name, code: <code>{runtime.hash.slice(0, 16)}…</code> })}
       </Notice>}
       {fallback && <Notice>{fallback}</Notice>}
       {active?.recovered && <Notice>{RECOVERED}</Notice>}
@@ -160,54 +159,54 @@ export function PlayPage({ setup, runtime, settings, status, play, preflight, sa
       {runtime && canPlay && preflight && <PreflightChecks preflight={preflight} />}
     </div>
     <div className="stage-side">
-      {runtime && saves && offered && <section className="glass" aria-label="Your latest saves">
-        <strong>Your latest saves are in {saves.name}</strong>
-        <p>Saved {formatDate(saves.saved)}. {saves.held === null ? `${runtime.name} has no progress yet.`
-          : saves.review ? `${runtime.name} went on from another point, last saved ${formatDate(saves.held)}.`
-            : `${runtime.name} was last saved ${formatDate(saves.held)}.`}</p>
+      {runtime && saves && offered && <section className="glass" aria-label={t('Your latest saves')}>
+        <strong>{t('Your latest saves are in {runtime}', { runtime: saves.name })}</strong>
+        <p>{t('Saved {date}.', { date: formatDate(saves.saved) })} {saves.held === null ? t('{runtime} has no progress yet.', { runtime: runtime.name })
+          : saves.review ? t('{runtime} went on from another point, last saved {date}.', { runtime: runtime.name, date: formatDate(saves.held) })
+            : t('{runtime} was last saved {date}.', { runtime: runtime.name, date: formatDate(saves.held) })}</p>
         <div className="actions">
           {saves.review
-            ? <Button size="sm" variant="secondary" disabled={pending} onClick={() => onCompareSaves(saves)}>Compare saves</Button>
-            : <Button size="sm" variant="secondary" disabled={pending} onClick={() => onContinue(saves)}>Continue with your latest saves</Button>}
-          <Button size="sm" variant="quiet" disabled={pending} onClick={() => onDeclineSaves(saves)}>Not now</Button>
+            ? <Button size="sm" variant="secondary" disabled={pending} onClick={() => onCompareSaves(saves)}>{t('Compare saves')}</Button>
+            : <Button size="sm" variant="secondary" disabled={pending} onClick={() => onContinue(saves)}>{t('Continue with your latest saves')}</Button>}
+          <Button size="sm" variant="quiet" disabled={pending} onClick={() => onDeclineSaves(saves)}>{t('Not now')}</Button>
         </div>
       </section>}
-      {active ? <section className="glass last" aria-label="This session">
-        <Numbers of={[['Playing for', duration(active.seconds)], ['Now', metric(active.metrics.realFps, 'FPS')], ['1% low', metric(active.metrics.frameStats.lowOne, 'FPS')]]} />
-        <div className="actions"><Button variant="quiet" size="sm" onClick={() => onDiagnostics()}>Live diagnostics</Button></div>
-      </section> : last && <section className="glass last" aria-label="Last session">
-        <strong>You played for {duration(last.seconds)}</strong>
+      {active ? <section className="glass last" aria-label={t('This session')}>
+        <Numbers of={[[t('Playing for'), duration(active.seconds)], [t('Now'), metric(active.metrics.realFps, 'FPS')], [t('1% low'), metric(active.metrics.frameStats.lowOne, 'FPS')]]} />
+        <div className="actions"><Button variant="quiet" size="sm" onClick={() => onDiagnostics()}>{t('Live diagnostics')}</Button></div>
+      </section> : last && <section className="glass last" aria-label={t('Last session')}>
+        <strong>{t('You played for {time}', { time: duration(last.seconds) })}</strong>
         <p>{howItEnded(last)}, {formatDate(last.started + last.seconds)}</p>
-        {last.explanation && play.state !== 'failed' && <p>{last.explanation}</p>}
-        {last.metrics.realFps != null && <Numbers of={[['Average', metric(last.metrics.realFps, 'FPS')], ['1% low', metric(last.metrics.frameStats.lowOne, 'FPS')]]} />}
+        {last.explanation && play.state !== 'failed' && <p>{said(last.explanation)}</p>}
+        {last.metrics.realFps != null && <Numbers of={[[t('Average'), metric(last.metrics.realFps, 'FPS')], [t('1% low'), metric(last.metrics.frameStats.lowOne, 'FPS')]]} />}
         <p>{source(last, Boolean(runtime?.detailedTiming))}</p>
         <div className="actions">
-          <Button variant="quiet" size="sm" onClick={() => onDiagnostics(last.id)}>Full report</Button>
-          {last.hasLog && play.state !== 'failed' && <Button variant="quiet" size="sm" onClick={() => setLogOpen(true)}>View log</Button>}
+          <Button variant="quiet" size="sm" onClick={() => onDiagnostics(last.id)}>{t('Full report')}</Button>
+          {last.hasLog && play.state !== 'failed' && <Button variant="quiet" size="sm" onClick={() => setLogOpen(true)}>{t('View log')}</Button>}
         </div>
       </section>}
     </div>
-    {runtime && settings && <section className="dock glass" aria-label="Quick settings">
+    {runtime && settings && <section className="dock glass" aria-label={t('Quick settings')}>
       <div className="tiles">
-        <Select tile className="tile-wide" label="Runtime" value={runtime.id} disabled={locked} onChange={onRuntime} options={setup.runtimes.map(build => ({
+        <Select tile className="tile-wide" label={t('Runtime')} value={runtime.id} disabled={locked} onChange={onRuntime} options={setup.runtimes.map(build => ({
           value: build.id, label: withVersion(build.name, build.version), picture: <Cover runtime={build.id} />,
-          note: build.launchIssue ? 'Not ready' : build.optIn ? 'Experimental' : undefined,
+          note: build.launchIssue ? t('Not ready') : build.optIn ? t('Experimental') : undefined,
         }))} />
         <ModsTile mods={mods} on={setup.playWithMods} onChange={onPlayWithMods} disabled={locked} open={() => open('Mods')} />
-        <Select tile label="Graphics preset" value={settings.preset} disabled={locked} onChange={preset => onSettings(resolvePreset(runtime, settings, preset))}
-          options={availablePresets(runtime, settings.preset).map(preset => ({ value: preset, label: preset, note: presetNote(runtime, preset) }))} />
+        <Select tile label={t('Graphics preset')} value={settings.preset} disabled={locked} onChange={preset => onSettings(resolvePreset(runtime, settings, preset))}
+          options={availablePresets(runtime, settings.preset).map(preset => ({ value: preset, label: presetName(preset), note: presetNote(runtime, preset) }))} />
         {/* What this runtime fixes is on the Graphics page. */}
         {quickControls(runtime, settings).filter(control => control.choices.length > 1 && !control.unavailable).map(control => <Select key={control.id} tile label={control.label}
           title={control.description} value={control.value} disabled={locked} options={control.choices} onChange={value => {
             const choice = control.choices.find(choice => choice.value === value)
             if (choice) onSettings(choice.settings)
           }} />)}
-        <button type="button" className="tile-all" title="All graphics settings" aria-label="All graphics settings" onClick={() => open('Graphics')}><SlidersHorizontal size={18} aria-hidden /><small>All settings</small></button>
+        <button type="button" className="tile-all" title={t('All graphics settings')} aria-label={t('All graphics settings')} onClick={() => open('Graphics')}><SlidersHorizontal size={18} aria-hidden /><small>{t('All settings')}</small></button>
       </div>
       <PresetState runtime={runtime} settings={settings} disabled={locked} change={onSettings} undo={onUndo} />
       {setup.playWithMods && mods.supported && mods.enabled > 0 && !mods.ready && <div className="preset-state">
-        <State tone="warn">Your mods need a look before Play can load them.</State>
-        <Button variant="quiet" size="sm" onClick={() => open('Mods')}>Open Mods</Button>
+        <State tone="warn">{t('Your mods need a look before Play can load them.')}</State>
+        <Button variant="quiet" size="sm" onClick={() => open('Mods')}>{t('Open Mods')}</Button>
       </div>}
     </section>}
     {logOpen && last && <SessionLogDialog session={last} onClose={() => setLogOpen(false)} />}
@@ -220,26 +219,23 @@ const NAMED = 6
 function Suspects({ mods: { compared, changed, undo }, disabled, onTakeBack, onWithout }: {
   mods: ModSuspects; disabled: boolean; onTakeBack: () => void; onWithout: () => void
 }) {
-  const names = changed.map(mod => !mod.updated ? `${mod.name} (new)`
-    : mod.version && mod.versionBefore ? `${mod.name} (${mod.versionBefore} to ${mod.version})` : `${mod.name} (updated)`)
+  const names = changed.map(mod => !mod.updated ? t('{mod} (new)', { mod: mod.name })
+    : mod.version && mod.versionBefore ? t('{mod} ({before} to {version})', { mod: mod.name, before: mod.versionBefore, version: mod.version }) : t('{mod} (updated)', { mod: mod.name }))
   const rest = names.length - NAMED
   return <section className="question" aria-labelledby="suspects">
-    <strong id="suspects">{!compared ? 'This session had mods on'
-      : changed.length ? 'Mods changed since the last session that went well' : 'Your mods did not change'}</strong>
-    <p>{!compared ? 'No session with them has gone well yet, so one of them may be the reason.'
-      : changed.length ? `${names.slice(0, NAMED).join(', ')}${rest > 0 ? ` and ${rest} more` : ''}.`
-        : 'The last session that went well had the same ones, so they are probably not the reason.'} Without
-      mods, you play with your normal saves.</p>
+    <strong id="suspects">{!compared ? t('This session had mods on')
+      : changed.length ? t('Mods changed since the last session that went well') : t('Your mods did not change')}</strong>
+    <p>{!compared ? t('No session with them has gone well yet, so one of them may be the reason.')
+      : changed.length ? `${rest > 0 ? t('{names} and {count} more', { names: names.slice(0, NAMED).join(', '), count: rest }) : names.join(', ')}.`
+        : t('The last session that went well had the same ones, so they are probably not the reason.')} {t('Without mods, you play with your normal saves.')}</p>
     <div className="actions">
       {undo && <Button size="sm" variant="secondary" disabled={disabled} onClick={onTakeBack}>{undoing[undo]}</Button>}
-      <Button size="sm" variant={undo ? 'quiet' : 'secondary'} disabled={disabled} onClick={onWithout}>Play without mods</Button>
+      <Button size="sm" variant={undo ? 'quiet' : 'secondary'} disabled={disabled} onClick={onWithout}>{t('Play without mods')}</Button>
     </div>
   </section>
 }
 
-const undoing = { turnOff: 'Turn off and retry', goBack: 'Go back and retry', both: 'Undo and retry' }
-
-const count = (mods: number) => `${mods} mod${mods === 1 ? '' : 's'}`
+const undoing = { turnOff: t('Turn off and retry'), goBack: t('Go back and retry'), both: t('Undo and retry') }
 
 /** A number that nobody reported stays empty. */
 function Numbers({ of }: { of: [label: string, value: string][] }) {
@@ -249,19 +245,19 @@ function Numbers({ of }: { of: [label: string, value: string][] }) {
 /** How a session ended, in words. */
 function howItEnded({ outcome }: Session) {
   switch (outcome) {
-    case 'Completed': return 'Ended normally'
-    case 'Stopped': return 'Stopped from the launcher'
-    case 'Failed': return 'Ended with an error'
+    case 'Completed': return t('Ended normally')
+    case 'Stopped': return t('Stopped from the launcher')
+    case 'Failed': return t('Ended with an error')
     // The launcher was closed meanwhile.
-    default: return 'How it ended is not known'
+    default: return t('How it ended is not known')
   }
 }
 
 /** Where the numbers of a session come from, or why there are none. */
 function source({ metrics: { realFps, periodicFps, frameStats } }: Session, canMeasure: boolean) {
-  if (realFps == null) return `The runtime reported no frame rate.${canMeasure ? ' Diagnostic Play measures it.' : ''}`
-  if (!periodicFps) return 'Measured from the time of every picture.'
-  return frameStats.lowOne == null ? 'As the runtime reports it.' : 'As the runtime reports it, with the 1% low from its picture times.'
+  if (realFps == null) return [t('The runtime reported no frame rate.'), canMeasure && t('Diagnostic Play measures it.')].filter(Boolean).join(' ')
+  if (!periodicFps) return t('Measured from the time of every picture.')
+  return frameStats.lowOne == null ? t('As the runtime reports it.') : t('As the runtime reports it, with the 1% low from its picture times.')
 }
 
 /** The button of the page. */
@@ -273,7 +269,7 @@ function Go({ stops, ...props }: ComponentProps<'button'> & { stops?: boolean })
  * a double click does not count. */
 function Cancel({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
   const [since] = useState(() => Date.now())
-  return <Go stops disabled={disabled} onClick={() => { if (Date.now() - since > 500) onClick() }}><X size={20} /> Cancel</Go>
+  return <Go stops disabled={disabled} onClick={() => { if (Date.now() - since > 500) onClick() }}><X size={20} /> {t('Cancel')}</Go>
 }
 
 /** The one thing to do next. */
@@ -283,21 +279,21 @@ function MainAction({ play, pending, ending, onPlay, onAcceptAndPlay, onSetUp, o
 } & Pick<Props, 'onSetUp' | 'onStop' | 'onCheckAgain' | 'onFindGame' | 'open'>) {
   const main = { disabled: pending }
   switch (play.state) {
-    case 'ready': return <Go {...main} onClick={onPlay}><Play size={20} fill="currentColor" /> Play</Go>
-    case 'failed': return <Go {...main} onClick={onPlay}><RotateCw size={20} /> Retry</Go>
-    case 'setupMissing': return <Go {...main} onClick={() => onSetUp(play.missing.command)}><Wrench size={20} /> Set up</Go>
+    case 'ready': return <Go {...main} onClick={onPlay}><Play size={20} fill="currentColor" /> {t('Play')}</Go>
+    case 'failed': return <Go {...main} onClick={onPlay}><RotateCw size={20} /> {t('Retry')}</Go>
+    case 'setupMissing': return <Go {...main} onClick={() => onSetUp(play.missing.command)}><Wrench size={20} /> {t('Set up')}</Go>
     // Both work while the rest of the page waits.
     case 'preparing': return <Cancel disabled={ending} onClick={onStop} />
     case 'running':
     case 'stopping': return <Go stops onClick={onStop} disabled={ending || play.state === 'stopping'}>
-      <Square size={17} fill="currentColor" /> {play.state === 'stopping' ? 'Stopping' : 'Stop'}
+      <Square size={17} fill="currentColor" /> {play.state === 'stopping' ? t('Stopping') : t('Stop')}
     </Go>
     case 'blocked': switch (play.fix) {
-      case 'accept': return <Go {...main} onClick={onAcceptAndPlay}><ShieldCheck size={20} /> Accept &amp; Play</Go>
-      case 'gameFolder': return <Go {...main} onClick={onFindGame}><FolderOpen size={20} /> Find the game</Go>
-      case 'runtimes': return <Go {...main} onClick={() => open('Runtimes')}><Boxes size={20} /> Choose a runtime</Go>
-      case 'checkAgain': return <Go {...main} onClick={onCheckAgain}><RefreshCw size={20} /> Check again</Go>
-      case null: return <Go {...main} disabled><Play size={20} fill="currentColor" /> Play</Go>
+      case 'accept': return <Go {...main} onClick={onAcceptAndPlay}><ShieldCheck size={20} /> {t('Accept & Play')}</Go>
+      case 'gameFolder': return <Go {...main} onClick={onFindGame}><FolderOpen size={20} /> {t('Find the game')}</Go>
+      case 'runtimes': return <Go {...main} onClick={() => open('Runtimes')}><Boxes size={20} /> {t('Choose a runtime')}</Go>
+      case 'checkAgain': return <Go {...main} onClick={onCheckAgain}><RefreshCw size={20} /> {t('Check again')}</Go>
+      case null: return <Go {...main} disabled><Play size={20} fill="currentColor" /> {t('Play')}</Go>
     }
   }
 }
@@ -345,12 +341,12 @@ export function useLatestSaves(runtime: Runtime | undefined, wanted: boolean) {
 function PreflightChecks({ preflight }: { preflight: Preflight }) {
   const attention = preflight.checks.filter(check => check.state !== 'Ok')
   if (!attention.length) return null
-  return <section aria-label="Before you play"><ul className="checks">
+  return <section aria-label={t('Before you play')}><ul className="checks">
     {attention.map(check => {
       const blocking = check.state === 'Fail'
       const Symbol = blocking ? CircleX : TriangleAlert
-      return <li key={check.id}><Symbol className={blocking ? 'bad' : 'warn'} role="img" aria-label={blocking ? 'Blocking' : 'Warning'} />
-        <div><strong>{check.label}</strong><p>{check.detail}</p></div></li>
+      return <li key={check.id}><Symbol className={blocking ? 'bad' : 'warn'} role="img" aria-label={blocking ? t('Blocking') : t('Warning')} />
+        <div><strong>{said(check.label)}</strong><p>{said(check.detail)}</p></div></li>
     })}
   </ul></section>
 }
@@ -358,7 +354,7 @@ function PreflightChecks({ preflight }: { preflight: Preflight }) {
 /** The mods Play would load for the selected runtime: the active profile of
  * its installation. Mods load only where the runtime contract reports
  * verified support; the backend checks everything again at launch. */
-export const MODDED_UNAVAILABLE = 'This runtime cannot load mods. Play starts without them.'
+export const MODDED_UNAVAILABLE = t('This runtime cannot load mods. Play starts without them.')
 
 type Mods = { known: boolean; profile: string | null; enabled: number; supported: boolean; ready: boolean }
 
@@ -395,13 +391,14 @@ function ModsTile({ mods, on, onChange, disabled, open }: {
   mods: Mods; on: boolean; onChange: (on: boolean) => void; disabled: boolean; open: () => void
 }) {
   if (!mods.supported || !mods.enabled) {
-    const state = !mods.supported ? 'Not with this one' : mods.known ? 'None yet' : '…'
-    return <button type="button" className="tile-open" disabled={!mods.supported} aria-label={`Mods: ${state.toLowerCase()}`}
-      title={mods.supported ? 'Open the Mods page' : MODDED_UNAVAILABLE} onClick={open}><small>Mods</small><strong>{state}</strong></button>
+    const state = !mods.supported ? t('Not with this one') : mods.known ? t('None yet') : '…'
+    const name = !mods.supported ? t('Mods: not with this one') : mods.known ? t('Mods: none yet') : t('Mods: …')
+    return <button type="button" className="tile-open" disabled={!mods.supported} aria-label={name}
+      title={mods.supported ? t('Open the Mods page') : MODDED_UNAVAILABLE} onClick={open}><small>{t('Mods')}</small><strong>{state}</strong></button>
   }
-  return <Select tile label="Mods" value={on ? 'on' : 'off'} disabled={disabled} onChange={choice => onChange(choice === 'on')} options={[
-    { value: 'on', label: `On, ${count(mods.enabled)}`, note: `${mods.profile}, with its own saves` },
-    { value: 'off', label: 'Off', note: 'Play starts without mods, with your normal saves' },
+  return <Select tile label={t('Mods')} value={on ? 'on' : 'off'} disabled={disabled} onChange={choice => onChange(choice === 'on')} options={[
+    { value: 'on', label: plural(mods.enabled, 'On, {count} mod', 'On, {count} mods'), note: t('{profile}, with its own saves', { profile: mods.profile }) },
+    { value: 'off', label: t('Off'), note: t('Play starts without mods, with your normal saves') },
   ]} />
 }
 
@@ -409,13 +406,15 @@ function ModsTile({ mods, on, onChange, disabled, open }: {
 export function networkNotice(session: Session | null | undefined, running: boolean): string | null {
   const network = session?.network
   if (network?.state !== 'open') return null
-  const when = running ? 'The game has' : 'The last session had'
   switch (network.reason) {
-    case 'setup':
-      return `${when} network access, because umu-launcher had to download its runtime first. The next Play runs the game without network.`
-    case 'no-bubblewrap':
-      return `${when} network access, because bubblewrap is not installed. Install the bubblewrap package to play without network.`
-    case 'no-namespace':
-      return `${when} network access, because bubblewrap cannot create a network namespace on this system (unprivileged user namespaces may be turned off). The session log has bubblewrap's message.`
+    case 'setup': return running
+      ? t('The game has network access, because umu-launcher had to download its runtime first. The next Play runs the game without network.')
+      : t('The last session had network access, because umu-launcher had to download its runtime first. The next Play runs the game without network.')
+    case 'no-bubblewrap': return running
+      ? t('The game has network access, because bubblewrap is not installed. Install the bubblewrap package to play without network.')
+      : t('The last session had network access, because bubblewrap is not installed. Install the bubblewrap package to play without network.')
+    case 'no-namespace': return running
+      ? t("The game has network access, because bubblewrap cannot create a network namespace on this system (unprivileged user namespaces may be turned off). The session log has bubblewrap's message.")
+      : t("The last session had network access, because bubblewrap cannot create a network namespace on this system (unprivileged user namespaces may be turned off). The session log has bubblewrap's message.")
   }
 }

@@ -1210,13 +1210,16 @@ impl ModService {
                 .iter()
                 .filter(|issue| issue.severity() == Severity::Blocking)
                 .count();
-            return Err(format!(
-                "The mods cannot be prepared: {count} problem{} on the Mods page {} attention. \
-                 Fix {}, or switch mods off on Play.",
-                if count == 1 { "" } else { "s" },
-                if count == 1 { "needs" } else { "need" },
-                if count == 1 { "it" } else { "them" },
-            ));
+            return Err(if count == 1 {
+                "The mods cannot be prepared: 1 problem on the Mods page needs attention. \
+                 Fix it, or switch mods off on Play."
+                    .into()
+            } else {
+                format!(
+                    "The mods cannot be prepared: {count} problems on the Mods page need attention. \
+                     Fix them, or switch mods off on Play."
+                )
+            });
         }
         Ok((profile.to_owned(), plan))
     }

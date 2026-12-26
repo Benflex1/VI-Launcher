@@ -1,10 +1,11 @@
 import { Plus, RotateCcw, Trash2, Undo2 } from 'lucide-react'
 import { useState } from 'react'
 import type { Runtime, Settings } from '@/lib/api'
-import { availablePresets, changedFrom, currentMode, list, modeControl, optionControl, presetNote, resolvePreset, size, type Control } from '@/lib/graphics'
+import { availablePresets, changedFrom, currentMode, modeControl, optionControl, presetName, presetNote, resolvePreset, size, type Control } from '@/lib/graphics'
 import { Button } from './ui/button'
 import { Select } from './ui/menu'
 import { Empty, More, Page, Row, Section } from './shared'
+import { listing, locale, said, t } from '@/lib/language'
 
 /** Every change is saved right away by `change`. */
 export function GraphicsPage({ runtime, running, draft, change, undo, pending }: {
@@ -16,7 +17,7 @@ export function GraphicsPage({ runtime, running, draft, change, undo, pending }:
   undo?: () => void
   pending: boolean
 }) {
-  if (!runtime || !draft) return <Page title="Graphics"><Empty title="No runtime selected" /></Page>
+  if (!runtime || !draft) return <Page title={t('Graphics')}><Empty title={t('No runtime selected')} /></Page>
   const mode = currentMode(runtime, draft)
   const row = (control: Control | null) => control && <Row key={control.id} title={control.label} description={control.description}>
     {control.unavailable ? <div className="value">{control.unavailable}</div>
@@ -32,44 +33,45 @@ export function GraphicsPage({ runtime, running, draft, change, undo, pending }:
   const consoleProfile = runtime.options.find(option => option.id === 'console')
   const rayTracing = consoleProfile
     ? (draft.options.console ?? consoleProfile.default) === 'series-x'
-      ? runtime.rayTracing ?? 'Xbox Series X console defaults'
-      : 'Xbox Series S console defaults'
+      ? runtime.rayTracing ?? t('Xbox Series X console defaults')
+      : t('Xbox Series S console defaults')
     : runtime.rayTracing
   const display = [
     row(modeControl(runtime, draft, 'output')),
-    /\d/.test(mode.output) && <Row key="effective" title="Effective resolution" description="Output size and estimated internal render size for this preset.">
-      <div className="value">{size(mode.output)} output, {mode.internal} internal</div>
+    /\d/.test(mode.output) && <Row key="effective" title={t('Effective resolution')} description={t('Output size and estimated internal render size for this preset.')}>
+      <div className="value">{t('{output} output, {internal} internal', { output: size(mode.output), internal: mode.internal })}</div>
     </Row>,
     ...options(displayOptions),
   ].filter(Boolean)
   const rendering = [
     ...(['upscaler', 'quality', 'frameGeneration'] as const).map(field => row(modeControl(runtime, draft, field))),
     ...options(renderingOptions),
-    rayTracing && <Row key="ray-tracing" title="Ray tracing" description={consoleProfile ? 'Follows the console profile and its in-game settings.' : 'Fixed by this build.'}>
+    rayTracing && <Row key="ray-tracing" title={t('Ray tracing')} description={consoleProfile ? t('Follows the console profile and its in-game settings.') : t('Fixed by this build.')}>
       <div className="value">{rayTracing}</div>
     </Row>,
   ].filter(Boolean)
-  return <Page title="Graphics">
-    <Section label="Preset">
-      <p className="text">For {runtime.name}. Your changes are saved automatically{running ? ' and apply when the game is started again.' : '.'}
-        {runtime.optIn && draft.preset === 'Recommended' && ' This is an experimental configuration with detailed frame timing.'}</p>
-      <div className="presets" role="group" aria-label="Graphics preset">
+  return <Page title={t('Graphics')}>
+    <Section label={t('Preset')}>
+      <p className="text">{running ? t('For {runtime}. Your changes are saved automatically and apply when the game is started again.', { runtime: runtime.name })
+        : t('For {runtime}. Your changes are saved automatically.', { runtime: runtime.name })}
+        {runtime.optIn && draft.preset === 'Recommended' && ` ${t('This is an experimental configuration with detailed frame timing.')}`}</p>
+      <div className="presets" role="group" aria-label={t('Graphics preset')}>
         {availablePresets(runtime, draft.preset).map(preset => <button key={preset} type="button" disabled={pending}
-          aria-label={preset} aria-describedby={`preset-${preset}`} aria-pressed={draft.preset === preset}
+          aria-label={presetName(preset)} aria-describedby={`preset-${preset}`} aria-pressed={draft.preset === preset}
           onClick={() => { if (preset !== draft.preset) change(resolvePreset(runtime, draft, preset)) }}>
-          <strong>{preset}</strong>
+          <strong>{presetName(preset)}</strong>
           <span id={`preset-${preset}`}>{presetNote(runtime, preset)}</span>
         </button>)}
       </div>
       <PresetState runtime={runtime} settings={draft} disabled={pending} change={change} undo={undo} />
     </Section>
-    {display.length > 0 && <Section title="Display and timing"><div className="rows">{display}</div></Section>}
-    {rendering.length > 0 && <Section title="Rendering and upscaling"><div className="rows">{rendering}</div></Section>}
-    {networkOptions.length > 0 && <Section title="Network"><div className="rows">{options(networkOptions)}</div></Section>}
-    <Section label="More settings">
-      {compatibilityOptions.length > 0 && <More summary={<>{runtime.optionGroups.find(group => group.id === 'compatibility')?.label ?? 'Memory and compatibility'}</>}>
-        <div className="rows">{runtime.retainedMipsMib != null && <Row title="Retained mip budget" description="Fixed for the reviewed streaming candidate.">
-          <div className="value">{runtime.retainedMipsMib.toLocaleString()} MiB</div>
+    {display.length > 0 && <Section title={t('Display and timing')}><div className="rows">{display}</div></Section>}
+    {rendering.length > 0 && <Section title={t('Rendering and upscaling')}><div className="rows">{rendering}</div></Section>}
+    {networkOptions.length > 0 && <Section title={t('Network')}><div className="rows">{options(networkOptions)}</div></Section>}
+    <Section label={t('More settings')}>
+      {compatibilityOptions.length > 0 && <More summary={said(runtime.optionGroups.find(group => group.id === 'compatibility')?.label ?? '') || t('Memory and compatibility')}>
+        <div className="rows">{runtime.retainedMipsMib != null && <Row title={t('Retained mip budget')} description={t('Fixed for the reviewed streaming candidate.')}>
+          <div className="value">{runtime.retainedMipsMib.toLocaleString(locale())} MiB</div>
         </Row>}{options(compatibilityOptions)}</div>
       </More>}
       <Environment env={draft.env ?? {}} pending={pending} change={env => change({ ...draft, env })} />
@@ -97,11 +99,11 @@ export function PresetState({ runtime, settings, disabled, change, undo }: {
   const changed = changedFrom(runtime, settings)
   if (!changed && !undo) return null
   return <div className="preset-state">
-    <p role="status">{changed ? <><b>Changed from {changed.preset}</b> {list(changed.changes)}</> : 'Your change is saved.'}</p>
+    <p role="status">{changed ? <><b>{t('Changed from {preset}', { preset: presetName(changed.preset) })}</b> {listing(changed.changes)}</> : t('Your change is saved.')}</p>
     <div className="actions">
-      {undo && <Button variant="quiet" size="sm" disabled={disabled} onClick={undo}><Undo2 /> Undo</Button>}
+      {undo && <Button variant="quiet" size="sm" disabled={disabled} onClick={undo}><Undo2 /> {t('Undo')}</Button>}
       {changed && <Button variant="quiet" size="sm" disabled={disabled}
-        onClick={() => change(resolvePreset(runtime, settings, changed.preset))}><RotateCcw /> Reset to {changed.preset}</Button>}
+        onClick={() => change(resolvePreset(runtime, settings, changed.preset))}><RotateCcw /> {t('Reset to {preset}', { preset: presetName(changed.preset) })}</Button>}
     </div>
   </div>
 }
@@ -124,18 +126,18 @@ function Environment({ env, pending, change }: {
     setName('')
     setValue('')
   }
-  return <More open={entries.length > 0} summary={<>Environment variables{entries.length > 0 ? ` (${entries.length})` : ''}</>}>
-    <p className="text">Passed to this runtime on every Play. Use them for runtime settings the launcher does not offer. Variables the launcher or an option above sets cannot be overridden here.</p>
+  return <More open={entries.length > 0} summary={`${t('Environment variables')}${entries.length > 0 ? ` (${entries.length})` : ''}`}>
+    <p className="text">{t('Passed to this runtime on every Play. Use them for runtime settings the launcher does not offer. Variables the launcher or an option above sets cannot be overridden here.')}</p>
     <div className="rows">
-      {entries.map(([key, current]) => <Row key={key} title={key} description={current || 'Empty value'}>
-        <Button size="icon" variant="quiet" disabled={pending} aria-label={`Remove ${key}`}
+      {entries.map(([key, current]) => <Row key={key} title={key} description={current || t('Empty value')}>
+        <Button size="icon" variant="quiet" disabled={pending} aria-label={t('Remove {name}', { name: key })}
           onClick={() => change(Object.fromEntries(entries.filter(([other]) => other !== key)))}><Trash2 /></Button>
       </Row>)}
-      <Row title="Add a variable" description="A name of letters, digits and '_', and its value. An existing name is replaced.">
+      <Row title={t('Add a variable')} description={t("A name of letters, digits and '_', and its value. An existing name is replaced.")}>
         <div className="actions">
-          <input className="text-input mono" aria-label="Variable name" placeholder="NAME" value={name} onChange={event => setName(event.target.value)} />
-          <input className="text-input mono" aria-label="Variable value" placeholder="value" value={value} onChange={event => setValue(event.target.value)} />
-          <Button variant="secondary" disabled={pending || !envName.test(trimmed)} onClick={add}><Plus /> Add</Button>
+          <input className="text-input mono" aria-label={t('Variable name')} placeholder={t('NAME')} value={name} onChange={event => setName(event.target.value)} />
+          <input className="text-input mono" aria-label={t('Variable value')} placeholder={t('value')} value={value} onChange={event => setValue(event.target.value)} />
+          <Button variant="secondary" disabled={pending || !envName.test(trimmed)} onClick={add}><Plus /> {t('Add')}</Button>
         </div>
       </Row>
     </div>

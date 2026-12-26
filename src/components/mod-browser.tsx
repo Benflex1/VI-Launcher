@@ -5,7 +5,7 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
 import { api } from '@/lib/api'
 import {
-  address, issueText, kindName, kindsOf, listing, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type InstallationView, type Installed, type ListName, type Offer, type OfferStep, type Presence,
+  address, issueText, kindName, kindsOf, modsApi, narrow, type CatalogueCard, type CataloguePage, type CatalogueView, type Filter, type InstallationView, type Installed, type ListName, type Offer, type OfferStep, type Presence,
   type ProfileModView, type Update, type VersionNotes,
 } from '@/lib/mods'
 import { Button } from './ui/button'
@@ -13,6 +13,7 @@ import { Select } from './ui/menu'
 import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
 import { Empty, formatBytes, formatDay, More, Notice, Page, Section, State, Toggle, WebLink } from './shared'
 import { Keyed, KeyList, Markdown, Prose, Remarks } from './text'
+import { listing, locale, plural, rich, said, t } from '@/lib/language'
 
 // ───────── The one install that can run ─────────
 
@@ -20,7 +21,7 @@ export type ModInstalls = ReturnType<typeof useModInstalls>
 type Installing = { id: string; name: string; installation: string; /** An update, and which one of how many. */ update?: [number, number] }
 
 export const installingText = ({ name, update }: Installing) =>
-  update ? `Updating ${name}${update[1] > 1 ? `, ${update[0]} of ${update[1]}` : ''}` : `Installing ${name}`
+  !update ? t('Installing {name}', { name }) : update[1] > 1 ? t('Updating {name}, {at} of {total}', { name, at: update[0], total: update[1] }) : t('Updating {name}', { name })
 
 const reasons = ({ issues }: Installed, offer: Offer) =>
   issues.map(issue => issueText(issue, id => id === offer.id ? offer.name : offer.steps.find(step => step.id === id)?.name ?? id)).join(' ')
@@ -43,7 +44,7 @@ export function useModInstalls({ say, onInstalled }: {
   const progress = useInstallProgress(installing !== null)
   const cancelled = useRef(false)
   const stays = (result: Installed, offer: Offer) =>
-    `${result.name} stays on ${change(offer).had}, because ${change(offer).version} does not go with your other mods. ${reasons(result, offer)}`
+    `${t('{mod} stays on {before}, because {version} does not go with your other mods.', { mod: result.name, before: change(offer).had, version: change(offer).version })} ${reasons(result, offer)}`
   const one = async (what: Installing, install: () => Promise<void>) => {
     setInstalling(what)
     try {
@@ -63,17 +64,16 @@ export function useModInstalls({ say, onInstalled }: {
         const result = await modsApi.acceptOffer(offer)
         const withMods = await onInstalled()
         if (result.kept) say(stays(result, offer), true)
-        else if (result.enabled) say(`${result.name} is ${had ? `updated to ${version}` : 'installed'}. ${withMods ? 'The next Play loads it.' : 'Play starts without mods; switch them on there to use it.'}`)
-        else say(`${result.name} is installed but stays off. ${reasons(result, offer)}`, true)
+        else if (result.enabled) say(`${had ? t('{mod} is updated to {version}.', { mod: result.name, version }) : t('{mod} is installed.', { mod: result.name })} ${withMods ? t('The next Play loads it.') : t('Play starts without mods; switch them on there to use it.')}`)
+        else say(`${t('{mod} is installed but stays off.', { mod: result.name })} ${reasons(result, offer)}`, true)
       })
     },
     /** A shared list: `offer` is what it was said to do for `target`. */
     installSet: (target: InstallationView, text: string, offer: Offer) => one({ id: offer.id, name: offer.name, installation: target.installationId }, async () => {
       const result = await modsApi.acceptSet(target.installationId, text, offer)
       await onInstalled()
-      const where = `for ${target.name}`
-      if (result.enabled) say(`Installed ${result.name} ${where}.`)
-      else say(`Installed ${result.name} ${where}, but not all of them are on. ${reasons(result, offer)}`, true)
+      if (result.enabled) say(t('Installed {name} for {runtime}.', { name: result.name, runtime: target.name }))
+      else say(`${t('Installed {name} for {runtime}, but not all of them are on.', { name: result.name, runtime: target.name })} ${reasons(result, offer)}`, true)
     }),
     /** One after the other. One that fails does not keep the others from theirs. */
     updateAll: async (updates: Update[], tell = say) => {
@@ -86,14 +86,14 @@ export function useModInstalls({ say, onInstalled }: {
         try {
           // What came before may have changed what this one does, or done it.
           const update = (await modsApi.updates(installation)).find(update => update.offer.id === id)
-          if (update && !update.plain) problems.push(`${name} needs a look first.`)
+          if (update && !update.plain) problems.push(t('{name} needs a look first.', { name }))
           if (update?.plain) {
             const result = await modsApi.acceptOffer(update.offer)
             if (result.kept) problems.push(stays(result, update.offer))
             else done.push(name)
           } else if (!update) done.push(name)
         } catch (error) {
-          if (!cancelled.current) problems.push(`${name}: ${error}`)
+          if (!cancelled.current) problems.push(`${name}: ${said(String(error))}`)
         }
       }
       try {
@@ -103,8 +103,8 @@ export function useModInstalls({ say, onInstalled }: {
       }
       const rest = updates.length - done.length - problems.length
       tell([
-        done.length ? `Updated ${listing(done)}.` : '',
-        cancelled.current && rest > 0 ? `Cancelled. ${done.length ? 'The others are' : 'Your mods are'} as before.` : '',
+        done.length ? t('Updated {names}.', { names: listing(done) }) : '',
+        cancelled.current && rest > 0 ? done.length ? t('Cancelled. The others are as before.') : t('Cancelled. Your mods are as before.') : '',
         ...problems,
       ].filter(Boolean).join(' '), problems.length > 0)
       setInstalling(null)
@@ -266,9 +266,9 @@ function Gallery({ mod }: { mod: CataloguePage }) {
   const shown = chosen ?? there[0]
   if (shown === undefined) return null
   return <div className="gallery">
-    <Large key={shown} mod={mod} index={shown} lost={lost} alt={`${mod.name}, picture ${there.indexOf(shown) + 1} of ${there.length}`} />
-    {there.length > 1 && <div className="thumbs" role="group" aria-label="Pictures">
-      {there.map((index, at) => <Thumb key={index} mod={mod} index={index} label={`Picture ${at + 1}`} shown={index === shown} show={() => setChosen(index)} />)}
+    <Large key={shown} mod={mod} index={shown} lost={lost} alt={t('{mod}, picture {at} of {total}', { mod: mod.name, at: there.indexOf(shown) + 1, total: there.length })} />
+    {there.length > 1 && <div className="thumbs" role="group" aria-label={t('Pictures')}>
+      {there.map((index, at) => <Thumb key={index} mod={mod} index={index} label={t('Picture {at}', { at: at + 1 })} shown={index === shown} show={() => setChosen(index)} />)}
     </div>}
   </div>
 }
@@ -288,21 +288,21 @@ function Thumb({ mod, index, label, shown, show }: { mod: CataloguePage; index: 
 
 // ───────── Browse ─────────
 
-const count = (amount: number) => amount.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })
+const count = (amount: number) => amount.toLocaleString(locale(), { notation: 'compact', maximumFractionDigits: 1 })
 function Mark({ presence }: { presence: Presence }) {
   switch (presence) {
-    case 'on': return <State tone="good">Installed</State>
-    case 'off': return <span>Installed, off</span>
-    case 'held': return <span>Installed, older</span>
-    case 'older': return <span className="newer"><ArrowUpCircle aria-hidden />Update</span>
-    case 'own': return <span>Your own copy</span>
+    case 'on': return <State tone="good">{t('Installed')}</State>
+    case 'off': return <span>{t('Installed, off')}</span>
+    case 'held': return <span>{t('Installed, older')}</span>
+    case 'older': return <span className="newer"><ArrowUpCircle aria-hidden />{t('Update')}</span>
+    case 'own': return <span>{t('Your own copy')}</span>
     case 'none': return null
   }
 }
 
 export function SearchField({ filter, change }: { filter: Filter; change: (filter: Filter) => void }) {
   return <label className="search"><Search aria-hidden />
-    <input type="search" className="text-input" aria-label="Search mods" placeholder="Search mods" value={filter.text}
+    <input type="search" className="text-input" aria-label={t('Search mods')} placeholder={t('Search mods')} value={filter.text}
       onChange={event => change({ ...filter, text: event.target.value })} />
   </label>
 }
@@ -332,13 +332,13 @@ export function Browse({ mods, filter, change, presence, installing, place, open
     place.current = null
   }, [list, place])
 
-  if (!list) return problem ? <Notice error>{problem}</Notice> : <Empty title="Reading the list of mods…" />
-  if (list.unavailable) return <Empty title="No mods to browse for this runtime">{list.unavailable}</Empty>
+  if (!list) return problem ? <Notice error>{problem}</Notice> : <Empty title={t('Reading the list of mods…')} />
+  if (list.unavailable) return <Empty title={t('No mods to browse for this runtime')}>{list.unavailable}</Empty>
   if (!list.generated) return looking
-    ? <p className="state" role="status"><LoaderCircle className="spin" aria-hidden /> Getting the list of mods…</p>
-    : <div className="question"><strong>The list of mods could not be read</strong>
-      <p>{problem || 'Mods from a file or a folder can be installed without it.'}</p>
-      <div className="actions"><Button onClick={again}>Try again</Button></div>
+    ? <p className="state" role="status"><LoaderCircle className="spin" aria-hidden /> {t('Getting the list of mods…')}</p>
+    : <div className="question"><strong>{t('The list of mods could not be read')}</strong>
+      <p>{said(problem) || t('Mods from a file or a folder can be installed without it.')}</p>
+      <div className="actions"><Button onClick={again}>{t('Try again')}</Button></div>
     </div>
 
   // Not every list counts them.
@@ -348,18 +348,18 @@ export function Browse({ mods, filter, change, presence, installing, place, open
   const narrowed = Boolean(filter.text.trim() || filter.kind)
   return <div ref={root} className="browse">
     <div className="filter">
-      <div className="kinds" role="group" aria-label="Kind">
+      <div className="kinds" role="group" aria-label={t('Kind')}>
         {['', ...kindsOf(list.mods)].map(kind => <button key={kind} type="button" aria-pressed={filter.kind === kind}
-          onClick={() => change({ ...filter, kind })}>{kind ? kindName(kind) : 'All'}</button>)}
+          onClick={() => change({ ...filter, kind })}>{kind ? kindName(kind) : t('All')}</button>)}
       </div>
-      <Select<Filter['sort']> label="Sort by" value={sort} onChange={sort => change({ ...filter, sort })} options={[
-        ...counted ? [{ value: 'popular' as const, label: 'Most downloaded' }] : [],
-        { value: 'new', label: 'Newest' },
-        { value: 'name', label: 'Name' },
+      <Select<Filter['sort']> label={t('Sort by')} value={sort} onChange={sort => change({ ...filter, sort })} options={[
+        ...counted ? [{ value: 'popular' as const, label: t('Most downloaded') }] : [],
+        { value: 'new', label: t('Newest') },
+        { value: 'name', label: t('Name') },
       ]} />
     </div>
-    {problem && <Notice>There may be newer mods: {problem} <button type="button" className="link" onClick={again}>Try again</button></Notice>}
-    <p className="sr-only" role="status">{shown.length} mod{shown.length === 1 ? '' : 's'}</p>
+    {problem && <Notice>{rich('There may be newer mods: {problem} {again}', { problem: said(problem), again: <button type="button" className="link" onClick={again}>{t('Try again')}</button> })}</Notice>}
+    <p className="sr-only" role="status">{plural(shown.length, '{count} mod', '{count} mods')}</p>
     {shown.length ? <ul className="mods">
       {shown.map(mod => <li key={mod.id}>
         <button type="button" className="mod" data-mod={mod.id} onClick={() => {
@@ -370,52 +370,60 @@ export function Browse({ mods, filter, change, presence, installing, place, open
           <strong>{mod.name}</strong>
           <span className="mod-summary">{mod.summary}</span>
           <span className="mod-foot"><span>{mod.author}</span>
-            {installing === mod.id ? <span>Installing…</span>
+            {installing === mod.id ? <span>{t('Installing…')}</span>
               : presence(mod) !== 'none' ? <Mark presence={presence(mod)} />
-                : mod.downloads > 0 && <span title={`${mod.downloads.toLocaleString()} downloads`}><Download aria-hidden /><span className="sr-only">Downloads: </span>{count(mod.downloads)}</span>}
+                : mod.downloads > 0 && <span title={t('{number} downloads', { number: mod.downloads.toLocaleString(locale()) })}><Download aria-hidden /><span className="sr-only">{t('Downloads:')} </span>{count(mod.downloads)}</span>}
           </span>
         </button>
       </li>)}
-    </ul> : <div className="empty"><strong>{narrowed ? 'No mod matches' : 'No mods for this runtime yet'}</strong>
-      <p>{narrowed ? 'Only mods that work with your runtime are listed.' : 'None of the listed mods works with it.'}</p>
-      {narrowed && <Button variant="secondary" onClick={() => change({ ...filter, text: '', kind: '' })}>Show all mods</Button>}
+    </ul> : <div className="empty"><strong>{narrowed ? t('No mod matches') : t('No mods for this runtime yet')}</strong>
+      <p>{narrowed ? t('Only mods that work with your runtime are listed.') : t('None of the listed mods works with it.')}</p>
+      {narrowed && <Button variant="secondary" onClick={() => change({ ...filter, text: '', kind: '' })}>{t('Show all mods')}</Button>}
     </div>}
     <p className="text source">{list.list === 'native'
-      ? <>From the list of <WebLink href="https://git.gtahub.st/pengvin-community/pengvin-community-mods">PengVIn's community</WebLink> of {formatDay(list.generated)}. It collects these mods and does not vouch for them. Each page links the code, so that you can verify a mod before you install it.</>
-      : <>From <WebLink href="https://github.com/CrumbleCode/aVIary-registry">aVIary's list</WebLink> of {formatDay(list.generated)}, which its curators review and sign. Only mods that work with your runtime are shown.</>}</p>
+      ? rich('From the list of {community} of {date}. It collects these mods and does not vouch for them. Each page links the code, so that you can verify a mod before you install it.', { community: <WebLink href="https://git.gtahub.st/pengvin-community/pengvin-community-mods">{t("PengVIn's community")}</WebLink>, date: formatDay(list.generated) })
+      : rich('From {list} of {date}, which its curators review and sign. Only mods that work with your runtime are shown.', { list: <WebLink href="https://github.com/CrumbleCode/aVIary-registry">{t("aVIary's list")}</WebLink>, date: formatDay(list.generated) })}</p>
   </div>
 }
 
 // ───────── One mod ─────────
 
 const stepText = ({ name, version, author, download, built, digest, replaces }: OfferStep) => {
-  const what = `${name}${version ? ` ${version}` : ''}`
-  if (replaces) return `${replaces.listed ? 'Updates' : 'Replaces your own copy of'} ${name}${replaces.version ? ` ${replaces.version}` : ''}${version ? ` with ${version}` : ''}`
-  return digest ? `Also turns on ${what}` : `Also installs ${what} by ${author}${download ? `, ${formatBytes(download)}` : built ? ', built here too' : ''}`
+  const mod = `${name}${version ? ` ${version}` : ''}`
+  if (replaces) {
+    const old = `${name}${replaces.version ? ` ${replaces.version}` : ''}`
+    if (replaces.listed) return version ? t('Updates {mod} with {version}', { mod: old, version }) : t('Updates {mod}', { mod: old })
+    return version ? t('Replaces your own copy of {mod} with {version}', { mod: old, version }) : t('Replaces your own copy of {mod}', { mod: old })
+  }
+  if (digest) return t('Also turns on {mod}', { mod })
+  return [t('Also installs {mod} by {author}', { mod, author }), download ? formatBytes(download) : built && t('built here too')].filter(Boolean).join(', ')
 }
 
 /** What an install does. `along`: the steps nobody asked for by name. */
 export function OfferEffects({ offer: { steps, download, turnsOff, sharedHotkeys }, along }: { offer: Offer; along: OfferStep[] }) {
-  return <ul className="what" aria-label="What this does">
-    {download > 0 && <li>Downloads {formatBytes(download)}{steps.filter(step => step.download).length > 1 ? ' in all' : ''}</li>}
-    {steps.some(step => step.built) && <li>{steps.length === 1 ? 'Builds it' : steps.every(step => step.built) ? 'Builds them' : `Builds ${listing(steps.filter(step => step.built).map(step => step.name))}`} from source on this computer, in a container without your files. That can take some minutes</li>}
+  return <ul className="what" aria-label={t('What this does')}>
+    {download > 0 && <li>{steps.filter(step => step.download).length > 1 ? t('Downloads {size} in all', { size: formatBytes(download) }) : t('Downloads {size}', { size: formatBytes(download) })}</li>}
+    {steps.some(step => step.built) && <li>{steps.length === 1 ? t('Builds it from source on this computer, in a container without your files. That can take some minutes')
+      : steps.every(step => step.built) ? t('Builds them from source on this computer, in a container without your files. That can take some minutes')
+        : t('Builds {names} from source on this computer, in a container without your files. That can take some minutes', { names: listing(steps.filter(step => step.built).map(step => step.name)) })}</li>}
     {steps.map(step => step.replaces && !along.includes(step) && <li key={step.id}>{stepText(step)}</li>)}
     {steps.map(({ id, name, homepage, replaces }) => replaces?.movedFrom &&
-      <li key={id} className="warn">{name} now comes from {address(homepage)}, no longer from {address(replaces.movedFrom)}</li>)}
+      <li key={id} className="warn">{t('{name} now comes from {url}, no longer from {before}', { name, url: address(homepage), before: address(replaces.movedFrom) })}</li>)}
     {along.map(step => <li key={step.id}>{stepText(step)}</li>)}
-    {turnsOff.map(other => <li key={other.id} className="warn">Turns off {other.name}, which does not work with {steps.length - along.length === 1 ? 'it' : 'them'}</li>)}
-    {sharedHotkeys.map(({ key, with: other }) => <li key={`${key}/${other}`} className="warn">{key} is used by {other} too</li>)}
+    {turnsOff.map(other => <li key={other.id} className="warn">{plural(steps.length - along.length, 'Turns off {mod}, which does not work with it', 'Turns off {mod}, which does not work with them', { mod: other.name })}</li>)}
+    {sharedHotkeys.map(({ key, with: other }) => <li key={`${key}/${other}`} className="warn">{t('{key} is used by {mod} too', { key, mod: other })}</li>)}
   </ul>
 }
 
 /** What a mod can do and who has looked at it. `author`: of the one mod it is
  * about. `code`: where the user can look at it. */
 export function Trust({ list, powers, author, code, say }: { list: ListName; powers: string; author?: string; code?: string | null; say?: (text: string) => void }) {
-  const what = `A mod is a program of its own. On this runtime it ${powers}.`
-  const it = author ? 'it' : 'them'
-  return list === 'native'
-    ? <p>{what} Nobody vouches for the mods in this list, and Pierhead does not check them. Verify {it} yourself{code && <>, for example by reading <WebLink href={code} onError={say}>exactly this code</WebLink></>}, and install {it} only if you trust {author ?? 'their authors'}.</p>
-    : <p>{what} aVIary's curators review the list; Pierhead does not check the code. Install {it} only if you trust {author ?? 'their authors'}.</p>
+  const link = code && <WebLink href={code} onError={say}>{t('exactly this code')}</WebLink>
+  return <p>{t('A mod is a program of its own.')} {powers} {list === 'native'
+    ? <>{t('Nobody vouches for the mods in this list, and Pierhead does not check them.')} {!author ? t('Verify them yourself, and install them only if you trust their authors.')
+      : link ? rich('Verify it yourself, for example by reading {link}, and install it only if you trust {author}.', { link, author })
+        : t('Verify it yourself, and install it only if you trust {author}.', { author })}</>
+    : <>{t("aVIary's curators review the list; Pierhead does not check the code.")} {author ? t('Install it only if you trust {author}.', { author }) : t('Install them only if you trust their authors.')}</>}</p>
 }
 
 /** Everything about a mod, and what installing it does before it is done. */
@@ -467,53 +475,53 @@ export function ModDetails({ id, card, installation, powers, presence, installed
   const name = mod?.name ?? card?.name ?? id
   const main = offer?.steps.find(step => step.id === id)
   const along = offer?.steps.filter(step => step.id !== id) ?? []
-  const verb = presence === 'older' || presence === 'held' ? `Update to ${main?.version ?? 'the newest version'}` : main?.digest ? 'Turn on' : 'Install'
+  const verb = presence === 'older' || presence === 'held' ? main?.version ? t('Update to {version}', { version: main.version }) : t('Update to the newest version') : main?.digest ? t('Turn on') : t('Install')
   const versions = mod?.versions ?? []
   // Everything since the installed version is new; without one, the newest.
   const since = Math.max(1, versions.findIndex(version => version.version === installed?.version))
   const fresh = versions.slice(0, since).filter(version => version.changelog)
   const older = versions.slice(since).filter(version => version.changelog)
   const keeping = installed && presence !== 'own' && installing?.id !== id && <div className="keep">
-    <Toggle checked={installed.locked} disabled={Boolean(locked) || installing !== null} onChange={event => hold(event.target.checked)}>Stay on {installed.version ?? 'this version'}</Toggle>
-    {installed.previous && <Button size="sm" variant="secondary" disabled={Boolean(locked) || installing !== null} onClick={goBack}><Undo2 /> Go back to {installed.previous.version ?? 'the version before'}</Button>}
+    <Toggle checked={installed.locked} disabled={Boolean(locked) || installing !== null} onChange={event => hold(event.target.checked)}>{installed.version ? t('Stay on {version}', { version: installed.version }) : t('Stay on this version')}</Toggle>
+    {installed.previous && <Button size="sm" variant="secondary" disabled={Boolean(locked) || installing !== null} onClick={goBack}><Undo2 /> {installed.previous.version ? t('Go back to {version}', { version: installed.previous.version }) : t('Go back to the version before')}</Button>}
   </div>
   return <Page title={name} back={back} layout="wide">
     {problem && <Notice error>{problem}</Notice>}
-    {!mod && !problem && <Empty title="Reading what is known about it…" />}
+    {!mod && !problem && <Empty title={t('Reading what is known about it…')} />}
     {mod && <div ref={top} tabIndex={-1} className="mod-page" aria-label={mod.name} role="group">
       <aside className="mod-side">
-        <div className="mod-install" role="group" aria-label="Install">
+        <div className="mod-install" role="group" aria-label={t('Install')}>
         {installing?.id === id ? <InstallState progress={progress} onCancel={installs.cancel} />
           : presence === 'on' ? <>
-            <State tone="good">Installed. {installed?.version ? `Version ${installed.version}` : ''}</State>
-            <Button variant="secondary" onClick={manage}>Show installed mods</Button>
+            <State tone="good">{t('Installed.')} {installed?.version ? t('Version {version}', { version: installed.version }) : ''}</State>
+            <Button variant="secondary" onClick={manage}>{t('Show installed mods')}</Button>
           </> : <>
             <Button className="btn-large" disabled={!offer || byHand(offer.missing) || Boolean(locked) || installing !== null} onClick={() => { if (offer) void installs.install(offer) }}><Download /> {verb}</Button>
-            {locked ? <p>{locked}</p> : installing ? <p>{installing.name} is being installed.</p> : null}
+            {locked ? <p>{locked}</p> : installing ? <p>{t('{name} is being installed.', { name: installing.name })}</p> : null}
             {refused && <Notice>{refused}</Notice>}
             {offer && <>
               <OfferEffects offer={offer} along={along} />
               <NeedsNote missing={offer.missing} along />
-              {byHand(offer.missing) && <Button variant="secondary" onClick={() => setRound(round => round + 1)}>Look again</Button>}
+              {byHand(offer.missing) && <Button variant="secondary" onClick={() => setRound(round => round + 1)}>{t('Look again')}</Button>}
               <Trust list={mod.list} powers={powers} author={mod.author} code={mod.code} say={say} />
             </>}
           </>}
         {keeping}
         </div>
         <dl className="facts">
-          <dt>By</dt><dd>{mod.author}</dd>
-          <dt>Version</dt><dd>{mod.version}{mod.released && `, ${formatDay(mod.released)}`}</dd>
-          <dt>Kind</dt><dd>{mod.categories.map(kindName).join(', ')}{mod.kind === 'framework' ? ', used by other mods' : ''}</dd>
-          {mod.hotkeys.length > 0 && <><dt>Keys</dt><dd className="chords">{mod.hotkeys.map(key => <span key={key}><Keyed text={key} about /></span>)}</dd></>}
-          {installed && mod.list === 'native' && <><dt>Settings</dt><dd>If it has any, in the game: Pause, Settings, PengVIn, Mods</dd></>}
-          {settings && <><dt>{mod.list === 'native' ? 'Files' : 'Settings'}</dt><dd>{mod.list === 'native' && 'In '}{settings}</dd></>}
-          {mod.requires.length > 0 && <><dt>Needs</dt><dd>{mod.requires.map(need => need.name).join(', ')}</dd></>}
-          {mod.conflicts.length > 0 && <><dt>Not with</dt><dd>{mod.conflicts.join(', ')}</dd></>}
-          {mod.downloads > 0 && <><dt>Downloads</dt><dd>{mod.downloads.toLocaleString()}</dd></>}
-          {mod.license && <><dt>Licence</dt><dd>{mod.license}</dd></>}
-          <dt>Page</dt><dd><WebLink href={mod.homepage} onError={say}>{address(mod.homepage)}</WebLink></dd>
-          {mod.code && <><dt>Code</dt><dd><WebLink href={mod.code} onError={say}>Of this version</WebLink></dd></>}
-          {mod.upstream && <><dt>Made from</dt><dd><WebLink href={mod.upstream} onError={say}>{address(mod.upstream)}</WebLink></dd></>}
+          <dt>{t('By')}</dt><dd>{mod.author}</dd>
+          <dt>{t('Version')}</dt><dd>{mod.version}{mod.released && `, ${formatDay(mod.released)}`}</dd>
+          <dt>{t('Kind')}</dt><dd>{[...mod.categories.map(kindName), ...mod.kind === 'framework' ? [t('used by other mods')] : []].join(', ')}</dd>
+          {mod.hotkeys.length > 0 && <><dt>{t('Keys')}</dt><dd className="chords">{mod.hotkeys.map(key => <span key={key}><Keyed text={key} about /></span>)}</dd></>}
+          {installed && mod.list === 'native' && <><dt>{t('Settings')}</dt><dd>{t('If it has any, in the game: Pause, Settings, PengVIn, Mods')}</dd></>}
+          {settings && <><dt>{mod.list === 'native' ? t('Files') : t('Settings')}</dt><dd>{mod.list === 'native' ? rich('In {folder}', { folder: settings }) : settings}</dd></>}
+          {mod.requires.length > 0 && <><dt>{t('Needs')}</dt><dd>{mod.requires.map(need => need.name).join(', ')}</dd></>}
+          {mod.conflicts.length > 0 && <><dt>{t('Not with')}</dt><dd>{mod.conflicts.join(', ')}</dd></>}
+          {mod.downloads > 0 && <><dt>{t('Downloads')}</dt><dd>{mod.downloads.toLocaleString(locale())}</dd></>}
+          {mod.license && <><dt>{t('Licence')}</dt><dd>{mod.license}</dd></>}
+          <dt>{t('Page')}</dt><dd><WebLink href={mod.homepage} onError={say}>{address(mod.homepage)}</WebLink></dd>
+          {mod.code && <><dt>{t('Code')}</dt><dd><WebLink href={mod.code} onError={say}>{t('Of this version')}</WebLink></dd></>}
+          {mod.upstream && <><dt>{t('Made from')}</dt><dd><WebLink href={mod.upstream} onError={say}>{address(mod.upstream)}</WebLink></dd></>}
         </dl>
       </aside>
       <div className="mod-main">
@@ -524,13 +532,13 @@ export function ModDetails({ id, card, installation, powers, presence, installed
           <p className="lead">{mod.summary}</p>
         </div>
         {mod.description && mod.description !== mod.summary && <Prose text={mod.description} />}
-        {mod.controls && <Section title="Controls"><KeyList text={mod.controls} /></Section>}
-        {mod.howToUse && (mod.list === 'native' ? <Section title="Good to know"><Remarks text={mod.howToUse} /></Section>
-          : <Section title="How to use it"><Prose text={mod.howToUse} /></Section>)}
-        {fresh.map(version => <Section key={version.version} title={`What is new in ${version.version}`} aside={fresh.length > 1 && <p>{formatDay(version.released)}</p>}>
+        {mod.controls && <Section title={t('Controls')}><KeyList text={mod.controls} /></Section>}
+        {mod.howToUse && (mod.list === 'native' ? <Section title={t('Good to know')}><Remarks text={mod.howToUse} /></Section>
+          : <Section title={t('How to use it')}><Prose text={mod.howToUse} /></Section>)}
+        {fresh.map(version => <Section key={version.version} title={t('What is new in {version}', { version: version.version })} aside={fresh.length > 1 && <p>{formatDay(version.released)}</p>}>
           <Markdown text={version.changelog} />
         </Section>)}
-        {older.length > 0 && <More summary="Earlier versions">
+        {older.length > 0 && <More summary={t('Earlier versions')}>
           {older.map(version => <Section key={version.version} title={version.version} aside={<p>{formatDay(version.released)}</p>}>
             <Markdown text={version.changelog} />
           </Section>)}
@@ -544,7 +552,7 @@ export function ModDetails({ id, card, installation, powers, presence, installed
 /** What the updates change, for reading before they are made. */
 export function UpdateNotes({ updates }: { updates: Update[] }) {
   const noted = updates.flatMap(({ offer, notes }) => notes.filter(note => note.changelog).map(note => ({ name: offer.name, id: offer.id, ...note })))
-  return noted.length > 0 && <More summary="What is new">
+  return noted.length > 0 && <More summary={t('What is new')}>
     {noted.map(({ id, name, version, released, changelog }: VersionNotes & { id: string; name: string }) =>
       <Section key={`${id}/${version}`} title={`${name} ${version}`} aside={<p>{formatDay(released)}</p>}><Markdown text={changelog} /></Section>)}
   </More>

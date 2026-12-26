@@ -195,7 +195,7 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | D03 | P1 | **Done** ([how a release is made](docs/RELEASE-SECURITY.md#making-a-release)). Release automation: source and checksum pinning, also of the tools an AppImage is made with, tag and changelog checks, installation tests on seven distributions and attestations in one workflow, and one script each to prepare and to publish. |
 | D04 | P1 | **Done.** Hardware recommendation checked on AMD, NVIDIA and Intel graphics: 17 common computers are simulated in the tests, among them the ones with two graphics chips. Real NVIDIA and Intel computers follow in the community testing (E02). |
 | D08 | P1 | **Done** ([how it works](docs/ARCHITECTURE.md#save-recovery)). Named save backups, and an optional backup after each session. |
-| X07 | P1 | User-facing strings kept in one place, so the community can translate the launcher. The leading launchers ship 12 to 16 languages. |
+| X07 | P1 | **Done** ([how to translate](docs/TRANSLATING.md)). Every text of the launcher is in one file, and a translation is another one beside it. No language is shipped yet; they come from the community. |
 | R08 | P2 | **Done.** A runtime in a folder its wrapper cannot start says so on its card and on Play, with the folder that works, before Play is pressed. |
 
 Gate: a runtime update and its rollback, and no update with the setting off; package

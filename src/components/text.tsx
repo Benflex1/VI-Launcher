@@ -2,6 +2,7 @@ import { marked, type MarkedToken, type Token } from 'marked'
 import { Fragment, useMemo, type ReactNode } from 'react'
 import { keyed, paragraphs, plain, sentences, statements } from '@/lib/text'
 import { WebLink } from './shared'
+import { t } from '@/lib/language'
 
 /** A text with its keys drawn as keys. */
 export function Keyed({ text, about }: { text: string; /** Nothing but keys and what they do. */ about?: boolean }) {
@@ -53,7 +54,7 @@ const blocks = (tokens: Token[] | undefined): ReactNode => each(tokens, token =>
     }
     case 'blockquote': return <blockquote>{blocks(token.tokens)}</blockquote>
     case 'code': return <pre tabIndex={0}>{token.text}</pre>
-    case 'table': return <div className="table" tabIndex={0} role="group" aria-label="Table"><table>
+    case 'table': return <div className="table" tabIndex={0} role="group" aria-label={t('Table')}><table>
       <thead><tr>{token.header.map((cell, at) => <th key={at}>{inline(cell.tokens)}</th>)}</tr></thead>
       <tbody>{token.rows.map((row, at) => <tr key={at}>{row.map((cell, at) => <td key={at}>{inline(cell.tokens)}</td>)}</tr>)}</tbody>
     </table></div>

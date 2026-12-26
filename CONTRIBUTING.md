@@ -12,6 +12,8 @@ reports are all useful.
   runtime binaries, game files, shaders or unredacted logs.
 - **Improve docs** for installation, troubleshooting, accessibility or unusual
   desktop setups.
+- **Translate the launcher** into your language. It is one file and needs no code:
+  [docs/TRANSLATING.md](docs/TRANSLATING.md).
 - **Contribute code** for focused fixes and features that fit the current
   [roadmap](ROADMAP.md).
 - **Review** import, save, packaging and privacy changes. Independent review is
@@ -101,7 +103,7 @@ Run everything CI runs with:
 npm run check
 ```
 
-That covers version consistency, the frontend build and Vitest suite,
+That covers version consistency, the collected texts, the frontend build and Vitest suite,
 `cargo fmt --check`, Clippy with warnings denied, the Rust test suite and the
 synthetic runtime smoke test. Individual commands:
 
@@ -113,6 +115,8 @@ cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D w
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke
 npm run test:layout
+npm run test:layout -- --made-up    # in a language with longer words
+npm run texts                       # after you changed a text
 npm audit --audit-level=high
 cargo audit --file src-tauri/Cargo.lock
 ```

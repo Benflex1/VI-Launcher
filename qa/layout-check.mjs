@@ -12,6 +12,9 @@
 //   npm run test:layout                          everything
 //   npm run test:layout -- --only play,mods      only cases that start like this
 //   npm run test:layout -- --pictures <folder>   also saves a picture of each
+//   npm run test:layout -- --made-up             in a language that nobody speaks, whose
+//                                                words are longer: also finds texts that
+//                                                cannot be translated
 //
 // It builds the real pages with made-up answers (qa/demo) and drives Chromium
 // over the DevTools protocol, so it needs no browser automation package.
@@ -25,7 +28,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { build } from 'vite'
 
-const { values: options } = parseArgs({ options: { only: { type: 'string', default: '' }, pictures: { type: 'string' } } })
+const { values: options } = parseArgs({ options: { only: { type: 'string', default: '' }, pictures: { type: 'string' }, 'made-up': { type: 'boolean', default: false } } })
 const sizes = [[640, 440], [740, 580], [900, 700], [1024, 720], [1360, 900], [1920, 1080]]
 const work = mkdtempSync(join(tmpdir(), 'vi-layout-'))
 const site = join(work, 'site')
@@ -95,7 +98,7 @@ async function connect() {
 
 /** Runs in the page. Returns what is wrong with it. `behind` is a picture of
  * the page without its texts: they can lie on a photograph. */
-async function inspect(behind) {
+async function inspect(behind, longer) {
   const problems = new Set()
   const describe = element => {
     const name = (element.getAttribute('aria-label') ?? element.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 48)
@@ -146,6 +149,8 @@ async function inspect(behind) {
       if (getComputedStyle(element).webkitLineClamp !== 'none' && rect.top > element.getBoundingClientRect().bottom - 2) continue
       texts.push({ element, rect })
       if (element.closest(sideways)) continue
+      // Longer words may end in dots where the whole text is one click away.
+      if (longer && getComputedStyle(element).textOverflow === 'ellipsis') continue
       // A row of a list that is squeezed: its text goes on in the next one.
       const own = element.closest('button, summary')?.getBoundingClientRect()
       if (own && (rect.bottom > own.bottom + 1 || rect.top < own.top - 1)) problems.add(`Higher than its button: ${describe(element)}`)
@@ -243,7 +248,8 @@ function focused() {
   const again = all.has(element)
   all.add(element)
   const shows = [element, element.closest('label')].some(part => part && getComputedStyle(part).outlineStyle !== 'none' && parseFloat(getComputedStyle(part).outlineWidth) >= 2)
-  const rect = element.getBoundingClientRect()
+  // The first line of a link that has more than one.
+  const [rect] = element.getClientRects()
   const on = document.elementFromPoint(rect.left + rect.width / 2, rect.top + Math.min(rect.height / 2, 20))
   const covered = !on || !(element.contains(on) || on.contains(element) || on.closest('label')?.contains(element))
   const name = `"${(element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 48)}"`
@@ -256,7 +262,7 @@ function missed() {
     .map(element => `Tab does not reach "${(element.getAttribute('aria-label') ?? element.textContent ?? '').trim().slice(0, 48)}"`)
 }
 /** Runs in the page: whether every headline fits, however long the state's name is. */
-function headlines() {
+function headlines(longer) {
   const element = document.querySelector('.headline')
   return window.demo.headlines.flatMap(text => {
     element.textContent = text
@@ -264,7 +270,7 @@ function headlines() {
     range.selectNodeContents(element)
     const lines = [...range.getClientRects()]
     const out = Math.max(...lines.map(line => line.right)) - element.getBoundingClientRect().right
-    return out > 1 ? [`The headline "${text}" is ${Math.round(out)} px too wide`] : lines.length > 2 ? [`The headline "${text}" takes ${lines.length} lines`] : []
+    return out > 1 ? [`The headline "${text}" is ${Math.round(out)} px too wide`] : lines.length > (longer ? 3 : 2) ? [`The headline "${text}" takes ${lines.length} lines`] : []
   })
 }
 
@@ -289,7 +295,7 @@ try {
     await tab('Emulation.setFocusEmulationEnabled', { enabled: true })
     const visit = async (name, [width, height]) => {
       await tab('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
-      await tab('Page.navigate', { url: `${address}?case=${name}` })
+      await tab('Page.navigate', { url: `${address}?case=${name}${options['made-up'] ? '&language=made-up' : ''}` })
       for (const end = Date.now() + 20_000; !(await run(() => window.demo?.ready).catch(() => false)); await sleep(20)) {
         if (Date.now() > end) throw new Error('The page did not get ready')
       }
@@ -316,10 +322,11 @@ try {
         await visit(name, size)
         const problem = await run(() => window.demo.problem)
         if (problem) problems.push(problem)
+        for (const text of await run(() => window.demo.untranslated())) problems.push(`Cannot be translated: "${text}"`)
         await run(() => { document.head.insertAdjacentHTML('beforeend', '<style id="textless">*, *::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; transition: none !important } svg { visibility: hidden !important }</style>') })
         const textless = await tab('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })
         await run(() => document.querySelector('#textless').remove())
-        problems.push(...await run(inspect, textless.data))
+        problems.push(...await run(inspect, textless.data, options['made-up']))
         if (options.pictures) {
           const { data } = await tab('Page.captureScreenshot', { format: 'png', optimizeForSpeed: true })
           writeFileSync(join(options.pictures, `${name}-${size[0]}.png`), Buffer.from(data, 'base64'))
@@ -328,7 +335,7 @@ try {
         for (const { ignored, role, name } of nodes) {
           if (!ignored && ['button', 'link', 'combobox', 'checkbox', 'textbox', 'dialog', 'alertdialog'].includes(role?.value) && !name?.value) problems.push(`A ${role.value} has no name`)
         }
-        if (name === 'play') problems.push(...await run(headlines))
+        if (name === 'play') problems.push(...await run(headlines, options['made-up']))
         // Tab goes the same way at every size, except where a page turns into one column.
         if (size === sizes[0] || size === sizes[4]) {
           // A dialog opens with the focus on its first control. Tab comes back to it only by way of

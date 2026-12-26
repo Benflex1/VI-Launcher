@@ -31,6 +31,8 @@ npm run check        # includes the frontend tests
 | Play/Diagnostic Play, Stop, unsupported runtimes and missing capabilities | `src/components/play.test.tsx` |
 | Saves: restore, delete, adding and importing saves | `src/components/saves.test.tsx` |
 | Settings | `src/components/settings.test.tsx` |
+| Translated texts, forms by number, understanding what the back end says | `src/lib/language.test.ts` |
+| Collecting the texts and checking translations | `scripts/languages.test.mjs` |
 | Updates of runtimes, mods and Pierhead, one by one and all, and the daily check | `src/components/updates.test.tsx` |
 | The launcher's own menus: keyboard, typing, Escape in a dialog | `src/components/ui/menu.test.tsx` (`src/test/menus.ts` opens them in other tests) |
 | Every page, the first run and the dialogs at 640–1920 px, with the built CSS and font | `qa/layout-check.mjs` (`npm run test:layout`, CI) |
@@ -49,6 +51,10 @@ state of `qa/demo/cases.ts` at six window widths, and fails on
 - controls that the Tab key does not reach or that show no focus,
 - text that a screen reader would not get. WebKitGTK leaves out the text of a
   `<span>` that is laid out as a block, so use a `<p>` or `<div>` there.
+
+With `--made-up`, the pages are in a language that nobody speaks, whose words are
+longer than in English. That run also fails on a text of the launcher that is still
+English, because nobody could translate it.
 
 `node qa/layout-check.mjs --pictures <folder>` also saves a picture of every
 state. `npm run demo` serves the same states for a browser. A page or state

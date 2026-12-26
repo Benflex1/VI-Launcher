@@ -15,7 +15,7 @@ export default mergeConfig(viteConfig, defineConfig({
     // decide how long it takes.
     maxWorkers: Math.max(1, Math.min(6, availableParallelism() - 1)),
     setupFiles: ['./src/test/setup.ts'],
-    include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    include: ['src/**/*.{test,spec}.{ts,tsx}', 'scripts/*.test.mjs'],
     css: false,
     restoreMocks: true,
     clearMocks: true,
