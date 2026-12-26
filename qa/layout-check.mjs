@@ -307,9 +307,12 @@ try {
   const views = names.flatMap(name => sizes.map(size => ({ name, size, problems: [] })))
   const waiting = [...views]
   const worker = async ({ tab, run, visit }) => {
-    for (let view = waiting.shift(); view; view = waiting.shift()) {
+    for (let view = waiting.shift(), count = 1; view; view = waiting.shift(), count++) {
       const { name, size, problems } = view
       try {
+        // The pictures of the pages before this one add up to gigabytes until
+        // the browser tidies up by itself.
+        if (count % 4 === 0) await tab('HeapProfiler.collectGarbage')
         await visit(name, size)
         const problem = await run(() => window.demo.problem)
         if (problem) problems.push(problem)
