@@ -37,6 +37,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [0.11.0] - 2026-12-26
 
+Tagged at `5d394c8`; the published artifacts are the attested bytes of
+release workflow run `51912899370`.
+See the [release notes](docs/RELEASE-NOTES-v0.11.0.md).
+
 VI Launcher is now Pierhead, with a new look, and mods come from inside the
 launcher: find one, press Install, play.
 
