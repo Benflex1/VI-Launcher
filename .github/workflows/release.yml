@@ -285,6 +285,11 @@ jobs:
           pattern: pierhead-*
           path: release-artifacts
           merge-multiple: true
+      # Fedora's GTK loads pictures in a sandbox, which needs a user namespace.
+      # Ubuntu, unlike Fedora, refuses that to programs it does not know, and
+      # the container has the kernel of this computer.
+      - name: Allow the sandboxes of other distributions
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: AppImage, or the Arch package
         env:
           GH_TOKEN: ${{ github.token }}
