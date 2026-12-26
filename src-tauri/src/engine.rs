@@ -1092,6 +1092,28 @@ impl Engine {
         }
     }
 
+    /// A runtime for a page, with everything that keeps it from starting: a
+    /// wrapper that starts another folder shows here, not only at Play.
+    pub(crate) fn view<'a>(&self, runtime: &'a Runtime) -> adapters::RuntimeView<'a> {
+        let acceptance = self.acceptance(runtime);
+        let mut view = runtime.view(&runtime.root, &acceptance);
+        if !self.mock && view.launch_issue.is_none() {
+            view.launch_issue = runtime
+                .wrapper_bytes(&runtime.root, &acceptance)
+                .and_then(|code| {
+                    session::starts_installation(
+                        runtime.launch_root.as_ref(),
+                        !acceptance.allow_wrapper_change,
+                        &code,
+                        &runtime.root,
+                        &self.home,
+                    )
+                })
+                .err();
+        }
+        view
+    }
+
     pub(crate) fn profile(&self, id: &str) -> Result<PathBuf> {
         let adapter = self.profile_owner(id)?;
         storage::checked_dir(&adapter.root, Path::new(&adapter.save_path)).map_err(err)
@@ -1520,7 +1542,7 @@ impl Engine {
         if self.mock {
             return None;
         }
-        let view = adapter.view(&adapter.root, &self.acceptance(adapter));
+        let view = self.view(adapter);
         let changed = view.needs_acceptance || view.wrapper_changed;
         let kind = self.kind_of(&adapter.id);
         let mut game_files = preflight::lacking_game_files(adapter, &self.game_directory);
@@ -2118,7 +2140,7 @@ impl Engine {
                 .adapters
                 .iter()
                 .map(|a| registry::RuntimeSummary {
-                    view: a.view(&a.root, &state.acceptance(a)),
+                    view: state.view(a),
                     trust: a.trust,
                     version: &a.version,
                     root: a.root.display().to_string(),

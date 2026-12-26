@@ -2248,6 +2248,19 @@ pub(crate) fn two_installations(home: &Path) -> (Engine, Runtime, Runtime) {
     (state, a, b)
 }
 
+/// What the runtime's card says before Play, which offers the Runtimes page.
+fn known_before_play(state: &Engine, id: &str) -> Option<String> {
+    let issue = state.view(state.adapter(id).unwrap()).launch_issue;
+    match state.look_for_obstacles() {
+        Some(PlayState::Blocked { reason, fix }) => {
+            assert_eq!(fix, Some(play_state::Fix::Runtimes));
+            assert_eq!(Some(reason), issue);
+        }
+        other => assert!(other.is_none() && issue.is_none(), "{other:?} {issue:?}"),
+    }
+    issue
+}
+
 /// Accepts the active installation's current bytes and plays its layout.
 fn accept_active(state: &mut Engine, id: &str) {
     let adapter = state.adapter(id).unwrap().clone();
@@ -2278,6 +2291,7 @@ fn a_wrapper_launches_only_the_installation_it_can_reach() {
     accept_active(&mut state, "multi-runtime");
     let refused = state.launch(LaunchKind::Play).unwrap_err();
     assert!(refused.contains("names a different folder"), "{refused}");
+    assert_eq!(known_before_play(&state, "multi-runtime"), Some(refused));
     assert!(state.active.is_none() && !marker.exists());
 
     state.select_installation("multi-runtime", &a.root).unwrap();
@@ -2347,15 +2361,14 @@ fn a_declared_launch_root_decides_by_folder_not_by_wrapper_text() {
         .unwrap();
     accept_active(&mut state, "declared-runtime");
     let refused = state.launch(LaunchKind::Play).unwrap_err();
-    assert!(
-        refused.contains("always starts the installation in"),
-        "{refused}"
-    );
+    assert!(refused.contains("always starts the copy in"), "{refused}");
+    assert_eq!(known_before_play(&state, "declared-runtime"), Some(refused));
     assert!(state.active.is_none() && !marker.exists());
     state
         .select_installation("declared-runtime", &first)
         .unwrap();
     accept_active(&mut state, "declared-runtime");
+    assert_eq!(known_before_play(&state, "declared-runtime"), None);
     state
         .launch(LaunchKind::Play)
         .expect("the declared folder launches");

@@ -1124,34 +1124,26 @@ fn memory_used(path: &Path) -> Option<u64> {
 /// The variable through which a wrapper learns which installation to start.
 pub const INSTALLATION_ROOT_ENV: &str = "VI_INSTALLATION_ROOT";
 
-/// How a launch established which installation its wrapper starts.
-#[derive(Debug, PartialEq, Eq)]
-pub enum RootContract {
-    /// The descriptor declares it, and the selected installation matches.
-    Declared,
-    /// A user or legacy descriptor declares nothing. Only the configuration
-    /// check in [`wrapper_reaches`] applies.
-    Undeclared,
-}
-
-/// Checks the selected installation against the descriptor's declared
-/// [`LaunchRoot`](crate::adapters::LaunchRoot) before any wrapper runs.
+/// Says why the wrapper `code` would not start the installation at `root`.
 ///
 /// A wrapper runs as a copy in the launcher's data folder, so it can start
-/// only the installation it names or the one in [`INSTALLATION_ROOT_ENV`].
-/// For a reviewed runtime the declaration is reviewed with the pinned wrapper
-/// digest, so this comparison of folders is the guarantee that the launcher
-/// starts the installation whose executable and saves it verified. A
-/// reviewed runtime that declares nothing does not launch.
-pub fn launch_root_contract(
+/// only the installation it names or the one in [`INSTALLATION_ROOT_ENV`]. The
+/// descriptor's [`LaunchRoot`](crate::adapters::LaunchRoot) declares which one
+/// it is. For a reviewed runtime the declaration is reviewed with the pinned
+/// wrapper digest, so this comparison of folders is the guarantee that the
+/// launcher starts the installation whose executable and saves it verified. A
+/// reviewed runtime that declares nothing does not launch; for others only the
+/// configuration check in [`wrapper_reaches`] applies.
+pub fn starts_installation(
     declared: Option<&crate::adapters::LaunchRoot>,
     reviewed: bool,
+    code: &[u8],
     root: &Path,
     home: &Path,
-) -> Result<RootContract, String> {
+) -> Result<(), String> {
     use crate::adapters::LaunchRoot;
     match declared {
-        Some(LaunchRoot::Environment) => Ok(RootContract::Declared),
+        Some(LaunchRoot::Environment) => Ok(()),
         Some(LaunchRoot::Home(relative)) => {
             let fixed = home.join(relative);
             let same = |a: &Path, b: &Path| match (fs::canonicalize(a), fs::canonicalize(b)) {
@@ -1159,18 +1151,20 @@ pub fn launch_root_contract(
                 _ => a == b,
             };
             if same(&fixed, root) {
-                Ok(RootContract::Declared)
-            } else {
-                Err(format!(
-                    "This runtime's reviewed wrapper always starts the installation in {}, not the selected one ({}), so it would start a copy Pierhead did not verify. Select the installation in {}, or import this folder with a descriptor whose wrapper reads ${INSTALLATION_ROOT_ENV}.",
-                    fixed.display(),
-                    root.display(),
-                    fixed.display()
-                ))
+                return Ok(());
             }
+            Err(format!(
+                "Its start script always starts the copy in {}, not this one in {}. Use the copy that is there, or move this folder there.",
+                fixed.display(),
+                root.display()
+            ))
         }
         None if reviewed => Err(crate::adapters::UNVERIFIED_LAUNCH_ROOT.into()),
-        None => Ok(RootContract::Undeclared),
+        None if wrapper_reaches(code, root, home) => Ok(()),
+        None => Err(format!(
+            "Its start script names a different folder than {}, so it would start another copy. Use the copy it was written for, or a script that reads ${INSTALLATION_ROOT_ENV}.",
+            root.display()
+        )),
     }
 }
 
@@ -1182,7 +1176,7 @@ pub fn launch_root_contract(
 /// This catches the common mistake of a wrapper written for another folder.
 /// It is not a security boundary: text matching cannot prove what a shell
 /// script does, and the user accepted the wrapper digest themselves. The
-/// guarantee for reviewed runtimes is [`launch_root_contract`].
+/// guarantee for reviewed runtimes is [`starts_installation`].
 pub fn wrapper_reaches(code: &[u8], root: &Path, home: &Path) -> bool {
     let text = String::from_utf8_lossy(code);
     if text.contains(INSTALLATION_ROOT_ENV) {
@@ -1783,21 +1777,7 @@ impl Active {
                     (&task.wrapper, &task.hash)
                 }
             };
-            // Reviewed modded wrappers read the installation from the
-            // environment (RUNTIME-MOD-CONTRACT section 7); everything else,
-            // including a runtime that loads mods itself, follows the
-            // runtime's declared launch root.
             let reviewed_modded = modded.is_some_and(|modded| !modded.declared);
-            let contract = if reviewed_modded {
-                RootContract::Declared
-            } else {
-                launch_root_contract(
-                    adapter.launch_root.as_ref(),
-                    !acceptance.allow_wrapper_change,
-                    runtime_root,
-                    home,
-                )?
-            };
             // The main launch wrapper may be user-accepted for custom runtimes,
             // and a runtime that declares its own mod loading runs it for
             // modded Play too; recording, task and reviewed modded wrappers
@@ -1811,11 +1791,18 @@ impl Active {
             } else {
                 reviewed_script(&runtime_root.join(script), hash)?
             };
-            if contract == RootContract::Undeclared && !wrapper_reaches(&code, runtime_root, home) {
-                return Err(format!(
-                    "The wrapper for this installation ({}) names a different folder, so it would start another copy than the one Pierhead verified. Select the installation it was written for, use a wrapper that reads ${INSTALLATION_ROOT_ENV}, or declare launchRoot in the descriptor.",
-                    runtime_root.display()
-                ));
+            // Reviewed modded wrappers read the installation from the
+            // environment (RUNTIME-MOD-CONTRACT section 7); everything else,
+            // including a runtime that loads mods itself, follows the
+            // runtime's declared launch root.
+            if !reviewed_modded {
+                starts_installation(
+                    adapter.launch_root.as_ref(),
+                    !acceptance.allow_wrapper_change,
+                    &code,
+                    runtime_root,
+                    home,
+                )?;
             }
             let mut file = tempfile::Builder::new()
                 .prefix("audited-")
@@ -2653,32 +2640,25 @@ mod tests {
         fs::create_dir_all(&games).unwrap();
         fs::create_dir_all(&other).unwrap();
         let fixed = LaunchRoot::Home("Games".into());
+        // Names every folder, so its text never decides where a folder is declared.
+        let portable = b"exec \"$VI_INSTALLATION_ROOT/x\"";
         // A fixed folder admits only that installation, reviewed or not.
         for reviewed in [true, false] {
-            assert!(matches!(
-                launch_root_contract(Some(&fixed), reviewed, &games, home),
-                Ok(RootContract::Declared)
-            ));
-            let error = launch_root_contract(Some(&fixed), reviewed, &other, home).unwrap_err();
-            assert!(
-                error.contains("always starts the installation in"),
-                "{error}"
-            );
+            starts_installation(Some(&fixed), reviewed, portable, &games, home).unwrap();
+            let error =
+                starts_installation(Some(&fixed), reviewed, portable, &other, home).unwrap_err();
+            assert!(error.contains("always starts the copy in"), "{error}");
         }
         // The environment contract admits every installation.
         for root in [&games, &other] {
-            assert!(matches!(
-                launch_root_contract(Some(&LaunchRoot::Environment), true, root, home),
-                Ok(RootContract::Declared)
-            ));
+            starts_installation(Some(&LaunchRoot::Environment), true, b"", root, home).unwrap();
         }
         // A reviewed runtime without a declaration never launches; a user
         // runtime falls back to the configuration check.
-        assert!(launch_root_contract(None, true, &games, home).is_err());
-        assert!(matches!(
-            launch_root_contract(None, false, &other, home),
-            Ok(RootContract::Undeclared)
-        ));
+        assert!(starts_installation(None, true, portable, &games, home).is_err());
+        starts_installation(None, false, portable, &other, home).unwrap();
+        let error = starts_installation(None, false, b"exec x", &other, home).unwrap_err();
+        assert!(error.contains("names a different folder"), "{error}");
     }
 
     #[test]
