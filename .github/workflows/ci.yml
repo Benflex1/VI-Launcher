@@ -65,6 +65,9 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           cache-workspaces: src-tauri
+          # Also read by the smoke test and the release workflow, which need
+          # the same dependencies. This job builds all of them, so it saves.
+          cache-shared-key: checks
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
@@ -83,6 +86,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           cache-workspaces: src-tauri
+          cache-shared-key: checks
+          cache-save-if: false
       - run: cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke
 
   scripts:

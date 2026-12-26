@@ -26,6 +26,10 @@ or publish anything.
   `package.json` and `src-tauri/Cargo.toml` version, when the tracked tree is
   dirty, or when the version is a placeholder. Manual dispatch prints a
   candidate-only warning.
+- The checks and the dependency audit run before anything is built. They reuse
+  the compiled dependencies and the audit program that CI kept in the cache of
+  `master`. GitHub lets a tag read only its own cache and that of the default
+  branch, so nothing compiled for a pull request gets in.
 - The source tarball uses `git archive HEAD`, so uncommitted files and
   untracked development artifacts cannot enter it. It excludes `qa/` and
   `packaging/arch/`, avoiding the PKGBUILD checksum circularity.

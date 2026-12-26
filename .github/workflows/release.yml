@@ -28,6 +28,12 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The same scans as in CI. Run as a job of their own, they find the audit
+  # program that the runs on master keep in the cache instead of building it.
+  audit:
+    name: Dependency audit
+    uses: ./.github/workflows/security.yml
+
   verify:
     name: Verify source and checks
     runs-on: ubuntu-24.04
@@ -48,18 +54,19 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           cache-workspaces: src-tauri
+          # The compiled dependencies of CI's Rust job. A tag can read what
+          # master saved, but no other tag can read what a tag saves, so only
+          # a run started by hand, which may be repeated, saves its own.
+          cache-shared-key: checks
+          cache-save-if: ${{ github.event_name == 'workflow_dispatch' }}
       - run: npm ci --include=dev
-      - run: npm audit --audit-level=high
-      - name: Install RustSec audit
-        run: cargo install cargo-audit --version 0.23.0 --locked
-      - run: cargo audit --file src-tauri/Cargo.lock
       - run: npm run check
 
   source:
     name: Source tarball
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    needs: verify
+    needs: [verify, audit]
     permissions:
       contents: read
       id-token: write
@@ -125,7 +132,7 @@ jobs:
     container:
       image: ubuntu@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
     timeout-minutes: 90
-    needs: verify
+    needs: [verify, audit]
     # Container jobs default to sh (dash), which has no pipefail.
     defaults:
       run:
@@ -168,6 +175,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           cache-workspaces: src-tauri
+          # See the verify job. Saving takes a minute and nothing reads it.
+          cache-save-if: ${{ github.event_name == 'workflow_dispatch' }}
       - run: npm ci --include=dev
       - run: scripts/package-appimage.sh release-artifacts
       - name: Verify the glibc 2.35 baseline of everything bundled
@@ -194,7 +203,7 @@ jobs:
     name: Arch package
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    needs: verify
+    needs: [verify, audit]
     container: archlinux:latest
     permissions:
       contents: read
