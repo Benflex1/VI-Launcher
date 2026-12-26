@@ -41,6 +41,58 @@ describe('Destructive save confirmations', () => {
   })
 })
 
+describe('Backups with a name', () => {
+  it('names a new backup, and one that is there', async () => {
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile()], [makeBackup(), makeBackup({ id: '90-named', created: 90, name: 'Before the last mission' })]])
+    const create = vi.spyOn(api, 'backup').mockResolvedValue(makeBackup())
+    const name = vi.spyOn(api, 'nameBackup').mockResolvedValue(makeBackup())
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    expect(await screen.findByText('Before the last mission')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Restore “Before the last mission”' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Create backup' }))
+    expect(create).not.toHaveBeenCalled()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name of the backup' }), ' New game {Enter}')
+    await waitFor(() => expect(create).toHaveBeenCalledWith('cnf', 'New game'))
+
+    await pick(/^More about the backup of/, 'Give it a name')
+    await userEvent.type(screen.getByRole('textbox', { name: 'Name of the backup' }), 'Chapter 2{Enter}')
+    await waitFor(() => expect(name).toHaveBeenCalledWith('100-fixture', 'Chapter 2'))
+
+    await pick('More about “Before the last mission”', 'Rename')
+    const field = screen.getByRole('textbox', { name: 'Name of the backup' })
+    expect(field).toHaveValue('Before the last mission')
+    await userEvent.clear(field)
+    await userEvent.click(screen.getByRole('button', { name: 'Save name' }))
+    await waitFor(() => expect(name).toHaveBeenLastCalledWith('90-named', ''))
+  })
+
+  it('makes a backup without a name', async () => {
+    vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile()], []])
+    const create = vi.spyOn(api, 'backup').mockResolvedValue(makeBackup())
+    render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Create backup' }))
+    await userEvent.keyboard('{Enter}')
+    await waitFor(() => expect(create).toHaveBeenCalledWith('cnf', ''))
+  })
+})
+
+describe('Backups after a session', () => {
+  it('are off until they are chosen, and show up when the session is over', async () => {
+    const saves = vi.spyOn(api, 'saves').mockResolvedValue([[makeProfile()], []])
+    const choose = vi.spyOn(api, 'setBackupAfter').mockResolvedValue()
+    const page = (running: boolean) => <SavesPage setup={makeSetup()} pending={false} running={running} run={run} onSetup={vi.fn()} />
+    const { rerender } = render(page(true))
+    const after = await screen.findByRole('checkbox', { name: 'Back up after each session too' })
+    expect(after).not.toBeChecked()
+    await userEvent.click(after)
+    expect(choose).toHaveBeenCalledWith(true)
+    saves.mockResolvedValue([[makeProfile()], [makeBackup({ reason: 'After session' })]])
+    rerender(page(false))
+    expect(await screen.findByText(/After session/)).toBeInTheDocument()
+  })
+})
+
 describe('Modded saves', () => {
   it('restores a modded backup into its mod profile and offers modded saves with a warning', async () => {
     const modded = makeProfile({ id: 'cnf-v124-modded-default', runtime: ['CNF with mods, Default'], modded: true })

@@ -194,7 +194,7 @@ launcher is fast, and it installs cleanly on every supported distribution.
 | X06 | P1 | **Done.** After-play summary on Play: duration, how it ended, average FPS and 1 % low with their source, and a link to the full report in Diagnostics. |
 | D03 | P1 | Release automation: source and checksum pinning, tag checks, package smoke tests, attestations and changelog in one workflow. |
 | D04 | P1 | Hardware recommendation checked on AMD, NVIDIA and Intel graphics. |
-| D08 | P1 | Named save backups, and an optional backup after each session. |
+| D08 | P1 | **Done** ([how it works](docs/ARCHITECTURE.md#save-recovery)). Named save backups, and an optional backup after each session. |
 | X07 | P1 | User-facing strings kept in one place, so the community can translate the launcher. The leading launchers ship 12 to 16 languages. |
 | R08 | P2 | A reviewed runtime installed in a folder its wrapper cannot start shows this on its card, not only when Play is refused. |
 

@@ -1,4 +1,5 @@
 mod adapters;
+mod after;
 mod ahead;
 mod archive;
 mod build_tools;
@@ -57,6 +58,7 @@ mod transaction;
 mod tray;
 
 use adapters::{Adapter, Settings};
+use after::After;
 use ahead::Ahead;
 use capabilities::{Capability, HostCapabilities};
 use execution::ExecutionMode;
@@ -96,6 +98,10 @@ pub(crate) struct Preferences {
     pub(crate) settings: BTreeMap<String, Settings>,
     /// Automatic pre-session snapshots kept per save profile. `None` means the default.
     pub(crate) snapshot_limit: Option<u32>,
+    /// Back the saves up after a session too. `None` means the default, which
+    /// is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) backup_after: Option<bool>,
     /// Keep the screen awake during gameplay. `None` means the default, which is on.
     pub(crate) keep_awake: Option<bool>,
     /// Hold the performance power profile during gameplay. Off unless chosen.
@@ -153,6 +159,7 @@ struct Setup<'a> {
     legacy_data: Option<String>,
     snapshot_limit: u32,
     snapshot_limits: [u32; 5],
+    backup_after: bool,
     keep_awake: bool,
     keep_awake_available: bool,
     performance_profile: bool,
@@ -222,6 +229,7 @@ pub(crate) struct Engine {
     external_at: Instant,
     operation: Arc<AtomicBool>,
     ahead: Ahead,
+    after: After,
     /// Shader cache walks by adapter ID, dropped whenever a session ends.
     cache_details: BTreeMap<String, (Instant, Option<preflight::CacheDetails>)>,
     /// What keeps the runtime with this ID from starting, and when that was
@@ -765,6 +773,7 @@ fn main() -> Result<()> {
             commands::play::gpu_capture,
             commands::saves::saves,
             commands::saves::create_backup,
+            commands::saves::name_backup,
             commands::saves::plan_save_migration,
             commands::saves::migrate_saves,
             commands::saves::latest_saves,
@@ -779,6 +788,7 @@ fn main() -> Result<()> {
             commands::play::set_play_with_mods,
             commands::play::set_watchdog,
             commands::saves::set_snapshot_limit,
+            commands::saves::set_backup_after,
             commands::diagnostics::disk_usage,
             commands::diagnostics::saved_benchmarks,
             commands::diagnostics::saved_artifacts,

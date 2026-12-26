@@ -31,6 +31,10 @@ Semantic Versioning once it reaches a public release.
   it ended, the average FPS and the 1% low, and whether they were measured or
   reported by the runtime. **Full report** opens the session in *Diagnostics*,
   which now starts with the same numbers and uses plainer names.
+- **Backups with a name** (D08). Name a save backup when you make it, or later. A
+  backup with a name is never removed for you.
+- *Back up after each session too* on the Saves page keeps what you just played. It
+  is off until you turn it on.
 
 ### Changed
 

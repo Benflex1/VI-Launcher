@@ -116,6 +116,7 @@ export const cases: Record<string, Case> = {
     { mods_catalogue: { list: 'windows', generated: null, mods: [], unavailable: 'This version of the runtime has no mod loader.' } }),
   saves: on('Saves', hand => hand.see('PengVIn')),
   'saves-one': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('More about the backup of 24 Dec 2026'); await hand.press('Show its files') }),
+  'saves-name': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('Create backup'); await hand.see('A name helps') }),
   'saves-add': on('Saves', async hand => { await hand.press('LarpCity'); await hand.press('Add latest saves'); await hand.see('already present') }),
   'saves-disk': on('Saves', async hand => { await hand.press('Disk usage'); await hand.press('Scan disk usage'); await hand.see('old-prefix') }),
   diagnostics: on('Diagnostics', hand => hand.press('All numbers'), play({ state: 'running' }, { active })),

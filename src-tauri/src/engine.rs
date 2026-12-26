@@ -130,6 +130,7 @@ impl Engine {
             external_at: Instant::now(),
             operation: Arc::new(AtomicBool::new(false)),
             ahead: Ahead::default(),
+            after: After::default(),
             cache_details: BTreeMap::new(),
             obstacle: None,
             failure: None,
@@ -1237,6 +1238,10 @@ impl Engine {
     }
 
     pub(crate) fn tick(&mut self) {
+        if let Some(failure) = self.after.failure() {
+            self.status.notice = Some(failure);
+        }
+        let mut saves = None;
         if let Some(active) = &mut self.active {
             let finished = match active.poll() {
                 Ok(finished) => finished,
@@ -1255,7 +1260,8 @@ impl Engine {
                 let _ = fs::remove_file(self.data.join(session::ACTIVE_SESSION));
                 self.holds = None;
                 self.cache_details.clear();
-                let active = self.active.take().unwrap();
+                let mut active = self.active.take().unwrap();
+                saves = active.saves.take();
                 self.status.active = None;
                 self.status.game_pid = None;
                 if active.summary.synthetic
@@ -1291,11 +1297,45 @@ impl Engine {
                     self.status.notice = Some(error);
                 }
             }
-        } else if self.external_at.elapsed() >= Duration::from_secs(5) {
+        } else if self.external_at.elapsed() >= Duration::from_secs(5)
+            // An operation of this launcher holds the same lock.
+            && !self.operation.load(Ordering::Acquire)
+        {
             let rules = self.process_rules();
             self.status.external = session::external_conflict(self.mock, &rules).map(str::to_owned);
             self.external_at = Instant::now();
         }
+        if let Some(saves) = saves
+            && self.prefs.backup_after.unwrap_or(false)
+        {
+            self.back_up_after(saves);
+        }
+    }
+
+    /// Backs up what a session that just ended saved.
+    pub(crate) fn back_up_after(&mut self, saves: session::Saves) {
+        let failed = |error: String| format!("Your saves were not backed up: {error}");
+        let lease = match self.exclusive() {
+            Ok(lease) => lease,
+            Err(error) => {
+                self.status.notice = Some(failed(error));
+                return;
+            }
+        };
+        let data = self.data.clone();
+        let limit = self.prefs.snapshot_limit() as usize;
+        self.after.run(move || {
+            let _lease = lease;
+            match saves.back_up(&data, storage::AFTER_SESSION) {
+                Ok(()) => {}
+                // It ended before it made its save folder.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(failed(err(error))),
+            }
+            storage::prune_automatic(&data, &saves.profile, limit)
+                .map(|_| ())
+                .map_err(|error| format!("Could not remove old backups: {error}"))
+        });
     }
 
     pub(crate) fn remember_session_with_log(
@@ -1574,6 +1614,7 @@ impl Engine {
         if self.active.is_some() {
             return Err("A launcher session is already running".into());
         }
+        self.after.wait();
         let adapter = self.adapter(&self.prefs.selected)?;
         let settings = self
             .prefs
@@ -1723,6 +1764,7 @@ impl Engine {
             return Err("Stop the active session before a runtime operation".into());
         }
         self.ahead.stop();
+        self.after.wait();
         let rules = self.process_rules();
         let locks = session::idle_locks(&self.data, self.mock, &rules)?;
         self.operation.store(true, Ordering::Release);
@@ -2081,6 +2123,7 @@ impl Engine {
                 .map(|path| path.display().to_string()),
             snapshot_limit: state.prefs.snapshot_limit(),
             snapshot_limits: SNAPSHOT_LIMITS,
+            backup_after: state.prefs.backup_after.unwrap_or(false),
             keep_awake: state.prefs.keep_awake.unwrap_or(true),
             keep_awake_available: host::keep_awake_available(&state.tools),
             performance_profile: state.prefs.performance_profile,

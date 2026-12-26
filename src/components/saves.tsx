@@ -1,19 +1,23 @@
-import { Archive, FileInput, Files, FolderOpen, GitMerge, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
+import { Archive, FileInput, Files, FolderOpen, GitMerge, Pencil, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { api, type Backup, type BackupFile, type DiskUsage, type LatestSaves, type MigrationItem, type MigrationPlan, type Profile, type Setup } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
 import { Menu, Select } from './ui/menu'
 import { ListDetail } from './list-detail'
-import { Banner, BusyButton, Cover, Empty, formatBytes, formatDate, Notice, Page, Row, Section, type Run } from './shared'
+import { Banner, BusyButton, Cover, Empty, formatBytes, formatDate, Notice, Page, Row, Section, Toggle, type Run } from './shared'
 
 type SaveAction =
-  | { kind: 'restore' | 'delete'; backup: Backup }
+  | { kind: 'restore' | 'delete' | 'name'; backup: Backup }
+  | { kind: 'create'; profile: string }
   | { kind: 'migrate' | 'import'; target: string }
 
 const count = (number: number, one: string, more = `${one}s`) => `${number} ${number === 1 ? one : more}`
 /** The entry of the list that is no save profile. */
 const DISK = '+disk'
+
+/** A backup in the middle of a sentence. */
+const called = (backup: Backup) => backup.name ? `“${backup.name}”` : `the backup of ${formatDate(backup.created)}`
 
 /** What happens to one save, in the words of the plan's list. */
 function outcome({ action, fromVersion, writeVersion }: MigrationItem) {
@@ -39,6 +43,8 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
   const [source, setSource] = useState('')
   // The folder or save file an import reads from.
   const [picked, setPicked] = useState('')
+  // What the backup that is being made or renamed is called.
+  const [name, setName] = useState('')
   const [plan, setPlan] = useState<MigrationPlan | null>(null)
   // "Use these saves anyway": also add saves the target holds in a newer state.
   const [anyway, setAnyway] = useState(false)
@@ -49,11 +55,13 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
     setBackups(backups)
     setReady(true)
   }
-  useEffect(() => { void refresh().catch(error => setProblem(String(error))) }, [])
+  // A session changes the saves and may leave a backup.
+  useEffect(() => { void refresh().catch(error => setProblem(String(error))) }, [running])
   useEffect(() => {
     if (action && !dialog.current?.open) dialog.current?.showModal()
   }, [action])
   const close = () => { dialog.current?.close(); setAction(null); setPlan(null); setAnyway(false); setPicked('') }
+  const naming = action?.kind === 'create' || action?.kind === 'name' ? action : null
   const adding = action?.kind === 'migrate' || action?.kind === 'import' ? action : null
   // Any profile can be the source, modded saves included.
   const sources = profiles.filter(profile => profile.available && profile.id !== adding?.target)
@@ -141,10 +149,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
         {profile && <div className="actions">
           {profile.acceptsSaves && profiles.length > 1 && <Button disabled={locked} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
           {profile.acceptsSaves && <Button variant="secondary" disabled={locked} onClick={() => startImport(profile.id)}><FileInput /> Import saves</Button>}
-          <Button variant="secondary" disabled={locked || !profile.available} onClick={() => void run(async () => {
-            await api.backup(profile.id)
-            await refresh()
-          }, 'Backup created')}><Archive /> Create backup</Button>
+          <Button variant="secondary" disabled={locked || !profile.available} onClick={() => { setName(''); setAction({ kind: 'create', profile: profile.id }) }}><Archive /> Create backup</Button>
         </div>}
         {profile && <dl className="facts">
           <dt>Last saved</dt><dd>{profile.newestSave ? formatDate(profile.newestSave) : 'Never'}</dd>
@@ -156,10 +161,10 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
             const when = formatDate(backup.created)
             const open = files[backup.id]
             return <Fragment key={backup.id}>
-              <Row title={when} description={[backup.reason, `${formatBytes(backup.inventory.bytes)} in ${count(backup.inventory.files, 'file')}`, several && owner(backup)].filter(Boolean).join(', ')}>
+              <Row title={backup.name ?? when} description={[backup.name && when, backup.reason, `${formatBytes(backup.inventory.bytes)} in ${count(backup.inventory.files, 'file')}`, several && owner(backup)].filter(Boolean).join(', ')}>
                 <div className="actions">
-                  <Button size="sm" variant="secondary" aria-label={`Restore the backup of ${when}`} disabled={locked || !profile?.available} onClick={() => setAction({ kind: 'restore', backup })}><RotateCcw /> Restore</Button>
-                  <Menu label={`More about the backup of ${when}`} size="sm" actions={[
+                  <Button size="sm" variant="secondary" aria-label={`Restore ${called(backup)}`} disabled={locked || !profile?.available} onClick={() => setAction({ kind: 'restore', backup })}><RotateCcw /> Restore</Button>
+                  <Menu label={`More about ${called(backup)}`} size="sm" actions={[
                     { label: open ? 'Hide its files' : 'Show its files', icon: <Files />, disabled: pending, onSelect: () => {
                       if (open) setFiles(({ [backup.id]: _, ...others }) => others)
                       else void run(async () => {
@@ -167,6 +172,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
                         setFiles(current => ({ ...current, [backup.id]: contents }))
                       })
                     } },
+                    { label: backup.name ? 'Rename' : 'Give it a name', icon: <Pencil />, disabled: locked, onSelect: () => { setName(backup.name ?? ''); setAction({ kind: 'name', backup }) } },
                     { label: 'Delete', icon: <Trash2 />, danger: true, disabled: locked, onSelect: () => setAction({ kind: 'delete', backup }) },
                   ]} />
                 </div>
@@ -175,7 +181,16 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
             </Fragment>
           })}</div>}
           {!kept.length && <p className="text">No backups yet. Pierhead makes one before each session.</p>}
-          <div className="rows"><Row title="Backups before each session" description="How many are kept for each profile. Backups you made yourself, and the ones made before a restore, are never removed for you.">
+          <div className="rows"><Row title="Back up after each session too" description="Pierhead always makes a backup before a session. This one keeps what you just played, even if something changes the saves before you play again.">
+            <Toggle aria-label="Back up after each session too" checked={setup.backupAfter} disabled={pending} onChange={event => {
+              const enabled = event.target.checked
+              void run(async () => {
+                await api.setBackupAfter(enabled)
+                await onSetup()
+              }, enabled ? 'Your saves are backed up after each session' : 'Your saves are backed up only before each session')
+            }}>{setup.backupAfter ? 'On' : 'Off'}</Toggle>
+          </Row>
+          <Row title="Automatic backups" description="How many are kept for each profile. Backups that have a name, that you made yourself or that were made before a restore are never removed for you.">
             <Select label="Automatic backups to keep" value={setup.snapshotLimit} disabled={pending}
               onChange={limit => void run(async () => {
                 await api.snapshotLimit(limit)
@@ -190,9 +205,28 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
       </>}
     </ListDetail>
     <dialog ref={dialog} onClose={() => setAction(null)} className="dialog" aria-label="Change saves">
+      {naming && <>
+        <h2>{naming.kind === 'create' ? `Back up ${nameOf(naming.profile)}` : naming.backup.name ? 'Rename this backup' : 'Name this backup'}</h2>
+        <p>{naming.kind === 'create' ? 'A name helps you find it again. You can leave it empty.' : 'A backup with a name is never removed for you. Leave it empty to take the name away.'}</p>
+        <form onSubmit={event => {
+          event.preventDefault()
+          void run(async () => {
+            if (naming.kind === 'create') await api.backup(naming.profile, name.trim())
+            else await api.nameBackup(naming.backup.id, name.trim())
+            close()
+            await refresh()
+          }, naming.kind === 'create' ? 'Backup created' : name.trim() ? 'Backup named' : 'Name removed')
+        }}>
+          <input className="text-input" aria-label="Name of the backup" placeholder="Before the last mission" maxLength={80} autoFocus value={name} onChange={event => setName(event.target.value)} />
+          <div className="actions">
+            <Button type="button" variant="quiet" onClick={close}>Cancel</Button>
+            <Button type="submit" disabled={locked}>{naming.kind === 'create' ? 'Create backup' : 'Save name'}</Button>
+          </div>
+        </form>
+      </>}
       {action?.kind === 'restore' && <>
         <h2>Restore {nameOf(action.backup.profile)}?</h2>
-        <p>This brings back the saves from {formatDate(action.backup.created)}. Pierhead backs up the current ones before it replaces them.</p>
+        <p>This brings back {action.backup.name && `${called(action.backup)}, `}the saves from {formatDate(action.backup.created)}. Pierhead backs up the current ones before it replaces them.</p>
         <div className="actions">
           <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>
           <Button disabled={locked} onClick={() => void run(async () => {
@@ -246,7 +280,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
         </div>
       </>}
       {action?.kind === 'delete' && <>
-        <h2>Delete this backup?</h2>
+        <h2>{action.backup.name ? `Delete ${called(action.backup)}?` : 'Delete this backup?'}</h2>
         <p>{nameOf(action.backup.profile)}, {action.backup.reason}, {formatDate(action.backup.created)}, {formatBytes(action.backup.inventory.bytes)}. It cannot be brought back. The saves you play with are not changed.</p>
         <div className="actions">
           <Button variant="quiet" onClick={close} autoFocus>Cancel</Button>

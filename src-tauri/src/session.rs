@@ -1385,6 +1385,27 @@ pub struct SessionRecord {
     pub scope: Option<RecordedScope>,
     pub stop_grace_ms: u64,
     pub summary: Summary,
+    /// Missing in records of launchers before 0.12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saves: Option<Saves>,
+}
+
+/// Where a session keeps its saves, and the profile their backups belong to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Saves {
+    pub profile: String,
+    pub root: PathBuf,
+    /// The folder below `root`; no part of it may be a link.
+    pub relative: PathBuf,
+}
+
+impl Saves {
+    /// Backs them up, unless the last automatic backup has the same content.
+    pub fn back_up(&self, app: &Path, reason: &str) -> io::Result<()> {
+        let folder = storage::checked_dir(&self.root, &self.relative)?;
+        storage::ensure_session_backup(app, &folder, &self.profile, reason)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1589,6 +1610,8 @@ pub struct Active {
     playing: bool,
     /// Descriptor-provided capture output directory.
     capture_output: Option<String>,
+    /// The saves of a gameplay session.
+    pub saves: Option<Saves>,
     _wrapper: Option<tempfile::NamedTempFile>,
     _locks: RuntimeLease,
 }
@@ -1894,24 +1917,36 @@ impl Active {
         if kind.gameplay() {
             start.phase("Backing up your saves")?;
         }
-        if let Some(modded) = modded {
-            // Modded saves are backed up under their own profile; the vanilla
-            // save profile is never part of a modded session.
-            let saves = modded
-                .saves()
-                .ok_or("The modded state has no save folder")?;
-            storage::ensure_session_backup(app, saves, &modded.backup_profile)
-                .map_err(|error| format!("Pre-session save backup failed: {error}"))?;
-            pre_session_backup = true;
-        } else if kind.gameplay() {
-            let relative = Path::new(&adapter.save_path);
-            match storage::checked_dir(runtime_root, relative) {
-                Ok(profile) => {
-                    storage::ensure_session_backup(app, &profile, &adapter.profile)
+        // Modded saves are backed up under their own profile; the vanilla
+        // save profile is never part of a modded session.
+        let saves = match modded {
+            Some(modded) => Some(Saves {
+                profile: modded.backup_profile.clone(),
+                root: modded
+                    .saves()
+                    .ok_or("The modded state has no save folder")?
+                    .to_owned(),
+                relative: PathBuf::new(),
+            }),
+            None => kind.gameplay().then(|| Saves {
+                profile: adapter.profile.clone(),
+                root: runtime_root.to_owned(),
+                relative: PathBuf::from(&adapter.save_path),
+            }),
+        };
+        if let Some(saves) = &saves {
+            match storage::checked_dir(&saves.root, &saves.relative) {
+                Ok(_) => {
+                    saves
+                        .back_up(app, storage::BEFORE_SESSION)
                         .map_err(|error| format!("Pre-session save backup failed: {error}"))?;
                     pre_session_backup = true;
                 }
-                Err(error) if error.kind() == io::ErrorKind::NotFound && !adapter.opt_in => {}
+                // The first session of a runtime makes its save folder.
+                Err(error)
+                    if error.kind() == io::ErrorKind::NotFound
+                        && modded.is_none()
+                        && !adapter.opt_in => {}
                 Err(error) => return Err(format!("Save profile could not be verified: {error}")),
             }
         }
@@ -1971,6 +2006,7 @@ impl Active {
             executable: process_name(&adapter.binary),
             playing: false,
             capture_output: adapter.capture_output.clone(),
+            saves,
             _wrapper: wrapper,
             _locks: locks,
             summary: Summary {
@@ -2350,6 +2386,7 @@ impl Active {
             }),
             stop_grace_ms: self.stop_grace.as_millis() as u64,
             summary: self.summary.clone(),
+            saves: self.saves.clone(),
         })
     }
 
@@ -2426,6 +2463,7 @@ impl Active {
             executable: String::new(),
             playing: true,
             capture_output: None,
+            saves: record.saves,
             _wrapper: None,
             _locks: RuntimeLease {
                 _shared: shared,
@@ -3286,6 +3324,7 @@ mod tests {
             executable: String::new(),
             playing: false,
             capture_output: None,
+            saves: None,
             _wrapper: None,
             _locks: idle_locks(app, true, &ProcessRules::default()).unwrap(),
         }

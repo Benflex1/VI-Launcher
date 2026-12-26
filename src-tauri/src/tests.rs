@@ -606,6 +606,7 @@ fn leave_record(data: &Path, leader: u32, leader_start: u64, id: &str) {
         scope: None,
         stop_grace_ms: 2_000,
         summary: summary(id, LaunchKind::Play, "Running"),
+        saves: None,
     };
     storage::write_json(&data.join(session::ACTIVE_SESSION), &record).unwrap();
 }
@@ -692,6 +693,69 @@ fn a_session_that_ended_while_the_launcher_was_closed_is_remembered() {
             .is_some_and(|text| text.contains("closed during this session"))
     );
     assert!(!data.join(session::ACTIVE_SESSION).exists());
+}
+
+/// D08: a backup after the session is made only when the user chose it, holds
+/// what the session saved, and the next Play waits for it.
+#[test]
+fn saves_are_backed_up_after_a_session_when_chosen() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = test_engine(root.path(), root.path().join("data"), true).unwrap();
+    let selected = state.prefs.selected.clone();
+    let saves = state
+        .save_dir(&state.adapter(&selected).unwrap().profile.clone())
+        .unwrap();
+    let play = |state: &mut Engine, saved: &str| {
+        state
+            .launch_session(LaunchKind::Play, SessionKind::Vanilla)
+            .unwrap();
+        storage::age_backups(&state.data);
+        fs::write(saves.join("slot"), saved).unwrap();
+        let _ = state.active.as_mut().unwrap().stop();
+        wait_for_session(state);
+    };
+    // The reasons of the backups, newest first.
+    let reasons = |state: &Engine| -> Vec<String> {
+        state.after.wait();
+        let backups = storage::backups(&state.data).into_iter();
+        backups.map(|backup| backup.reason).collect()
+    };
+    let (before, after) = (storage::BEFORE_SESSION, storage::AFTER_SESSION);
+    play(&mut state, "first");
+    assert_eq!(reasons(&state), [before]);
+
+    state.prefs.backup_after = Some(true);
+    storage::age_backups(&state.data);
+    play(&mut state, "second");
+    assert_eq!(reasons(&state).len(), 3);
+    storage::age_backups(&state.data);
+    play(&mut state, "third");
+    // What was backed up after a session is not backed up again before the
+    // next one.
+    let made = reasons(&state);
+    assert_eq!((made.len(), made[0].as_str()), (4, after));
+
+    // The next start waits for the backup instead of finding the launcher busy.
+    play(&mut state, "fourth");
+    play(&mut state, "fifth");
+    state.after.wait();
+    assert!(!state.operation.load(Ordering::Acquire));
+
+    // A failure is told, and does not keep anyone from playing.
+    fs::remove_dir_all(&saves).unwrap();
+    std::os::unix::fs::symlink(root.path(), &saves).unwrap();
+    state.back_up_after(session::Saves {
+        profile: "mock".into(),
+        root: saves.parent().unwrap().to_owned(),
+        relative: saves.file_name().unwrap().into(),
+    });
+    state.after.wait();
+    state.tick();
+    let notice = state.status.notice.clone().unwrap_or_default();
+    assert!(
+        notice.starts_with("Your saves were not backed up"),
+        "{notice}"
+    );
 }
 
 /// Play records the session it starts and removes the record when it ends.
