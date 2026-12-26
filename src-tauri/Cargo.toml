@@ -1,6 +1,6 @@
 [package]
 name = "pierhead"
-version = "0.11.0"
+version = "0.11.1"
 description = "Linux desktop launcher for compatibility runtimes"
 edition = "2024"
 license = "MPL-2.0"

@@ -1,6 +1,6 @@
 # Pierhead — Roadmap to v1.0
 
-Updated 26 December 2026. Baseline: `v0.11.0`, released 26 December 2026.
+Updated 26 December 2026. Baseline: `v0.11.1`, released 26 December 2026.
 The product direction is in [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md);
 what other launchers do, and how they are built, is in
 [docs/LAUNCHER-RESEARCH.md](docs/LAUNCHER-RESEARCH.md).
@@ -94,6 +94,9 @@ press Play. Find a mod, press Install.
   updates of the launcher.
 - **v0.11.0** (26 December 2026, [notes](docs/RELEASE-NOTES-v0.11.0.md)): the mod
   browser, one look for all pages, and the name Pierhead.
+  - `v0.11.1` ([notes](docs/RELEASE-NOTES-v0.11.1.md)): a calmer launcher (X13),
+    removing or deleting runtimes of your own (X14), and mods with their own
+    pictures and readable pages (X15).
 
 ## 0.9.x — Fixes
 
@@ -178,9 +181,9 @@ launcher is fast, and it installs cleanly on every supported distribution.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
-| X13 | P0 | **Done.** A calmer launcher after the first look at `0.11`: Play has one row of settings, menus are the launcher's own with pictures and explanations, seldom used actions are in one menu per page, and technical details are folded away. |
-| X14 | P0 | **Done.** Remove a runtime of your own from the launcher, or delete it with its folder, which goes to the trash. |
-| X15 | P0 | **Done.** Mods show their own pictures, also those for native runtimes, and their texts are laid out: paragraphs, keys, notes and what is new. |
+| X13 | P0 | **Done** in `v0.11.1`. A calmer launcher after the first look at `0.11`: Play has one row of settings, menus are the launcher's own with pictures and explanations, seldom used actions are in one menu per page, and technical details are folded away. |
+| X14 | P0 | **Done** in `v0.11.1`. Remove a runtime of your own from the launcher, or delete it with its folder, which goes to the trash. |
+| X15 | P0 | **Done** in `v0.11.1`. Mods show their own pictures, also those for native runtimes, and their texts are laid out: paragraphs, keys, notes and what is new. |
 | R01 | P0 | Versions for installed runtimes: install a chosen release, keep the previous version, switch back to it, and pin a version so Update stops asking. Saves and the Wine prefix are kept across a switch. If the first start after an update fails, Play offers the previous version. |
 | R02 | P0 | One place for updates: launcher, runtimes and mods in one list with release notes and **Update all**. First run asks once whether to check automatically. |
 | D07 | P0 | Speed targets, measured by a script kept in the repository and checked on every release (see the [product spec](docs/V1-PRODUCT-SPEC.md#7-speed)). The script and the `v0.9.4` baseline are done; what misses a target is fixed with the item that touches it. No polling while minimised; unchanged files are not hashed again; mods are prepared before Play is pressed. |

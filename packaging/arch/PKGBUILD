@@ -5,7 +5,7 @@
 # not circular.
 pkgname=pierhead
 url='https://github.com/Benflex1/VI-Launcher'
-pkgver=0.11.0
+pkgver=0.11.1
 pkgrel=1
 pkgdesc='Independent desktop launcher and runtime manager for compatibility runtimes'
 arch=('x86_64')
@@ -30,7 +30,7 @@ optdepends=(
 makedepends=('base-devel' 'nodejs' 'npm' 'rustup' 'pkgconf')
 options=('!debug' '!lto')
 source=("$pkgname-$pkgver.tar.gz")
-sha256sums=('f814509a07be9395e1ccfec137e6fa7082cc743b26ba51effcac8cfab479421b')
+sha256sums=('07294c86a1e3aa4a575246742ee6efa44c0c44e904dc3d7cefd85e14ab0ae33d')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
