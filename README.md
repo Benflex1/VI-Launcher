@@ -91,7 +91,7 @@ See the [installation guide](docs/INSTALL.md) for dependencies, first-run steps 
 
 | Platform | Status |
 | --- | --- |
-| **Linux x86_64** — Wayland or X11 | **Released** (v0.11.1) — AppImage, Arch package, source build |
+| **Linux x86_64** — Wayland or X11 | **Released** (v0.11.1) — AppImage, packages for Arch, Debian, Ubuntu, Fedora and openSUSE, source build |
 | **Windows, macOS, ARM** | **Not planned** |
 
 ## Runtime support
