@@ -51,12 +51,15 @@ move and no data migration.
 
 ## Acceptance
 
-The automated suite (`npm run check`: 256 Vitest and 620 Rust tests, Clippy,
+The automated suite (`npm run check`: 257 Vitest and 620 Rust tests, Clippy,
 formatting and the synthetic smoke test) passes in CI, and the layout check passes
 for 66 states of the pages at six window widths.
 
 A release build was used through its window, on copies of real launcher data:
 
+- **The real game.** CNF stable-4.2-rc1 was started twice from the new Play page, ran
+  for 46 and 20 seconds, and Stop ended everything. This showed that Play could keep
+  the ended session on screen for four more seconds, which is fixed.
 - **Pictures of mods.** With the lists of that day, 51 of the 88 mods for native
   runtimes and 304 of the 438 for Windows runtimes have pictures of their own.
 - **Runtimes of your own.** One was removed and added again, one was moved to the

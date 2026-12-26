@@ -131,7 +131,9 @@ export function App() {
           delay = play?.state === 'running' ? 750 : under(play) || starting || settingUp !== null ? 400 : 2500
         }
       } catch {
-        // Keep the last confirmed state while the desktop bridge is busy.
+        // The launcher is busy for a moment, often because a session just
+        // ended. Keep the last confirmed state and ask again soon.
+        delay = 400
       } finally {
         inFlight = false
         if (!canceled) timer = setTimeout(poll, delay)
@@ -260,7 +262,8 @@ export function App() {
     setEnding(true)
     try {
       await api.stop()
-      await readStatus()
+      // The next round asks again if the launcher is busy ending the session.
+      await readStatus().catch(() => undefined)
     } catch (error) {
       setMessage({ text: String(error), error: true })
     } finally {

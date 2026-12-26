@@ -61,6 +61,8 @@ calmer, and runtimes of your own can be removed or deleted.
 - In a long list of runtimes, a name that needs two lines stuck out of its row and
   into the next one.
 - When the first picture of a mod is gone from its server, the next one is shown.
+- After Stop, Play could show the ended session for four more seconds, or an error
+  although the game had stopped.
 - The name of a runtime no longer repeats its version, as in "CNF stable-4.2-rc1
   stable-4.2-rc1".
 - The pictures at the top of Runtimes and Saves had a faint vertical line in them.

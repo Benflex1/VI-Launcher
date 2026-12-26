@@ -218,6 +218,25 @@ describe('Application shell', () => {
     expect(stop).toHaveBeenCalledOnce()
   })
 
+  it('shows the end of a session soon after Stop, also when the launcher is busy for a moment', async () => {
+    prepare()
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    let ended = false
+    let busy = 0
+    vi.spyOn(api, 'status').mockImplementation(async () => {
+      // The back end refuses while it writes the record of the session.
+      if (ended && busy++ < 2) throw 'Launcher work in progress'
+      return ended ? makeStatus() : makeStatus({ active: makeSession(), play: { state: 'running' } })
+    })
+    vi.spyOn(api, 'stop').mockImplementation(async () => { ended = true })
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop' }))
+    expect(await screen.findByText('Ready to play', undefined, { timeout: 1900 })).toBeInTheDocument()
+    expect(busy).toBeGreaterThan(2)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(/work in progress/)).not.toBeInTheDocument()
+  })
+
   it('never shows a stale state between the click and the session, and Cancel works in between', async () => {
     prepare()
     vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
