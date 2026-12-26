@@ -380,7 +380,7 @@ describe('A mod\'s page', () => {
 
 /** A newer version of an installed mod. */
 const update = (id: string, more: Partial<Offer> = {}, plain = true): Update => ({
-  offer: offer({ id, name: cards.find(card => card.id === id)!.name, identity: `new-${id}`, steps: [step(id, { replaces: { version: '1.0', listed: true, movedFrom: null } })], ...more }), plain,
+  offer: offer({ id, name: cards.find(card => card.id === id)!.name, identity: `new-${id}`, steps: [step(id, { replaces: { version: '1.0', listed: true, movedFrom: null } })], ...more }), plain, card: null,
   notes: [{ version: '1.6', released: '2026-12-24', size: 2048, changelog: `- ${id} got better` }],
 })
 const done = (name: string, more = {}) => ({ name, profile: 'Default', enabled: true, issues: [], kept: false, ...more })

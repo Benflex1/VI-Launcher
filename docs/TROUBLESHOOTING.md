@@ -57,14 +57,21 @@ named in the message, or rename the file (for example to `host.json.bak`) to
 return to automatic detection. Runtime folders, game files and saves are not
 touched, and you can choose folders again in Settings.
 
-## Launcher updates
+## Updates
 
 - Automatic checks are **off by default**. Turn them on, or check manually, on
-  **Settings → Updates**.
+  **Settings → Open updates**.
+- *A runtime or mod is missing in the list*: only a check finds new versions, and
+  the daily one looks for runtimes and mods only with *For everything*. A runtime
+  that you keep on its version, one whose project ended, a mod that is off and your
+  own copy of a mod have no updates. New pre-releases are not offered; choose them
+  under *All versions* on the Runtimes page.
+- *A project did not answer*: its server is down or does not let you through. The
+  others are checked all the same, and a daily check asks again after six hours.
 - *Cannot write to …*: the AppImage is in a folder that belongs to the system.
   Move it to a folder of your own, for example `~/Applications`.
 - *Did not show a password prompt*: your session has no polkit agent. Copy the
-  command under **Update from a terminal instead**.
+  command from the menu beside **Update and restart**.
 - *Not signed with Pierhead's key*: the files are not the ones the project
   published. Do not install them by hand either, and please open an issue.
 - An update that does not start on your computer is not installed; the running
@@ -77,7 +84,8 @@ touched, and you can choose folders again in Settings.
 - *Needs curl*: install `curl`, or set `"tools": {"curl": "/absolute/path"}` in
   `host.json`.
 - Delete `launcher-update.json` from the data directory to reset the update
-  choices. It contains no user data.
+  choices, and `runtime-versions.json` to forget which runtimes stay on their
+  version. They contain no other user data.
 
 ## Import fails
 

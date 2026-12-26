@@ -17,7 +17,7 @@ import { Keyed, KeyList, Markdown, Prose, Remarks } from './text'
 // ───────── The one install that can run ─────────
 
 export type ModInstalls = ReturnType<typeof useModInstalls>
-type Installing = { id: string; name: string; /** An update, and which one of how many. */ update?: [number, number] }
+type Installing = { id: string; name: string; installation: string; /** An update, and which one of how many. */ update?: [number, number] }
 
 export const installingText = ({ name, update }: Installing) =>
   update ? `Updating ${name}${update[1] > 1 ? `, ${update[0]} of ${update[1]}` : ''}` : `Installing ${name}`
@@ -59,7 +59,7 @@ export function useModInstalls({ say, onInstalled }: {
     installing, progress, ended,
     install: (offer: Offer) => {
       const { version, had } = change(offer)
-      return one({ id: offer.id, name: offer.name, update: had ? [1, 1] : undefined }, async () => {
+      return one({ id: offer.id, name: offer.name, installation: offer.installation, update: had ? [1, 1] : undefined }, async () => {
         const result = await modsApi.acceptOffer(offer)
         const withMods = await onInstalled()
         if (result.kept) say(stays(result, offer), true)
@@ -68,7 +68,7 @@ export function useModInstalls({ say, onInstalled }: {
       })
     },
     /** A shared list: `offer` is what it was said to do for `target`. */
-    installSet: (target: InstallationView, text: string, offer: Offer) => one({ id: offer.id, name: offer.name }, async () => {
+    installSet: (target: InstallationView, text: string, offer: Offer) => one({ id: offer.id, name: offer.name, installation: target.installationId }, async () => {
       const result = await modsApi.acceptSet(target.installationId, text, offer)
       await onInstalled()
       const where = `for ${target.name}`
@@ -76,13 +76,13 @@ export function useModInstalls({ say, onInstalled }: {
       else say(`Installed ${result.name} ${where}, but not all of them are on. ${reasons(result, offer)}`, true)
     }),
     /** One after the other. One that fails does not keep the others from theirs. */
-    updateAll: async (updates: Update[]) => {
+    updateAll: async (updates: Update[], tell = say) => {
       const done: string[] = []
       const problems: string[] = []
       cancelled.current = false
       for (const [index, { offer: { id, name, installation } }] of updates.entries()) {
         if (cancelled.current) break
-        setInstalling({ id, name, update: [index + 1, updates.length] })
+        setInstalling({ id, name, installation, update: [index + 1, updates.length] })
         try {
           // What came before may have changed what this one does, or done it.
           const update = (await modsApi.updates(installation)).find(update => update.offer.id === id)
@@ -102,7 +102,7 @@ export function useModInstalls({ say, onInstalled }: {
         problems.push(String(error))
       }
       const rest = updates.length - done.length - problems.length
-      say([
+      tell([
         done.length ? `Updated ${listing(done)}.` : '',
         cancelled.current && rest > 0 ? `Cancelled. ${done.length ? 'The others are' : 'Your mods are'} as before.` : '',
         ...problems,

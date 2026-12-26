@@ -122,8 +122,8 @@ tooling and timestamps; compare the published SHA-256 instead.
    declare `"launchRoot": "environment"`. Reviewed CNF and Victory layouts play
    only from `~/Games`, the folder their wrappers start.
 3. The screen goes to Play when that is done. Tick **Tell me about new versions**
-   before if you want the launcher to look for updates once a day; you can change
-   it in the settings. Graphics start from a recommendation for your hardware;
+   before if you want it to look for new versions of Pierhead, runtimes and mods
+   once a day; you can change it in the settings. Graphics start from a recommendation for your hardware;
    changes on the Graphics page are saved at once.
 4. Play starts a supervised session and backs up the runtime's saves first.
    A build that differs from the reviewed one asks once before it runs.
@@ -142,12 +142,18 @@ backing up anything you want to keep.
 
 ## Updating
 
-**Settings → Updates → Update and restart** does it: the launcher downloads the
+**Settings → Open updates** lists what has a newer version, with what is new in
+it: Pierhead, your runtimes and your mods. Update them one by one or with **Update
+all**; saves and settings stay, and runtimes and mods can go back to the version
+before. The number of updates is also in the lower left corner.
+
+For Pierhead, **Update and restart** does it: the launcher downloads the
 new version, checks its signature, puts it in place and starts it. An AppImage is
 replaced where it is, after the new one has started once, and the old one is kept
 in the data folder. The Arch package goes through pacman, so your system asks for
-your password. The same page can look for new versions once a day and, for an
-AppImage, install them by itself; both are off until you choose them.
+your password. The same page can look for new versions once a day, for Pierhead
+only or for everything, and an AppImage can install new versions of itself; both are
+off until you choose them. Runtimes and mods are only updated when you click.
 
 A copy that you built yourself cannot do that. It shows the command from the top
 of this page instead.

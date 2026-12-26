@@ -574,6 +574,8 @@ pub(crate) async fn mods_offer(
 #[serde(rename_all = "camelCase")]
 pub(crate) struct UpdateView {
     offer: OfferView,
+    /// The mod in the list, with its pictures.
+    card: Option<Card>,
     /// Whether it can be installed without a look at the mod's page first.
     plain: bool,
     /// What changed since the installed version, newest first.
@@ -588,31 +590,69 @@ pub(crate) async fn mods_updates(
     installation: String,
 ) -> Result<Vec<UpdateView>> {
     let (data, targets, computer) = planning(app.inner())?;
+    blocking(move || updates_of(&data, &targets, &computer, &installation)).await
+}
+
+/// The updates for the mods of one runtime.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RuntimeUpdates {
+    installation: String,
+    name: String,
+    updates: Vec<UpdateView>,
+}
+
+/// Like [`mods_updates`], for every runtime that has some.
+#[tauri::command]
+pub(crate) async fn mods_all_updates(app: State<'_, App>) -> Result<Vec<RuntimeUpdates>> {
+    let (data, targets, computer) = planning(app.inner())?;
     blocking(move || {
-        let Ok(catalogue) = list_of(&data, &targets, &installation) else {
-            return Ok(vec![]);
-        };
-        let updates = ModService::new(&data).updates(&targets, &catalogue, &installation)?;
-        Ok(updates
-            .into_iter()
-            .map(|update| {
-                let offer = OfferView::of(update.offer, &computer);
-                UpdateView {
-                    notes: catalogue
-                        .entry(&offer.offer.id)
-                        .map(|entry| entry.versions.iter().take(update.since))
-                        .into_iter()
-                        .flatten()
-                        .map(VersionNotes::of)
-                        .collect(),
-                    // Programs are only installed after a look at what they are.
-                    plain: update.plain && offer.missing.is_none(),
-                    offer,
-                }
-            })
-            .collect())
+        let mut all = vec![];
+        for target in targets.iter().filter(|target| target.active) {
+            let installation = target.installation.as_str();
+            let updates = updates_of(&data, &targets, &computer, installation)?;
+            if !updates.is_empty() {
+                all.push(RuntimeUpdates {
+                    installation: installation.to_owned(),
+                    name: target.name.clone(),
+                    updates,
+                });
+            }
+        }
+        Ok(all)
     })
     .await
+}
+
+fn updates_of(
+    data: &Path,
+    targets: &[Target],
+    computer: &Computer,
+    installation: &str,
+) -> Result<Vec<UpdateView>> {
+    let Ok(catalogue) = list_of(data, targets, installation) else {
+        return Ok(vec![]);
+    };
+    let updates = ModService::new(data).updates(targets, &catalogue, installation)?;
+    Ok(updates
+        .into_iter()
+        .map(|update| {
+            let offer = OfferView::of(update.offer, computer);
+            let entry = catalogue.entry(&offer.offer.id);
+            UpdateView {
+                card: entry.map(|entry| Card::of(catalogue.list, entry)),
+                notes: entry
+                    .map(|entry| entry.versions.iter().take(update.since))
+                    .into_iter()
+                    .flatten()
+                    .map(VersionNotes::of)
+                    .collect(),
+                // Programs are only installed after a look at what they are.
+                plain: update.plain && offer.missing.is_none(),
+                offer,
+            }
+        })
+        .collect())
 }
 
 /// Installs a mod from the list with everything it needs, exactly as the

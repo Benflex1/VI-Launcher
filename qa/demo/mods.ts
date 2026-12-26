@@ -46,9 +46,10 @@ const offer = (id: string): Offer => {
 }
 
 const update = (id: string, had: string, changelog: string, more: Partial<Offer['steps'][number]> = {}, plain = true): Update => {
-  const { name, version, released, size } = cards.find(card => card.id === id)!
+  const card = cards.find(card => card.id === id)!
+  const { name, version, released, size } = card
   const step = { ...offer(id).steps[1], homepage: `https://github.com/example/${id}`, replaces: { version: had, listed: true, movedFrom: null }, ...more }
-  return { plain, offer: { ...offer(id), steps: [step], download: size, sharedHotkeys: [] }, notes: [{ version, released, size, changelog }] }
+  return { plain, card, offer: { ...offer(id), steps: [step], download: size, sharedHotkeys: [] }, notes: [{ version, released, size, changelog }] }
 }
 /** Two that can be made at once and one that somebody else publishes now. */
 export const updates: Update[] = [

@@ -362,6 +362,8 @@ export type LauncherUpdate = {
   installedPrerelease: boolean
   channel: UpdateChannel
   autoCheck: boolean
+  /** The daily check asks the projects of the runtimes and mods too. */
+  everything: boolean
   /** A new version is installed after the daily check; only an AppImage can. */
   autoInstall: boolean
   endpoint: string
@@ -381,7 +383,17 @@ export type LauncherUpdate = {
     /** The AppImage the last update replaced. */
     previous: string | null
   }
+  /** When the projects of the runtimes and mods were last asked; `lastChecked` is about Pierhead. */
+  othersChecked: number | null
 }
+
+/** What a check found. The newer runtimes and mods are in their lists. */
+export type Checked = {
+  launcher: LauncherUpdate
+  /** Who did not answer, and why. */
+  problems: UpdateProblem[]
+}
+export type UpdateProblem = { name: string; reason: string }
 
 export type DirectoryCheck = {
   valid: boolean
@@ -411,6 +423,8 @@ export type CatalogRuntime = {
   previous?: string | null
   /** The user keeps it on its version. */
   stays?: boolean
+  /** The versions after the installed one, newest first, from the last check. An update takes the first. */
+  newer?: PublishedVersion[]
   /** Something of an install is left to delete. */
   present?: boolean
   /** It can be built from source instead of downloaded: how long that takes and what it needs. LarpCity. */
@@ -435,15 +449,15 @@ export type CatalogRuntime = {
   unavailable?: string | null
 }
 /** A version of a runtime that its project publishes and Pierhead can install. */
-export type RuntimeVersion = {
+export type PublishedVersion = {
   id: string; version: string; prerelease: boolean
   /** Empty when nobody said. */
   released: string
   /** 0 for one that is built. */
   size: number
   changelog: string
-  here: 'present' | 'previous' | null
 }
+export type RuntimeVersion = PublishedVersion & { here: 'present' | 'previous' | null }
 /** A runtime another installer put on this computer, which the launcher can use where it is. */
 export type FoundRuntime = {
   id: string
@@ -480,9 +494,11 @@ export const api = {
   validateDirectory: (path: string, kind: 'runtime' | 'game') =>
     invoke<DirectoryCheck>('validate_directory', { path, kind }),
   launcherUpdate: () => invoke<LauncherUpdate>('launcher_update_view'),
-  checkLauncherUpdate: (automatic: boolean) => invoke<LauncherUpdate>('launcher_update_check', { automatic }),
-  launcherUpdateSettings: (autoCheck: boolean, autoInstall: boolean, channel: UpdateChannel | null) =>
-    invoke<LauncherUpdate>('launcher_update_settings', { autoCheck, autoInstall, channel }),
+  /** Asks who publishes Pierhead, the runtimes and the mods for newer versions.
+   * An automatic check does only what the user agreed to, once a day. */
+  checkUpdates: (automatic: boolean) => invoke<Checked>('check_updates', { automatic }),
+  launcherUpdateSettings: (autoCheck: boolean, everything: boolean, autoInstall: boolean, channel: UpdateChannel | null) =>
+    invoke<LauncherUpdate>('launcher_update_settings', { autoCheck, everything, autoInstall, channel }),
   installLauncherUpdate: (automatic: boolean) => invoke<LauncherUpdate>('install_launcher_update', { automatic }),
   restartLauncher: () => invoke<void>('restart_launcher'),
   dismissLauncherUpdate: (version: string, remindLater: boolean) =>

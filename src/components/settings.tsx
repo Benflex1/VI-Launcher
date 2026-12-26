@@ -63,8 +63,8 @@ export function SettingsPage({ setup, pending, playing = false, atSystem = false
 
   return <Page title="Settings">
     <Section label="Launcher">
-      <div className="rows"><Row title="Launcher updates" description="Look for a newer Pierhead and read what changed.">
-        <Button variant="secondary" onClick={() => open('Updates')}>Updates</Button>
+      <div className="rows"><Row title="Updates" description="New versions of Pierhead, your runtimes and your mods, and how often to look for them.">
+        <Button variant="secondary" onClick={() => open('Updates')}>Open updates</Button>
       </Row></div>
     </Section>
 

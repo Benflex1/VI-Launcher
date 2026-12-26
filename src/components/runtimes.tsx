@@ -8,7 +8,7 @@ import { Menu, Select } from './ui/menu'
 import { ListDetail } from './list-detail'
 import { InstallState } from './needs'
 import { RuntimeVersions } from './runtime-versions'
-import { foundNote, InstallQuestion, toInstall, TrustWarning, type RuntimeInstalls } from './runtime-install'
+import { foundNote, InstallQuestion, toInstall, toUpdate, TrustWarning, type RuntimeInstalls } from './runtime-install'
 import { Banner, BusyButton, Cover, Empty, More, Notice, Page, PathField, Row, Section, State, WebLink, withVersion } from './shared'
 
 /** The prefix of every descriptor a one-click install wrote. */
@@ -31,6 +31,8 @@ function entriesOf(setup: Setup, { catalog, found }: RuntimeInstalls): Entry[] {
 
 const changed = (runtime?: Runtime) => Boolean(runtime?.needsAcceptance || runtime?.wrapperChanged)
 const ended = ({ listed }: Entry) => listed?.retired ?? listed?.unavailable
+/** The version an update brings, if the last check found one. */
+const newerOf = ({ listed }: Entry) => listed?.installed && !listed.stays && !listed.retired && !listed.unavailable ? listed.newer?.[0]?.version : undefined
 const versionOf = ({ runtime, listed }: Entry) => runtime?.version || listed?.installed?.tag
 
 /** Entries of the list that are no runtime. */
@@ -86,6 +88,7 @@ function Line({ entry, selected, installs }: { entry: Entry; selected: boolean; 
     version ? withVersion(entry.name, version) === entry.name ? 'Installed' : version : 'Not installed',
     version && listed?.installed?.built && 'built here',
     version && over && 'no longer available',
+    newerOf(entry) && `${newerOf(entry)} available`,
     selected && (changed(runtime) || runtime?.launchIssue) && 'in use',
   ].filter(Boolean).join(', ')
   return <>
@@ -131,6 +134,7 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
   const selected = setup.prefs.selected === entry.id
   const version = versionOf(entry)
   const over = ended(entry)
+  const newer = newerOf(entry)
   const ready = runtime && readiness(runtime, selected)
   const mods = runtime && catalogue(runtime).find(tag => tag.id.startsWith('mods') || tag.id === 'no-mods')
   const fallback = fallbackNotice(setup, runtime?.id)
@@ -167,8 +171,8 @@ function Details({ entry, setup, installs, locked, select, installation, open }:
           {runtime && !selected && <Button disabled={locked} onClick={() => select(runtime.id)}>Use this runtime</Button>}
           {!runtime && found && !found.problem && <Button disabled={busy} onClick={() => installs.ask({ kind: 'use', runtime: found })}>Use {name}</Button>}
           {listed && !listed.retired && <Button variant={runtime || version || over || found?.problem === null ? 'secondary' : 'primary'} disabled={busy}
-            aria-label={over ? `Try ${name} again` : `${version ? 'Update' : 'Install'} ${name}`} onClick={() => installs.ask(toInstall(listed))}>
-            {over ? <><RefreshCw /> Try again</> : version ? <><RefreshCw /> Update</> : <><Download /> Install</>}</Button>}
+            aria-label={over ? `Try ${name} again` : `${version ? 'Update' : 'Install'} ${name}`} onClick={() => installs.ask(newer ? toUpdate(listed) : toInstall(listed))}>
+            {over ? <><RefreshCw /> Try again</> : newer ? <><Download /> Update to {newer}</> : version ? <><RefreshCw /> Update</> : <><Download /> Install</>}</Button>}
           {selected && <Button variant="secondary" onClick={() => open('Graphics')}>Graphics</Button>}
           {selected && <Button variant="secondary" onClick={() => open('Saves')}>Saves</Button>}
           <Menu label={`More about ${name}`} actions={[

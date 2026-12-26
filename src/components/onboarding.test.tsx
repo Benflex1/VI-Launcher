@@ -169,7 +169,7 @@ describe('First-time setup', () => {
     expect(updates).not.toBeChecked()
     await userEvent.click(updates)
     await waitFor(() => expect(onUpdate).toHaveBeenCalled())
-    expect(settings).toHaveBeenCalledWith(true, false, 'prerelease')
+    expect(settings).toHaveBeenCalledWith(true, true, false, 'prerelease')
 
     await userEvent.click(screen.getByRole('button', { name: /Continue to Play/ }))
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())

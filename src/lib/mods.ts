@@ -212,11 +212,16 @@ export type SetOffer = { mods: SetMod[]; profile: string; offer: Offer | null }
 /** A newer version of a mod that Play loads. */
 export type Update = {
   offer: Offer
+  /** The mod in the list, with its pictures. */
+  card: CatalogueCard | null
   /** It only brings new versions of what the user has allowed. Otherwise they look at it first. */
   plain: boolean
   /** What changed since the installed version, newest first. */
   notes: VersionNotes[]
 }
+
+/** The updates for the mods of one runtime. */
+export type RuntimeUpdates = { installation: string; name: string; updates: Update[] }
 
 export const modsApi = {
   /** The stored list, at once. `refreshCatalogue` fetches a newer one. */
@@ -231,6 +236,8 @@ export const modsApi = {
   offer: (installation: string, id: string) => invoke<Offer>('mods_offer', { installation, id }),
   /** From the stored list, without network. */
   updates: (installation: string) => invoke<Update[]>('mods_updates', { installation }),
+  /** The same for every runtime that has some. */
+  allUpdates: () => invoke<RuntimeUpdates[]>('mods_all_updates'),
   openSettings: (installation: string, profile: string, id: string, path: string) => invoke<void>('mods_open_settings', { installation, profile, id, path }),
   /**
    * Installs exactly what the offer said, and first what it lacked. Watched and cancelled like a runtime's

@@ -17,9 +17,21 @@ Semantic Versioning once it reaches a public release.
     back or choose an older version.
   - When a new version does not start or crashes, Play offers *Go back and retry*.
 - LarpCity's pre-releases of v1.4 can be chosen. Updates still take final releases.
+- **One place for all updates** (R02). *Updates* lists every newer version of your
+  runtimes, your mods and Pierhead, with what is new in it.
+  - **Update all** makes them one after the other and restarts Pierhead at the
+    end. One that fails does not stop the others, and what asks you something
+    first stays in the list with the reason.
+  - The lower left corner says how many updates there are.
+  - The daily check can look for everything. It stays off until you choose it; if
+    you had it on, it goes on looking for Pierhead only until you change it.
+  - *Runtimes* says which version is available, and the button names it.
 
 ### Changed
 
+- **Check for updates** asks all projects at the same time and names those that did
+  not answer. What was known about them stays.
+- A launcher that stays open for days still makes its daily check.
 - A runtime update that is interrupted, for example by a power cut, is undone the
   next time Pierhead starts.
 - A new PengVIn that does not start no longer leaves its build behind.

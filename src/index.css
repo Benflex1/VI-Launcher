@@ -597,6 +597,17 @@ summary::-webkit-details-marker { display: none; }
 .mod-name { display: block; min-height: 24px; font-weight: 580; text-align: left; overflow-wrap: anywhere; }
 .mod-name:hover { text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 3px; }
 
+/* One thing with a newer version: its line, what happens to it, what is new. */
+.update > .row { padding-block: 14px; }
+.update .cover { flex: none; width: 84px; height: 47px; }
+.update .cover + div { margin-left: -8px; }
+.update .own { display: grid; place-items: center; background: linear-gradient(200deg, #2a3350, #10131b 72%); }
+.update .own svg { height: 26px; fill: var(--lamp); }
+.update > .more { margin-top: -10px; padding-left: 118px; background: none; border-radius: 0; }
+.update > .more > summary { width: max-content; min-height: 34px; margin: 0 0 8px -10px; padding: 0 10px; border-radius: var(--small); color: var(--muted); font-size: 13px; font-weight: 500; }
+.update > .more > summary::after { margin-left: 0; }
+.update > :is(.progress, .terminal, .notice, .question) { margin: -2px 18px 16px 118px; }
+
 /* ───────── Files, diagnostics ───────── */
 
 .files li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 20px; min-height: 44px; padding: 8px 18px; font-size: 13px; }

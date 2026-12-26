@@ -1,5 +1,5 @@
 import { Download } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api, type CatalogRuntime, type FoundRuntime, type InstallOutcome, type Missing, type Runtime, type RuntimeVersion } from '@/lib/api'
 import { Button } from './ui/button'
 import { byHand, InstallState, NeedsNote, useInstallProgress } from './needs'
@@ -19,6 +19,13 @@ export type RuntimeInstalls = ReturnType<typeof useRuntimeInstalls>
 /** What gets a listed runtime: most are downloaded, some are always built. */
 export const toInstall = (runtime: CatalogRuntime): Question =>
   ({ kind: 'install', runtime, build: Boolean(runtime.cost ?? runtime.installed?.built), source: false })
+
+/** What brings an installed one up to date: the newest version that is known. */
+export const toUpdate = (runtime: CatalogRuntime): Extract<Question, { kind: 'install' }> => {
+  const newest = runtime.newer?.[0]
+  return { kind: 'install', runtime, build: Boolean(runtime.cost ?? runtime.installed?.built), source: false,
+    chosen: newest && { version: { ...newest, here: null }, stays: false } }
+}
 
 const needed = (question: Question | null) =>
   question?.kind !== 'install' ? null : question.source ? question.runtime.buildMissing : question.runtime.missing
@@ -51,6 +58,8 @@ export function useRuntimeInstalls({ say, onInstalled, onDeleted }: {
   const [cancellable, setCancellable] = useState(false)
   const progress = useInstallProgress(cancellable)
 
+  /** The list again, without a word when that fails. */
+  const read = useCallback(() => api.runtimeCatalog().then(setCatalog).catch(() => undefined), [])
   const load = () => api.runtimeCatalog().then(setCatalog).catch(error => say(String(error), true))
   const look = () => api.foundRuntimes().then(setFound).catch(() => setFound([]))
 
@@ -63,14 +72,14 @@ export function useRuntimeInstalls({ say, onInstalled, onDeleted }: {
   }
 
   /** Does the work for one runtime; whatever happens, the lists are read again. */
-  const work = async (id: string, action: () => Promise<string>, canCancel = false) => {
+  const work = async (id: string, action: () => Promise<string>, canCancel = false, tell = say) => {
     setQuestion(null)
     setInstalling(id)
     setCancellable(canCancel)
     try {
-      say(await action())
+      tell(await action())
     } catch (error) {
-      say(String(error), true)
+      tell(String(error), true)
     } finally {
       setInstalling(null)
       setCancellable(false)
@@ -89,7 +98,7 @@ export function useRuntimeInstalls({ say, onInstalled, onDeleted }: {
     await load()
   }
 
-  const install = (question: Extract<Question, { kind: 'install' }>, trusted: boolean) => work(question.runtime.id, async () => {
+  const install = (question: Extract<Question, { kind: 'install' }>, trusted: boolean, tell = say) => work(question.runtime.id, async () => {
     const { runtime, build, chosen } = question
     const command = needed(question)?.command
     const outcome = await (chosen ? api.installRuntime(runtime.id, runtime.url, trusted, command, chosen.version.id, chosen.stays)
@@ -99,10 +108,12 @@ export function useRuntimeInstalls({ say, onInstalled, onDeleted }: {
     return outcome.unchanged
       ? `${runtime.name} ${outcome.tag} is the newest release and already installed.`
       : `${runtime.name} ${outcome.tag} is ${build ? 'built and installed' : 'installed'}${runtime.installed ? '' : ' and selected'}. Press Play to start it.`
-  }, true)
+  }, true, tell)
 
   return {
-    catalog, found, question, installing, progress, open,
+    catalog, found, question, installing, progress, open, read,
+    /** To the newest version that is known, for a runtime that needs no answer. */
+    update: (runtime: CatalogRuntime, tell: typeof say) => install(toUpdate(runtime), false, tell),
     /** Asks, unless there is nothing to decide. */
     ask: (question: Question) => {
       if (question.kind === 'install' && known(question.runtime) && !question.source && !needed(question)) void install(question, false)

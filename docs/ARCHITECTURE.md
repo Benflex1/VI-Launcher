@@ -201,7 +201,35 @@ instead.
 (setup, play, runtimes, saves, diagnostics, updates; mod commands are in
 `mods/commands.rs`); `tests.rs` the engine tests.
 
-## Launcher updates
+## Updates
+
+`commands/updates.rs` answers one question for the Updates page and the daily
+check: what is newer. `check_updates` asks at the same time
+
+- GitHub for the releases of Pierhead (`launcher_update.rs`);
+- the project of each installed runtime for its versions (`runtime_versions.rs`),
+  after it fetched a newer runtime list. The answers are kept in
+  `runtime-versions.json`, at most ten versions of each with their notes, and
+  belong to one project and one installed version: after any change there is
+  nothing newer until the next check. A runtime the user keeps on its version is
+  not asked about, and a pre-release is never offered;
+- the publishers of the mods Play loads for their lists (`mods/catalogue.rs`).
+
+A server that does not answer within its time limit keeps what was known about it
+and is named on the page. A daily check does only what the user agreed to:
+`autoCheck` is about Pierhead, `everything` adds the others. The window asks once an
+hour whether it is due and the back end decides, so a launcher that stays open for
+days still looks.
+
+In the window, `useUpdates` (`components/updates.tsx`) puts the three lists
+together, from what is stored and without network. **Update all** uses the same
+installs as the Runtimes and Mods pages, one after the other: runtimes, mods, and
+Pierhead last because it restarts. One that fails does not stop the others, but
+then Pierhead does not restart by itself, so that the message can be read. What
+asks the user something first (a project that moved, missing packages, a mod whose
+update is not [plain](MOD-CATALOGUE.md#updates)) stays in the list with its reason.
+
+### New versions of Pierhead
 
 `launcher_update.rs` looks for a new version. It reads the public release list of
 the official repository, by its number so that a new name does not matter
@@ -214,8 +242,8 @@ tag and file name; URLs inside the API response are ignored, and `open_release_l
 accepts only links under `https://github.com/Benflex1/VI-Launcher/releases/`. The
 webview's content security policy still allows no network access of its own.
 
-State lives in `launcher-update.json` (automatic checks off by default, channel,
-last result, dismissed and snoozed versions). It is disposable and deliberately
+State lives in `launcher-update.json` (automatic checks off by default, what they
+include, channel, last result, dismissed and snoozed versions). It is disposable and deliberately
 outside the migration contract: a missing, malformed or newer file restores the
 defaults and can never stop startup. Automatic checks run at most once a day, back
 off six hours after a failure, never run during a session and never run in
