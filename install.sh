@@ -56,7 +56,7 @@ remove() {
     rm -f "$bin" "$entry" "$icon"
   done
   # The menu entries of single runtimes.
-  grep -ls '^X-Pierhead-Runtime=' "$share/applications"/pierhead-*.desktop | while read -r entry; do rm -f "$entry"; done
+  grep -ls '^X-Pierhead-Runtime=' "$share/applications"/pierhead-*.desktop | while read -r shortcut; do rm -f "$shortcut"; done
   menu
   say 'Pierhead is removed. Its settings, saves and runtimes are still there.'
 }
