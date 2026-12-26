@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { kindsOf, leftOver, lines, narrow, presence, type CatalogueCard, type LibraryModView, type ProfileView } from './mods'
+import { kindsOf, leftOver, narrow, presence, type CatalogueCard, type LibraryModView, type ProfileView } from './mods'
 
 const card = (id: string, more: Partial<CatalogueCard> = {}): CatalogueCard => ({
-  id, name: id, author: 'Someone', summary: '', kind: 'mod', categories: ['gameplay'], downloads: 0, version: '1.0', released: '2026-12-01', size: 1, pictures: 0, ...more,
+  id, name: id, author: 'Someone', summary: '', kind: 'mod', categories: ['gameplay'], downloads: 0, version: '1.0', released: '2026-12-01', size: 1, list: 'windows', pictures: 0, icon: null, ...more,
 })
 const listed = [
   card('Night Drive', { downloads: 5, released: '2026-12-20', categories: ['vehicles', 'camera'], summary: 'Headlights that light the road.' }),
@@ -65,13 +65,5 @@ describe('What a removed mod leaves behind', () => {
   })
   it('ends when two mods need each other', () => {
     expect(left({ a: { needs: ['b'] }, b: { needs: ['a'] } }, 'a')).toEqual(['b'])
-  })
-})
-
-describe('Release notes', () => {
-  it('keep their words and lose their marks', () => {
-    expect(lines('## Changed\n\n- **Faster** `load`, see [the guide](https://example.com)\n![shot](https://example.com/a.png)\n<b>Bold</b> words\n```\nsha256  file\n```\nEnd')).toEqual([
-      { kind: 'heading', text: 'Changed' }, { kind: 'item', text: 'Faster load, see the guide' }, { kind: 'text', text: 'Bold words' }, { kind: 'text', text: 'End' },
-    ])
   })
 })

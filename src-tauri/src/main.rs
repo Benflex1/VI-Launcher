@@ -718,6 +718,7 @@ fn main() -> Result<()> {
             mods::commands::mods_state,
             mods::commands::mods_catalogue,
             mods::commands::mods_refresh_catalogue,
+            mods::commands::mods_refresh_pictures,
             mods::commands::mods_catalogue_entry,
             mods::commands::mods_picture,
             mods::commands::mods_offer,

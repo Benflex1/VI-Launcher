@@ -233,6 +233,7 @@ pub(crate) fn mods_forget_detached(app: State<'_, App>, installation: String) ->
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Card {
+    list: List,
     id: String,
     name: String,
     author: String,
@@ -246,12 +247,15 @@ pub(crate) struct Card {
     size: u64,
     /// How many pictures `mods_picture` can show.
     pictures: usize,
+    /// Its own symbol, an SVG file.
+    icon: Option<String>,
 }
 
 impl Card {
-    fn of(entry: &Entry) -> Self {
+    fn of(list: List, entry: &Entry) -> Self {
         let newest = entry.newest();
         Self {
+            list,
             id: entry.id.clone(),
             name: entry.name.clone(),
             author: entry.author.clone(),
@@ -263,6 +267,7 @@ impl Card {
             released: newest.released.clone(),
             size: newest.asset.size,
             pictures: entry.pictures.len(),
+            icon: entry.icon.clone(),
         }
     }
 }
@@ -297,7 +302,7 @@ fn browse(catalogue: Option<&Catalogue>, target: Option<&Target>) -> CatalogueVi
                 .entries
                 .iter()
                 .filter(|entry| offer::fits(catalogue, entry, target).is_ok())
-                .map(Card::of)
+                .map(|entry| Card::of(list, entry))
                 .collect()
         }),
         unavailable: None,
@@ -338,7 +343,6 @@ impl VersionNotes {
 pub(crate) struct ModPage {
     #[serde(flatten)]
     card: Card,
-    list: List,
     /// The page with exactly the code that is installed, for a mod nobody
     /// vouches for.
     code: Option<String>,
@@ -346,6 +350,8 @@ pub(crate) struct ModPage {
     upstream: Option<String>,
     description: String,
     how_to_use: String,
+    /// What its keys do, as a text for people.
+    controls: String,
     homepage: String,
     license: String,
     hotkeys: Vec<String>,
@@ -360,12 +366,12 @@ impl ModPage {
         let name = |id: &str| catalogue.entry(id).map(|entry| entry.name.clone());
         let native = entry.newest().native.as_ref();
         Self {
-            card: Card::of(entry),
-            list: catalogue.list,
+            card: Card::of(catalogue.list, entry),
             code: native.map(|native| native.code.clone()),
             upstream: native.and_then(|native| native.upstream.clone()),
             description: entry.description.clone(),
             how_to_use: entry.how_to_use.clone(),
+            controls: entry.controls.clone(),
             homepage: entry.homepage.clone(),
             license: entry.license.clone(),
             hotkeys: entry.hotkeys.clone(),
@@ -455,6 +461,21 @@ pub(crate) async fn mods_refresh_catalogue(
     blocking(move || catalogue::refresh(&tools, &data, list)).await
 }
 
+/// Finds the pictures of the listed mods when the list itself names none, and
+/// returns whether there are other ones than before.
+#[tauri::command]
+pub(crate) async fn mods_refresh_pictures(
+    app: State<'_, App>,
+    installation: Option<String>,
+) -> Result<bool> {
+    let Some((data, tools)) = online(app.inner())? else {
+        return Ok(false);
+    };
+    let (_, target) = browsed(app.inner(), installation)?;
+    let list = offer::list_for(target.as_ref());
+    blocking(move || catalogue::refresh_pictures(&tools, &data, list)).await
+}
+
 #[tauri::command]
 pub(crate) async fn mods_catalogue_entry(
     app: State<'_, App>,
@@ -474,14 +495,14 @@ pub(crate) async fn mods_catalogue_entry(
 #[tauri::command]
 pub(crate) async fn mods_picture(
     app: State<'_, App>,
+    list: List,
     id: String,
     index: usize,
     size: Size,
 ) -> Result<String> {
     let (data, tools) = online(app.inner())?.ok_or("Not available in synthetic mode.")?;
     blocking(move || {
-        // The other list has none.
-        let (catalogue, at) = listed(&data, List::Windows, &id)?;
+        let (catalogue, at) = listed(&data, list, &id)?;
         let address = catalogue.entries[at]
             .pictures
             .get(index)

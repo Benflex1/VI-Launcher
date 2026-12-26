@@ -186,10 +186,10 @@ export function SessionLogDialog({ session, onClose }: { session: Session; onClo
  * A link to a web page. The webview cannot open new windows, so the launcher
  * hands the link to the desktop browser; a failure is reported to `onError`.
  */
-export function WebLink({ href, className, children, onError }: {
-  href: string; className?: string; children: ReactNode; onError?: (message: string) => void
+export function WebLink({ href, className, title, children, onError }: {
+  href: string; className?: string; title?: string; children: ReactNode; onError?: (message: string) => void
 }) {
-  return <a href={href} className={className} rel="noreferrer" onClick={event => {
+  return <a href={href} className={className} title={title} rel="noreferrer" onClick={event => {
     event.preventDefault()
     api.openWebLink(href).catch(error => onError?.(String(error)))
   }}>{children}</a>

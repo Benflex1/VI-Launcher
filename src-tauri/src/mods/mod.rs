@@ -37,6 +37,7 @@ pub mod consent;
 pub mod deploy;
 pub mod domain;
 pub mod files;
+pub mod gallery;
 pub mod library;
 pub mod native;
 pub mod offer;

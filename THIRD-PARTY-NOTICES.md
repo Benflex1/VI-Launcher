@@ -24,7 +24,7 @@ their own upstream projects, and are covered by those projects' licenses.
 | `sha2`, `libc`, `tempfile`, `flate2`, `tar` | MIT OR Apache-2.0 |
 | `base64`, `image`, `toml` | MIT OR Apache-2.0 |
 | `ed25519-dalek` | BSD-3-Clause |
-| `zip` | MIT |
+| `zip`, `gio` | MIT |
 
 ## Frontend dependencies
 
@@ -33,6 +33,7 @@ their own upstream projects, and are covered by those projects' licenses.
 | `react`, `react-dom` | MIT |
 | `clsx` | MIT |
 | `lucide-react` | ISC |
+| `marked` | MIT |
 | `@tauri-apps/api`, `@tauri-apps/plugin-dialog` | Apache-2.0 OR MIT |
 | `@fontsource-variable/archivo` | OFL-1.1 |
 | `vite`, `@vitejs/plugin-react` | MIT |

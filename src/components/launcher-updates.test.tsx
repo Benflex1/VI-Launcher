@@ -171,8 +171,8 @@ describe('Launcher updates', () => {
   it('renders release notes as text, never as markup', () => {
     const hostile = { ...newerRelease, notes: '<img src=x onerror=alert(1)><script>boom()</script>' }
     mount(available({ available: hostile }))
-    expect(document.querySelector('.notes img, .notes script')).toBeNull()
-    expect(document.querySelector('.notes')).toHaveTextContent('boom()')
+    expect(document.querySelector('.prose img, .prose script')).toBeNull()
+    expect(document.querySelector('.prose')).toHaveTextContent('boom()')
   })
 
   it('leads back to Settings', async () => {

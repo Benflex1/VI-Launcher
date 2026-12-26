@@ -4,7 +4,7 @@ import { api, type LauncherRelease, type LauncherUpdate, type UpdateChannel } fr
 import { Button } from './ui/button'
 import { Select } from './ui/menu'
 import { InstallState, useInstallProgress } from './needs'
-import { Notes } from './mod-browser'
+import { Markdown } from './text'
 import { BusyButton, formatDate, More, Notice, Page, Row, Section, type Run } from './shared'
 
 const REMIND_DAYS = 3
@@ -116,7 +116,7 @@ export function UpdatesPage({ update, onUpdate, installer, run, pending, mock, b
       {installer.busy && !waiting && <InstallState progress={progress} onCancel={() => void api.cancelRuntimeInstall()} />}
       {installer.error && <Notice error>{installer.error}</Notice>}
       <More summary="Release notes">
-        {release.notes ? <Notes text={release.notes} /> : <p className="text">This release has no notes.</p>}
+        {release.notes ? <Markdown text={release.notes} /> : <p className="text">This release has no notes.</p>}
       </More>
       {kind !== 'other' && <More summary="Update from a terminal instead">
         {terminal}

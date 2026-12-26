@@ -18,7 +18,7 @@
 //! copy, [`refresh`] fetches a newer one at most once an hour.
 
 use super::native::Native;
-use super::{community, domain, package};
+use super::{community, domain, gallery, package};
 use crate::launcher_update;
 use crate::tools::Tools;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -42,12 +42,12 @@ pub(super) const MAX_BYTES: usize = 24 * 1024 * 1024;
 pub(super) const MAX_ENTRIES: usize = 10_000;
 /// The largest mod that is offered.
 const MAX_ASSET: u64 = 2 << 30;
-const MAX_PICTURES: usize = 8;
+pub(super) const MAX_PICTURES: usize = 8;
 /// The list is asked for at most this often, whatever the outcome was.
 const INTERVAL: Duration = Duration::from_secs(3600);
 
 /// The two lists there are.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum List {
     /// aVIary's, of mods for the Windows game.
@@ -58,17 +58,22 @@ pub enum List {
 }
 
 impl List {
-    fn stored_at(self, data: &Path) -> PathBuf {
+    pub(super) fn stored_at(self, data: &Path) -> PathBuf {
         data.join(FOLDER).join(match self {
             Self::Windows => "aviary.signed",
             Self::Native => "community.json",
         })
     }
 
-    fn read(self, path: &Path) -> Option<Catalogue> {
+    fn read(self, data: &Path) -> Option<Catalogue> {
+        let path = self.stored_at(data);
         match self {
-            Self::Windows => AVIARY.stored(path).map(|(_, catalogue)| catalogue),
-            Self::Native => community::stored(path),
+            Self::Windows => AVIARY.stored(&path).map(|(_, catalogue)| catalogue),
+            Self::Native => {
+                let mut list = community::stored(&path)?;
+                gallery::fill(data, &mut list);
+                Some(list)
+            }
         }
     }
 }
@@ -200,8 +205,13 @@ pub struct Entry {
     pub summary: String,
     pub description: String,
     pub how_to_use: String,
+    /// What its keys do, as a text for people. `hotkeys` are for comparing.
+    pub controls: String,
     /// Addresses of pictures, for `pictures` only.
     pub pictures: Vec<String>,
+    /// Its own symbol, an SVG file. The window only shows it as a picture, in
+    /// which nothing can run or be loaded.
+    pub icon: Option<String>,
     pub hotkeys: Vec<String>,
     pub requires: Vec<Requirement>,
     pub conflicts: Vec<String>,
@@ -620,7 +630,9 @@ fn read_entry(value: &Value) -> Result<Option<Entry>, String> {
         summary: shortened(read.summary.en, 300),
         description: shortened(read.description.unwrap_or_default().en, 4000),
         how_to_use: shortened(read.how_to_use.unwrap_or_default().en, 4000),
+        controls: String::new(),
         pictures,
+        icon: None,
         hotkeys: read.claims.hotkeys,
         requires: read.requires,
         conflicts: read.conflicts,
@@ -683,14 +695,19 @@ impl Publisher {
         signed.ok_or_else(|| "the list of mods does not carry its publisher's signature".into())
     }
 
-    /// The stored signature and list, checked.
-    fn stored(&self, path: &Path) -> Option<(String, Catalogue)> {
-        let bytes = fs::read(path).ok()?;
+    /// The stored signature and list as they were published, checked.
+    fn signed(&self, path: &Path) -> Option<(String, Vec<u8>)> {
+        let mut bytes = fs::read(path).ok()?;
         let end = bytes.iter().position(|byte| *byte == b'\n')?;
+        let list = bytes.split_off(end + 1);
         let signature = std::str::from_utf8(&bytes[..end]).ok()?;
-        let list = &bytes[end + 1..];
-        self.verify(list, signature).ok()?;
-        Some((signature.to_owned(), parse(list).ok()?))
+        self.verify(&list, signature).ok()?;
+        Some((signature.to_owned(), list))
+    }
+
+    fn stored(&self, path: &Path) -> Option<(String, Catalogue)> {
+        let (signature, list) = self.signed(path)?;
+        Some((signature, parse(&list).ok()?))
     }
 
     /// Fetches a newer list with `get` and stores it at `path`. Returns whether
@@ -765,20 +782,37 @@ fn modified(path: &Path) -> Option<SystemTime> {
     path.metadata().ok()?.modified().ok()
 }
 
+/// The mods of aVIary's stored list for `gallery`, also those that cannot be
+/// installed on any runtime here.
+fn pictured(data: &Path) -> Vec<gallery::Listed> {
+    #[derive(Deserialize)]
+    struct Document {
+        mods: Vec<Value>,
+    }
+    let list = AVIARY.signed(&List::Windows.stored_at(data));
+    let list = list.and_then(|(_, list)| serde_json::from_slice::<Document>(&list).ok());
+    let mods = list.map_or_else(Vec::new, |list| list.mods);
+    mods.iter()
+        .filter_map(|value| gallery::Listed::deserialize(value).ok())
+        .collect()
+}
+
 /// The newest list known, without the network. Read once and kept until the
 /// stored copy changes, because the page asks for it often.
 pub fn current(data: &Path, list: List) -> Option<Arc<Catalogue>> {
-    type Kept = BTreeMap<PathBuf, (SystemTime, Arc<Catalogue>)>;
+    /// The list and what `gallery` found.
+    type Modified = (SystemTime, Option<SystemTime>);
+    type Kept = BTreeMap<PathBuf, (Modified, Arc<Catalogue>)>;
     static KEPT: Mutex<Kept> = Mutex::new(BTreeMap::new());
     let path = list.stored_at(data);
-    let modified = modified(&path)?;
+    let modified = (modified(&path)?, modified(&gallery::stored_at(data)));
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((at, catalogue)) = kept.get(&path)
         && *at == modified
     {
         return Some(catalogue.clone());
     }
-    let catalogue = Arc::new(list.read(&path)?);
+    let catalogue = Arc::new(list.read(data)?);
     kept.insert(path, (modified, catalogue.clone()));
     Some(catalogue)
 }
@@ -807,6 +841,29 @@ pub fn refresh(tools: &Tools, data: &Path, list: List) -> Result<bool, String> {
         List::Windows => AVIARY.update(&path, get),
         List::Native => community::update(&path, get),
     }
+}
+
+/// Finds the pictures of the mods in the community's list, which names none, and
+/// returns whether there are other ones than before. aVIary's own list has them.
+pub fn refresh_pictures(tools: &Tools, data: &Path, list: List) -> Result<bool, String> {
+    static ATTEMPT: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+    let Some(known) = current(data, list).filter(|_| list == List::Native) else {
+        return Ok(false);
+    };
+    // Held to the end, so two pages do not look at the same time.
+    let mut attempt = ATTEMPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let tried = |(at, of): &(Instant, String)| at.elapsed() < INTERVAL && *of == known.generated;
+    if attempt.as_ref().is_some_and(tried) {
+        return Ok(false);
+    }
+    *attempt = Some((Instant::now(), known.generated.clone()));
+    // Without a newer one the stored list still says most.
+    if let Err(error) = refresh(tools, data, List::Windows) {
+        eprintln!("aVIary's list could not be read for its pictures: {error}");
+    }
+    gallery::update(data, &pictured(data), |address, limit| {
+        get(tools, address, limit)
+    })
 }
 
 fn get(tools: &Tools, address: &str, limit: usize) -> Result<Vec<u8>, String> {
@@ -1209,55 +1266,60 @@ pub(crate) mod tests {
         assert!(current(temp.path(), List::Windows).is_none());
     }
 
-    /// `cargo test -- --ignored the_published_list` reads the real list and
-    /// some of its pictures into an empty folder.
+    /// `cargo test -- --ignored the_published_list` reads the real lists and
+    /// some of their pictures into an empty folder, or the one in `LISTS`.
     #[test]
     #[ignore = "uses the network"]
-    fn the_published_list_can_be_read() {
+    fn the_published_lists_can_be_read() {
         use super::super::pictures::{Size, picture};
         let temp = tempfile::tempdir().unwrap();
+        let data = std::env::var_os("LISTS").map_or(temp.path().to_owned(), PathBuf::from);
         let tools = Tools::new(BTreeMap::new());
-        assert_eq!(refresh(&tools, temp.path(), List::Windows), Ok(true));
-        assert_eq!(refresh(&tools, temp.path(), List::Windows), Ok(false));
-        let start = Instant::now();
-        let catalogue = current(temp.path(), List::Windows).unwrap();
-        println!(
-            "{} mods from {}, read in {:?}, again in {:?}",
-            catalogue.entries.len(),
-            catalogue.generated,
-            start.elapsed(),
-            {
-                let start = Instant::now();
-                current(temp.path(), List::Windows).unwrap();
+        let fetch = |list: List, some: usize| {
+            let start = Instant::now();
+            assert_eq!(refresh(&tools, &data, list), Ok(true));
+            assert_eq!(refresh(&tools, &data, list), Ok(false));
+            let fetched = start.elapsed();
+            let found = refresh_pictures(&tools, &data, list);
+            assert_eq!(found, Ok(list == List::Native));
+            assert_eq!(refresh_pictures(&tools, &data, list), Ok(false));
+            let found = start.elapsed() - fetched;
+            let catalogue = current(&data, list).unwrap();
+            let first = |entry: &Entry| entry.pictures.first().cloned();
+            let pictures: Vec<String> = catalogue.entries.iter().filter_map(first).collect();
+            println!(
+                "{} mods from {} in {fetched:?}, {} with pictures in {found:?}",
+                catalogue.entries.len(),
+                catalogue.generated,
+                pictures.len(),
+            );
+            assert!(catalogue.entries.len() > 60 && pictures.len() * 3 > catalogue.entries.len());
+            let start = Instant::now();
+            let addresses: Vec<&String> = pictures.iter().step_by(some).collect();
+            let problems: Vec<String> = std::thread::scope(|threads| {
+                let show = |address| picture(&tools, &data, address, Size::Small).err();
+                let fetches: Vec<_> = addresses
+                    .iter()
+                    .map(|address| threads.spawn(move || show(address)))
+                    .collect();
+                fetches
+                    .into_iter()
+                    .zip(&addresses)
+                    .filter_map(|(fetch, address)| {
+                        Some(format!("{address}: {}", fetch.join().unwrap()?))
+                    })
+                    .collect()
+            });
+            println!(
+                "{} pictures in {:?}, not shown: {problems:#?}",
+                addresses.len(),
                 start.elapsed()
-            }
-        );
-        assert!(catalogue.entries.len() > 200);
-        let addresses: Vec<&String> = catalogue
-            .entries
-            .iter()
-            .filter_map(|entry| entry.pictures.first())
-            .step_by(6)
-            .collect();
-        let start = Instant::now();
-        let problems: Vec<String> = std::thread::scope(|threads| {
-            let fetches: Vec<_> = addresses
-                .iter()
-                .map(|address| threads.spawn(|| picture(&tools, temp.path(), address, Size::Small)))
-                .collect();
-            fetches
-                .into_iter()
-                .zip(&addresses)
-                .filter_map(|(fetch, address)| {
-                    Some(format!("{address}: {}", fetch.join().unwrap().err()?))
-                })
-                .collect()
-        });
-        println!(
-            "{} pictures in {:?}, not shown: {problems:#?}",
-            addresses.len(),
-            start.elapsed()
-        );
-        assert!(problems.len() * 5 < addresses.len());
+            );
+            assert!(problems.len() * 5 < addresses.len());
+        };
+        // As for somebody who only has a native runtime.
+        fetch(List::Native, 1);
+        fs::remove_file(List::Windows.stored_at(&data)).unwrap();
+        fetch(List::Windows, 6);
     }
 }

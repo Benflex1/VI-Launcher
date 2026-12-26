@@ -17,6 +17,9 @@ const newVersion = (install: Partial<LauncherUpdate['install']> = {}) => ({ laun
 }) })
 /** A runtime of the user's own, which can be removed. */
 const own = (folderStays: string | null) => withSetup({ runtimes: setup.runtimes.map(runtime => runtime.id === cnf.id ? { ...runtime, trust: 'user', removal: { folderStays } } : runtime) })
+/** More than the list has room for, some with names that need two lines. */
+const many = withSetup({ runtimes: [...setup.runtimes, ...['v1.1.7-amd + PR #595', 'stable-4.2-rc1 with a name of its own', 'stable-4.1', 'stable-4', 'v1.1.6-amd', 'v1.1.5', 'v1.1.4-nvidia', 'v1.1.3']
+  .map((version, at) => ({ ...cnf, id: `cnf-${at}`, name: `CNF ${version}`, version, root: `/home/lucia/Games/cnf-${at}`, needsAcceptance: at % 2 === 0 }))] })
 const firstRun = { ...withSetup({ needsSetup: true, runtimes: [], installations: [], prefs: { selected: '', settings: {} } }), runtime_catalog: catalog.map(runtime => ({ ...runtime, installed: null })) }
 const missing = { downloads: [{ name: 'umu-launcher', size: 0 }], packages: ['bubblewrap', 'zstd'], command: 'pkexec pacman -S --needed --noconfirm bubblewrap zstd', help: null, optional: false }
 
@@ -52,6 +55,7 @@ export const cases: Record<string, Case> = {
   graphics: on('Graphics', hand => hand.press('Memory and compatibility')),
   'graphics-changed': on('Graphics', undefined, withSetup({ prefs: { selected: larp.id, settings: { [larp.id]: { preset: 'Custom', mode: '1080p', options: { sharpening: 'high', fps: '60' }, env: { DXVK_HUD: 'fps' } } } } })),
   runtimes: on('Runtimes', hand => hand.see('VIctory Bogdy')),
+  'runtimes-many': on('Runtimes', hand => hand.see('CNF v1.1.7-amd + PR #595'), many),
   'runtimes-one': on('Runtimes', async hand => { await hand.press('LarpCity'); await hand.press('Technical details'); await hand.press('More about LarpCity') }),
   'runtimes-trust': on('Runtimes', async hand => { await hand.press('VIctory Bogdy'); await hand.press('Install VIctory Bogdy') }),
   'runtimes-installing': on('Runtimes', async hand => {
@@ -96,6 +100,7 @@ export const cases: Record<string, Case> = {
     { mods_catalogue: { list: 'windows', generated: null, mods: [], unavailable: null }, mods_refresh_catalogue: () => { throw 'GitHub could not be reached. Check your connection.' } }),
   'browse-native': on('Mods', async hand => { await hand.press('Browse'); await hand.see('does not vouch') }, native),
   'browse-native-one': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Storm Season'); await hand.see('exactly this code') }, native),
+  'browse-native-plain': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Two Lanes'); await hand.see('exactly this code') }, native),
   'browse-native-building': on('Mods', async hand => { await hand.press('Browse'); await hand.press('Storm Season'); await hand.see('exactly this code'); await hand.press('Install'); await hand.see('part 41') },
     { ...native, mods_accept_offer: never, runtime_install_progress: { id: 'mod:storm-season', phase: 'Building', received: 41, total: 96 } }),
   'browse-none': on('Mods', async hand => { await hand.press('Browse'); await hand.see('No mods to browse') },

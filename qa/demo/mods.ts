@@ -7,7 +7,7 @@ const shots: Record<string, string[]> = {
   cinecam: ['camera', 'heron', 'storm'], 'companion-pets': ['pets'], 'storm-season': ['storm', 'heron'], 'garage-plus': ['garage', 'camera'], 'wild-glades': ['heron', 'camera', 'storm', 'pets'],
 }
 const card = (id: string, name: string, author: string, category: string, downloads: number, version: string, released: number, size: number, summary: string): CatalogueCard => ({
-  id, name, author, summary, kind: id === 'hookline' ? 'framework' : 'mod', categories: category.split(' '), downloads, version, released: `2026-12-${String(released).padStart(2, '0')}`, size: size * 1024, pictures: shots[id]?.length ?? 0,
+  id, name, author, summary, kind: id === 'hookline' ? 'framework' : 'mod', categories: category.split(' '), downloads, version, released: `2026-12-${String(released).padStart(2, '0')}`, size: size * 1024, pictures: shots[id]?.length ?? 0, list: 'windows', icon: null,
 })
 const cards = [
   card('companion-pets', 'Companion Pets', 'Marlow', 'gameplay', 48_210, '1.1.3', 19, 42_000, 'Adopt a dog, take it along in the car and teach it to wait outside the shop.'),
@@ -19,7 +19,7 @@ const cards = [
   card('controller-icons', 'Controller Icons', 'pixelpier', 'menus', 14_120, '3.0', 8, 2100, 'Shows the buttons of the controller you really hold.'),
   card('wild-glades', 'Wild Glades', 'Ines Falk', 'gameplay camera', 12_046, '2.0', 20, 88_000, 'Forty more animals in the wetlands, with their own hours and habits.'),
   card('linen', 'Linen and Leather', 'seamstress', 'characters', 9811, '1.2', 17, 31_000, 'Sixty pieces of clothing, sorted by shop.'),
-  card('two-lanes', 'Two Lanes', 'Okonedo', 'vehicles', 7340, '1.1', 14, 780, 'Traffic that signals, lets you in and pulls over for sirens.'),
+  card('two-lanes', 'Two Lanes', 'Okonedo', 'vehicles', 7340, '1.1', 14, 780, 'Traffic that signals, lets you in, pulls over for sirens, stops at crossings, keeps its distance in the rain, and no longer turns left from the right lane when you are in it.'),
   card('split-tide', 'Split Tide', 'halfmoon', 'coop', 5208, '0.4', 24, 9200, 'Two players on one computer, one screen each.'),
   card('chaos-vi', 'Chaos VI', 'Marlow', 'gameplay', 4877, '1.8', 6, 1200, 'Something unexpected every thirty seconds.'),
   card('lens-kit', 'Lens Kit', 'pixelpier', 'camera', 2210, '1.0', 24, 320, 'Old lenses for photo mode, with their flaws.'),
@@ -29,12 +29,12 @@ export const list: CatalogueView = { list: 'windows', generated: '2026-12-24T18:
 const page = (id: string): CataloguePage => {
   const mod = cards.find(card => card.id === id) ?? cards[0]
   return {
-    ...mod, list: 'windows', code: null, upstream: null, homepage: `https://github.com/example/${mod.id}`, license: 'MIT', hotkeys: mod.id === 'storm-season' ? ['F7'] : [],
+    ...mod, controls: '', code: null, upstream: null, homepage: `https://github.com/example/${mod.id}`, license: 'MIT', hotkeys: mod.id === 'storm-season' ? ['F7'] : [],
     description: 'The weather keeps its own calendar. A front needs two or three days to arrive; radio stations mention it before you see it.\n\nPeople take in chairs, boats stay in the harbour, and roads near the water can close.',
     howToUse: 'It works by itself. Press F7 to see the forecast for the next three days.',
     requires: mod.id === 'hookline' ? [] : [{ id: 'hookline', name: 'Hookline', min: '3.0' }], conflicts: mod.id === 'storm-season' ? ['Always Sunny'] : [],
     versions: [
-      { version: mod.version, released: mod.released, size: mod.size, changelog: '## Changed\n\n- Storms no longer begin during a mission.\n- Palms bend with the wind instead of all to one side.\n\n## Fixed\n\n- The forecast could show a day twice.' },
+      { version: mod.version, released: mod.released, size: mod.size, changelog: '## Changed\n\n- **Storms** no longer begin during a mission.\n- Palms bend with the wind instead of all to one side.\n  - Only the tall ones, for now.\n- `[Forecast] Days` in `storm.ini` can be up to 7.\n\n## Fixed\n\n- The forecast could show a day twice, see [the report](https://github.com/example/storm-season/issues/12).\n\n| Setting | Before | Now |\n| --- | --- | --- |\n| `Rain` | 0.8 | 1.0 |\n| `Wind` | 1.0 | 1.2 |\n\n```ini\n[Forecast]\nDays = 7\n```' },
       { version: '1.5', released: '2026-12-10', size: mod.size, changelog: '- First version with floods.' },
     ],
   }
@@ -70,12 +70,16 @@ const set: SetOffer = {
 
 /** The other list: nobody signs it, and most of its mods are built here. */
 const forLinux: Record<string, string> = { 'controller-icons': 'phone apps', 'wild-glades': 'world' }
-const unsigned = cards.filter((_, at) => at % 3 !== 2).map(card => ({ ...card, downloads: 0, pictures: 0, categories: [forLinux[card.id] ?? card.categories[0]] }))
+const dial = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" rx="11" fill="#1c5a63"/><circle cx="24" cy="24" r="13" fill="none" stroke="#ffe0b0" stroke-width="3"/><path d="M24 24l7-6" stroke="#ff8a5c" stroke-width="3" stroke-linecap="round"/></svg>'
+const unsigned = cards.filter((_, at) => at % 3 !== 2).map(card => ({ ...card, list: 'native' as const, downloads: 0, icon: card.id === 'two-lanes' ? dial : null, categories: [forLinux[card.id] ?? card.categories[0]] }))
 export const native: Record<string, unknown> = {
   mods_catalogue: { list: 'native', generated: '2026-12-25T15:03:03Z', mods: unsigned, unavailable: null } satisfies CatalogueView,
   mods_catalogue_entry: ({ id }: { id: string }): CataloguePage => ({
-    ...page(id), ...unsigned.find(card => card.id === id), versions: [], list: 'native', license: '', requires: [], conflicts: [], hotkeys: [],
-    howToUse: 'Keys: F7, RB + D-Pad Up\n\nTested with PengVIn 0.3.1. The first start takes a moment longer.',
+    ...page(id), ...unsigned.find(card => card.id === id)!, versions: [], license: '', requires: [], conflicts: [], hotkeys: [],
+    // As they are published: everything in one line.
+    description: 'Storms that build up over two or three days, with fronts that the radio mentions before you see them, palms that bend with the wind, floods in low streets and boats that stay in the harbour. People take in their chairs, shops near the water close early and the ferry stops. Afterwards the streets stay wet for hours, and what the wind took lies around until the morning.',
+    controls: 'F7 or RB + D-Pad Up opens the forecast (rebindable in PengVIn > Mods); hold B / Circle to close it; Ctrl+Shift+F7: clear sky',
+    howToUse: "Requires PengVIn 0.3.1 or newer and title build 1.0.2.1. F7 is also used by CineCam: rebind one of them. Uses about 300 MB of video memory while it rains (e.g. 5.1 instead of 4.8 GB at 1440p). Does not go with Always Sunny. Report bugs of the Linux version to pengvin-community-mods, not upstream.",
     homepage: `https://git.gtahub.st/pengvin-community/pengvin-community-mods/src/branch/main/${id}`,
     code: `https://git.gtahub.st/pengvin-community/pengvin-community-mods/src/commit/5282c034f584c458765d5747e4b97140d72ee366/${id}`,
     upstream: 'https://github.com/example/storms-of-old',
@@ -93,6 +97,7 @@ export const modAnswers: Record<string, unknown> = {
   mods_updates: [],
   mods_catalogue: list,
   mods_refresh_catalogue: false,
+  mods_refresh_pictures: false,
   mods_catalogue_entry: ({ id }: { id: string }) => page(id),
   mods_offer: ({ id }: { id: string }) => offer(id),
   mods_picture: ({ id, index }: { id: string; index: number }) => files[`./pictures/${shots[id][index]}.webp`],

@@ -6,7 +6,6 @@ recorded here with its author, source and license before it is merged.
 | Asset | Used in | Author / source | License | Status |
 | --- | --- | --- | --- | --- |
 | `public/scenes/*.webp` (seven pictures and their small covers) | The place of a runtime, behind the pages | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
-| `public/kinds/*.webp` (eight pictures) | Mods without a picture of their own | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
 | `qa/demo/pictures/*.webp` (five pictures) | The made-up mods of the layout check and the README's screenshots; not part of the launcher | Made for this project with OpenAI's Astra 6.3 at the owner's request | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
 | `packaging/linux/pierhead.svg` | Desktop icon and mark: a P whose opening is the sun behind the deck of a pier | Benflex; AI-generated for this project as vector shapes | MPL-2.0 | Recorded, owner-confirmed on 26 December 2026 |
 | `src-tauri/icons/icon.png` | Application icon | `packaging/linux/pierhead.svg` at 256 × 256 | MPL-2.0 | As above |
@@ -57,8 +56,11 @@ descriptions of an invented beach city in southern Florida at sunset. No game
 picture, logo, character, real person, car model or existing building was given or
 asked for. The covers are crops of the same files.
 
-The pictures in `public/kinds`, one for each kind of mod, and those in
-`qa/demo/pictures` were made the same way on the same day. Pictures of real mods are never stored in this repository.
+The pictures in `qa/demo/pictures` were made the same way on the same day.
+Pictures of real mods are never stored in this repository: the launcher fetches
+them from the mods' own projects. Version 0.11.0 also had one drawn picture for
+each kind of mod; they were removed, because a mod shows its own pictures or a
+plain symbol.
 
 ## Audit record (2026-12-09)
 

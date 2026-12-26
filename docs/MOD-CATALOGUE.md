@@ -232,12 +232,26 @@ the others are on.
 | The same for a native runtime | `git.gtahub.st`: the newest commit of the community's project, and the list, the version of Rust and the names of its folders (0.1 MB) only when that changed |
 | A mod is installed or updated | `github.com` and the server it sends release files from, for the files in the offer |
 | A native mod is built | `git.gtahub.st` or `github.com` for its source; `crates.io`, and for one mod `github.com`, for the libraries it names; `static.rust-lang.org` when that version of Rust is not there yet |
-| A picture is shown for the first time, and again after 30 days | `raw.githubusercontent.com`, only for addresses in the signed list |
+| The browser is opened for a native runtime | `raw.githubusercontent.com`: aVIary's list as above, for the pictures in it, and the README of each mod that this list does not know, again after a week |
+| A picture is shown for the first time, and again after 30 days | `raw.githubusercontent.com`, or `github.com` and the servers it keeps attached pictures on, only for addresses that were found as described below |
 
 The requests say nothing about the user. The page opens from the stored copy and
 never waits for them.
 
-**Pictures** are links into the authors' repositories. The launcher decodes them
+**Pictures** are the mods' own. aVIary's list names them. The list of PengVIn's
+community names none, so the launcher looks in two places:
+
+1. aVIary's signed list, when it has the same mod: the same name or ID, and the
+   same GitHub project or author. A mod with the same name by somebody else is
+   another mod.
+2. The README of the mod's own project on GitHub, and the pictures it shows. A
+   README that several mods share is left alone, since nothing says whose picture
+   is whose. Badges and pictures on other servers are left out.
+
+On 26 December 2026 that gave 51 of 88 mods their pictures. The others show the
+symbol that the list has for them, or one of their kind.
+
+All of them are links into the authors' repositories. The launcher decodes them
 itself, at most 8000 pixels wide or high and 16 MB large, and hands small JPEG
 copies to the window, which still loads nothing from the internet. The copies
 take at most about 200 MB.
@@ -245,8 +259,10 @@ take at most about 200 MB.
 Everything is kept in `mod-catalogue/` in the data folder and can be deleted at
 any time.
 
-A mod without a picture of its own shows a still life of its kind, drawn for the
-launcher (`public/kinds`), which nobody can take for a picture of the mod.
+The texts of a mod are laid out by the launcher: paragraphs, the keys, and notes
+as a list. Notes about a version are read as Markdown into the launcher's own
+elements. Tags and pictures in them are left out, and only `https` links lead
+anywhere, in the browser.
 
 ## Removing
 
