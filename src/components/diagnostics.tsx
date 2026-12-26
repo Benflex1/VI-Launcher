@@ -2,7 +2,8 @@ import { Activity, Camera, CircleDot, Copy, Download, RefreshCw, Square, Termina
 import { useEffect, useRef, useState } from 'react'
 import { api, type Artifact, type Benchmark, type CnfSnapshot, type CnfSource, type Kind, type Metrics, type Runtime, type RuntimeMemory, type SessionTrace, type Settings, type Status, type Session } from '@/lib/api'
 import { Button } from './ui/button'
-import { duration, Empty, formatBytes, formatDate, metric, More, Notice, Page, Row, Section, Select, SessionLogDialog, type Run } from './shared'
+import { Select } from './ui/menu'
+import { duration, Empty, formatBytes, formatDate, metric, More, Notice, Page, Row, Section, SessionLogDialog, type Run } from './shared'
 
 const tabs = ['Live', 'Sessions', 'Benchmarks', 'Recordings'] as const
 type Tab = typeof tabs[number]
@@ -23,7 +24,7 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
   const logs = status.logs.filter(line => line.toLowerCase().includes(filter.toLowerCase())).slice(-120)
   useEffect(() => { latestMetrics.current = metrics }, [metrics])
   useEffect(() => {
-    setPoints([])
+    setPoints(latestMetrics.current ? [latestMetrics.current] : [])
     if (!active?.id || tab !== 'Live') return
     const handle = window.setInterval(() => {
       const sample = latestMetrics.current
@@ -50,47 +51,43 @@ export function DiagnosticsPage({ status, runtime, settings, pending, launchIssu
     </div>}>
     {tab === 'Live' && <>
       <Section title="This session" aside={<p>{active ? `${active.runtime}, ${active.outcome}${active.synthetic ? ', synthetic' : ''}` : 'No session is running'}</p>}>
-        <dl className="stats">
-          {[
-            [metrics?.periodicFps ? 'Real FPS, runtime report' : 'Real FPS', metric(metrics?.realFps)],
-            ['Measured generated FPS', metric(metrics?.generatedFps)],
-            ['1% low', metric(metrics?.frameStats?.lowOne, 'FPS')],
-            ['0.1% low', metric(metrics?.frameStats?.lowTenth, 'FPS')],
-            ['Session hitches ≥50 ms', metrics?.totalHitches ?? '—'],
-            ['Frame time', metric(metrics?.frameMs, 'ms')],
-            ['Scope RAM', formatBytes(metrics?.ramBytes)],
-            ['Available RAM', formatBytes(metrics?.hostAvailable)],
-            ['Host PSI full, 10s', metrics?.hostPsiFull == null ? '—' : `${metrics.hostPsiFull.toFixed(2)}%`],
-            ['Device VRAM', formatBytes(metrics?.vramBytes)],
-            ['Device GTT', formatBytes(metrics?.gttBytes)],
-            ['Peak scope RAM', formatBytes(metrics?.peaks.ramBytes)],
-            ['Peak VRAM, sampled', formatBytes(metrics?.peaks.vramBytes)],
-            ['Peak GTT, sampled', formatBytes(metrics?.peaks.gttBytes)],
-          ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-        </dl>
+        <div className="live">
+          <dl className="live-numbers">
+            {[
+              [metrics?.periodicFps ? 'FPS, as the runtime reports' : 'FPS', metric(metrics?.realFps)],
+              ['1% low', metric(metrics?.frameStats?.lowOne)],
+              ['Frame time', metric(metrics?.frameMs, 'ms')],
+              ['Stutters', metrics?.totalHitches ?? '—'],
+            ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
+          <MetricChart title="Frame time" points={points.map(point => point.frameMs)} unit="ms" value={metric(metrics?.frameMs, 'ms')} />
+        </div>
         {metrics?.pressure && <Notice error>{metrics.pressure}</Notice>}
         <div className="charts">
-          <MetricChart title="Frame time" points={points.map(point => point.frameMs)} unit="ms" value={metric(metrics?.frameMs, 'ms')} />
-          <MetricChart title="VRAM" points={points.map(point => point.vramBytes)} total={metrics?.vramTotal} unit="GiB"
-            value={formatBytes(metrics?.vramBytes)} />
-          <MetricChart title="GTT" points={points.map(point => point.gttBytes)} total={metrics?.gttTotal} unit="GiB"
-            value={formatBytes(metrics?.gttBytes)} />
-          <MetricChart title="CPU preparation" points={points.map(point => point.cpuPrepMs)} unit="ms" value={metric(metrics?.cpuPrepMs, 'ms')} />
-          <MetricChart title="Host memory PSI, full" points={points.map(point => point.hostPsiFull)} unit="%" value={metric(metrics?.hostPsiFull, '%')} />
-          <MetricChart title="Host swap, in + out" points={points.map(point => swapPages(point.hostSwapInPages, point.hostSwapOutPages))}
-            unit="pages" value={metric(swapPages(metrics?.hostSwapInPages, metrics?.hostSwapOutPages), 'pages')} />
+          <MetricChart title="Graphics memory" points={points.map(point => point.vramBytes)} total={metrics?.vramTotal} unit="GiB"
+            value={formatBytes(metrics?.vramBytes)} peak={metrics?.peaks.vramBytes} />
+          <MetricChart title="Memory of the game" points={points.map(point => point.ramBytes)} unit="GiB"
+            value={formatBytes(metrics?.ramBytes)} peak={metrics?.peaks.ramBytes} />
         </div>
-        {(metrics?.scopeAnonBytes != null || metrics?.hostSwapInPages != null) && <More summary="Memory counters">
+        <More summary="All numbers">
           <dl className="stats">
-            <div><dt>Scope anonymous</dt><dd>{formatBytes(metrics?.scopeAnonBytes)}</dd></div>
-            <div><dt>Scope file-backed</dt><dd>{formatBytes(metrics?.scopeFileBytes)}</dd></div>
-            <div><dt>Host swap in, pages/sample</dt><dd>{metrics?.hostSwapInPages ?? '—'}</dd></div>
-            <div><dt>Host swap out, pages/sample</dt><dd>{metrics?.hostSwapOutPages ?? '—'}</dd></div>
+            {[
+              ['Generated FPS, measured', metric(metrics?.generatedFps)],
+              ['0.1% low', metric(metrics?.frameStats?.lowTenth, 'FPS')],
+              ['CPU preparation', metric(metrics?.cpuPrepMs, 'ms')],
+              ['Free memory', formatBytes(metrics?.hostAvailable)],
+              ['Shared graphics memory (GTT)', formatBytes(metrics?.gttBytes)],
+              ['Peak GTT, sampled', formatBytes(metrics?.peaks.gttBytes)],
+              ['Memory pressure (PSI full, 10 s)', metrics?.hostPsiFull == null ? '—' : `${metrics.hostPsiFull.toFixed(2)}%`],
+              ['Swap in, pages per sample', metrics?.hostSwapInPages ?? '—'],
+              ['Swap out, pages per sample', metrics?.hostSwapOutPages ?? '—'],
+              ['Anonymous memory of the game', formatBytes(metrics?.scopeAnonBytes)],
+              ['File-backed memory of the game', formatBytes(metrics?.scopeFileBytes)],
+            ].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
           </dl>
-          <p>Host swap counters cover the whole system. Scope memory excludes unrelated processes.</p>
-        </More>}
+          <p className="text">Lows cover the last 2,048 real pictures, and a stutter is one that took 50 ms or longer. Graphics memory, free memory, pressure and swap are those of the whole computer.</p>
+        </More>
         {metrics?.runtimeMemory && <RuntimeMemoryDetails memory={metrics.runtimeMemory} />}
-        <p className="text">Lows use the last 2,048 real-frame intervals. Hitch totals count observed real frames. VRAM and GTT are device-wide.</p>
       </Section>
       <Section title="Live log" aside={<div className="actions">
         <input aria-label="Filter logs" className="text-input" placeholder="Filter logs" value={filter} onChange={event => setFilter(event.target.value)} />
@@ -116,8 +113,8 @@ function timelineTime(ms: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
 }
 
-function MetricChart({ title, points, total, value, unit, timeline }: {
-  title: string; points: (number | null)[]; total?: number | null; value: string; unit: 'ms' | 'GiB' | '%' | 'pages'
+function MetricChart({ title, points, total, value, unit, peak, timeline }: {
+  title: string; points: (number | null)[]; total?: number | null; value: string; peak?: number | null; unit: 'ms' | 'GiB' | '%' | 'pages'
   timeline?: { times: number[]; start: number; end: number; marker?: number }
 }) {
   const values = points.filter((sample): sample is number => sample != null)
@@ -140,7 +137,7 @@ function MetricChart({ title, points, total, value, unit, timeline }: {
     ? [timeline.start, (timeline.start + timeline.end) / 2, timeline.end].map(timelineTime)
     : ['−30 s', '−15 s', 'Now']
   return <section className="chart" aria-label={`${title} history`}>
-    <div><strong>{title}</strong><p>{total ? `${value} / ${formatBytes(total)}` : value}</p></div>
+    <div><strong>{title}</strong><p>{total ? `${value} of ${formatBytes(total)}` : value}{peak ? `, at most ${formatBytes(peak)}` : ''}</p></div>
     <div className="plot">
       <div className="plot-axis" aria-hidden><span>{axis(ceiling)} {unit}</span><span>{axis(ceiling / 2)}</span><span>0</span></div>
       <div>
@@ -197,12 +194,10 @@ function SessionTimeline({ metrics, trace, liveSidecar = false }: { metrics: Met
   const memory = nearby?.runtimeMemory ?? (!hitch ? metrics.runtimeMemory : null)
   return <div className="timeline">
     <div className="section-title"><h3>Session timeline</h3>
-      {trace.hitches.length > 0 && <Select aria-label="Inspect a stutter" value={picked} onChange={event => setPicked(event.target.value)}>
-        <option value="">Entire recorded window</option>
-        {trace.hitches.map((event, index) => <option key={index} value={index}>
-          {timelineTime(event.atMs)}.{String(event.atMs % 1000).padStart(3, '0')}, {metric(event.frameUs / 1000, 'ms')}
-        </option>)}
-      </Select>}
+      {trace.hitches.length > 0 && <Select label="Inspect a stutter" value={picked} onChange={setPicked} options={[
+        { value: '', label: 'Entire recorded window' },
+        ...trace.hitches.map((event, index) => ({ value: String(index), label: `${timelineTime(event.atMs)}.${String(event.atMs % 1000).padStart(3, '0')}, ${metric(event.frameUs / 1000, 'ms')}` })),
+      ]} />}
     </div>
     <p className="text">
       {hitch ? nearby ? `Nearest sample at ${timelineTime(nearby.atMs)} (${(Math.abs(nearby.atMs - hitch.atMs) / 1000).toFixed(1)} s from the hitch).` : 'No resource sample within five seconds of this hitch.'
@@ -284,12 +279,8 @@ function CnfSidecarPanel({ pending, onImported, run }: {pending: boolean; onImpo
     </Button>}>
     {sources?.length === 0 && <p className="text">No v1.1.8-stream sidecar files found.</p>}
     {!!sources?.length && <div className="actions">
-      <Select aria-label="CNF sidecar session" value={id} onChange={event => {
-        setSnapshot(undefined); setProblem(''); setId(event.target.value)
-      }}>
-        <option value="">Choose a session</option>
-        {sources.map(source => <option key={source.id} value={source.id}>{source.mode}, {source.id.slice(-15)}{source.completed ? ', Report available' : ''}</option>)}
-      </Select>
+      <Select label="CNF sidecar session" value={id} placeholder="Choose a session" onChange={id => { setSnapshot(undefined); setProblem(''); setId(id) }}
+        options={sources.map(source => ({ value: source.id, label: `${source.mode}, ${source.id.slice(-15)}`, note: source.completed && 'Report available' }))} />
       {snapshot?.complete && <Button size="sm" variant="secondary" disabled={pending || !snapshot.trace.samples.length}
         onClick={() => void run(async () => onImported(await api.importCnf(id)), 'CNF sidecar saved to session history')}>Add to history</Button>}
     </div>}
@@ -476,16 +467,11 @@ function Benchmarks({ pending, run, runtime, active, launchIssue, onLaunch, onSt
       </> : <p className="text">{runtime?.benchmark ? 'Uses the selected runtime’s reviewed benchmark entry point.' : 'Benchmark execution needs an audited recipe for the selected runtime.'}</p>}
     </Section>
     <Section title="Saved benchmarks" aside={
-        <div className="actions"><Select aria-label="Benchmark suite" value={suite} onChange={event => {
-          setSuite(event.target.value); setLeft(''); setRight('')
-        }}>
-          {['All suites', 'Victory', 'CNF'].map(name => <option key={name}>{name}</option>)}
-        </Select><Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(refresh)}><RefreshCw /> Refresh</Button></div>}>
+        <div className="actions"><Select label="Benchmark suite" value={suite} onChange={suite => { setSuite(suite); setLeft(''); setRight('') }}
+          options={['All suites', 'Victory', 'CNF'].map(value => ({ value, label: value }))} /><Button size="sm" variant="secondary" disabled={pending} onClick={() => void run(refresh)}><RefreshCw /> Refresh</Button></div>}>
       {error && <Notice error>{error}</Notice>}
       {visible.length > 0 && <div className="actions">{([[left, setLeft], [right, setRight]] as const).map(([value, set], index) =>
-        <label key={index}>Run {index + 1} <Select value={value} onChange={event => set(event.target.value)}>
-          <option value="">Choose run</option>{visible.map(item => <option value={item.id} key={item.id}>{item.id}</option>)}
-        </Select></label>
+        <Select key={index} label={`Run ${index + 1}`} value={value} placeholder={`Run ${index + 1}`} onChange={set} options={visible.map(({ id }) => ({ value: id, label: id }))} />
       )}</div>}
       {warning && <Notice>{warning}</Notice>}
       {a && b && !warning && <BenchmarkChart a={a} b={b} />}
@@ -530,13 +516,15 @@ function Recordings({ pending, run, active, launchIssue, capture, recordable, ru
   useEffect(() => { void refresh().catch(error => setError(String(error))) }, [])
   return <>
     <Section title="Recording">
-      {recordable && <Row title={`${cnf ? 'CNF' : 'VIctory'} input recording`} description={`Play with a copy of your saves. Press ${hotkey} during the session to start or stop recording.`}>
-        <Button size="sm" variant="secondary" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Record')}><CircleDot /> Start recording session</Button>
-      </Row>}
-      {capture && <Row title="RADV GPU capture" description="Start a dedicated capture session with the audited SQTT driver. Captures add overhead.">
-        {active?.kind === 'Capture' ? <Button size="sm" disabled={pending || active.outcome !== 'Running'} onClick={() => void run(api.capture, 'Capture requested')}><Camera /> Trigger capture</Button> :
-          <Button size="sm" variant="secondary" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Capture')}><Camera /> Start capture session</Button>}
-      </Row>}
+      <div className="rows">
+        {recordable && <Row title={`${cnf ? 'CNF' : 'VIctory'} input recording`} description={`Play with a copy of your saves. Press ${hotkey} during the session to start or stop recording.`}>
+          <Button size="sm" variant="secondary" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Record')}><CircleDot /> Start recording session</Button>
+        </Row>}
+        {capture && <Row title="RADV GPU capture" description="Start a dedicated capture session with the audited SQTT driver. Captures add overhead.">
+          {active?.kind === 'Capture' ? <Button size="sm" disabled={pending || active.outcome !== 'Running'} onClick={() => void run(api.capture, 'Capture requested')}><Camera /> Trigger capture</Button> :
+            <Button size="sm" variant="secondary" disabled={pending || launchIssue || Boolean(active)} onClick={() => onLaunch('Capture')}><Camera /> Start capture session</Button>}
+        </Row>}
+      </div>
       {!recordable && !capture && <p className="text">This runtime cannot record with the graphics settings you chose.</p>}
     </Section>
     {runtime && <Section title="In-game controls" aside={<p>{runtime.name}</p>}><div className="rows">

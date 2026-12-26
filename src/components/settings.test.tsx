@@ -5,6 +5,7 @@ import { api } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { SettingsPage } from './settings'
 import { makeSetup } from '@/test/fixtures'
+import { choose } from '@/test/menus'
 
 const run = async (action: () => Promise<void>) => { await action() }
 
@@ -95,21 +96,21 @@ describe('Proton', () => {
 
   it('is chosen among the ones on this computer, or automatically', async () => {
     vi.spyOn(api, 'protons').mockResolvedValue({ chosen: null, found })
-    const choose = vi.spyOn(api, 'setProton').mockResolvedValue(undefined)
+    const set = vi.spyOn(api, 'setProton').mockResolvedValue(undefined)
     render(page())
     const select = await screen.findByLabelText('Proton')
-    expect(select).toHaveValue('')
-    await userEvent.selectOptions(select, 'GE-Proton11-16')
-    expect(choose).toHaveBeenLastCalledWith('/s/GE-Proton11-16')
+    expect(select).toHaveTextContent('Automatic')
+    await choose(select, 'GE-Proton11-16')
+    expect(set).toHaveBeenLastCalledWith('/s/GE-Proton11-16')
   })
 
   it('says when the chosen one is gone', async () => {
     vi.spyOn(api, 'protons').mockResolvedValue({ chosen: '/s/GE-Proton12-1', found })
-    const choose = vi.spyOn(api, 'setProton').mockResolvedValue(undefined)
+    const set = vi.spyOn(api, 'setProton').mockResolvedValue(undefined)
     render(page())
     const select = await screen.findByLabelText('Proton')
-    expect(select).toHaveDisplayValue('/s/GE-Proton12-1 (missing, Automatic is used)')
-    await userEvent.selectOptions(select, 'Automatic')
-    expect(choose).toHaveBeenLastCalledWith(null)
+    expect(select).toHaveTextContent('GE-Proton12-1 (missing)')
+    await choose(select, 'Automatic')
+    expect(set).toHaveBeenLastCalledWith(null)
   })
 })

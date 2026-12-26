@@ -1,10 +1,11 @@
-import { Archive, FileInput, FolderOpen, GitMerge, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Archive, FileInput, Files, FolderOpen, GitMerge, RefreshCw, RotateCcw, Trash2 } from 'lucide-react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { api, type Backup, type BackupFile, type DiskUsage, type LatestSaves, type MigrationItem, type MigrationPlan, type Profile, type Setup } from '@/lib/api'
 import { pickPath } from '@/lib/picker'
 import { Button } from './ui/button'
+import { Menu, Select } from './ui/menu'
 import { ListDetail } from './list-detail'
-import { Banner, BusyButton, Cover, Empty, formatBytes, formatDate, More, Notice, Page, Row, Section, Select, type Run } from './shared'
+import { Banner, BusyButton, Cover, Empty, formatBytes, formatDate, Notice, Page, Row, Section, type Run } from './shared'
 
 type SaveAction =
   | { kind: 'restore' | 'delete'; backup: Backup }
@@ -115,6 +116,8 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
   const runtimeOf = (id: string) => setup.runtimes.find(runtime => runtime.profile === id || profileOf(id)?.runtime.some(name => `${name} `.startsWith(`${runtime.name} `)))?.id ?? id
   const profile = profileOf(shown)
   const kept = backups.filter(backup => backup.profile === shown)
+  /** Only then does it say something from which folder a backup is. */
+  const several = new Set(kept.map(backup => backup.installationId)).size > 1
   const locked = pending || running
 
   return <Page title="Saves" layout="fixed" actions={
@@ -124,7 +127,6 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
       items={entries.map(id => ({ id, content: id === DISK ? <><strong>Disk usage</strong><small>What the launcher and your games take up</small></> : <>
         <Cover runtime={runtimeOf(id)} />
         <strong>{nameOf(id)}</strong>
-        {profileOf(id)?.modded && <span className="state ended">With mods</span>}
         <small>{!profileOf(id) ? 'Only backups are left'
           : profileOf(id)?.newestSave ? `Last saved ${formatDate(profileOf(id)?.newestSave ?? 0)}`
             : profileOf(id)?.available ? 'No saves yet' : 'Not started yet'}</small>
@@ -134,7 +136,7 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
         {!ready && !problem && <p className="text">Reading your saves…</p>}
         <DiskUsagePanel />
       </> : <>
-        <Banner runtime={runtimeOf(shown)}><h2>{nameOf(shown)}</h2></Banner>
+        <Banner low runtime={runtimeOf(shown)}><h2>{nameOf(shown)}</h2></Banner>
         {profile?.modded && <p className="text">Saves made with mods. They are kept apart from the others and may not load without the same mods.</p>}
         {profile && <div className="actions">
           {profile.acceptsSaves && profiles.length > 1 && <Button disabled={locked} onClick={() => startMigration(profile.id)}><GitMerge /> Add latest saves</Button>}
@@ -150,34 +152,39 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
           <dt>Profile</dt><dd>{profile.id}{profile.isolated && ', only for this runtime'}</dd>
         </dl>}
         <Section title="Backups">
-          {kept.map(backup => <More key={backup.id} summary={<><span>{formatDate(backup.created)}</span> {backup.reason}</>}>
-            <p className="text">{formatBytes(backup.inventory.bytes)} in {count(backup.inventory.files, 'file')}, {backup.id}</p>
-            {owner(backup) && <p className="text">Installation: {owner(backup)}</p>}
-            {files[backup.id] && <FileList files={files[backup.id]} total={backup.inventory.files} />}
-            <div className="actions">
-              <Button size="sm" variant="secondary" disabled={locked || !profile?.available} onClick={() => setAction({ kind: 'restore', backup })}><RotateCcw /> Restore</Button>
-              {!files[backup.id] && <Button size="sm" variant="quiet" disabled={pending} onClick={() => void run(async () => {
-                const contents = await api.inspect(backup.id)
-                setFiles(current => ({ ...current, [backup.id]: contents }))
-              })}>Inspect files</Button>}
-              <Button size="sm" variant="quiet" disabled={locked} onClick={() => setAction({ kind: 'delete', backup })}><Trash2 /> Delete</Button>
-            </div>
-          </More>)}
+          {kept.length > 0 && <div className="rows">{kept.map(backup => {
+            const when = formatDate(backup.created)
+            const open = files[backup.id]
+            return <Fragment key={backup.id}>
+              <Row title={when} description={[backup.reason, `${formatBytes(backup.inventory.bytes)} in ${count(backup.inventory.files, 'file')}`, several && owner(backup)].filter(Boolean).join(', ')}>
+                <div className="actions">
+                  <Button size="sm" variant="secondary" aria-label={`Restore the backup of ${when}`} disabled={locked || !profile?.available} onClick={() => setAction({ kind: 'restore', backup })}><RotateCcw /> Restore</Button>
+                  <Menu label={`More about the backup of ${when}`} size="sm" actions={[
+                    { label: open ? 'Hide its files' : 'Show its files', icon: <Files />, disabled: pending, onSelect: () => {
+                      if (open) setFiles(({ [backup.id]: _, ...others }) => others)
+                      else void run(async () => {
+                        const contents = await api.inspect(backup.id)
+                        setFiles(current => ({ ...current, [backup.id]: contents }))
+                      })
+                    } },
+                    { label: 'Delete', icon: <Trash2 />, danger: true, disabled: locked, onSelect: () => setAction({ kind: 'delete', backup }) },
+                  ]} />
+                </div>
+              </Row>
+              {open && <FileList files={open} total={backup.inventory.files} />}
+            </Fragment>
+          })}</div>}
           {!kept.length && <p className="text">No backups yet. Pierhead makes one before each session.</p>}
           <div className="rows"><Row title="Backups before each session" description="How many are kept for each profile. Backups you made yourself, and the ones made before a restore, are never removed for you.">
-            <Select aria-label="Automatic backups to keep" value={setup.snapshotLimit} disabled={pending}
-              onChange={event => {
-                const limit = Number(event.target.value)
-                void run(async () => {
-                  await api.snapshotLimit(limit)
-                  await onSetup()
-                  await refresh()
-                }, running
-                  ? `Keeping the last ${limit}. Older ones are removed when the next session starts.`
-                  : `Keeping the last ${limit} automatic backups`)
-              }}>
-              {setup.snapshotLimits.map(limit => <option key={limit} value={limit}>Keep last {limit}</option>)}
-            </Select>
+            <Select label="Automatic backups to keep" value={setup.snapshotLimit} disabled={pending}
+              onChange={limit => void run(async () => {
+                await api.snapshotLimit(limit)
+                await onSetup()
+                await refresh()
+              }, running
+                ? `Keeping the last ${limit}. Older ones are removed when the next session starts.`
+                : `Keeping the last ${limit} automatic backups`)}
+              options={setup.snapshotLimits.map(limit => ({ value: limit, label: `Keep last ${limit}` }))} />
           </Row></div>
         </Section>
       </>}
@@ -200,9 +207,9 @@ export function SavesPage({ setup, pending, running, run, onSetup, compare = nul
         <p>Copies newer saves. Saves, settings and caches that are there already are never replaced or deleted, and Pierhead makes a backup first.</p>
         {adding.kind === 'migrate'
           ? <Row title="Copy from">
-            <Select aria-label="Source profile" value={source} onChange={event => { setAnyway(false); setSource(event.target.value) }}>
-              {sources.map(profile => <option key={profile.id} value={profile.id}>{nameOf(profile.id)}{profile.modded ? ', with mods' : ''}{profile.newestSave ? `, saved ${formatDate(profile.newestSave)}` : ''}</option>)}
-            </Select>
+            <Select label="Source profile" value={source} onChange={source => { setAnyway(false); setSource(source) }}
+              options={sources.map(profile => ({ value: profile.id, label: nameOf(profile.id), picture: <Cover runtime={runtimeOf(profile.id)} />,
+                note: [profile.newestSave ? `Last saved ${formatDate(profile.newestSave)}` : 'No saves yet', profile.modded && 'with mods'].filter(Boolean).join(', ') }))} />
           </Row>
           : <Row title="Import from" description={picked || 'A saves or profile folder, one save folder, or a file inside one.'}>
             <div className="actions">

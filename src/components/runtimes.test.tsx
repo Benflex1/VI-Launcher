@@ -7,6 +7,7 @@ import { pickPath } from '@/lib/picker'
 import { useRuntimeInstalls } from './runtime-install'
 import { RuntimesPage } from './runtimes'
 import { alternateRuntime, makeSetup, runtime } from '@/test/fixtures'
+import { actionsOf, choose, optionsOf, pick } from '@/test/menus'
 
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn() }))
@@ -142,8 +143,7 @@ describe('Runtime installs', () => {
     expect(screen.queryByRole('button', { name: /(Install|Update|Build) VODKA/ })).toBeNull()
     expect(screen.queryByText(/skuza-oss/)).toBeNull()
     expect(screen.queryByText(/Update tries again/)).toBeNull()
-    expect(screen.getByRole('button', { name: 'Remove build files of VODKA' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Delete VODKA' })).toBeInTheDocument()
+    expect(await actionsOf('More about VODKA')).toEqual(['Remove build files of VODKA', 'Delete VODKA'])
     await show('LarpCity')
     expect(screen.getByRole('button', { name: 'Update LarpCity' })).toBeInTheDocument()
   })
@@ -194,8 +194,8 @@ describe('Runtime installs', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Update PengVIn' }))
     expect(build).toHaveBeenLastCalledWith('pengvin', pengvin.url, false, undefined)
     finish({ id: 'pengvin', tag: '0.3.2', unchanged: true })
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete PengVIn' })).toBeEnabled())
-    await userEvent.click(screen.getByRole('button', { name: 'Delete PengVIn' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'More about PengVIn' })).toBeEnabled())
+    await pick('More about PengVIn', 'Delete PengVIn')
     expect(screen.getByRole('alertdialog')).toHaveTextContent(/saves, settings and mods stay/)
   })
 
@@ -306,7 +306,7 @@ describe('Runtime installs', () => {
     }
     render(runtimesPage({ onInstalled, catalog: [{ ...vodka, buildMissing }] }))
     await show('VODKA')
-    await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
+    await pick('More about VODKA', 'Build VODKA from source')
     const question = screen.getByRole('alertdialog', { name: 'Trust VODKA?' })
     expect(question).toHaveTextContent('5 to 10 minutes and 6 GB')
     expect(question).toHaveTextContent(/downloads cargo-xwin and Rust \(/)
@@ -324,8 +324,8 @@ describe('Runtime installs', () => {
     render(runtimesPage({ catalog: [{ ...larpcity, buildFiles: true }] }))
     await show('LarpCity')
     // A build that was cancelled left them.
-    expect(await screen.findByRole('button', { name: 'Remove build files of LarpCity' })).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Build LarpCity from source' }))
+    expect(await actionsOf('More about LarpCity')).toContain('Remove build files of LarpCity')
+    await pick('More about LarpCity', 'Build LarpCity from source')
     const question = screen.getByRole('alertdialog', { name: 'Build LarpCity from source?' })
     expect(question).toHaveTextContent('DLSS and FSR come from NVIDIA and AMD')
     expect(question).toHaveTextContent('saves and settings stay')
@@ -345,7 +345,7 @@ describe('Runtime installs', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Update VODKA' }))
     await waitFor(() => expect(build).toHaveBeenCalledWith('vodka', vodka.url, false, undefined))
     expect(install).not.toHaveBeenCalled()
-    await userEvent.click(await screen.findByRole('button', { name: 'Remove build files of VODKA' }))
+    await pick('More about VODKA', 'Remove build files of VODKA')
     await waitFor(() => expect(removeFiles).toHaveBeenCalledWith('vodka'))
     expect(await screen.findByText(/Removed 3.* of build files from VODKA/)).toBeInTheDocument()
   })
@@ -410,7 +410,7 @@ describe('Runtime installs', () => {
     const installed = { ...vodka, installed: { tag: 'v0.7.6', asset: 'vodka-win64.zip', sha256: 'a'.repeat(64), installedAt: 1 } }
     render(runtimesPage({ catalog: [installed] }))
     await show('VODKA')
-    await userEvent.click(await screen.findByRole('button', { name: 'Build VODKA from source' }))
+    await pick('More about VODKA', 'Build VODKA from source')
     await userEvent.click(within(screen.getByRole('alertdialog', { name: 'Build VODKA from source?' })).getByRole('button', { name: 'Build' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel the install' }))
     expect(cancel).toHaveBeenCalled()
@@ -421,9 +421,9 @@ describe('Runtime installs', () => {
     const remove = vi.spyOn(api, 'deleteRuntime').mockResolvedValue(undefined)
     render(runtimesPage({ refresh, catalog: [larpcity, vodka] }))
     await show('VODKA')
-    expect(screen.queryByRole('button', { name: 'Delete VODKA' })).toBeNull()
+    expect(await actionsOf('More about VODKA')).toEqual(['Build VODKA from source'])
     await show('LarpCity')
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete LarpCity' }))
+    await pick('More about LarpCity', 'Delete LarpCity')
     const warning = screen.getByRole('alertdialog', { name: 'Delete LarpCity?' })
     expect(warning).toHaveTextContent(/saves, settings, Proton prefix and caches/)
     expect(remove).not.toHaveBeenCalled()
@@ -464,7 +464,7 @@ describe('Runtime cards', () => {
     expect(within(card).getByRole('link', { name: 'github.com/larpcity/larp' })).toHaveAttribute('href', 'https://github.com/larpcity/larp')
     await userEvent.click(within(card).getByRole('button', { name: /Graphics/ }))
     expect(open).toHaveBeenCalledWith('Graphics')
-    await userEvent.click(within(card).getByRole('button', { name: /Open folder/ }))
+    await pick(/^More about/, 'Open folder')
     expect(folder).toHaveBeenCalledWith('larpcity')
     const web = vi.spyOn(api, 'openWebLink').mockResolvedValue(undefined)
     await userEvent.click(within(card).getByRole('link', { name: 'github.com/larpcity/larp' }))
@@ -530,8 +530,8 @@ describe('Missing installations', () => {
 
     expect(screen.getByText(/2 backups, trusted/)).toBeInTheDocument()
     const target = screen.getByLabelText('New location of /srv/games/old')
-    expect(screen.queryByRole('option', { name: '/srv/games/other' })).not.toBeInTheDocument()
-    await userEvent.selectOptions(target, '/srv/games/moved')
+    expect(await optionsOf(target)).toEqual(['/srv/games/moved'])
+    await choose(target, '/srv/games/moved')
     await userEvent.click(screen.getByRole('button', { name: 'Relocate' }))
     expect(relocate).toHaveBeenCalledWith(`${runtime.id}.00000000000000cc`, `${runtime.id}.00000000000000aa`)
     expect(await screen.findByText(/Play asks before it runs it/)).toBeInTheDocument()
@@ -551,7 +551,7 @@ describe('Missing installations', () => {
     const view = render(runtimesPage({ setup: before, refresh: () => view.rerender(runtimesPage({ setup: after })) }))
     await show('Missing installations')
 
-    await userEvent.selectOptions(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')
+    await choose(screen.getByLabelText('New location of /srv/games/old'), '/srv/games/moved')
     await userEvent.click(screen.getByRole('button', { name: 'Relocate' }))
 
     expect(await screen.findByText('Nothing is missing now')).toBeInTheDocument()

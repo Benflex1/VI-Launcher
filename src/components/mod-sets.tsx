@@ -4,9 +4,10 @@
 import { Copy, Download } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Button } from './ui/button'
+import { Select } from './ui/menu'
 import { OfferEffects, Trust, type ModInstalls } from './mod-browser'
 import { byHand, NeedsNote } from './needs'
-import { formatBytes, Notice, Row, Select, State } from './shared'
+import { formatBytes, Notice, Row, State, withVersion } from './shared'
 import { isNative, modsApi, powers, type InstallationView, type SetMod, type SetOffer } from '@/lib/mods'
 
 /** Brings a panel that just opened into view. */
@@ -97,9 +98,7 @@ export function AddSet({ given, targets, disabled, installs, close }: {
       <textarea className="text-input mono" rows={3} autoFocus spellCheck={false} placeholder="vi-mods/1 …" value={text} onChange={event => setText(event.target.value)} />
     </label>}
     {targets.length > 1 && <Row title="Runtime" description="Saves and settings of the mods stay where they are.">
-      <Select aria-label="Runtime for these mods" value={to} onChange={event => setTo(event.target.value)}>
-        {targets.map(item => <option key={item.installationId} value={item.installationId}>{item.name} {item.version}</option>)}
-      </Select>
+      <Select label="Runtime for these mods" value={to} onChange={setTo} options={targets.map(item => ({ value: item.installationId, label: withVersion(item.name, item.version) }))} />
     </Row>}
     {problem && <Notice error>{problem}</Notice>}
     {wanted && !set && !problem && <p role="status">Looking for these mods…</p>}

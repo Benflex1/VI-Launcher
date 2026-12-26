@@ -7,6 +7,7 @@ import { api } from './lib/api'
 import { modsApi } from './lib/mods'
 import { sceneOf } from './lib/scenes'
 import { alternateRuntime, makeLatestSaves, makeLauncherUpdate, makePreflight, makeProfile, makeSession, makeSetup, makeStatus, newerRelease, runtime } from './test/fixtures'
+import { choose } from '@/test/menus'
 
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn() }))
 
@@ -41,7 +42,7 @@ describe('Application shell', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Settings' }))
     expect(place()).toBe('avenue')
     await userEvent.click(screen.getByRole('button', { name: 'Play' }))
-    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Runtime' }), alternateRuntime.id)
+    await choose(await screen.findByRole('combobox', { name: 'Runtime' }), RegExp(`^${alternateRuntime.name}`))
     await waitFor(() => expect(place()).toBe(sceneOf(alternateRuntime.id)))
   })
 
@@ -140,7 +141,7 @@ describe('Application shell', () => {
 
     await screen.findByText('Ready to play')
     await userEvent.click(screen.getByRole('button', { name: 'Graphics' }))
-    await userEvent.selectOptions(screen.getByLabelText('Display mode'), 'windowed')
+    await choose(screen.getByLabelText('Display mode'), 'Windowed')
     await waitFor(() => expect(save).toHaveBeenCalledWith(runtime.id, {
       preset: 'Custom',
       mode: '1440p',
@@ -159,9 +160,9 @@ describe('Application shell', () => {
 
     await screen.findByText('Ready to play')
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Graphics preset'), 'Performance')
+    await choose(screen.getByLabelText('Graphics preset'), 'Performance')
     await userEvent.click(screen.getByRole('button', { name: 'Graphics' }))
-    await userEvent.selectOptions(screen.getByLabelText('Display mode'), 'windowed')
+    await choose(screen.getByLabelText('Display mode'), 'Windowed')
     expect(screen.getByRole('button', { name: /Reset to/ })).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
     expect(screen.getByRole('button', { name: 'Performance' })).toHaveAttribute('aria-pressed', 'true')
@@ -182,16 +183,16 @@ describe('Application shell', () => {
 
     await screen.findByText('Ready to play')
     const main = within(screen.getByRole('main'))
-    await userEvent.selectOptions(main.getByLabelText('Graphics preset'), 'Performance')
+    await choose(main.getByLabelText('Graphics preset'), 'Performance')
     await userEvent.click(main.getByRole('button', { name: 'Play' }))
     expect(launch).not.toHaveBeenCalled()
     answer.no('Preferences are read-only')
     expect(await screen.findByText('Preferences are read-only')).toBeInTheDocument()
-    await waitFor(() => expect(main.getByLabelText('Graphics preset')).toHaveValue('Recommended'))
+    await waitFor(() => expect(main.getByLabelText('Graphics preset')).toHaveTextContent('Recommended'))
     expect(launch).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument()
 
-    await userEvent.selectOptions(main.getByLabelText('Graphics preset'), 'Performance')
+    await choose(main.getByLabelText('Graphics preset'), 'Performance')
     await userEvent.click(await main.findByRole('button', { name: 'Play' }))
     expect(launch).not.toHaveBeenCalled()
     answer.yes()
@@ -325,18 +326,18 @@ describe('Application shell', () => {
       vi.spyOn(api, 'latestSaves').mockImplementation(async () => selected === alternateRuntime.id ? offered : null)
       return { latest, settle: () => { offered = null }, review: () => { offered = { ...latest, review: true, held: 1 } } }
     }
-    const choose = async () => {
+    const chooseOther = async () => {
       render(<App />)
       await screen.findByText('Ready to play')
       expect(screen.queryByRole('region', { name: 'Your latest saves' })).toBeNull()
-      await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Runtime' }), alternateRuntime.id)
+      await choose(screen.getByRole('combobox', { name: 'Runtime' }), RegExp(`^${alternateRuntime.name}`))
       return within(await screen.findByRole('region', { name: 'Your latest saves' }))
     }
 
     it('continues with them after choosing another runtime, in one click', async () => {
       const { settle } = twoRuntimes()
       const migrate = vi.spyOn(api, 'migrateSaves').mockImplementation(async () => { settle(); return { plan: { items: [], additions: 2, overridable: 0 }, backup: null, copied: 2 } })
-      const offer = await choose()
+      const offer = await chooseOther()
       await userEvent.click(offer.getByRole('button', { name: 'Continue with your latest saves' }))
       expect(migrate).toHaveBeenCalledExactlyOnceWith(runtime.profile, alternateRuntime.profile)
       expect(await screen.findByText(`Saves from ${runtime.name} added. ${alternateRuntime.name} was backed up first.`)).toBeInTheDocument()
@@ -346,7 +347,7 @@ describe('Application shell', () => {
     it('says why they could not be added and keeps the offer', async () => {
       twoRuntimes()
       vi.spyOn(api, 'migrateSaves').mockRejectedValue('Another session is running')
-      const offer = await choose()
+      const offer = await chooseOther()
       await userEvent.click(offer.getByRole('button', { name: 'Continue with your latest saves' }))
       expect(await screen.findByText('Another session is running')).toBeInTheDocument()
       expect(await screen.findByRole('region', { name: 'Your latest saves' })).toBeInTheDocument()
@@ -355,7 +356,7 @@ describe('Application shell', () => {
     it('remembers Not now for these saves', async () => {
       const { latest, settle } = twoRuntimes()
       const decline = vi.spyOn(api, 'declineLatestSaves').mockImplementation(async () => { settle() })
-      const offer = await choose()
+      const offer = await chooseOther()
       await userEvent.click(offer.getByRole('button', { name: 'Not now' }))
       expect(decline).toHaveBeenCalledExactlyOnceWith(alternateRuntime.profile, latest.saved)
       await waitFor(() => expect(screen.queryByRole('region', { name: 'Your latest saves' })).toBeNull())
@@ -370,7 +371,7 @@ describe('Application shell', () => {
         makeProfile({ id: alternateRuntime.profile, runtime: [alternateRuntime.name], acceptsSaves: true }),
       ], []])
       const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0, overridable: 1 })
-      const offer = await choose()
+      const offer = await chooseOther()
       await userEvent.click(offer.getByRole('button', { name: 'Compare saves' }))
       expect(await screen.findByText(`Add latest saves to ${alternateRuntime.name}`)).toBeInTheDocument()
       await waitFor(() => expect(plan).toHaveBeenCalledWith(runtime.profile, alternateRuntime.profile, false))
@@ -401,12 +402,12 @@ describe('Application shell', () => {
 
     await screen.findByText('Ready to play')
     const main = within(screen.getByRole('main'))
-    await waitFor(() => expect(main.getByRole('combobox', { name: 'Mods' })).toHaveValue('on'))
+    await waitFor(() => expect(main.getByRole('combobox', { name: 'Mods' })).toHaveTextContent('On, 1 mod'))
     await userEvent.click(main.getByRole('button', { name: 'Play' }))
     expect(launch).toHaveBeenLastCalledWith('Play', 'modded')
-    await userEvent.selectOptions(main.getByRole('combobox', { name: 'Mods' }), 'off')
+    await choose(main.getByRole('combobox', { name: 'Mods' }), 'Off')
     expect(toggle).toHaveBeenCalledWith(false)
-    await waitFor(() => expect(main.getByRole('combobox', { name: 'Mods' })).toHaveValue('off'))
+    await waitFor(() => expect(main.getByRole('combobox', { name: 'Mods' })).toHaveTextContent('Off'))
     await userEvent.click(main.getByRole('button', { name: 'Play' }))
     expect(launch).toHaveBeenLastCalledWith('Play')
   })

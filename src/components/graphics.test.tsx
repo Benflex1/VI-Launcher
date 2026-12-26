@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { GraphicsPage } from './graphics'
 import { makeSettings, runtime } from '@/test/fixtures'
+import { choose, optionsOf } from '@/test/menus'
 
 function Harness() {
   const [draft, setDraft] = useState(makeSettings())
@@ -16,7 +17,7 @@ function Harness() {
 describe('Graphics settings', () => {
   it('updates the draft and marks custom changes', async () => {
     render(<Harness />)
-    await userEvent.selectOptions(screen.getByLabelText('Display mode'), 'windowed')
+    await choose(screen.getByLabelText('Display mode'), 'Windowed')
     expect(screen.getByTestId('draft')).toHaveTextContent('"preset":"Custom"')
     expect(screen.getByTestId('draft')).toHaveTextContent('"display":"windowed"')
   })
@@ -38,7 +39,7 @@ describe('Graphics settings', () => {
   it('names what was changed from which preset and resets it', async () => {
     render(<Harness />)
     expect(screen.queryByRole('button', { name: /Reset/ })).not.toBeInTheDocument()
-    await userEvent.selectOptions(screen.getByLabelText('Display mode'), 'windowed')
+    await choose(screen.getByLabelText('Display mode'), 'Windowed')
     expect(screen.getByText('Changed from Recommended').parentElement).toHaveTextContent('Changed from Recommended Display mode')
     await userEvent.click(screen.getByRole('button', { name: 'Reset to Recommended' }))
     expect(screen.getByTestId('draft')).toHaveTextContent('"preset":"Recommended"')
@@ -63,19 +64,18 @@ describe('Graphics settings', () => {
     render(<GraphicsPage runtime={installed} running={false} draft={makeSettings({ mode: 'default', options: {} })} change={change} pending={false} />)
     expect(screen.queryByText('Runtime default')).not.toBeInTheDocument()
     expect(screen.getAllByText('Upscaler')).toHaveLength(1)
-    await userEvent.selectOptions(screen.getByLabelText('Upscaler'), 'fsr')
+    await choose(screen.getByLabelText('Upscaler'), 'AMD FSR')
     expect(change).toHaveBeenCalledWith(expect.objectContaining({ preset: 'Custom', options: { upscaler: 'fsr' } }))
   })
 
-  it('lists an option\'s default first, such as leaving a setting to the game', () => {
+  it('lists an option\'s default first, such as leaving a setting to the game', async () => {
     const installed = {
       ...runtime,
       options: [{ id: 'fps', label: 'Frame rate', description: 'Frames a second.', default: 'game', values: { '30': '30 FPS', '60': '60 FPS', game: 'Set in the game (F10)' }, advanced: false, requiresFrameGeneration: false }],
       optionGroups: [{ id: 'display', label: 'Display', options: ['fps'] }],
     }
     render(<GraphicsPage runtime={installed} running={false} draft={makeSettings({ options: {} })} change={vi.fn()} pending={false} />)
-    const values = Array.from((screen.getByLabelText('Frame rate') as HTMLSelectElement).options).map(option => option.value)
-    expect(values).toEqual(['game', '30', '60'])
+    expect(await optionsOf(screen.getByLabelText('Frame rate'))).toEqual(['Set in the game (F10)', '30 FPS', '60 FPS'])
   })
 
   it('adds and removes the user\'s own environment variables without leaving the preset', async () => {

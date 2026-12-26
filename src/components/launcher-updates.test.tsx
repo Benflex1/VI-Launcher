@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { api, type LauncherUpdate } from '@/lib/api'
 import { UpdatesPage, useLauncherInstaller } from './launcher-updates'
 import { makeLauncherUpdate, newerRelease } from '@/test/fixtures'
+import { choose, optionsOf } from '@/test/menus'
 
 const run = async (action: () => Promise<void>) => { await action() }
 const available = (overrides: Partial<LauncherUpdate> = {}) =>
@@ -70,11 +71,11 @@ describe('Launcher updates', () => {
     expect(restart).toHaveBeenCalledOnce()
   })
 
-  it('gives a copy that did not come from a release the command at once', () => {
+  it('gives a copy that did not come from a release the command at once', async () => {
     mount(installedBy({ kind: 'other' }))
     expect(screen.queryByRole('button', { name: 'Update and restart' })).not.toBeInTheDocument()
     expect(screen.getByText(makeLauncherUpdate().install.command)).toBeVisible()
-    expect(screen.queryByRole('option', { name: 'Install it' })).not.toBeInTheDocument()
+    expect(await optionsOf(screen.getByLabelText('When there is a new version'))).not.toContain('Install it')
   })
 
   it('shows installed and available versions with notes and a link to the release', async () => {
@@ -146,17 +147,17 @@ describe('Launcher updates', () => {
     expect(text).toMatch(/no telemetry/)
     expect(text).toMatch(/only a file with Pierhead's signature is installed/)
     expect(screen.getByText('Network use.').closest('p')).toHaveClass('text')
-    expect(screen.getByLabelText('When there is a new version')).toHaveValue('off')
+    expect(screen.getByLabelText('When there is a new version')).toHaveTextContent('Only look when I ask')
   })
 
   it('sets what happens with new versions and switches the channel through the backend', async () => {
     const settings = vi.spyOn(api, 'launcherUpdateSettings').mockResolvedValue(makeLauncherUpdate({ autoCheck: true }))
     mount(makeLauncherUpdate())
-    await userEvent.selectOptions(screen.getByLabelText('When there is a new version'), 'Tell me about it')
+    await choose(screen.getByLabelText('When there is a new version'), 'Tell me about it')
     expect(settings).toHaveBeenLastCalledWith(true, false, 'prerelease')
-    await userEvent.selectOptions(screen.getByLabelText('When there is a new version'), 'Install it')
+    await choose(screen.getByLabelText('When there is a new version'), 'Install it')
     expect(settings).toHaveBeenLastCalledWith(true, true, 'prerelease')
-    await userEvent.selectOptions(screen.getByLabelText('Update channel'), 'stable')
+    await choose(screen.getByLabelText('Update channel'), /^Stable/)
     expect(settings).toHaveBeenLastCalledWith(false, false, 'stable')
   })
 
@@ -170,8 +171,8 @@ describe('Launcher updates', () => {
   it('renders release notes as text, never as markup', () => {
     const hostile = { ...newerRelease, notes: '<img src=x onerror=alert(1)><script>boom()</script>' }
     mount(available({ available: hostile }))
-    expect(document.querySelector('.release-notes img, .release-notes script')).toBeNull()
-    expect(screen.getByText(/<img src=x/)).toBeInTheDocument()
+    expect(document.querySelector('.notes img, .notes script')).toBeNull()
+    expect(document.querySelector('.notes')).toHaveTextContent('boom()')
   })
 
   it('leads back to Settings', async () => {

@@ -5,6 +5,7 @@ import { api } from '@/lib/api'
 import { SavesPage } from './saves'
 import { makeBackup, makeProfile, makeSetup, runtime } from '@/test/fixtures'
 import { pickPath } from '@/lib/picker'
+import { choose, optionsOf, pick } from '@/test/menus'
 
 vi.mock('@/lib/picker', () => ({ pickPath: vi.fn(async () => null) }))
 
@@ -21,7 +22,8 @@ describe('Destructive save confirmations', () => {
   it('requires confirmation before deleting a backup', async () => {
     const remove = vi.spyOn(api, 'deleteBackup').mockResolvedValue(makeBackup())
     render(savesPage())
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+    await screen.findByRole('button', { name: /^Restore the backup of/ })
+    await pick(/^More about the backup of/, 'Delete')
     expect(await screen.findByText('Delete this backup?')).toBeInTheDocument()
     expect(remove).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Delete backup' }))
@@ -31,7 +33,7 @@ describe('Destructive save confirmations', () => {
   it('requires confirmation before restoring a backup', async () => {
     const restore = vi.spyOn(api, 'restore').mockResolvedValue(makeBackup())
     render(savesPage())
-    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Restore the backup of/ }))
     expect(await screen.findByText(`Restore ${runtime.name}?`)).toBeInTheDocument()
     expect(restore).not.toHaveBeenCalled()
     await userEvent.click(screen.getByRole('button', { name: 'Restore these saves' }))
@@ -49,8 +51,8 @@ describe('Modded saves', () => {
     const restore = vi.spyOn(api, 'restore').mockResolvedValue(makeBackup())
     render(<SavesPage setup={makeSetup()} pending={false} running={false} run={run} onSetup={vi.fn()} />)
     await show('CNF with mods, Default')
-    expect(screen.getByText('With mods')).toBeInTheDocument()
-    await userEvent.click(screen.getByRole('button', { name: 'Restore' }))
+    expect(screen.getByText(/^Saves made with mods\./)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Restore the backup of/ }))
     await userEvent.click(screen.getByRole('button', { name: 'Restore these saves' }))
     await waitFor(() => expect(restore).toHaveBeenCalledWith('cnf-v124-modded-default', '7-modded'))
 
@@ -60,11 +62,10 @@ describe('Modded saves', () => {
     const plan = vi.spyOn(api, 'planMigration').mockResolvedValue({ items: [], additions: 0, overridable: 0 })
     await userEvent.click(screen.getByRole('button', { name: /Add latest saves/ }))
     const source = await screen.findByRole('combobox', { name: 'Source profile', hidden: true })
-    expect(within(source).getAllByRole('option', { hidden: true }).map(option => option.getAttribute('value')))
-      .toEqual(['cnf', 'cnf-v124-modded-default'])
-    expect(source).toHaveValue('cnf')
+    expect(source).toHaveTextContent(runtime.name)
+    expect(await optionsOf(source)).toEqual([runtime.name, 'CNF with mods, Default'])
     expect(screen.queryByText(/were made with mods/)).toBeNull()
-    await userEvent.selectOptions(source, 'cnf-v124-modded-default')
+    await choose(source, 'CNF with mods, Default')
     await waitFor(() => expect(plan).toHaveBeenCalledWith('cnf-v124-modded-default', 'cnf-candidate', false))
     expect(screen.getByText(/were made with mods/)).toBeInTheDocument()
   })
@@ -179,7 +180,6 @@ describe('Backup ownership', () => {
     expect(await screen.findByText(/\/srv\/games\/a, active/)).toBeInTheDocument()
     expect(screen.getByText(/\/srv\/games\/b$/)).toBeInTheDocument()
     expect(screen.getByText(/\/srv\/games\/old, missing/)).toBeInTheDocument()
-    expect(screen.getAllByText(/Installation:/)).toHaveLength(3)
   })
 })
 
@@ -190,7 +190,8 @@ describe('Saves without a profile', () => {
     await show('vodka')
     expect(screen.getByText('Only backups are left')).toBeInTheDocument()
     // There is nothing to restore into, but nothing is lost either.
-    expect(screen.getByRole('button', { name: 'Restore' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /^Restore the backup of/ })).toBeDisabled()
+    await pick(/^More about the backup of/, 'Delete')
+    expect(await screen.findByText('Delete this backup?')).toBeInTheDocument()
   })
 })
