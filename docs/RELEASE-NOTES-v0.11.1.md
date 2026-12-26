@@ -59,13 +59,32 @@ A release build was used through its window, on copies of real launcher data:
 
 - **The real game.** CNF stable-4.2-rc1 was started twice from the new Play page, ran
   for 46 and 20 seconds, and Stop ended everything. This showed that Play could keep
-  the ended session on screen for four more seconds, which is fixed.
+  the ended session on screen for four more seconds, which is fixed. In three more
+  sessions with the fix, *Ready to play* came back 0.5 to 0.8 seconds after Stop.
 - **Pictures of mods.** With the lists of that day, 51 of the 88 mods for native
   runtimes and 304 of the 438 for Windows runtimes have pictures of their own.
 - **Runtimes of your own.** One was removed and added again, one was moved to the
   trash, and the launcher refused to delete a folder that also held the game.
 
 Nobody has *played* a longer session with this version yet.
+
+## Release checks
+
+- Release workflow run `51921600766` (tag `v0.11.1`, commit `f1b0f0f`,
+  `release.yml`) passed `npm run check`, the dependency audits and the tag
+  check, built the AppImage, Arch package and source tarball, and attested them.
+- Before publishing, `sha256sum --check --strict SHA256SUMS` and
+  `gh attestation verify` passed on the downloaded artifacts, the source tarball
+  matched the pinned Arch checksum, and the AppImage passed `--mock-smoke` with an
+  empty home folder.
+- `SHA256SUMS` was signed with the project's release key. The published assets
+  were downloaded again and are the same files.
+- The published 0.11.0 AppImage updated itself to this version with one click,
+  restarted and said that it is up to date.
+- The command at the top installed this version in fresh containers of Ubuntu
+  24.04 and Fedora 45, and updated the 0.11.0 package in one of Arch.
+- `qa/speed.py --check` on the published program: started in 0.84 s, slowest page
+  change 0.04 s, Play pressed to runtime start 0.09 s. Every target is met.
 
 ## Known limitations
 

@@ -8,6 +8,8 @@ Semantic Versioning once it reaches a public release.
 
 ## [0.11.1] - 2026-12-26
 
+Tagged at `f1b0f0f`; the published artifacts are the attested bytes of
+release workflow run `51921600766`.
 See the [release notes](docs/RELEASE-NOTES-v0.11.1.md).
 
 Mods show their own pictures and have pages that are easy to read, every page is
