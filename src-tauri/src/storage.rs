@@ -1061,6 +1061,7 @@ mod tests {
         let kept = backup(&app, &saves, "primary", BEFORE_SESSION).unwrap();
         let name = backup_name("  Before the last mission ").unwrap();
         name_backup(&app, &kept.id, name).unwrap();
+        age_backups(&app);
         for index in 0..3 {
             fs::write(saves.join("slot"), index.to_string()).unwrap();
             backup(&app, &saves, "primary", BEFORE_SESSION).unwrap();
