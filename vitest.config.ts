@@ -1,3 +1,4 @@
+import { availableParallelism } from 'node:os'
 import { defineConfig, mergeConfig } from 'vitest/config'
 import viteConfig from './vite.config'
 
@@ -9,6 +10,10 @@ process.env.NODE_ENV = 'test'
 export default mergeConfig(viteConfig, defineConfig({
   test: {
     environment: 'jsdom',
+    // Every worker is a process with a simulated browser in it. More than six
+    // take twice the memory and finish no sooner, because the largest files
+    // decide how long it takes.
+    maxWorkers: Math.max(1, Math.min(6, availableParallelism() - 1)),
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     css: false,
