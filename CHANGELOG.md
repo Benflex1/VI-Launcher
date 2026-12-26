@@ -27,6 +27,11 @@ Semantic Versioning once it reaches a public release.
     you had it on, it goes on looking for Pierhead only until you change it.
   - *Runtimes* says which version is available, and the button names it.
 
+- **What happened in your last session** (X06). *Play* says how long you played, how
+  it ended, the average FPS and the 1% low, and whether they were measured or
+  reported by the runtime. **Full report** opens the session in *Diagnostics*,
+  which now starts with the same numbers and uses plainer names.
+
 ### Changed
 
 - **Play does not wait for your mods.** They are prepared as soon as you change

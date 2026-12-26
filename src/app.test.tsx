@@ -117,6 +117,23 @@ describe('Application shell', () => {
     await waitFor(() => expect(nav.getByRole('button', { name: 'Play' })).toHaveAttribute('aria-current', 'page'))
   })
 
+  it('opens the report of the last session from Play, and Diagnostics as usual after that', async () => {
+    prepare()
+    vi.mocked(api.status).mockResolvedValue(makeStatus({ history: [
+      makeSession({ outcome: 'Completed', hasTrace: true }), makeSession({ id: 'earlier', outcome: 'Completed', hasTrace: true }),
+    ] }))
+    vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())
+    const trace = vi.spyOn(api, 'trace').mockResolvedValue({ samples: [], hitches: [] })
+    render(<App />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Full report' }))
+    expect(screen.getByRole('button', { name: 'Sessions' })).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Timeline' }).map(button => button.ariaExpanded)).toEqual(['true', 'false']))
+    expect(trace.mock.calls).toEqual([['fixture-session']])
+    await userEvent.click(screen.getByRole('button', { name: 'Diagnostics' }))
+    expect(screen.getByRole('button', { name: 'Live' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('opens the Mods page from navigation without affecting play', async () => {
     prepare()
     vi.spyOn(api, 'setup').mockResolvedValue(makeSetup())

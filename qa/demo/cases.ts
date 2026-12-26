@@ -125,6 +125,7 @@ export const cases: Record<string, Case> = {
     await hand.press('Timeline')
     await hand.see('Session timeline')
   }),
+  'diagnostics-report': { show: async hand => { await hand.press('Full report'); await hand.see('Session timeline') } },
   'diagnostics-recordings': on('Diagnostics', hand => hand.press('Recordings')),
   settings: on('Settings', hand => hand.press('Advanced')),
   updates: on('Settings', async hand => { await hand.press('Open updates'); await hand.see('5 updates') }, newVersions),
