@@ -75,6 +75,26 @@ A release build was used through its window, in home folders of its own:
 
 Nobody has *played* a longer session with this version yet.
 
+## Release checks
+
+- Release workflow run `52028939098` (tag `v0.12.0`, commit `26e3a44`,
+  `release.yml`) passed `npm run check`, the dependency audits and the tag check,
+  built the AppImage, the DEB, RPM and Arch packages and the source tarball,
+  installed, updated and removed them on seven distributions, and attested them.
+- Before publishing, `scripts/publish-release.sh` checked the list, the attestation
+  of every file (this workflow, this tag, this commit) and the pinned Arch checksum.
+- `SHA256SUMS` was signed with the project's release key. The published assets were
+  downloaded again and are the same files.
+- The published 0.11.1 AppImage updated itself to this version with one click and
+  restarted.
+- The command at the top installed this version in fresh containers of Ubuntu 24.04
+  (AppImage), Debian 13 (DEB) and Fedora 45 (RPM), and updated the 0.11.1 package in
+  one of Arch.
+- `qa/speed.py --check` on the published program: started in 0.70 s, slowest page
+  change 0.17 s, Play pressed to runtime start 0.09 s. Every target is met. The pages
+  themselves are there within 0.04 s; on Play, the GPU memory that other programs
+  hold is read again a moment later, and that number changed during the measurement.
+
 ## Known limitations
 
 - A real handheld, NVIDIA and Intel cards were not at hand. The full screen was tried
