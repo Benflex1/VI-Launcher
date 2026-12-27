@@ -1,6 +1,6 @@
 # Pierhead — Roadmap to v1.0
 
-Updated 26 December 2026. Baseline: `v0.11.1`, released 26 December 2026.
+Updated 27 December 2026. Baseline: `v0.12.0`, released 27 December 2026.
 The product direction is in [docs/V1-PRODUCT-SPEC.md](docs/V1-PRODUCT-SPEC.md);
 what other launchers do, and how they are built, is in
 [docs/LAUNCHER-RESEARCH.md](docs/LAUNCHER-RESEARCH.md).
@@ -97,6 +97,9 @@ press Play. Find a mod, press Install.
   - `v0.11.1` ([notes](docs/RELEASE-NOTES-v0.11.1.md)): a calmer launcher (X13),
     removing or deleting runtimes of your own (X14), and mods with their own
     pictures and readable pages (X15).
+- **v0.12.0** (27 December 2026, [notes](docs/RELEASE-NOTES-v0.12.0.md)): one page
+  for all updates, versions of runtimes to go back to, use with a controller and in
+  full screen, and packages for Debian, Ubuntu, Fedora and openSUSE.
 
 ## 0.9.x — Fixes
 
@@ -178,6 +181,8 @@ refused.
 
 Goal: the launcher, runtimes and mods stay current without attention, the
 launcher is fast, and it installs cleanly on every supported distribution.
+
+**Released** as `v0.12.0` on 27 December 2026.
 
 | ID | Priority | Deliverable |
 | --- | --- | --- |
