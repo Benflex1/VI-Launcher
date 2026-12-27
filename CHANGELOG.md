@@ -6,6 +6,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-27
+
+See the [release notes](docs/RELEASE-NOTES-v0.12.0.md).
+
 ### Added
 
 - **Choose the version of a runtime, and go back** (R01).

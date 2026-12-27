@@ -1,6 +1,6 @@
 # Pierhead v0.12.0
 
-**Release:** DATE, a feature release on top of
+**Release:** 2026-12-27, a feature release on top of
 [v0.11.1](RELEASE-NOTES-v0.11.1.md). Tagged `v0.12.0` on `master`.
 
 Everything stays current from one page, every runtime can go back to the version
@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/Benflex1/VI-Launcher/master/install
 - **Ready to be translated.** [Here is how to add your
   language](TRANSLATING.md).
 
-The full list is in the [changelog](../CHANGELOG.md#0120---DATE).
+The full list is in the [changelog](../CHANGELOG.md#0120---2026-12-27).
 
 ## Upgrading
 
