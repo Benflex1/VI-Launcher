@@ -79,7 +79,8 @@ AppImage matches no attestation. The source tarball is deterministic for a commi
 ## Making a release
 
 1. Write `docs/RELEASE-NOTES-v<version>.md` on a branch, and look at what
-   `CHANGELOG.md` has under *Unreleased*.
+   `CHANGELOG.md` has under *Unreleased*. The word `DATE` in the notes becomes the
+   day of the release.
 2. `scripts/prepare-release.sh <version>` makes the two commits: the version in every
    manifest, the changelog and the pages that lead to the release, and then the
    checksum of that source for the Arch package.

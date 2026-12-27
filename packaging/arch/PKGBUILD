@@ -5,7 +5,7 @@
 # this checksum is not circular. A tarball next to this file is used as it is.
 pkgname=pierhead
 url='https://github.com/Benflex1/VI-Launcher'
-pkgver=0.11.1
+pkgver=0.12.0
 pkgrel=1
 pkgdesc='Independent desktop launcher and runtime manager for compatibility runtimes'
 arch=('x86_64')
@@ -30,7 +30,7 @@ optdepends=(
 makedepends=('cargo' 'nodejs' 'npm')
 options=('!debug' '!lto')
 source=("$url/releases/download/v${pkgver//_/-}/$pkgname-$pkgver.tar.gz")
-sha256sums=('07294c86a1e3aa4a575246742ee6efa44c0c44e904dc3d7cefd85e14ab0ae33d')
+sha256sums=('2fae79a0dbf95a0c6be5943f25448f53133b596b358718fcc5816a9caaea2750')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"

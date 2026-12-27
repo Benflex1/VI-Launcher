@@ -26,6 +26,8 @@ if not section or not section[1].strip():
     sys.exit('CHANGELOG.md has nothing under Unreleased.')
 head = f'## [Unreleased]\n\n## [{new}] - {date}\n\nSee the [release notes](docs/RELEASE-NOTES-v{new}.md).\n'
 changes.write_text(text.replace('## [Unreleased]\n', head, 1))
+notes = Path(f'docs/RELEASE-NOTES-v{new}.md')
+notes.write_text(re.sub(r'\bDATE\b', date, notes.read_text()))
 # The pages that lead to the newest release, which a pre-release is not.
 pages = [Path(name) for name in ['README.md', 'docs/INSTALL.md'] if '-' not in new]
 for page in pages:

@@ -1,4 +1,4 @@
-# Known limitations — v0.11
+# Known limitations — v0.12
 
 The list below is what the build deliberately does not do, and which known
 risks remain. It is the list referenced by the
