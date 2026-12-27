@@ -2,9 +2,10 @@
 
 ## What CI checks
 
-- Every push and pull request runs the frontend build and Vitest suite, Rust
-  formatting, Clippy with warnings denied, the Rust test suite and the synthetic
-  runtime smoke test.
+- Every pull request and every push to `master` runs the frontend build and
+  Vitest suite, Rust formatting, Clippy with warnings denied, the Rust test suite
+  and the synthetic runtime smoke test. A branch without a pull request can be
+  checked by running the CI workflow on it by hand.
 - A dependency audit job runs `npm audit --audit-level=high` and
   `cargo audit --file src-tauri/Cargo.lock`. It is also scheduled weekly and can
   be run manually.
@@ -26,6 +27,10 @@ or publish anything.
   `package.json` and `src-tauri/Cargo.toml` version, when the tracked tree is
   dirty, or when the version is a placeholder. Manual dispatch prints a
   candidate-only warning.
+- The checks and the dependency audit run before anything is built. They reuse
+  the compiled dependencies and the audit program that CI kept in the cache of
+  `master`. GitHub lets a tag read only its own cache and that of the default
+  branch, so nothing compiled for a pull request gets in.
 - The source tarball uses `git archive HEAD`, so uncommitted files and
   untracked development artifacts cannot enter it. It excludes `qa/` and
   `packaging/arch/`, avoiding the PKGBUILD checksum circularity.

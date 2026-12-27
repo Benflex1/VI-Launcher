@@ -1,8 +1,14 @@
 name: CI
 
+# A pull request is checked once, the way it would be merged; a push to its
+# branch does not start a second round. A branch without a pull request can be
+# checked by hand. A release tag names a commit of master that was checked
+# there, and the release workflow runs its own checks on the tag.
 on:
   push:
+    branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -79,6 +85,9 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           cache-workspaces: src-tauri
+          # Also read by the smoke test and the release workflow, which need
+          # the same dependencies. This job builds all of them, so it saves.
+          cache-shared-key: checks
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
       - run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
@@ -97,6 +106,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30 # v2.0.1
         with:
           cache-workspaces: src-tauri
+          cache-shared-key: checks
+          cache-save-if: false
       - run: cargo run --locked --manifest-path src-tauri/Cargo.toml -- --mock-smoke
 
   scripts:
