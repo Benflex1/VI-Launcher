@@ -175,6 +175,7 @@ export type CataloguePage = CatalogueCard & {
   versions: VersionNotes[]
   /** The page with exactly the code that is installed, for a native mod. */
   code: string | null
+  viseScript: boolean
   /** Whose mod it was made from. */
   upstream: string | null
 }
@@ -339,7 +340,8 @@ export function kindsOf(mods: CatalogueCard[]) {
 
 /** Every word must be somewhere; a mod whose name has them comes first. */
 export function narrow(mods: CatalogueCard[], { text, kind, sort }: Filter) {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+  // Some upstream titles include the game name, while their native ports omit it.
+  const words = text.trim().toLowerCase().replace(/^gta\s*(?:6|vi)\s+(?=\S)/, '').split(/\s+/).filter(Boolean)
   const has = (where: string) => words.every(word => where.toLowerCase().includes(word))
   const byName = (a: CatalogueCard, b: CatalogueCard) => a.name.localeCompare(b.name)
   const order = {
@@ -348,7 +350,7 @@ export function narrow(mods: CatalogueCard[], { text, kind, sort }: Filter) {
     name: byName,
   }[sort]
   return mods
-    .filter(mod => (!kind || mod.categories.includes(kind)) && has([mod.name, mod.author, mod.summary, ...mod.categories.map(kindName)].join(' ')))
+    .filter(mod => (!kind || mod.categories.includes(kind)) && has([mod.name, mod.id, mod.author, mod.summary, ...mod.categories.map(kindName)].join(' ')))
     .sort((a, b) => (words.length ? Number(has(b.name)) - Number(has(a.name)) : 0) || order(a, b))
 }
 

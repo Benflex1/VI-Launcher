@@ -227,6 +227,18 @@ describe('Execution consent', () => {
     expect(grant).toHaveBeenCalledWith(INSTALLATION, OVERLAY, 'e'.repeat(64))
   })
 
+  it('identifies VISE code as Luau in the consent dialog', async () => {
+    renderPage(makeView())
+    vi.spyOn(modsApi, 'consentRequest').mockResolvedValue({
+      identity: 'e'.repeat(64), state: 'required',
+      subject: { modId: 'overlay', name: 'Overlay', digest: OVERLAY, codeFiles: [{ path: 'vise/scripts/overlay.luau', sha256: 'f'.repeat(64), machine: null }], declared: null },
+    })
+    await userEvent.click(await screen.findByRole('button', { name: 'Review code: Overlay' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Allow VISE scripts' })
+    expect(dialog).toHaveTextContent('Luau')
+    expect(dialog).not.toHaveTextContent('unknown machine')
+  })
+
   it('asks again after a change', async () => {
     renderPage(makeView())
     vi.spyOn(modsApi, 'consentRequest').mockResolvedValueOnce({

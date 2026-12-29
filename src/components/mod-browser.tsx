@@ -381,7 +381,7 @@ export function Browse({ mods, filter, change, presence, installing, place, open
       {narrowed && <Button variant="secondary" onClick={() => change({ ...filter, text: '', kind: '' })}>{t('Show all mods')}</Button>}
     </div>}
     <p className="text source">{list.list === 'native'
-      ? rich('From the list of {community} of {date}. It collects these mods and does not vouch for them. Each page links the code, so that you can verify a mod before you install it.', { community: <WebLink href="https://git.gtahub.st/pengvin-community/pengvin-community-mods">{t("PengVIn's community")}</WebLink>, date: formatDay(list.generated) })
+      ? rich('Native mods come from the list of {community} of {date}. It collects these mods and does not vouch for them. VISE scripts come from aVIary when its signed list is available.', { community: <WebLink href="https://git.gtahub.st/pengvin-community/pengvin-community-mods">{t("PengVIn's community")}</WebLink>, date: formatDay(list.generated) })
       : rich('From {list} of {date}, which its curators review and sign. Only mods that work with your runtime are shown.', { list: <WebLink href="https://github.com/CrumbleCode/aVIary-registry">{t("aVIary's list")}</WebLink>, date: formatDay(list.generated) })}</p>
   </div>
 }
@@ -503,6 +503,7 @@ export function ModDetails({ id, card, installation, powers, presence, installed
               <OfferEffects offer={offer} along={along} />
               <NeedsNote missing={offer.missing} along />
               {byHand(offer.missing) && <Button variant="secondary" onClick={() => setRound(round => round + 1)}>{t('Look again')}</Button>}
+              {mod.viseScript && <p>{t('VISE runs this Luau script in the game. The script listing comes from aVIary and the native VISE build comes from the PengVIn community.')}</p>}
               <Trust list={mod.list} powers={powers} author={mod.author} code={mod.code} say={say} />
             </>}
           </>}
@@ -513,7 +514,7 @@ export function ModDetails({ id, card, installation, powers, presence, installed
           <dt>{t('Version')}</dt><dd>{mod.version}{mod.released && `, ${formatDay(mod.released)}`}</dd>
           <dt>{t('Kind')}</dt><dd>{[...mod.categories.map(kindName), ...mod.kind === 'framework' ? [t('used by other mods')] : []].join(', ')}</dd>
           {mod.hotkeys.length > 0 && <><dt>{t('Keys')}</dt><dd className="chords">{mod.hotkeys.map(key => <span key={key}><Keyed text={key} about /></span>)}</dd></>}
-          {installed && mod.list === 'native' && <><dt>{t('Settings')}</dt><dd>{t('If it has any, in the game: Pause, Settings, PengVIn, Mods')}</dd></>}
+          {installed && mod.list === 'native' && !mod.viseScript && <><dt>{t('Settings')}</dt><dd>{t('If it has any, in the game: Pause, Settings, PengVIn, Mods')}</dd></>}
           {settings && <><dt>{mod.list === 'native' ? t('Files') : t('Settings')}</dt><dd>{mod.list === 'native' ? rich('In {folder}', { folder: settings }) : settings}</dd></>}
           {mod.requires.length > 0 && <><dt>{t('Needs')}</dt><dd>{mod.requires.map(need => need.name).join(', ')}</dd></>}
           {mod.conflicts.length > 0 && <><dt>{t('Not with')}</dt><dd>{mod.conflicts.join(', ')}</dd></>}

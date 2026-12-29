@@ -47,6 +47,39 @@ pub fn settings(version: &Version) -> Vec<String> {
         .collect()
 }
 
+/// A standalone Luau script or the contents of a scripts directory.
+/// Wildcards must be checked again against the actual archive.
+pub(super) fn script_recipe(version: &Version) -> bool {
+    version.keep.is_empty()
+        && !version.install.is_empty()
+        && version.install.iter().all(|rule| {
+            rule.to == "{exe}/scripts/"
+                && (rule.from.ends_with(".luau")
+                    || rule.from == "scripts/**"
+                    || rule.from.ends_with("/scripts/**"))
+        })
+}
+
+/// Only a listed, script-only mod with an explicit VISE dependency may
+/// contribute to another package. Imported folders keep their own layout.
+pub(super) fn vise_package(
+    listed: bool,
+    manifest: Option<&ModManifest>,
+    files: &[domain::ScannedFile],
+) -> bool {
+    listed
+        && manifest.is_some_and(|m| m.requires == ["vise"])
+        && files.iter().any(|f| vise_script(&f.path))
+        && files
+            .iter()
+            .all(|f| f.class == FileClass::Manifest || vise_script(&f.path))
+}
+
+fn vise_script(path: &str) -> bool {
+    path.strip_prefix("vise/scripts/")
+        .is_some_and(|name| !name.contains('/') && name.ends_with(".luau"))
+}
+
 /// Whether all of a version's files belong in the mods folder.
 pub fn in_mods_folder(version: &Version) -> bool {
     version
@@ -177,6 +210,7 @@ pub fn assemble(
     entry: &Entry,
     version: &Version,
     folder: &Path,
+    scripts: bool,
     cancel: &CancelToken,
 ) -> Result<PathBuf, String> {
     let io = |error: std::io::Error| error.to_string();
@@ -199,6 +233,9 @@ pub fn assemble(
     };
     for (to, from) in place(&version.install, &files)? {
         cancel.check()?;
+        if scripts && !vise_script(&to) {
+            return Err(format!("{from} is not a standalone VISE Luau script"));
+        }
         let to = package.join(to);
         fs::create_dir_all(to.parent().unwrap_or(&package)).map_err(io)?;
         fs::copy(unpacked.join(from), to).map_err(io)?;

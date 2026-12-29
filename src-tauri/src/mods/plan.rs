@@ -5,7 +5,7 @@
 //! order, and a second file with the same case-insensitive name is silently
 //! skipped. Load order is therefore reported, never edited. A runtime whose
 //! loader reads packages (PengVIn) gets each mod in its own folder named
-//! after its ID ([`ModLayout::Packages`]), so mods cannot collide.
+//! after its ID ([`ModLayout::Packages`]), except scripts shared with VISE.
 
 use super::domain::{Declaration, FileClass, ManifestFamily, ModManifest, ScannedFile};
 use crate::mod_contract::{ModContract, ModLayout};
@@ -218,7 +218,22 @@ pub fn analyse(
     }
     let installed_ids: BTreeSet<&str> = mods.iter().map(|m| m.id).collect();
 
+    let scripts: BTreeSet<_> = enabled
+        .iter()
+        .filter(|item| super::package::vise_package(item.listed, item.manifest, item.files))
+        .map(|item| item.id)
+        .collect();
     for item in &enabled {
+        let script = scripts.contains(item.id);
+        if script
+            && !capability.is_some_and(|c| c.layout == ModLayout::Packages && c.formats == ["so"])
+        {
+            issues.push(Issue::Structural {
+                id: item.id.into(),
+                path: "vise/scripts".into(),
+                detail: "This script needs VISE for PengVIn.".into(),
+            });
+        }
         for file in item.files {
             let nested = file.class == FileClass::NestedLibrary;
             if file.class.rejected() || nested && !item.listed {
@@ -259,7 +274,7 @@ pub fn analyse(
                 }
             }
         }
-        if item.files.iter().any(|f| f.class.executes_code()) && !item.consented {
+        if (script || item.files.iter().any(|f| f.class.executes_code())) && !item.consented {
             issues.push(Issue::ConsentRequired {
                 id: item.id.into(),
                 digest: item.digest.into(),
@@ -318,6 +333,7 @@ pub fn analyse(
     let layout = capability.map(|c| c.layout).unwrap_or_default();
     let target = |item: &ModInput, file: &ScannedFile| match layout {
         ModLayout::Flat => file.path.clone(),
+        ModLayout::Packages if scripts.contains(item.id) => file.path.clone(),
         ModLayout::Packages => format!("{}/{}", item.id, file.path),
     };
     let mut owners: BTreeMap<String, Vec<(&ModInput, &ScannedFile, String)>> = BTreeMap::new();

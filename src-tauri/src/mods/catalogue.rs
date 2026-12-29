@@ -72,6 +72,11 @@ impl List {
             Self::Native => {
                 let mut list = community::stored(&path)?;
                 gallery::fill(data, &mut list);
+                if list.entry("vise").is_some()
+                    && let Some(signed) = Self::Windows.read(data)
+                {
+                    list.add_vise_scripts(signed);
+                }
                 Some(list)
             }
         }
@@ -236,6 +241,28 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
+    /// Reuse only signed script recipes. The host and any existing port
+    /// always come from PengVIn. Never fall back to an older script release.
+    pub(super) fn add_vise_scripts(&mut self, signed: Catalogue) {
+        for mut entry in signed.entries {
+            if !matches!(entry.requires.as_slice(), [host] if host.id == "vise")
+                || self.entry(&entry.id).is_some()
+                || !package::script_recipe(entry.newest())
+            {
+                continue;
+            }
+            entry.versions.retain(package::script_recipe);
+            for version in &mut entry.versions {
+                for rule in &mut version.install {
+                    rule.to = "{mods}/vise/scripts/".into();
+                }
+            }
+            // Native ports have no comparable download counts.
+            entry.downloads = 0;
+            self.entries.push(entry);
+        }
+    }
+
     pub fn entry(&self, id: &str) -> Option<&Entry> {
         self.entries.iter().find(|entry| entry.id == id)
     }
@@ -801,11 +828,18 @@ fn pictured(data: &Path) -> Vec<gallery::Listed> {
 /// stored copy changes, because the page asks for it often.
 pub fn current(data: &Path, list: List) -> Option<Arc<Catalogue>> {
     /// The list and what `gallery` found.
-    type Modified = (SystemTime, Option<SystemTime>);
+    type Modified = (SystemTime, Option<SystemTime>, Option<SystemTime>);
     type Kept = BTreeMap<PathBuf, (Modified, Arc<Catalogue>)>;
     static KEPT: Mutex<Kept> = Mutex::new(BTreeMap::new());
     let path = list.stored_at(data);
-    let modified = (modified(&path)?, modified(&gallery::stored_at(data)));
+    let signed = (list == List::Native)
+        .then(|| modified(&List::Windows.stored_at(data)))
+        .flatten();
+    let modified = (
+        modified(&path)?,
+        modified(&gallery::stored_at(data)),
+        signed,
+    );
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((at, catalogue)) = kept.get(&path)
         && *at == modified
@@ -820,6 +854,17 @@ pub fn current(data: &Path, list: List) -> Option<Arc<Catalogue>> {
 /// Fetches the list when that is due, and returns whether it changed. The one
 /// in use stays when a new one cannot be fetched or used.
 pub fn refresh(tools: &Tools, data: &Path, list: List) -> Result<bool, String> {
+    let changed = refresh_one(tools, data, list)?;
+    if list == List::Native {
+        match refresh_one(tools, data, List::Windows) {
+            Ok(scripts) => return Ok(changed || scripts),
+            Err(error) => eprintln!("Cannot refresh VISE scripts: {error}"),
+        }
+    }
+    Ok(changed)
+}
+
+fn refresh_one(tools: &Tools, data: &Path, list: List) -> Result<bool, String> {
     // Held to the end, so two pages do not fetch it at the same time.
     static ATTEMPTS: [Mutex<Option<Instant>>; 2] = [Mutex::new(None), Mutex::new(None)];
     let mut attempt = ATTEMPTS[list as usize]
@@ -857,10 +902,6 @@ pub fn refresh_pictures(tools: &Tools, data: &Path, list: List) -> Result<bool, 
         return Ok(false);
     }
     *attempt = Some((Instant::now(), known.generated.clone()));
-    // Without a newer one the stored list still says most.
-    if let Err(error) = refresh(tools, data, List::Windows) {
-        eprintln!("aVIary's list could not be read for its pictures: {error}");
-    }
     gallery::update(data, &pictured(data), |address, limit| {
         get(tools, address, limit)
     })
@@ -961,6 +1002,45 @@ pub(crate) mod tests {
 
     pub(crate) fn catalogue(mods: Vec<Value>) -> Catalogue {
         parse(&list("2026-12-25T07:17:20Z", mods)).unwrap()
+    }
+
+    #[test]
+    fn vise_scripts_preserve_native_ports_and_exclude_mixed_installs() {
+        let mut host = published("vise");
+        host["requires"] = json!([]);
+        let mut native = catalogue(vec![host, published("existing")]);
+        native.list = List::Native;
+        let script = |id| {
+            let mut item = published(id);
+            for version in item["versions"].as_array_mut().unwrap() {
+                version["keep_on_update"] = json!([]);
+                version["install"] = json!([{"from":"scripts/**","to":"{exe}/scripts/"}]);
+            }
+            item
+        };
+        let mut mixed = script("mixed");
+        mixed["versions"][1]["install"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"from":"helper.dll","to":"{exe}/plugins/"}));
+        let mut other = script("another");
+        other["requires"] = json!([{"id":"vicehook"}]);
+        let mut unrelated = script("unrelated");
+        for version in unrelated["versions"].as_array_mut().unwrap() {
+            version["install"][0]["from"] = "notscripts/**".into();
+        }
+        let signed = catalogue(vec![
+            script("existing"),
+            script("taxi"),
+            mixed,
+            other,
+            unrelated,
+        ]);
+        let port = native.entry("existing").unwrap().clone();
+        native.add_vise_scripts(signed);
+        assert_eq!(native.entry("existing"), Some(&port));
+        assert_eq!(native.entries.len(), 3);
+        assert!(native.entry("taxi").is_some());
     }
 
     /// The only entry, after `change`.

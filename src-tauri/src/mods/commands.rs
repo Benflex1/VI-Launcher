@@ -346,6 +346,7 @@ pub(crate) struct ModPage {
     /// The page with exactly the code that is installed, for a mod nobody
     /// vouches for.
     code: Option<String>,
+    vise_script: bool,
     /// Whose mod this one was made from.
     upstream: Option<String>,
     description: String,
@@ -367,6 +368,7 @@ impl ModPage {
         let native = entry.newest().native.as_ref();
         Self {
             card: Card::of(catalogue.list, entry),
+            vise_script: catalogue.list == List::Native && native.is_none(),
             code: native.map(|native| native.code.clone()),
             upstream: native.and_then(|native| native.upstream.clone()),
             description: entry.description.clone(),
@@ -912,6 +914,29 @@ mod tests {
             Some("cnf-v124-amd.00000000000000a1")
         );
         assert_eq!(default_installation(&targets, "vodka"), None);
+    }
+
+    #[test]
+    #[ignore = "uses the network and current entries"]
+    fn pengvin_live_browser() {
+        use super::{List, Tools, browse, catalogue};
+        let data = tempfile::tempdir().unwrap();
+        let tools = Tools::new(Default::default());
+        let mut runtime = target("pengvin.00000000000000a1", "pengvin", true);
+        runtime.availability = Availability::Available {
+            contract: Box::new(crate::mods::plan::tests::native_capability()),
+        };
+        catalogue::refresh(&tools, data.path(), List::Native).unwrap();
+        let list = catalogue::current(data.path(), List::Native).unwrap();
+        let view = browse(Some(&list), Some(&runtime));
+        for id in ["custom-radio", "vise", "no-honor", "no-relationship"] {
+            let card = view
+                .mods
+                .iter()
+                .find(|card| card.id == id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            println!("Found {} {:?}", card.name, card.categories);
+        }
     }
 
     #[test]

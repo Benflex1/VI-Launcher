@@ -3,7 +3,8 @@
 The lists behind the mod browser and what installing from them does (B01 to B04
 and B08 in the [roadmap](../ROADMAP.md)), for mods that live in the mods folder.
 Runtimes that load Windows mods get aVIary's list, native Linux runtimes that of
-[PengVIn's community](#mods-for-native-linux-runtimes). The browser
+[PengVIn's community](#mods-for-native-linux-runtimes) plus
+[VISE scripts](#vise-scripts-on-pengvin) from aVIary. The browser
 is on the Mods page under **Browse**, and is what that page opens with until a
 mod is installed.
 
@@ -77,6 +78,26 @@ together. Eight are left out:
   Game DeVIce and Leonida Outfitters, which start a program of their own. No file
   in the launcher's library can be started;
 - FasterMP, which is for playing with others.
+
+### VISE scripts on PengVIn
+
+Select PengVIn for Play, open **Mods → Browse** and search for **No Honor** or
+**No Relationship**. Install includes the native VISE host if needed. For the
+native **Custom Radio** port, select **All** or **Music** and search by name or
+by its ID, `custom-radio`.
+
+The browser adds entries from aVIary’s signed list when their only dependency
+is VISE and their install rules put scripts in `{exe}/scripts/` without settings
+to preserve. The native entry takes precedence if both lists have the same ID.
+The launcher checks the actual archive before installing. Only standalone
+`.luau` files directly inside the script folder are supported. A wildcard that
+also selects other files or subfolders can make an install fail. The listing
+does not guarantee that a script works with the native port.
+
+Enabled scripts go into the read-only `vise/scripts/` folder for that profile,
+where PengVIn’s VISE loads them. The launcher checks conflicts and consent for
+each script mod separately. Disabling a script removes it from the next
+deployment. The launcher leaves VISE’s personal `user-scripts` folder alone.
 
 ### How a mod is built
 

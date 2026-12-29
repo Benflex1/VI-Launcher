@@ -28,7 +28,7 @@ export const list: CatalogueView = { list: 'windows', generated: '2026-12-24T18:
 const page = (id: string): CataloguePage => {
   const mod = cards.find(card => card.id === id) ?? cards[0]
   return {
-    ...mod, controls: '', code: null, upstream: null, homepage: `https://github.com/example/${mod.id}`, license: 'MIT', hotkeys: mod.id === 'storm-season' ? ['F7'] : [],
+    ...mod, controls: '', code: null, viseScript: false, upstream: null, homepage: `https://github.com/example/${mod.id}`, license: 'MIT', hotkeys: mod.id === 'storm-season' ? ['F7'] : [],
     description: 'The weather keeps its own calendar. A front needs two or three days to arrive; radio stations mention it before you see it.\n\nPeople take in chairs, boats stay in the harbour, and roads near the water can close.',
     howToUse: 'It works by itself. Press F7 to see the forecast for the next three days.',
     requires: mod.id === 'hookline' ? [] : [{ id: 'hookline', name: 'Hookline', min: '3.0' }], conflicts: mod.id === 'storm-season' ? ['Always Sunny'] : [],
