@@ -183,6 +183,7 @@ export function ModsPage({ pending, running, installs, run, say, at }: {
   }
   const ask = (next: Confirm) => setConfirm(next)
   const closeConfirm = () => { confirmDialog.current?.close(); setConfirm(null) }
+  const scripts = consent?.request.subject.codeFiles.some(file => file.path.endsWith('.luau'))
   const closeConsent = () => { consentDialog.current?.close(); setConsent(null) }
 
   const startPreview = (kind: SourceKind, path: string) => run(async () => {
@@ -430,15 +431,16 @@ export function ModsPage({ pending, running, installs, run, say, at }: {
       </>}
     </dialog>
 
-    <dialog ref={consentDialog} className="dialog" onClose={() => setConsent(null)} aria-label={t('Allow native code')}>
+    <dialog ref={consentDialog} className="dialog" onClose={() => setConsent(null)} aria-label={scripts ? t('Allow VISE scripts') : t('Allow native code')}>
       {consent && installation && <>
         <h2>{t('Allow {mod} to run?', { mod: consent.name })}</h2>
-        <p>{supported ? `${t('This version contains native code that the runtime loads into the game.')} ${powers(installation.availability)}`
+        <p>{scripts ? `${t('VISE runs these Luau scripts in the game.')} ${powers(installation.availability)}`
+          : supported ? `${t('This version contains native code that the runtime loads into the game.')} ${powers(installation.availability)}`
           : t('This version contains native code that a runtime would load into the game process. This installation cannot load mods, so nothing runs now; your choice is kept for this exact version.')} {t('Pierhead does not review mods.')}</p>
         <ul className="files" aria-label={t('Code files')}>
           {consent.request.subject.codeFiles.map(file => <li key={file.path}>
             <span className="mono">{file.path}</span>
-            <span className="mono">{file.machine === 0x8664 ? 'x64' : t('unknown machine')}, {file.sha256.slice(0, 16)}</span>
+            <span className="mono">{scripts ? 'Luau' : file.machine === 0x8664 ? 'x64' : t('unknown machine')}, {file.sha256.slice(0, 16)}</span>
           </li>)}
         </ul>
         {consent.request.subject.declared

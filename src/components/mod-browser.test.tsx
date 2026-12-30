@@ -18,7 +18,7 @@ const page = (id: string): CataloguePage => ({
   ...cards.find(card => card.id === id)!, description: 'Weather with a calendar.', howToUse: 'Press F7.', homepage: 'https://github.com/example/storm', license: 'MIT', hotkeys: ['F7'],
   requires: [{ id: 'hook', name: 'Hookline', min: null }], conflicts: [],
   versions: [{ version: '1.6', released: '2026-12-24', size: 2048, changelog: '- **Palms** bend' }, { version: '1.5', released: '2026-12-01', size: 1, changelog: 'First floods' }],
-  controls: '', code: null, upstream: null,
+  controls: '', code: null, upstream: null, viseScript: false,
 })
 const step = (id: string, more: Partial<OfferStep> = {}): OfferStep => ({
   id, name: cards.find(card => card.id === id)!.name, author: 'Halden', homepage: '', license: 'MIT', version: '1.6', download: 2048, built: false, replaces: null, digest: null, asset: 'a', ...more,
@@ -208,6 +208,13 @@ describe('A mod\'s page', () => {
         ...page(id), ...plain.find(card => card.id === id)!, license: '', controls: 'F7 or RB + D-Pad Up opens it; Esc goes back', howToUse: 'Needs build 1.0.2.1. Report bugs there.', code: 'https://git.example/tree/5282c03/storm', upstream: 'https://github.com/example/first-storm',
       }))
       vi.mocked(modsApi.offer).mockResolvedValue(built)
+    })
+
+    it('distinguishes a signed script listing from its native host', async () => {
+      vi.mocked(modsApi.catalogueEntry).mockResolvedValue({ ...page('storm'), list: 'native', viseScript: true })
+      render(<Page />)
+      await open('Storm Season')
+      expect(await screen.findByText(/VISE runs this Luau script/)).toHaveTextContent('aVIary')
     })
 
     it('says that nobody vouches for the list, and sorts it by what is known', async () => {

@@ -26,6 +26,13 @@ describe('Finding a mod', () => {
     expect(narrow(listed, { text: 'night', kind: 'gameplay', sort: 'popular' })).toEqual([])
   })
 
+  it('finds Custom Radio by its PengVIn ID and its upstream name', () => {
+    const radio = card('custom-radio', { name: 'Custom Radio', list: 'native', categories: ['music'] })
+    for (const text of ['Custom Radio', 'custom-radio', 'GTA6 Custom Radio']) {
+      expect(narrow([radio], { text, kind: '', sort: 'name' })).toEqual([radio])
+    }
+  })
+
   it('offers only kinds that are there, unknown ones last', () => {
     expect(kindsOf(listed)).toEqual(['gameplay', 'vehicles', 'camera', 'music', 'zoo'])
   })

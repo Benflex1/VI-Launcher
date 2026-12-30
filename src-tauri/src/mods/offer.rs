@@ -599,7 +599,14 @@ impl ModService {
                 None => {
                     let file = stage.path().join("download");
                     let package = get(&version.asset, &file).and_then(|()| {
-                        package::assemble(&file, entry, version, stage.path(), cancel)
+                        package::assemble(
+                            &file,
+                            entry,
+                            version,
+                            stage.path(),
+                            catalogue.list == List::Native,
+                            cancel,
+                        )
                     });
                     (version.asset.file_name(), package)
                 }
@@ -1573,6 +1580,105 @@ mod tests {
             "it stays off, so the mod it would replace stays on"
         );
         world.prepare().unwrap();
+    }
+
+    #[test]
+    fn pengvin_vise_scripts_are_consented_and_staged_with_the_host() {
+        use crate::mods::{domain::tests::x64_so, plan::tests::native_capability};
+        let mut world = World::new();
+        world.target.availability = Availability::Available {
+            contract: native_capability().into(),
+        };
+        let mut host = published("vise");
+        host["requires"] = json!([]);
+        let mut list = catalogue(vec![host]);
+        list.list = List::Native;
+        let version = &mut list.entries[0].versions[0];
+        let elf = x64_so();
+        version.asset.url =
+            "https://github.com/someone/pets/releases/download/v1/libvise.so".into();
+        version.asset.size = elf.len() as u64;
+        version.asset.sha256 = format!("{:x}", Sha256::digest(&elf));
+        world.files.insert(version.asset.sha256.clone(), elf);
+        version.install.clear();
+        version.native = Some(Native {
+            library: "libvise.so".into(),
+            making: Making::Ready(version.asset.clone()),
+            packs: vec![],
+            code: String::new(),
+            upstream: None,
+        });
+        for (id, from, file) in [
+            ("no-honor", "scripts/**", "scripts/no_honor.luau"),
+            (
+                "no-relationship",
+                "scripts/no_relationship.luau",
+                "scripts/no_relationship.luau",
+            ),
+            ("unsafe-script", "scripts/**", "scripts/plugin.so"),
+        ] {
+            let item = world.publish(id, "1.0", &[(file, b"print(1)")]);
+            item["requires"] = needs("vise", "0.5.0");
+            item["versions"][0]["install"] = json!([{"from":from,"to":"{exe}/scripts/"}]);
+        }
+        let targets = std::slice::from_ref(&world.target);
+        list.add_vise_scripts(catalogue(world.mods.clone()));
+        let install = |id| {
+            let offer = world.service.offer(targets, &list, HERE, id)?;
+            let download = world
+                .service
+                .fetch(&list, offer, &CancelToken::new(), &world)?;
+            world.service.accept(targets, &list, &download, 7)
+        };
+        assert!(install("no-honor").unwrap().enabled);
+        assert!(install("no-relationship").unwrap().enabled);
+        assert!(install("unsafe-script").is_err());
+        assert_eq!(
+            world.state(),
+            ["vise 1.10.0", "no-honor 1.0", "no-relationship 1.0"]
+        );
+        world.prepare().unwrap();
+        let mut doc = world.service.profiles().unwrap();
+        let records = world.service.library.records();
+        let plan = |doc: &crate::mods::profiles::ModProfiles| {
+            doc.analyse(
+                HERE,
+                "default",
+                &records,
+                world.target.availability.contract(),
+            )
+            .unwrap()
+        };
+        let deployed = plan(&doc);
+        for name in ["no_honor", "no_relationship"] {
+            assert!(
+                deployed
+                    .staged
+                    .iter()
+                    .any(|f| f.target == format!("vise/scripts/{name}.luau"))
+            );
+        }
+        doc.set_enabled(HERE, "default", "vise", false, 10).unwrap();
+        assert!(!plan(&doc).deployable());
+        doc.set_enabled(HERE, "default", "vise", true, 11).unwrap();
+        doc.set_enabled(HERE, "default", "no-relationship", false, 12)
+            .unwrap();
+        assert!(plan(&doc).deployable());
+        assert!(
+            !plan(&doc)
+                .staged
+                .iter()
+                .any(|f| f.target == "vise/scripts/no_relationship.luau")
+        );
+        assert_eq!(
+            doc.installations
+                .get_mut(HERE)
+                .unwrap()
+                .consent
+                .revoke_mod("no-honor"),
+            1
+        );
+        assert!(!plan(&doc).deployable());
     }
 
     #[test]

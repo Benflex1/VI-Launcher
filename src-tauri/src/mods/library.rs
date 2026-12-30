@@ -97,9 +97,16 @@ pub struct ModRecord {
 }
 
 impl ModRecord {
-    /// Files that contain native code the runtime or another plugin may load.
+    /// Native code and scripts that VISE will run.
     pub fn code_files(&self) -> impl Iterator<Item = &ScannedFile> {
-        self.files.iter().filter(|file| file.class.executes_code())
+        let scripts = super::package::vise_package(
+            self.source.asset.is_some(),
+            self.manifest.as_ref(),
+            &self.files,
+        );
+        self.files.iter().filter(move |file| {
+            file.class.executes_code() || scripts && file.class != FileClass::Manifest
+        })
     }
 
     fn problems(&self) -> Vec<String> {
