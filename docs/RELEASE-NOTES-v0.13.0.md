@@ -1,6 +1,6 @@
 # Pierhead v0.13.0
 
-Released DATE. This update adds standalone VISE scripts to the PengVIn mod browser.
+Released 2026-12-30. This update adds standalone VISE scripts to the PengVIn mod browser.
 
 ## Find and install scripts
 

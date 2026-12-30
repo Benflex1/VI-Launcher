@@ -6,6 +6,10 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-30
+
+See the [release notes](docs/RELEASE-NOTES-v0.13.0.md).
+
 ### Added
 
 - Browse and install standalone VISE Luau scripts on PengVIn, including No Honor
