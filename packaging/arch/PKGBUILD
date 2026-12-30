@@ -30,7 +30,7 @@ optdepends=(
 makedepends=('cargo' 'nodejs' 'npm')
 options=('!debug' '!lto')
 source=("$url/releases/download/v${pkgver//_/-}/$pkgname-$pkgver.tar.gz")
-sha256sums=('2fae79a0dbf95a0c6be5943f25448f53133b596b358718fcc5816a9caaea2750')
+sha256sums=('47d049a70f7a4603487c23e4cd0585c84f66ae75e330caa8687617d64f72b20c')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"

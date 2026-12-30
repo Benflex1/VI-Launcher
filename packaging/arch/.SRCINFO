@@ -26,7 +26,7 @@ pkgbase = pierhead
 	replaces = vi-launcher
 	options = !debug
 	options = !lto
-	source = https://github.com/Benflex1/VI-Launcher/releases/download/v0.12.0/pierhead-0.12.0.tar.gz
-	sha256sums = 2fae79a0dbf95a0c6be5943f25448f53133b596b358718fcc5816a9caaea2750
+	source = https://github.com/Benflex1/VI-Launcher/releases/download/v0.13.0/pierhead-0.13.0.tar.gz
+	sha256sums = 47d049a70f7a4603487c23e4cd0585c84f66ae75e330caa8687617d64f72b20c
 
 pkgname = pierhead
