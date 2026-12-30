@@ -6,6 +6,21 @@ Semantic Versioning once it reaches a public release.
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-30
+
+See the [release notes](docs/RELEASE-NOTES-v0.13.0.md).
+
+### Added
+
+- Browse and install standalone VISE Luau scripts on PengVIn, including No Honor
+  and No Relationship. Pierhead includes the native host when needed and checks
+  consent for each script mod ([#101](https://github.com/Benflex1/VI-Launcher/issues/101)).
+
+### Changed
+
+- Mod search matches catalogue IDs such as `custom-radio` and accepts game
+  name prefixes such as `GTA6`.
+
 ## [0.12.0] - 2026-12-27
 
 Tagged at `26e3a44`; the published artifacts are the attested bytes of
